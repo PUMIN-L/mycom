@@ -228,19 +228,19 @@ describe("/customers — the customers list's เซลล์ผู้ดูแ�
     },
   ];
   const caretaker = (name: string) =>
-    within(screen.getByRole("row", { name: `ดูข้อมูล ${name}` })).getAllByRole("cell")[2].textContent;
+    within(screen.getByRole("row", { name: `ดูข้อมูล ${name}` })).getAllByRole("cell")[3].textContent;
 
-  it("a column after บริษัท: the company's salesperson, '-' for nobody or no company", async () => {
+  it("a column after บริษัท and จังหวัด: the company's salesperson, '-' for nobody or no company", async () => {
     mockFetch({ customers: withManee() });
     render(<Customers />);
     await loaded();
     const headers = within(customerTable()).getAllByRole("columnheader").map((h) => (h.textContent ?? "").replace(/[↕↑↓]/g, ""));
-    expect(headers).toEqual(["ชื่อลูกค้า", "บริษัท", "เซลล์ผู้ดูแล", "แผนก", "เบอร์โทร", "บันทึกล่าสุด", "จัดการ"]);
+    expect(headers).toEqual(["ชื่อลูกค้า", "บริษัท", "จังหวัด", "เซลล์ผู้ดูแล", "แผนก", "เบอร์โทร", "บันทึกล่าสุด", "จัดการ"]);
     expect(caretaker("คุณมานี")).toBe("คุณวิชัย");
     expect(caretaker("คุณสมชาย")).toBe("-");
     expect(caretaker("คุณกมล")).toBe("-");
-    // The department moved one column along, intact.
-    expect(within(screen.getByRole("row", { name: "ดูข้อมูล คุณสมชาย" })).getAllByRole("cell")[3].textContent).toBe("แล็บ");
+    // The department moved along, intact.
+    expect(within(screen.getByRole("row", { name: "ดูข้อมูล คุณสมชาย" })).getAllByRole("cell")[4].textContent).toBe("แล็บ");
   });
 
   it("the search box finds customers by that name", async () => {
@@ -262,7 +262,7 @@ describe("/customers — the customers list's เซลล์ผู้ดูแ�
     expect(firstCells(customerTable())[0]).toBe("คุณมานี");
   });
 
-  it("the Excel file has it too, after บริษัท", async () => {
+  it("the Excel file has it too, after บริษัท and จังหวัด", async () => {
     mockFetch({ customers: withManee() });
     render(<Customers />);
     await loaded();
@@ -270,7 +270,7 @@ describe("/customers — the customers list's เซลล์ผู้ดูแ�
     const { downloadExcel } = await import("@/app/lib/xlsxExport");
     await waitFor(() => expect(downloadExcel).toHaveBeenCalled());
     const sheet = (vi.mocked(downloadExcel).mock.calls[0][1] as { rows: Record<string, string>[]; columnWidths: number[] }[])[0];
-    expect(Object.keys(sheet.rows[0]).slice(0, 3)).toEqual(["ชื่อลูกค้า", "บริษัท", "เซลล์ผู้ดูแล"]);
+    expect(Object.keys(sheet.rows[0]).slice(0, 4)).toEqual(["ชื่อลูกค้า", "บริษัท", "จังหวัด", "เซลล์ผู้ดูแล"]);
     expect(sheet.columnWidths).toHaveLength(Object.keys(sheet.rows[0]).length);
     const byName = new Map(sheet.rows.map((r) => [r["ชื่อลูกค้า"], r["เซลล์ผู้ดูแล"]]));
     expect(byName.get("คุณมานี")).toBe("คุณวิชัย");
@@ -290,6 +290,73 @@ describe("/customers — the customers list's เซลล์ผู้ดูแ�
     fireEvent.change(screen.getByRole("textbox", { name: "ค้นหาบริษัท" }), { target: { value: "ไม่มีบริษัทนี้" } });
     const companyColumns = within(companyTable()).getAllByRole("columnheader").length;
     expect((screen.getByText("ไม่พบบริษัทที่ตรงกับคำค้น").closest("td") as HTMLTableCellElement).colSpan).toBe(companyColumns);
+  });
+});
+
+describe("/customers — the customers list's จังหวัด (their company's)", () => {
+  // คุณมานี works at บริษัท ค (ชลบุรี); คุณสมชาย and คุณสมหญิง at บริษัท ก
+  // (กรุงเทพมหานคร); คุณสมศรี at บริษัท ข (no province); คุณกมล's company is gone.
+  const withMore = () => [
+    ...customersFixture(),
+    {
+      id: "c4", companyId: "co3", companyName: "บริษัท ค", name: "คุณมานี", department: "",
+      phone: "", email: "", note: "", createdAt: "2025-03-01T00:00:00.000Z", noteUpdatedAt: null,
+    },
+    {
+      id: "c5", companyId: "co2", companyName: "บริษัท ข", name: "คุณสมศรี", department: "",
+      phone: "", email: "", note: "", createdAt: "2025-03-01T00:00:00.000Z", noteUpdatedAt: null,
+    },
+  ];
+  const province = (name: string) =>
+    within(screen.getByRole("row", { name: `ดูข้อมูล ${name}` })).getAllByRole("cell")[2].textContent;
+
+  it("a column right after บริษัท: the company's province by its official name, '-' when none", async () => {
+    mockFetch({ customers: withMore() });
+    render(<Customers />);
+    await loaded();
+    expect(within(customerTable()).getAllByRole("columnheader")[2].textContent?.replace(/[↕↑↓]/g, "")).toBe("จังหวัด");
+    expect(province("คุณมานี")).toBe("ชลบุรี");
+    expect(province("คุณสมชาย")).toBe("กรุงเทพมหานคร");
+    expect(province("คุณสมศรี")).toBe("-");
+    expect(province("คุณกมล")).toBe("-");
+  });
+
+  it("the search box finds customers by it — Bangkok under any of its names", async () => {
+    mockFetch({ customers: withMore() });
+    render(<Customers />);
+    await loaded();
+    const box = screen.getByRole("textbox", { name: "ค้นหาลูกค้า" });
+    fireEvent.change(box, { target: { value: "ชลบุรี" } });
+    expect(firstCells(customerTable())).toEqual(["คุณมานี"]);
+    fireEvent.change(box, { target: { value: "กทม" } });
+    expect(firstCells(customerTable()).sort()).toEqual(["คุณสมชาย", "คุณสมหญิง"].sort());
+  });
+
+  it("sorts by it from the header — none last either way", async () => {
+    mockFetch({ customers: withMore() });
+    render(<Customers />);
+    await loaded();
+    fireEvent.click(header(/^จังหวัด/));
+    expect(header(/^จังหวัด/).closest("th")).toHaveAttribute("aria-sort", "ascending");
+    expect(firstCells(customerTable()).slice(0, 3)).toEqual(["คุณสมชาย", "คุณสมหญิง", "คุณมานี"]);
+    expect(firstCells(customerTable()).slice(-2).sort()).toEqual(["คุณกมล", "คุณสมศรี"].sort());
+    fireEvent.click(header(/^จังหวัด/));
+    expect(firstCells(customerTable())[0]).toBe("คุณมานี");
+    expect(firstCells(customerTable()).slice(-2).sort()).toEqual(["คุณกมล", "คุณสมศรี"].sort());
+  });
+
+  it("the Excel file has it too, after บริษัท", async () => {
+    mockFetch({ customers: withMore() });
+    render(<Customers />);
+    await loaded();
+    fireEvent.click(screen.getByRole("button", { name: "ส่งออก Excel" }));
+    const { downloadExcel } = await import("@/app/lib/xlsxExport");
+    await waitFor(() => expect(downloadExcel).toHaveBeenCalled());
+    const sheet = (vi.mocked(downloadExcel).mock.calls[0][1] as { rows: Record<string, string>[] }[])[0];
+    const byName = new Map(sheet.rows.map((r) => [r["ชื่อลูกค้า"], r["จังหวัด"]]));
+    expect(byName.get("คุณมานี")).toBe("ชลบุรี");
+    expect(byName.get("คุณสมชาย")).toBe("กรุงเทพมหานคร");
+    expect(byName.get("คุณสมศรี")).toBe("-");
   });
 });
 

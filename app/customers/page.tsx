@@ -36,11 +36,13 @@ import {
   companyProvince,
   companySalespersonName,
   countCustomersByCompany,
+  customerProvince,
   customerSalespersonName,
   matchesCompanySearch,
   matchesCustomerSearch,
   matchesSalespersonSearch,
   nextSort,
+  provincesByCompany,
   searchWithTab,
   sortByName,
   sortCompanies,
@@ -520,21 +522,27 @@ function CustomersInner() {
   // and re-sorting ~6,000 customers on each of those is tens of milliseconds
   // of typing lag for a list that did not change.
   //
-  // The search box also finds a phone number (digits only), an e-mail and the
-  // เซลล์ผู้ดูแล's name; a clicked header sorts by name, company or
-  // salesperson instead of the note order.
+  // The search box also finds a phone number (digits only), an e-mail, the
+  // company's province and the เซลล์ผู้ดูแล's name; a clicked header sorts by
+  // name, company, province or salesperson instead of the note order.
   const [customerSort, setCustomerSort] = useState<SortState<CustomerSortKey>>(DEFAULT_CUSTOMER_SORT);
   // A customer's เซลล์ผู้ดูแล is their company's — read from the companies
   // list, by company id, so a change on the company shows here at once.
   const caretakers = useMemo(() => caretakersByCompany(companies, salespersonNames), [companies, salespersonNames]);
+  // Their จังหวัด is their company's too (the owner, 2026-11-26), as stored —
+  // shown by its official name, searched under any of its names.
+  const provinces = useMemo(() => provincesByCompany(companies), [companies]);
   const filteredCustomers = useMemo(
     () =>
       sortCustomers(
-        customers.filter((c) => matchesCustomerSearch(c, searchCustomerName, customerSalespersonName(c, caretakers))),
+        customers.filter((c) =>
+          matchesCustomerSearch(c, searchCustomerName, customerSalespersonName(c, caretakers), c.companyId ? provinces.get(c.companyId) : undefined)
+        ),
         customerSort,
-        caretakers
+        caretakers,
+        provinces
       ),
-    [customers, searchCustomerName, customerSort, caretakers]
+    [customers, searchCustomerName, customerSort, caretakers, provinces]
   );
   const customerSearching = searchCustomerName.trim() !== "";
   const sortCustomersBy = (key: CustomerSortKey) => {
@@ -590,6 +598,7 @@ function CustomersInner() {
       const rows = filteredCustomers.map((c) => ({
         "ชื่อลูกค้า": c.name,
         "บริษัท": c.companyName || "-",
+        "จังหวัด": customerProvince(c, provinces) || "-",
         "เซลล์ผู้ดูแล": customerSalespersonName(c, caretakers) || "-",
         "แผนก": c.department || "-",
         "เบอร์โทร": c.phone || "-",
@@ -599,7 +608,7 @@ function CustomersInner() {
 
       // Dated, so a second export does not land as "customers_export (1)".
       await downloadExcel(`customers_${bangkokDateString(new Date())}.xlsx`, [
-        { name: "Customers", rows, columnWidths: [25, 30, 20, 20, 15, 30, 40] },
+        { name: "Customers", rows, columnWidths: [25, 30, 18, 20, 20, 15, 30, 40] },
       ]);
       showToast("ส่งออกไฟล์ลูกค้าสำเร็จ", "success");
     } catch (err) {
@@ -906,7 +915,7 @@ function CustomersInner() {
                   <SearchBox
                     className="w-full md:max-w-xl md:flex-1"
                     label="ค้นหาลูกค้า"
-                    placeholder="ค้นหาชื่อลูกค้า บริษัท แผนก เบอร์โทร หรืออีเมล..."
+                    placeholder="ค้นหาชื่อลูกค้า บริษัท จังหวัด แผนก เบอร์โทร หรืออีเมล..."
                     value={searchCustomerName}
                     onChange={(value) => {
                       setSearchCustomerName(value);
@@ -965,6 +974,8 @@ function CustomersInner() {
                     <tr className="bg-gray-50 text-gray-500 uppercase tracking-wider">
                       <SortableTh className={`${TH} rounded-l-xl`} dir={customerSort.key === "name" ? customerSort.dir : null} onSort={() => sortCustomersBy("name")}>ชื่อลูกค้า</SortableTh>
                       <SortableTh className={TH} dir={customerSort.key === "company" ? customerSort.dir : null} onSort={() => sortCustomersBy("company")}>บริษัท</SortableTh>
+                      {/* Their company's จังหวัด — the companies tab's, not a copy. */}
+                      <SortableTh className={TH} dir={customerSort.key === "province" ? customerSort.dir : null} onSort={() => sortCustomersBy("province")}>จังหวัด</SortableTh>
                       {/* Their company's เซลล์ผู้ดูแล — the companies tab's, not a copy. */}
                       <SortableTh className={TH} dir={customerSort.key === "salesperson" ? customerSort.dir : null} onSort={() => sortCustomersBy("salesperson")}>เซลล์ผู้ดูแล</SortableTh>
                       <th className={TH}>แผนก</th>
@@ -975,12 +986,13 @@ function CustomersInner() {
                   </thead>
                   <tbody className="divide-y divide-gray-50">
                     {listStatus.customers === "error" ? (
-                      <LoadErrorRow colSpan={7} message={LOAD_FAILED.customers} onRetry={retryLoad} />
+                      <LoadErrorRow colSpan={8} message={LOAD_FAILED.customers} onRetry={retryLoad} />
                     ) : firstLoad("customers") ? (
                       Array.from({ length: 5 }).map((_, i) => (
                         <tr key={i} className="animate-pulse">
                           <td className={TD}><div className="h-5 bg-gray-200 rounded w-28 mb-1.5"></div><div className="h-3.5 bg-gray-200 rounded w-36"></div></td>
                           <td className={TD}><div className="h-5 bg-gray-200 rounded w-32"></div></td>
+                          <td className={TD}><div className="h-5 bg-gray-200 rounded w-20"></div></td>
                           <td className={TD}><div className="h-5 bg-gray-200 rounded w-24"></div></td>
                           <td className={TD}><div className="h-5 bg-gray-200 rounded w-24"></div></td>
                           <td className={TD}><div className="h-5 bg-gray-200 rounded w-24"></div></td>
@@ -1008,6 +1020,7 @@ function CustomersInner() {
                           )}
                         </td>
                         <td className={`${TD} text-gray-700 font-medium`}>{c.companyName || "-"}</td>
+                        <td className={`${TD} text-gray-600 text-sm`}>{customerProvince(c, provinces) || "-"}</td>
                         <td className={`${TD} text-gray-600`}>{customerSalespersonName(c, caretakers) || "-"}</td>
                         <td className={`${TD} text-gray-600`}>{c.department || "-"}</td>
                         <td className={`${TD} text-gray-600 tabular-nums`}>
@@ -1027,7 +1040,7 @@ function CustomersInner() {
                     ))}
                     {listStatus.customers === "ok" && filteredCustomers.length === 0 && (
                       <EmptyRows
-                        colSpan={7}
+                        colSpan={8}
                         searching={customerSearching}
                         emptyText="ยังไม่มีข้อมูลลูกค้า"
                         noMatchText="ไม่พบลูกค้าที่ตรงกับคำค้น"

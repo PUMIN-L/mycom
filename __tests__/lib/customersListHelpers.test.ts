@@ -8,8 +8,10 @@ import {
   TAB_PARAM,
   anyRecentlyNoted,
   caretakersByCompany,
+  customerProvince,
   customerSalespersonName,
   companyDistrict,
+  provincesByCompany,
   companyProvince,
   companySalespersonName,
   countCustomersByCompany,
@@ -226,6 +228,57 @@ describe("a customer's เซลล์ผู้ดูแล — their company's"
     expect(ids(sortCustomers(list, { key: "salesperson", dir: "desc" }, caretakers))).toEqual(["w2", "w3", "w1", "k1", "x1", "x2"]);
     // No caretakers given: nobody looks after anyone, so by company, ก→ฮ.
     expect(ids(sortCustomers(list, { key: "salesperson", dir: "asc" }))).toEqual(["w2", "x1", "k1", "w3", "w1", "x2"]);
+  });
+});
+
+describe("a customer's จังหวัด — their company's", () => {
+  const companies = [
+    { id: "co1", name: "ก", province: "กทม." },
+    { id: "co2", name: "ข", province: "  " },
+    { id: "co3", name: "ค", province: "จ.ชลบุรี" },
+    { id: "co4", name: "ง" },
+    { name: "no id", province: "ระยอง" },
+  ];
+
+  it("provincesByCompany: the province as stored, by company id — only companies that have one", () => {
+    expect([...provincesByCompany(companies).entries()]).toEqual([["co1", "กทม."], ["co3", "จ.ชลบุรี"]]);
+  });
+
+  it("customerProvince: the official name, from the customer's company — '' for none, no company or a company gone", () => {
+    const provinces = provincesByCompany(companies);
+    expect(customerProvince({ companyId: "co1" }, provinces)).toBe("กรุงเทพมหานคร");
+    expect(customerProvince({ companyId: "co3" }, provinces)).toBe("ชลบุรี");
+    expect(customerProvince({ companyId: "co2" }, provinces)).toBe("");
+    expect(customerProvince({ companyId: "co4" }, provinces)).toBe("");
+    expect(customerProvince({ companyId: "co-gone" }, provinces)).toBe("");
+    expect(customerProvince({ companyId: "" }, provinces)).toBe("");
+    expect(customerProvince({}, provinces)).toBe("");
+  });
+
+  it("matchesCustomerSearch finds a customer by it, under any of its names, word by word with the rest", () => {
+    const c = customer("c1", { name: "คุณสมชาย", companyName: "บริษัท แล็บ จำกัด" });
+    for (const q of ["กทม", "กรุงเทพ", "กรุงเทพมหานคร", "bangkok"]) expect(matchesCustomerSearch(c, q, "", "กรุงเทพมหานคร")).toBe(true);
+    expect(matchesCustomerSearch(c, "กทม", "", "กทม.")).toBe(true);
+    expect(matchesCustomerSearch(c, "ชลบุรี", "", "จ.ชลบุรี")).toBe(true);
+    expect(matchesCustomerSearch(c, "สมชาย ชลบุรี", "", "จ.ชลบุรี")).toBe(true);
+    expect(matchesCustomerSearch(c, "ชลบุรี", "", "กทม.")).toBe(false);
+    expect(matchesCustomerSearch(c, "ชลบุรี")).toBe(false);
+  });
+
+  it("sortCustomers by province: the official name, then company — blank last either way, ties in note order", () => {
+    const provinces = new Map([["co1", "จ.ชลบุรี"], ["co2", "กทม."], ["co3", "กรุงเทพมหานคร"], ["co5", "กระบี่"]]);
+    const list = [
+      customer("x1", { companyId: "co4", companyName: "ง" }),
+      customer("c1", { companyId: "co1", companyName: "ก" }),
+      customer("b2", { companyId: "co3", companyName: "ข", note: "a", noteUpdatedAt: "2026-01-01T00:00:00Z" }),
+      customer("k1", { companyId: "co5", companyName: "จ" }),
+      customer("b1", { companyId: "co2", companyName: "ก" }),
+      customer("b3", { companyId: "co3", companyName: "ข", note: "b", noteUpdatedAt: "2026-02-01T00:00:00Z" }),
+      customer("x2", { companyId: "", companyName: "" }),
+    ];
+    // กระบี่; กรุงเทพมหานคร however typed — company ก before ข, the later note (b3) first; ชลบุรี; then none.
+    expect(ids(sortCustomers(list, { key: "province", dir: "asc" }, new Map(), provinces))).toEqual(["k1", "b1", "b3", "b2", "c1", "x1", "x2"]);
+    expect(ids(sortCustomers(list, { key: "province", dir: "desc" }, new Map(), provinces))).toEqual(["c1", "b1", "b3", "b2", "k1", "x1", "x2"]);
   });
 });
 

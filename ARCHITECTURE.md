@@ -563,7 +563,12 @@ lists and which window is open; the windows live beside it.
   COMPANY's, derived on the page (`caretakersByCompany` → `customerSalespersonName`,
   by company id), never stored on the customer: a column after บริษัท
   (sortable: name, then company; nobody last), the search box, and the Excel
-  export.
+  export. Their จังหวัด the same way (the owner, 2026-11-26):
+  `provincesByCompany` keeps each company's province AS STORED and
+  `customerProvince` shows its official name (`provinceName` — "กทม." is
+  กรุงเทพมหานคร); a column right after บริษัท (sortable by that name, then
+  company; none last), the search box under any of its names
+  (`provinceSearchText` — "กทม" finds กรุงเทพมหานคร), and the Excel export.
 - **Loading** — each list has its own status (`loading | ok | error`). A list
   that has never loaded shows "โหลดรายชื่อ…ไม่สำเร็จ" + ลองใหม่ in its table —
   not "ยังไม่มีข้อมูล…", no "0" on its tab or heading, Export off; a reload

@@ -93,16 +93,18 @@ function phoneMatches(q: string, phone: string | null | undefined): boolean {
  * Whether a customer matches the search box: every word in their name,
  * company, department or e-mail — or the phone, by its digits. And by the
  * name of their company's เซลล์ผู้ดูแล (`salespersonName`), so "วิชัย" lists
- * the customers วิชัย looks after.
+ * the customers วิชัย looks after; and by their company's province
+ * (`province`, as stored) under any of its names — "กทม" finds กรุงเทพมหานคร.
  */
 export function matchesCustomerSearch(
   c: Pick<Customer, "name" | "companyName" | "email" | "phone"> & { department?: string | null },
   query: string,
-  salespersonName?: string
+  salespersonName?: string,
+  province?: string
 ): boolean {
   const q = normalizeQuery(query);
   if (!q) return true;
-  if (everyWordIn(q, [c.name, c.companyName, c.department, c.email, salespersonName])) return true;
+  if (everyWordIn(q, [c.name, c.companyName, c.department, c.email, salespersonName, province ? provinceSearchText(province) : ""])) return true;
   return phoneMatches(q, c.phone);
 }
 
@@ -117,7 +119,7 @@ export function matchesSalespersonSearch(
   return phoneMatches(q, s.phone);
 }
 
-export type CustomerSortKey = "activity" | "name" | "company" | "salesperson";
+export type CustomerSortKey = "activity" | "name" | "company" | "province" | "salesperson";
 export const DEFAULT_CUSTOMER_SORT: SortState<CustomerSortKey> = { key: "activity", dir: "desc" };
 
 /**
@@ -128,11 +130,15 @@ export const DEFAULT_CUSTOMER_SORT: SortState<CustomerSortKey> = { key: "activit
  * with no company last), ties keeping the note order. Salesperson: their
  * company's เซลล์ผู้ดูแล (`caretakers`, by company id), nobody last either
  * way, then by company ก→ฮ — one salesperson's customers grouped by company.
+ * Province: their company's (`provinces`, as stored, by company id) by its
+ * official name — "กทม." with กรุงเทพมหานคร — none last either way, then by
+ * company ก→ฮ.
  */
 export function sortCustomers<T extends Customer>(
   list: readonly T[],
   sort: SortState<CustomerSortKey>,
-  caretakers: ReadonlyMap<string, string> = new Map()
+  caretakers: ReadonlyMap<string, string> = new Map(),
+  provinces: ReadonlyMap<string, string> = new Map()
 ): T[] {
   const byActivity = sortCustomersByNoteActivity([...list]);
   if (sort.key === "activity") {
@@ -141,11 +147,9 @@ export function sortCustomers<T extends Customer>(
     return [...noted, ...byActivity.filter((c) => !hasCustomerNote(c))];
   }
   const sign = sort.dir === "asc" ? 1 : -1;
-  if (sort.key === "salesperson") {
-    const caretakerOf = (c: T) => customerSalespersonName(c, caretakers);
-    return byActivity.sort(
-      (a, b) => compareBlanksLast(caretakerOf(a), caretakerOf(b), sign) || compareBlanksLast(a.companyName, b.companyName, 1)
-    );
+  if (sort.key === "salesperson" || sort.key === "province") {
+    const valueOf = sort.key === "salesperson" ? (c: T) => customerSalespersonName(c, caretakers) : (c: T) => customerProvince(c, provinces);
+    return byActivity.sort((a, b) => compareBlanksLast(valueOf(a), valueOf(b), sign) || compareBlanksLast(a.companyName, b.companyName, 1));
   }
   const field = sort.key === "name" ? (c: T) => c.name : (c: T) => c.companyName || "";
   return byActivity.sort((a, b) => compareBlanksLast(field(a), field(b), sign));
@@ -166,6 +170,27 @@ export function caretakersByCompany(
     if (c.id && name) caretakers.set(c.id, name);
   }
   return caretakers;
+}
+
+/**
+ * Each company's province AS STORED ("กทม.", "จ.ชลบุรี"…), by company id —
+ * kept as typed so a search still finds it under any of its names. Companies
+ * with none are left out.
+ */
+export function provincesByCompany(companies: readonly CompanyLike[]): Map<string, string> {
+  const provinces = new Map<string, string>();
+  for (const c of companies) {
+    const province = (c.province || "").trim();
+    if (c.id && province) provinces.set(c.id, province);
+  }
+  return provinces;
+}
+
+/** A customer's จังหวัด: their company's (`provinces`, by company id), by its
+ *  official name — "" for none, or no company. Not stored on the customer. */
+export function customerProvince(c: { companyId?: string | null }, provinces: ReadonlyMap<string, string>): string {
+  const province = c.companyId ? provinces.get(c.companyId) : undefined;
+  return province ? provinceName(province).trim() : "";
 }
 
 /** A customer's เซลล์ผู้ดูแล: their company's (`caretakers`, by company id) —
