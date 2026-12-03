@@ -22,6 +22,9 @@ export interface SearchableDropdownOption {
   label: string;
   subLabel?: string;
   disabled?: boolean;
+  /** Optional: a small picture shown before the label in the open list (a
+   *  product's photo). A row without one is drawn exactly as it always was. */
+  imageUrl?: string;
 }
 
 interface SearchableDropdownProps {
@@ -170,6 +173,18 @@ export default function SearchableDropdown({
       )
     : options;
 
+  // A row's text: the label, and the sub-line under it when there is one.
+  const optionText = (opt: SearchableDropdownOption) => (
+    <>
+      <span className="font-semibold">{opt.label}</span>
+      {opt.subLabel && (
+        <span className={`text-xs mt-0.5 ${opt.disabled ? "text-gray-400" : selectedOption?.value === opt.value ? "text-orange-600/80" : "text-gray-500"}`}>
+          {opt.subLabel}
+        </span>
+      )}
+    </>
+  );
+
   return (
     <div className={`relative ${className}`} ref={dropdownRef}>
       <button
@@ -257,11 +272,19 @@ export default function SearchableDropdown({
                     setIsOpen(false);
                   }}
                 >
-                  <span className="font-semibold">{opt.label}</span>
-                  {opt.subLabel && (
-                    <span className={`text-xs mt-0.5 ${opt.disabled ? "text-gray-400" : selectedOption?.value === opt.value ? "text-orange-600/80" : "text-gray-500"}`}>
-                      {opt.subLabel}
+                  {opt.imageUrl ? (
+                    <span className="flex items-center gap-2.5">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={opt.imageUrl}
+                        alt=""
+                        loading="lazy"
+                        className="w-7 h-7 shrink-0 object-contain rounded border border-gray-200 bg-white"
+                      />
+                      <span className="flex flex-col min-w-0">{optionText(opt)}</span>
                     </span>
+                  ) : (
+                    optionText(opt)
                   )}
                 </button>
               ))

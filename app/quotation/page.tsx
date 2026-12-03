@@ -43,6 +43,7 @@ import { quoteProblems, type QuoteProblem } from "./quoteChecks";
 import QuoteSummaryBar from "./QuoteSummaryBar";
 import CustomerCard from "./CustomerCard";
 import { partyOptions, parsePartyValue } from "./partyOptions";
+import { blankItemFields, isUntouchedItem } from "./untouchedItem";
 
 // ── ใบเสนอราคา (Quotation builder) ──────────────────────────────────────────
 // Admin-only tool: fill the form on the left, see a live A4 sheet on the right,
@@ -245,17 +246,33 @@ function IconButton({
 const ICON = "w-4 h-4";
 
 function newItem(): QuoteItem {
+  // The starting values live in untouchedItem.ts, beside the check that tells
+  // whether a line is still exactly this.
+  return { id: crypto.randomUUID(), ...blankItemFields() };
+}
+
+/** A catalog product's name as a line shows it (the 🐧 marker is the catalog's,
+ *  not the customer's business). */
+function productLabel(p: ProductItem): string {
+  return stripHtml(p.title_th || p.title_en).replace(/🐧/g, "").trim();
+}
+
+/** What a catalog product fills into a line — by the in-card picker (over an
+ *  existing line) and by the picker under the list (onto a new one) alike.
+ *  imageUploaded:false marks the image as a shared catalog asset — it must NOT
+ *  be deleted on quote delete. */
+function productFill(p: ProductItem): Partial<QuoteItem> {
   return {
-    id: crypto.randomUUID(),
-    name: "",
+    productId: p.id,
+    name: productLabel(p),
     description: "",
-    imageUrl: "",
+    imageUrl: p.image,
     imageUploaded: false,
-    qty: 1,
-    unit: "เครื่อง",
-    unitPrice: 0,
   };
 }
+
+/** The units a line is quoted in most often — one tap under its number boxes. */
+const UNIT_CHOICES = ["เครื่อง", "ชุด", "ชิ้น", "ตัว", "อัน", "ครั้ง", "งาน"];
 
 // crypto.randomUUID isn't available on every browser/context this admin tool is
 // opened from (old iOS Safari, plain-http LAN access), so fall back rather than
@@ -598,6 +615,12 @@ export default function QuotationPage() {
   const partyList = useMemo(
     () => partyOptions(dbCustomers, dbCompanies, partySearch),
     [dbCustomers, dbCompanies, partySearch]
+  );
+  // The catalog as dropdown rows — for the picker in every line and the one
+  // under the list. A product with no picture gets a plain row.
+  const productOptions = useMemo(
+    () => products.map((p) => ({ value: p.id, label: productLabel(p), imageUrl: p.image || undefined })),
+    [products]
   );
 
   // Redirect if not logged in (same client gate as the other admin pages)
@@ -1287,7 +1310,37 @@ export default function QuotationPage() {
       ),
     }));
 
-  const addItem = () => setQ((prev) => ({ ...prev, items: [...prev.items, newItem()] }));
+  /** A new line at the end, and the cursor in the box `focusId` names. The line
+   *  (and so its id) is made by the caller, outside the state updater, so the
+   *  focus request can name it. */
+  const appendItem = (item: QuoteItem, focusId: string) => {
+    setQ((prev) => ({ ...prev, items: [...prev.items, item] }));
+    setFocusRequest({ id: focusId, section: `item-${item.id}` });
+  };
+  /** "+ รายการพิมพ์เอง": a blank line to type into. */
+  const addItem = () => {
+    const item = newItem();
+    appendItem(item, `item-${item.id}-name`);
+  };
+  /** The picker under the list: a catalog product as a line already filled in,
+   *  with the cursor in its price — the name and picture are done, the price is
+   *  what is left. When the LAST line is still untouched (a new quotation starts
+   *  with one blank line) that line is filled, so no empty row stays above the
+   *  new one; otherwise a line is appended. Lines typed on in any way are never
+   *  overwritten. */
+  const addProductItem = (productId: string) => {
+    const p = products.find((x) => x.id === productId);
+    if (!p) return;
+    const last = q.items[q.items.length - 1];
+    if (last && isUntouchedItem(last)) {
+      setItem(last.id, productFill(p));
+      expandItem(last.id); // a folded card has no price box to put the cursor in
+      setFocusRequest({ id: `item-${last.id}-price`, section: `item-${last.id}` });
+      return;
+    }
+    const item: QuoteItem = { ...newItem(), ...productFill(p) };
+    appendItem(item, `item-${item.id}-price`);
+  };
   const removeItem = (id: string) =>
     setQ((prev) => ({ ...prev, items: prev.items.filter((it) => it.id !== id) }));
   /** The same line again, right below it — the same machine in another
@@ -1300,6 +1353,14 @@ export default function QuotationPage() {
       const items = [...prev.items];
       items.splice(idx + 1, 0, { ...prev.items[idx], id: randomId() });
       return { ...prev, items };
+    });
+  /** Unfold one card (so a field in it can be focused). */
+  const expandItem = (id: string) =>
+    setCollapsedItems((prev) => {
+      if (!prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
     });
   const toggleItemCollapsed = (id: string) =>
     setCollapsedItems((prev) => {
@@ -1318,19 +1379,10 @@ export default function QuotationPage() {
       return { ...prev, items };
     });
 
-  // Autofill an item from a catalog product. imageUploaded:false marks the
-  // image as a shared catalog asset — it must NOT be deleted on quote delete.
+  // Autofill an item from a catalog product (see productFill).
   const applyProduct = (itemId: string, productId: string) => {
     const p = products.find((x) => x.id === productId);
-    if (p) {
-      setItem(itemId, {
-        productId: p.id,
-        name: stripHtml(p.title_th || p.title_en).replace(/🐧/g, "").trim(),
-        description: "",
-        imageUrl: p.image,
-        imageUploaded: false,
-      });
-    }
+    if (p) setItem(itemId, productFill(p));
   };
 
   // Upload a custom image for an item (reuses the existing Cloudinary route)
@@ -1611,12 +1663,7 @@ export default function QuotationPage() {
       // The key names the box: name / qty / price.
       id = `item-${itemId}-${p.key.split(":")[0]}`;
       section = `item-${itemId}`;
-      setCollapsedItems((prev) => {
-        if (!prev.has(itemId)) return prev;
-        const next = new Set(prev);
-        next.delete(itemId);
-        return next;
-      });
+      expandItem(itemId);
     } else if (p.target === "seller") {
       setSellerUi({ docId: q.id, open: true });
       id = "quote-seller-name";
@@ -2370,7 +2417,7 @@ export default function QuotationPage() {
                   </button>
                 )}
                 <button id="quote-add-item" type="button" onClick={addItem} className={`${PRIMARY_BUTTON} !py-1.5 !px-3 text-sm`}>
-                  + เพิ่มรายการ
+                  + รายการพิมพ์เอง
                 </button>
               </div>
             </div>
@@ -2422,13 +2469,10 @@ export default function QuotationPage() {
                       <SearchableDropdown
                         className="w-full"
                         buttonClassName={PICKER}
-                        placeholder="เลือกจากสินค้าในระบบ (เติมชื่อ + รูปให้)…"
+                        placeholder={it.productId ? "เปลี่ยนเป็นสินค้าในระบบ…" : "เลือกจากสินค้าในระบบ (เติมชื่อ + รูปให้)…"}
                         value=""
                         onChange={(val) => applyProduct(it.id, val)}
-                        options={products.map((p) => ({
-                          value: p.id,
-                          label: stripHtml(p.title_th || p.title_en).replace(/🐧/g, "").trim()
-                        }))}
+                        options={productOptions}
                       />
                       {itemSpecs.length > 0 && (
                         <SearchableDropdown
@@ -2491,6 +2535,29 @@ export default function QuotationPage() {
                             onChange={(v) => setItem(it.id, { unitPrice: v })} />
                         </div>
                       </div>
+                      {/* The usual units, one tap — the box above stays typeable,
+                          and lights the chip it happens to spell. */}
+                      <div role="group" aria-label={`หน่วยที่ใช้บ่อย รายการที่ ${idx + 1}`} className="flex flex-wrap items-center gap-1.5">
+                        <span aria-hidden="true" className="text-xs text-gray-400 mr-0.5">ใช้บ่อย</span>
+                        {UNIT_CHOICES.map((u) => {
+                          const on = it.unit === u;
+                          return (
+                            <button
+                              key={u}
+                              type="button"
+                              aria-pressed={on}
+                              onClick={() => setItem(it.id, { unit: u })}
+                              className={`px-2.5 py-0.5 text-xs rounded-full border font-semibold transition-colors ${
+                                on
+                                  ? "bg-orange-50 border-orange-300 text-orange-700"
+                                  : "bg-white border-gray-200 text-gray-600 hover:bg-gray-50"
+                              }`}
+                            >
+                              {u}
+                            </button>
+                          );
+                        })}
+                      </div>
                       {/* ── ส่วนลดรายรายการ (task 7) ────────────────────────
                           FormattedNumberInput for the money, ฿ / % as two
                           buttons (the dropdown here was cut to "เปอร์เซ็…"),
@@ -2526,6 +2593,22 @@ export default function QuotationPage() {
                 </div>
               );
             })}
+            {/* Under the list: a catalog product as a new line in one step (name
+                and picture filled, the cursor in its price), or a blank line to
+                type into. */}
+            <div className="flex flex-wrap items-center gap-2">
+              <SearchableDropdown
+                className="flex-1 min-w-56"
+                buttonClassName={PICKER}
+                placeholder="+ เพิ่มสินค้าจากระบบ (ค้นหาชื่อรุ่น)…"
+                value=""
+                onChange={addProductItem}
+                options={productOptions}
+              />
+              <button type="button" onClick={addItem} className={`${SECONDARY_BUTTON} shrink-0`}>
+                + รายการพิมพ์เอง
+              </button>
+            </div>
           </section>
 
           {/* ส่วนลด / VAT / เงื่อนไข */}

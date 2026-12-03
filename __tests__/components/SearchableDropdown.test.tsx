@@ -169,3 +169,72 @@ describe('SearchableDropdown — Esc, and how a window knows the list is open', 
     expect(screen.getByRole('button', { name: /select/i })).not.toHaveAttribute('aria-describedby');
   });
 });
+
+describe('SearchableDropdown — an optional thumbnail on a row', () => {
+  const withImages = [
+    { value: 'p1', label: 'เครื่องชั่งดิจิทัล', subLabel: 'รุ่น A', imageUrl: 'https://img.example/p1.jpg' },
+    { value: 'p2', label: 'เครื่องวัดค่า pH' }, // no picture
+    { value: 'p3', label: 'ตู้อบลมร้อน', imageUrl: '' }, // an empty address is no picture either
+  ];
+  const open = () => {
+    render(<SearchableDropdown options={withImages} value="" onChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: /select/i }));
+  };
+  const rowOf = (label: string) => screen.getByText(label).closest('button') as HTMLButtonElement;
+
+  it('shows a small lazy thumbnail with the given address before the label', () => {
+    open();
+    const row = rowOf('เครื่องชั่งดิจิทัล');
+    const img = row.querySelector('img') as HTMLImageElement;
+    expect(img).not.toBeNull();
+    expect(img).toHaveAttribute('src', 'https://img.example/p1.jpg');
+    expect(img).toHaveAttribute('loading', 'lazy');
+    expect(img).toHaveAttribute('alt', ''); // decorative: the label already names the row
+    expect(img.className).toContain('w-7'); // 28px
+    expect(img.className).toContain('h-7');
+    expect(img.className).toContain('object-contain');
+    // The picture comes first, then the label, then the sub-line.
+    const text = row.textContent!;
+    expect(text.indexOf('เครื่องชั่งดิจิทัล')).toBeLessThan(text.indexOf('รุ่น A'));
+    expect(img.compareDocumentPosition(screen.getByText('เครื่องชั่งดิจิทัล')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('a row without an address (or with an empty one) has no thumbnail, and keeps today\'s markup', () => {
+    open();
+    for (const label of ['เครื่องวัดค่า pH', 'ตู้อบลมร้อน']) {
+      const row = rowOf(label);
+      expect(row.querySelector('img')).toBeNull();
+      // Exactly as before the thumbnail existed: the label is a direct child of the row button.
+      expect(row.firstElementChild).toBe(screen.getByText(label));
+    }
+  });
+
+  it('only the rows that have one carry an image', () => {
+    open();
+    expect(document.querySelectorAll('[data-dropdown-panel] img')).toHaveLength(1);
+  });
+
+  it('still filters by label and by sub-label, and picking a row with a thumbnail works', () => {
+    const onChange = vi.fn();
+    render(<SearchableDropdown options={withImages} value="" onChange={onChange} />);
+    fireEvent.click(screen.getByRole('button', { name: /select/i }));
+
+    fireEvent.change(screen.getByPlaceholderText('ค้นหา...'), { target: { value: 'ตู้อบ' } });
+    expect(screen.queryByText('เครื่องชั่งดิจิทัล')).not.toBeInTheDocument();
+    expect(screen.getByText('ตู้อบลมร้อน')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByPlaceholderText('ค้นหา...'), { target: { value: 'รุ่น a' } }); // the sub-line, any case
+    expect(screen.getByText('เครื่องชั่งดิจิทัล')).toBeInTheDocument();
+    expect(screen.queryByText('ตู้อบลมร้อน')).not.toBeInTheDocument();
+    expect(document.querySelectorAll('[data-dropdown-panel] img')).toHaveLength(1);
+
+    fireEvent.click(screen.getByText('เครื่องชั่งดิจิทัล'));
+    expect(onChange).toHaveBeenCalledWith('p1');
+  });
+
+  it('the closed trigger shows no thumbnail — only the label of the selection', () => {
+    render(<SearchableDropdown options={withImages} value="p1" onChange={vi.fn()} />);
+    expect(screen.getByRole('button', { name: 'เครื่องชั่งดิจิทัล' })).toBeInTheDocument();
+    expect(document.querySelector('img')).toBeNull();
+  });
+});

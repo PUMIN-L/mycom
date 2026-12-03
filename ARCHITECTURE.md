@@ -877,6 +877,32 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
     is UI state (`partyUi`, per `q.id`, never in `QuoteState`): a typed, loaded or
     restored document shows the fields as ever, and the bar's "customer" jump
     opens the fields before focusing `quote-customer-contact`.
+  - **C — a catalog product in one step, and the usual units.** Under the line
+    cards: a `SearchableDropdown` "+ เพิ่มสินค้าจากระบบ (ค้นหาชื่อรุ่น)…" and
+    "+ รายการพิมพ์เอง" (the old addItem). The header button, formerly
+    "+ เพิ่มรายการ", carries that name too and keeps id `quote-add-item`, so the
+    bar's "items" jump still lands on it. A pick makes the line with
+    `productFill` — the same fill the in-card picker uses (`applyProduct`:
+    productId, name, no description, the catalog picture with
+    `imageUploaded: false`) — in a single `setQ`, then asks `focusRequest` (step
+    A) for its `item-<id>-price`. If the LAST line is still untouched
+    (`isUntouchedItem` in
+    [`untouchedItem.ts`](./app/quotation/untouchedItem.ts): exactly what
+    `blankItemFields()` makes, no product, no discount keys — a new quotation
+    starts with one such line) that line is filled, so no empty row stays above
+    the new one (a folded card is unfolded first); any other last line is never
+    overwritten, and a new one is appended (built OUTSIDE the state updater so
+    its id can be named in the focus request). "+ รายการพิมพ์เอง" always appends
+    a blank line and focuses `item-<id>-name`. The in-card picker says
+    "เปลี่ยนเป็นสินค้าในระบบ…" once the line has a `productId`. Both pickers get
+    the same rows (`productOptions`), now with the product's picture:
+    `SearchableDropdownOption` has an optional `imageUrl` (a 28px lazy thumbnail
+    before the label; a row without one renders exactly as before, so no other
+    page changes). Under each line's จำนวน / หน่วย / ราคา boxes, seven chips
+    (`UNIT_CHOICES`: เครื่อง ชุด ชิ้น ตัว อัน ครั้ง งาน; a `role="group"`, each
+    `aria-pressed` when equal to the line's unit) set the unit; the box stays
+    typeable and lights the chip it spells. Nothing here is on the sheet or in
+    `QuoteItem`.
 
 **The saved list (`/quotation/saved`)** lists the saved quotations, with a
 search box and a **date range** — it was a tab of the old `/billing/saved` until

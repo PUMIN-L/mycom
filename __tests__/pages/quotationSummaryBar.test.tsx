@@ -306,7 +306,11 @@ describe("ยังขาด n อย่าง", () => {
     fireEvent.click(screen.getByRole("button", { name: "ลบรายการ" }));
     fireEvent.click(problemsButton(1));
     fireEvent.click(screen.getByRole("button", { name: "ยังไม่มีรายการสินค้า" }));
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "+ เพิ่มรายการ" }));
+    // The add-line button in the items header (id quote-add-item) — renamed
+    // "+ รายการพิมพ์เอง", and repeated under the list, hence the id.
+    const addLine = document.getElementById("quote-add-item")!;
+    expect(addLine).toHaveTextContent("+ รายการพิมพ์เอง");
+    expect(document.activeElement).toBe(addLine);
   });
 
   it("opens the folded salesperson section first", async () => {
