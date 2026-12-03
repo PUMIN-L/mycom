@@ -1,0 +1,443 @@
+/**
+ * Ready-made conditions on the quotation builder: a row of chips above the
+ * condition cards — the three defaults plus the conditions of quotations this
+ * admin saved from this browser — each a click away from being added.
+ * (The rules for what is remembered and offered: __tests__/lib/conditionPresets.test.ts.)
+ */
+import { render, screen, fireEvent, waitFor, cleanup, act } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+
+const nav = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: nav.push, replace: nav.replace, prefetch: vi.fn(), back: vi.fn() }),
+  usePathname: () => "/quotation",
+  useSearchParams: () => new URLSearchParams(window.location.search),
+}));
+const auth = vi.hoisted(() => ({
+  isLoggedIn: true,
+  isLoading: false,
+  user: null as null | { userId: string; username: string },
+}));
+vi.mock("@/app/context/AuthContext", () => ({
+  useAuth: () => ({ isLoggedIn: auth.isLoggedIn, isLoading: auth.isLoading, user: auth.user }),
+}));
+const pdfSave = vi.hoisted(() => vi.fn());
+vi.mock("html2canvas-pro", () => ({ default: vi.fn(async () => ({ toDataURL: () => "data:image/jpeg;base64,AA==" })) }));
+vi.mock("jspdf", () => ({
+  jsPDF: class {
+    internal = { pageSize: { getWidth: () => 210, getHeight: () => 297 } };
+    addImage() {}
+    addPage() {}
+    save = pdfSave;
+  },
+}));
+
+import QuotationPage from "@/app/quotation/page";
+
+// ── Fixtures ────────────────────────────────────────────────────────────────
+const PAYMENT = { label: "เงื่อนไขชำระเงิน", value: "ชำระเงิน 100% ก่อนส่งมอบสินค้า" };
+const DELIVERY = { label: "กำหนดส่งมอบ", value: "30-45 วัน หลังยืนยันการสั่งซื้อ" };
+const WARRANTY = { label: "การรับประกัน", value: "รับประกันสินค้า 1 ปี" };
+const INSTALL = { label: "ติดตั้ง", value: "ติดตั้งฟรีในกรุงเทพฯ และปริมณฑล" };
+const KEY = "quotation-condition-history-v1";
+
+const SAVED = {
+  id: "q1",
+  docNo: "QT031126-30",
+  data: {
+    docNo: "QT031126-30", docDate: "2026-11-03", validDays: 30,
+    sellerName: "คุณสมศรี เดิม", sellerPhone: "", sellerEmail: "",
+    companyPhone: "", companyEmail: "", companyTaxId: "",
+    customerContact: "คุณลูกค้า เดิม", customerCompany: "บริษัท เดิม", customerAddress: "", customerPhone: "", customerEmail: "",
+    items: [{ id: "i1", name: "เครื่องชั่ง", description: "", imageUrl: "", imageUploaded: false, qty: 1, unit: "เครื่อง", unitPrice: 1000 }],
+    discount: 0, discountType: "amount", vatEnabled: true, conditions: [], note: "",
+  },
+};
+
+type Answer = { ok: boolean; status: number; json: () => Promise<unknown> };
+let posts: { body: { id: string; docNo: string; data: { conditions: { label: string; value: string }[] } } }[] = [];
+let postStatus = 200;
+
+function installFetch() {
+  posts = [];
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Promise<Answer> => {
+    const url = String(input);
+    const json = (body: unknown, status = 200): Answer => ({ ok: status < 400, status, json: async () => body });
+    if (url === "/api/quotations" && init?.method === "POST") {
+      posts.push({ body: JSON.parse(String(init.body)) });
+      return json(postStatus < 400 ? { ok: true } : { error: "boom" }, postStatus);
+    }
+    if (url === "/api/quotations/company-defaults") return json({});
+    if (url === "/api/quotations/q1") return json(SAVED);
+    if (url === "/api/product-specs") return json({ data: [] });
+    return json([]);
+  }));
+}
+
+function visit(search: string) {
+  window.history.replaceState(null, "", `/quotation${search}`);
+}
+
+/** Scoped to the FORM: the printed sheet repeats some labels verbatim. */
+function field(label: string): HTMLInputElement | HTMLTextAreaElement {
+  const lab = Array.from(document.querySelectorAll(".quote-form label")).find((l) => l.textContent?.trim() === label);
+  const el = lab?.parentElement?.querySelector("input, textarea");
+  if (!el) throw new Error(`no field under ${label}`);
+  return el as HTMLInputElement;
+}
+
+async function openNew() {
+  visit("?new=1");
+  const utils = render(<QuotationPage />);
+  await waitFor(() => expect((field("เลขที่ (No.)") as HTMLInputElement).value).not.toBe(""));
+  return utils;
+}
+
+const CAPTION = "เพิ่มเงื่อนไขสำเร็จรูป:";
+const text = (c: { label: string; value: string }) => `${c.label}: ${c.value}`;
+/** The chip for `c` (by its aria-label — the visible text may be cut short). */
+const chip = (c: { label: string; value: string }) => screen.queryByRole("button", { name: `เพิ่มเงื่อนไข ${text(c)}` });
+const chipCount = () =>
+  screen.queryAllByRole("button").filter((b) => (b.getAttribute("aria-label") || "").startsWith("เพิ่มเงื่อนไข ")).length;
+/** The condition cards in the form, as [label, value]. */
+const cards = () =>
+  Array.from(document.querySelectorAll<HTMLInputElement>('.quote-form input[placeholder="หัวข้อ (เช่น เงื่อนไขชำระเงิน)"]')).map((inp) => [
+    inp.value,
+    (inp.parentElement!.querySelector("textarea") as HTMLTextAreaElement).value,
+  ]);
+/** What the printed sheet lists under เงื่อนไข. */
+const sheetConditions = () =>
+  Array.from(document.querySelectorAll("#quote-footer .whitespace-pre-line"))
+    .map((el) => el.textContent?.trim() ?? "")
+    .filter((t) => t.startsWith("•"));
+const stored = (owner = "") => JSON.parse(window.localStorage.getItem(owner ? `${KEY}:${owner}` : KEY) || "null");
+
+/** Types `c` into the condition card at `index`. */
+function typeCondition(index: number, c: { label: string; value: string }) {
+  const inputs = document.querySelectorAll<HTMLInputElement>('.quote-form input[placeholder="หัวข้อ (เช่น เงื่อนไขชำระเงิน)"]');
+  fireEvent.change(inputs[index], { target: { value: c.label } });
+  fireEvent.change(inputs[index].parentElement!.querySelector("textarea")!, { target: { value: c.value } });
+}
+async function save() {
+  const before = posts.length;
+  fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
+  await waitFor(() => expect(posts.length).toBe(before + 1));
+}
+
+beforeEach(() => {
+  window.localStorage.clear();
+  postStatus = 200;
+  auth.isLoggedIn = true;
+  auth.isLoading = false;
+  auth.user = null;
+  nav.push.mockClear();
+  nav.replace.mockClear();
+  pdfSave.mockClear();
+  installFetch();
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  window.history.replaceState(null, "", "/");
+});
+
+describe("the ready-made conditions row", () => {
+  it("a new quotation holds the three defaults, so there is nothing to offer — and the two buttons stay", async () => {
+    await openNew();
+    expect(cards()).toHaveLength(3);
+    expect(screen.queryByText(CAPTION)).toBeNull();
+    expect(chipCount()).toBe(0);
+    expect(screen.getByRole("button", { name: "เพิ่มเงื่อนไข" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /คืนค่าเริ่มต้น/ })).toBeDisabled();
+  });
+
+  it("deleting a default offers it as a chip, and a click brings it back", async () => {
+    await openNew();
+    fireEvent.click(screen.getByRole("button", { name: `ลบเงื่อนไข ${DELIVERY.label}` }));
+    expect(cards()).toHaveLength(2);
+    expect(sheetConditions()).toHaveLength(2);
+
+    expect(screen.getByText(CAPTION)).toBeInTheDocument();
+    const c = chip(DELIVERY)!;
+    expect(c).toBeInTheDocument();
+    expect(chipCount()).toBe(1);
+    expect(c.textContent).toContain(text(DELIVERY));
+    expect(c).toHaveAttribute("title", text(DELIVERY));
+    expect(c).toHaveAttribute("type", "button");
+
+    fireEvent.click(c);
+    expect(cards()).toHaveLength(3);
+    expect(cards()[2]).toEqual([DELIVERY.label, DELIVERY.value]);
+    expect(sheetConditions()).toHaveLength(3);
+    expect(sheetConditions()).toContain(`• ${text(DELIVERY)}`);
+    // It is on the quotation now, so it is no longer on offer.
+    expect(chip(DELIVERY)).toBeNull();
+    expect(screen.queryByText(CAPTION)).toBeNull();
+  });
+
+  it("adding a chip is an edit: the quotation turns unsaved, and the new card is a plain editable one", async () => {
+    await openNew();
+    fireEvent.click(screen.getByRole("button", { name: `ลบเงื่อนไข ${WARRANTY.label}` }));
+    fireEvent.click(chip(WARRANTY)!);
+    expect(screen.getByTestId("quote-status").textContent).toBe("ยังไม่ได้บันทึก");
+    typeCondition(2, { label: "การรับประกัน", value: "รับประกัน 2 ปี" });
+    expect(cards()[2]).toEqual(["การรับประกัน", "รับประกัน 2 ปี"]);
+    // The default is on offer again, since the card now says something else.
+    expect(chip(WARRANTY)).not.toBeNull();
+  });
+
+  it("every chip has a name the screen reader can say and a title with the whole text", async () => {
+    visit("?id=q1");
+    render(<QuotationPage />);
+    await waitFor(() => expect(document.body.textContent).toContain("QT031126-30"));
+    // A saved quotation with no conditions: all three defaults are on offer, in order.
+    expect(chipCount()).toBe(3);
+    const names = screen
+      .getAllByRole("button")
+      .map((b) => b.getAttribute("aria-label") || "")
+      .filter((n) => n.startsWith("เพิ่มเงื่อนไข "));
+    expect(names).toEqual([PAYMENT, DELIVERY, WARRANTY].map((d) => `เพิ่มเงื่อนไข ${text(d)}`));
+    expect(chip(PAYMENT)).toHaveAttribute("title", text(PAYMENT));
+  });
+
+  it("a long condition is cut to one line on the chip (full text in the title)", async () => {
+    const long = { label: "หมายเหตุ", value: "ราคานี้ยังไม่รวมค่าขนส่งและค่าติดตั้ง ".repeat(8).trim() };
+    window.localStorage.setItem(KEY, JSON.stringify([long]));
+    await openNew();
+    const c = chip(long)!;
+    expect(c).toHaveAttribute("title", text(long));
+    expect(c.className).toMatch(/max-w-/);
+    expect(c.querySelector(".truncate") || c.classList.contains("truncate")).toBeTruthy();
+  });
+});
+
+describe("what is remembered", () => {
+  it("after a save, a new quotation offers the conditions that were saved", async () => {
+    const first = await openNew();
+    typeCondition(0, INSTALL);
+    await save();
+    // Only what was written: the two defaults left on the quotation are not kept.
+    expect(stored()).toEqual([INSTALL]);
+    first.unmount();
+
+    await openNew();
+    // The new quotation holds the three defaults; the saved custom one is on offer.
+    expect(screen.getByText(CAPTION)).toBeInTheDocument();
+    expect(chipCount()).toBe(1);
+    fireEvent.click(chip(INSTALL)!);
+    expect(cards()).toHaveLength(4);
+    expect(cards()[3]).toEqual([INSTALL.label, INSTALL.value]);
+    expect(sheetConditions()).toContain(`• ${text(INSTALL)}`);
+    expect(chip(INSTALL)).toBeNull();
+  });
+
+  it("the chips update at once after a save — no reload needed", async () => {
+    await openNew();
+    typeCondition(0, INSTALL);
+    expect(chip(INSTALL)).toBeNull(); // typed, not saved: nothing remembered yet
+    await save();
+    // Take the saved condition off the quotation: it is on offer straight away.
+    fireEvent.click(screen.getByRole("button", { name: `ลบเงื่อนไข ${INSTALL.label}` }));
+    expect(chip(INSTALL)).not.toBeNull();
+  });
+
+  it("is written only from what was saved: a half-typed or blank condition is skipped, text is trimmed", async () => {
+    await openNew();
+    typeCondition(0, { label: "  ติดตั้ง ", value: " ฟรี \n" });
+    typeCondition(1, { label: "มีแต่หัวข้อ", value: "" });
+    typeCondition(2, { label: "", value: "" });
+    await save();
+    expect(stored()).toEqual([{ label: "ติดตั้ง", value: "ฟรี" }]);
+  });
+
+  it("the three defaults are never kept: the defaults plus one written condition store exactly that one", async () => {
+    await openNew();
+    fireEvent.click(screen.getByRole("button", { name: "เพิ่มเงื่อนไข" }));
+    expect(cards()).toHaveLength(4);
+    typeCondition(3, INSTALL);
+    await save();
+    expect(stored()).toEqual([INSTALL]);
+    expect(stored()).toHaveLength(1);
+  });
+
+  it("saving only the defaults remembers nothing — and writes nothing", async () => {
+    const setItem = vi.spyOn(Storage.prototype, "setItem");
+    try {
+      await openNew();
+      await save();
+      expect(window.localStorage.getItem(KEY)).toBeNull();
+      expect(setItem.mock.calls.some(([k]) => String(k).startsWith(KEY))).toBe(false);
+      // A default with stray spaces is still the default.
+      typeCondition(1, { label: ` ${DELIVERY.label} `, value: `${DELIVERY.value}\n` });
+      await save();
+      expect(window.localStorage.getItem(KEY)).toBeNull();
+      expect(setItem.mock.calls.some(([k]) => String(k).startsWith(KEY))).toBe(false);
+    } finally {
+      setItem.mockRestore();
+    }
+  });
+
+  it("saving again with what is already remembered writes nothing new", async () => {
+    await openNew();
+    typeCondition(0, INSTALL);
+    await save();
+    const setItem = vi.spyOn(Storage.prototype, "setItem");
+    try {
+      fireEvent.change(field("ชื่อผู้ติดต่อ"), { target: { value: "คุณลูกค้า" } });
+      await save();
+      expect(stored()).toEqual([INSTALL]);
+      expect(setItem.mock.calls.some(([k]) => String(k).startsWith(KEY))).toBe(false);
+    } finally {
+      setItem.mockRestore();
+    }
+  });
+
+  it("a default whose value was edited is remembered — it is not the default any more", async () => {
+    await openNew();
+    typeCondition(2, { label: WARRANTY.label, value: "รับประกันสินค้า 2 ปี" });
+    await save();
+    expect(stored()).toEqual([{ label: WARRANTY.label, value: "รับประกันสินค้า 2 ปี" }]);
+    // The original default is on offer on this quotation (it was edited away) —
+    // and the edited one is not offered while it is on the quotation.
+    expect(chip(WARRANTY)).not.toBeNull();
+    expect(chip({ label: WARRANTY.label, value: "รับประกันสินค้า 2 ปี" })).toBeNull();
+  });
+
+  it("a newer save moves its conditions to the front, without repeats", async () => {
+    window.localStorage.setItem(KEY, JSON.stringify([{ label: "เก่า", value: "x" }, INSTALL]));
+    await openNew();
+    typeCondition(0, INSTALL);
+    await save();
+    expect(stored()).toEqual([INSTALL, { label: "เก่า", value: "x" }]);
+  });
+
+  it("a save made in another tab shows up here without a reload, and is not overwritten by this tab's save", async () => {
+    await openNew();
+    expect(chip(INSTALL)).toBeNull();
+    window.localStorage.setItem(KEY, JSON.stringify([INSTALL]));
+    act(() => {
+      window.dispatchEvent(new StorageEvent("storage", { key: KEY }));
+    });
+    expect(chip(INSTALL)).not.toBeNull();
+
+    // This tab never saw the next one (no event): its own save still builds on what is stored.
+    const other = { label: "ราคา", value: "ยืนราคา 15 วัน" };
+    window.localStorage.setItem(KEY, JSON.stringify([other, INSTALL]));
+    typeCondition(0, { label: "การจัดส่ง", value: "ส่งฟรีทั่วประเทศ" });
+    await save();
+    expect(stored()).toEqual([{ label: "การจัดส่ง", value: "ส่งฟรีทั่วประเทศ" }, other, INSTALL]);
+  });
+
+  it("บันทึก + ดาวน์โหลด PDF remembers them too", async () => {
+    await openNew();
+    fireEvent.change(field("ชื่อผู้ติดต่อ"), { target: { value: "คุณลูกค้า" } });
+    fireEvent.change(screen.getByPlaceholderText("ชื่อเครื่อง / รุ่น"), { target: { value: "เครื่องชั่ง" } });
+    fireEvent.change(field("ราคา/หน่วย (฿)"), { target: { value: "1000" } });
+    fireEvent.change(field("ชื่อเซลล์"), { target: { value: "คุณวิชัย" } });
+    typeCondition(0, INSTALL);
+    fireEvent.click(screen.getByRole("button", { name: "บันทึก + ดาวน์โหลด PDF" }));
+    await waitFor(() => expect(pdfSave).toHaveBeenCalledTimes(1));
+    expect(stored()?.[0]).toEqual(INSTALL);
+  });
+
+  it("a failed save remembers nothing", async () => {
+    postStatus = 500;
+    const first = await openNew();
+    typeCondition(0, INSTALL);
+    fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
+    expect(await screen.findByText(/บันทึกไม่สำเร็จ/)).toBeInTheDocument();
+    expect(window.localStorage.getItem(KEY)).toBeNull();
+    first.unmount();
+
+    postStatus = 200;
+    await openNew();
+    expect(chip(INSTALL)).toBeNull();
+    expect(screen.queryByText(CAPTION)).toBeNull();
+  });
+
+  it("the sheet that is printed is the same: the conditions are listed as before", async () => {
+    window.localStorage.setItem(KEY, JSON.stringify([INSTALL]));
+    await openNew();
+    expect(sheetConditions()).toEqual([`• ${text(PAYMENT)}`, `• ${text(DELIVERY)}`, `• ${text(WARRANTY)}`]);
+    const sheet = document.getElementById("quote-sheet")!;
+    expect(sheet.textContent).not.toContain(CAPTION);
+    expect(sheet.textContent).not.toContain(text(INSTALL)); // on offer is not on the quotation
+  });
+});
+
+describe("whose history it is", () => {
+  it("is per signed-in user: another admin on the same browser sees none of it", async () => {
+    auth.user = { userId: "u1", username: "a" };
+    const first = await openNew();
+    typeCondition(0, INSTALL);
+    await save();
+    expect(stored("u1")?.[0]).toEqual(INSTALL);
+    expect(window.localStorage.getItem(KEY)).toBeNull();
+    first.unmount();
+
+    auth.user = { userId: "u2", username: "b" };
+    const second = await openNew();
+    expect(chip(INSTALL)).toBeNull();
+    expect(screen.queryByText(CAPTION)).toBeNull();
+    second.unmount();
+
+    auth.user = { userId: "u1", username: "a" };
+    await openNew();
+    expect(chip(INSTALL)).not.toBeNull();
+  });
+
+  it("another admin's own save does not touch it", async () => {
+    window.localStorage.setItem(`${KEY}:u1`, JSON.stringify([INSTALL]));
+    auth.user = { userId: "u2", username: "b" };
+    await openNew();
+    typeCondition(0, { label: "ราคา", value: "ยืนราคา 15 วัน" });
+    await save();
+    expect(stored("u1")).toEqual([INSTALL]);
+    expect(stored("u2")?.[0]).toEqual({ label: "ราคา", value: "ยืนราคา 15 วัน" });
+  });
+});
+
+describe("storage that cannot be trusted", () => {
+  it.each([
+    ["is not JSON", "{not json"],
+    ["is not an array", JSON.stringify({ label: "ก", value: "1" })],
+    ["is the wrong kind of array", JSON.stringify([1, "x", null, { label: 3 }])],
+    ["is JSON null", "null"],
+  ])("a history that %s means no chips and no crash — and the next save replaces it", async (_name, raw) => {
+    window.localStorage.setItem(KEY, raw);
+    await openNew();
+    expect(chipCount()).toBe(0);
+    expect(screen.queryByText(CAPTION)).toBeNull();
+    expect(cards()).toHaveLength(3);
+
+    typeCondition(0, INSTALL);
+    await save();
+    expect(stored()).toEqual([INSTALL]);
+  });
+
+  it("a browser that refuses to read or write the history still saves and still shows the defaults", async () => {
+    // Only the history key is refused — the draft storage keeps working.
+    const realGet = Storage.prototype.getItem;
+    const realSet = Storage.prototype.setItem;
+    const getItem = vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (this: Storage, k: string) {
+      if (k.startsWith(KEY)) throw new Error("blocked");
+      return realGet.call(this, k);
+    });
+    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, k: string, v: string) {
+      if (k.startsWith(KEY)) throw new Error("blocked");
+      realSet.call(this, k, v);
+    });
+    try {
+      await openNew();
+      fireEvent.click(screen.getByRole("button", { name: `ลบเงื่อนไข ${PAYMENT.label}` }));
+      expect(chip(PAYMENT)).not.toBeNull();
+      typeCondition(0, INSTALL);
+      await save();
+      await waitFor(() => expect(screen.getByTestId("quote-status").textContent).toBe("บันทึกแล้ว"));
+      expect(setItem.mock.calls.some(([k]) => String(k).startsWith(KEY))).toBe(true); // it did try
+    } finally {
+      getItem.mockRestore();
+      setItem.mockRestore();
+    }
+  });
+});

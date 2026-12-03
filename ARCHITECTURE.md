@@ -903,6 +903,28 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
     `aria-pressed` when equal to the line's unit) set the unit; the box stays
     typeable and lights the chip it spells. Nothing here is on the sheet or in
     `QuoteItem`.
+  - **D — ready-made conditions**
+    ([`conditionPresets.ts`](./app/quotation/conditionPresets.ts), pure;
+    [`useConditionHistory.ts`](./app/quotation/useConditionHistory.ts), the
+    storage). In the conditions area, above the cards, a row "เพิ่มเงื่อนไขสำเร็จรูป:"
+    of chips — the three defaults, then the conditions of quotations this admin
+    saved from this browser (`presetChoices`: each label + value once, and
+    nothing the quotation already has). A chip says `label: value` on one line
+    (full text in its `title`, `aria-label` "เพิ่มเงื่อนไข …"); a click appends
+    that condition with a fresh id, which takes the chip away. "เพิ่มเงื่อนไข" and
+    "คืนค่าเริ่มต้น" are as before. The history is
+    `quotation-condition-history-v1:<userId>` in `localStorage` (per signed-in
+    user, like the remembered salesperson; a JSON array of `{ label, value }`),
+    written by `afterSaved` after a save that landed — never for a failed one,
+    never while merely viewing — through `rememberConditions` (newest first, both
+    halves non-blank and trimmed, one copy of each, 12 at most, and never the
+    three defaults, which the chips offer anyway, so the 12 slots hold only what
+    the salesperson wrote; nothing is written when the history would not
+    change). It is an
+    external store (`useSyncExternalStore`), so the chips follow a save here or
+    in another tab with no `setState` in an effect; every read and write is in
+    try/catch, and a missing, unparsable or wrong-shaped value is no history.
+    Nothing here is on the sheet or in `QuoteState`.
 
 **The saved list (`/quotation/saved`)** lists the saved quotations, with a
 search box and a **date range** — it was a tab of the old `/billing/saved` until

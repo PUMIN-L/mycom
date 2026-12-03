@@ -44,6 +44,8 @@ import QuoteSummaryBar from "./QuoteSummaryBar";
 import CustomerCard from "./CustomerCard";
 import { partyOptions, parsePartyValue } from "./partyOptions";
 import { blankItemFields, isUntouchedItem } from "./untouchedItem";
+import { presetChoices } from "./conditionPresets";
+import { useConditionHistory } from "./useConditionHistory";
 
 // ── ใบเสนอราคา (Quotation builder) ──────────────────────────────────────────
 // Admin-only tool: fill the form on the left, see a live A4 sheet on the right,
@@ -586,6 +588,16 @@ export default function QuotationPage() {
   const savingRef = useRef(false);
 
   const [confirmResetConditions, setConfirmResetConditions] = useState(false);
+  // The three defaults a new quotation starts with — the chips always offer
+  // them, so the history never keeps them.
+  const defaultConditions = useMemo(() => emptyState().conditions, []);
+  // Conditions of earlier saved quotations (this admin, this browser), for the
+  // chips above the condition cards (useConditionHistory.ts).
+  const { history: conditionHistory, remember: rememberConditionHistory } = useConditionHistory(owner, defaultConditions);
+  const conditionChoices = useMemo(
+    () => presetChoices(defaultConditions, conditionHistory, q.conditions || []),
+    [defaultConditions, conditionHistory, q.conditions]
+  );
   // Item cards folded to one line (not saved — a view of the form only).
   const [collapsedItems, setCollapsedItems] = useState<ReadonlySet<string>>(new Set());
   // "ผู้เสนอราคา" (salesperson + our company lines): folded or open, per document.
@@ -1633,7 +1645,7 @@ export default function QuotationPage() {
    * send the admin to the saved list, to open it again to download it — and
    * from here on it IS that saved quotation: clean, its number reserved, its
    * draft gone, the URL its own (so a refresh reopens it rather than starting
-   * a new one), and its salesperson remembered for the next new quotation.
+   * a new one), and its salesperson and conditions remembered for the next new quotation.
    */
   function afterSaved(doc: QuoteState) {
     savedSnapshotRef.current = stateFingerprint(doc);
@@ -1650,6 +1662,8 @@ export default function QuotationPage() {
     // From the admin's own work only — downloading someone else's quotation
     // while viewing it is not choosing a salesperson.
     if (!isViewOnly) rememberSeller(doc, owner);
+    // Its conditions become chips for the next quotation (and the open one).
+    if (!isViewOnly) rememberConditionHistory(doc.conditions || []);
     if (!isViewOnly) router.replace(`/quotation?id=${encodeURIComponent(doc.id)}`);
   }
 
@@ -2665,6 +2679,34 @@ export default function QuotationPage() {
                   </button>
                 </div>
               </div>
+
+              {/* Ready-made conditions: the three defaults and what earlier saved
+                  quotations said (conditionPresets.ts), minus what this one
+                  already has. One line per chip; the whole text is its title. */}
+              {conditionChoices.length > 0 && (
+                <div
+                  role="group"
+                  aria-labelledby="quote-condition-presets-caption"
+                  className="flex flex-wrap items-center gap-1.5"
+                >
+                  <span id="quote-condition-presets-caption" className="text-xs text-gray-500">เพิ่มเงื่อนไขสำเร็จรูป:</span>
+                  {conditionChoices.map((choice) => (
+                    <button
+                      key={`${choice.label}\u0000${choice.value}`}
+                      type="button"
+                      title={`${choice.label}: ${choice.value}`}
+                      aria-label={`เพิ่มเงื่อนไข ${choice.label}: ${choice.value}`}
+                      onClick={() => setQ(prev => ({
+                        ...prev,
+                        conditions: [...(prev.conditions || []), { id: randomId(), label: choice.label, value: choice.value }]
+                      }))}
+                      className="max-w-full sm:max-w-[16rem] truncate rounded-full border border-gray-200 bg-white px-2.5 py-1 text-xs text-gray-700 hover:border-orange-300 hover:bg-orange-50 hover:text-orange-700"
+                    >
+                      {choice.label}: {choice.value}
+                    </button>
+                  ))}
+                </div>
+              )}
 
               {(q.conditions || []).map((cond, idx) => (
                 <div key={cond.id} className="p-3 bg-gray-50 border border-gray-200 rounded-lg space-y-2 relative">
