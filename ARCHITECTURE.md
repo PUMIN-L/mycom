@@ -858,6 +858,25 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
     held back; "บันทึก + ดาวน์โหลด PDF" with something lacking asks first
     (กลับไปแก้ = nothing saved). "เก็บร่างอัตโนมัติ HH:MM" beside the status
     while there are unsaved edits — only once the browser really kept the draft.
+  - **B — one customer search + a summary card**
+    ([`partyOptions.ts`](./app/quotation/partyOptions.ts),
+    [`CustomerCard.tsx`](./app/quotation/CustomerCard.tsx)). One
+    `SearchableDropdown` over the contacts and the companies together (values
+    `customer:<id>` / `company:<id>`, sub-lines with the company / province and
+    phone) replaces the two pickers. What is typed is matched by
+    `matchesCustomerSearch` / `matchesCompanySearch` from
+    [`customers/listHelpers.ts`](./app/customers/listHelpers.ts) — phone by its
+    digits (+66 too), a province under any name, so a contact is found by its
+    company's province — via `partyOptions(…, query)`, with the dropdown's own
+    filter off (`filterOptions={false}`, `partySearch` fed by `onSearchChange`,
+    cleared on a pick). A pick
+    goes to `pickCustomer` / `pickCompany`, which keep the task-14 id rules and the
+    "ไม่ได้อยู่บริษัทนี้" check. After a pick made on the page, a card
+    (`customer-card`) stands in for the five fields (แก้ไขรายละเอียด → the fields;
+    เปลี่ยนลูกค้า → clears the five fields AND both ids, back to the search). That
+    is UI state (`partyUi`, per `q.id`, never in `QuoteState`): a typed, loaded or
+    restored document shows the fields as ever, and the bar's "customer" jump
+    opens the fields before focusing `quote-customer-contact`.
 
 **The saved list (`/quotation/saved`)** lists the saved quotations, with a
 search box and a **date range** — it was a tab of the old `/billing/saved` until

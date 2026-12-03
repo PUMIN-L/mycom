@@ -41,6 +41,8 @@ import {
 } from "./quoteDraft";
 import { quoteProblems, type QuoteProblem } from "./quoteChecks";
 import QuoteSummaryBar from "./QuoteSummaryBar";
+import CustomerCard from "./CustomerCard";
+import { partyOptions, parsePartyValue } from "./partyOptions";
 
 // ── ใบเสนอราคา (Quotation builder) ──────────────────────────────────────────
 // Admin-only tool: fill the form on the left, see a live A4 sheet on the right,
@@ -581,6 +583,22 @@ export default function QuotationPage() {
   // request so asking for the same field twice still scrolls and focuses.
   // `section` is where to scroll if the field itself is not there.
   const [focusRequest, setFocusRequest] = useState<{ id: string; section: string } | null>(null);
+  // The customer section: after a customer or company is PICKED from the
+  // system on this page, a summary card stands in for the five typed fields
+  // ("card"); "fields" is the form as it always was — what a typed, loaded or
+  // restored document shows. Per document (reset when `q.id` changes) and never
+  // part of `QuoteState`: it is how the form looks, not what the document says.
+  const [partyUi, setPartyUi] = useState<{ docId: string; mode: "card" | "fields" }>({ docId: "", mode: "fields" });
+  // The one customer search: what is typed into the open list (the dropdown
+  // reports it, and also resets it to "" each time it is opened) and the options
+  // it finds — contacts, then companies, matched the way /customers matches
+  // (phone by its digits, a province under any of its names), which the
+  // dropdown's own substring filter would not.
+  const [partySearch, setPartySearch] = useState("");
+  const partyList = useMemo(
+    () => partyOptions(dbCustomers, dbCompanies, partySearch),
+    [dbCustomers, dbCompanies, partySearch]
+  );
 
   // Redirect if not logged in (same client gate as the other admin pages)
   useEffect(() => {
@@ -1148,6 +1166,98 @@ export default function QuotationPage() {
       return { ...prev, customerCompany: next.name, companyId: next.id };
     });
 
+  // ── Picking from the one customer search ──────────────────────────────────
+  // Each pick that lands (the row exists) turns the customer section into the
+  // summary card; see `partyUi`.
+  const pickCustomer = (id: string) => {
+    const c = dbCustomers.find((x) => x.id === id);
+    if (!c) return;
+    const comp = dbCompanies.find((x) => x.id === c.companyId);
+    // Task 14.2 — keep the id of the row that was picked, not
+    // just its name.
+    const customer = selectPartyFromSystem(c);
+    // The company name shown may come from the customer's own
+    // free-text `companyName` rather than from `comp`, so run
+    // it back through the same "typed over" rule: the company
+    // id survives only while the two names still agree.
+    const company = applyTypedPartyName(
+      selectPartyFromSystem(comp),
+      c.companyName || comp?.name || ""
+    );
+    setQ((prev) => ({
+      ...prev,
+      customerContact: customer.name,
+      customerId: customer.id,
+      customerCompany: company.name,
+      companyId: company.id,
+      customerAddress: comp ? formatAddress(comp) : prev.customerAddress,
+      customerPhone: c.phone || comp?.phone || prev.customerPhone,
+      customerEmail: c.email || prev.customerEmail,
+    }));
+    setPartyUi({ docId: q.id, mode: "card" });
+  };
+
+  const pickCompany = (id: string) => {
+    const comp = dbCompanies.find((x) => x.id === id);
+    if (!comp) return;
+    setPartyUi({ docId: q.id, mode: "card" });
+    // Task 14.2 — the picked company keeps its id.
+    const company = selectPartyFromSystem(comp);
+    // Validate if current customer is a known DB customer
+    const currentCust = dbCustomers.find((c) => c.name === q.customerContact);
+    if (currentCust && currentCust.companyId && currentCust.companyId !== comp.id) {
+      showToast(`ลูกค้า ${currentCust.name} ไม่ได้อยู่บริษัทนี้`, "error");
+      // Clear customer name since user explicitly chose a different company
+      setQ((prev) => ({
+        ...prev,
+        // The name goes, so its id must go with it (task 14.3)
+        // — otherwise the blob would carry a customerId that
+        // no longer matches anything printed on the document.
+        customerContact: "",
+        customerId: "",
+        customerCompany: company.name,
+        companyId: company.id,
+        customerAddress: formatAddress(comp),
+        customerPhone: comp.phone || prev.customerPhone,
+      }));
+      return;
+    }
+
+    setQ((prev) => ({
+      ...prev,
+      customerCompany: company.name,
+      companyId: company.id,
+      customerAddress: formatAddress(comp),
+      customerPhone: comp.phone || prev.customerPhone,
+    }));
+  };
+
+  /** The one search's choice: a `customer:<id>` or `company:<id>` value. */
+  const pickParty = (value: string) => {
+    // The next opening of the search starts from the whole list.
+    setPartySearch("");
+    const party = parsePartyValue(value);
+    if (!party) return;
+    if (party.kind === "customer") pickCustomer(party.id);
+    else pickCompany(party.id);
+  };
+
+  /** เปลี่ยนลูกค้า: the customer is dropped — its five fields and BOTH ids (an id
+   *  left behind would link the document to someone no longer printed on it). */
+  const clearParty = () => {
+    setQ((prev) => ({
+      ...prev,
+      customerContact: "",
+      customerCompany: "",
+      customerAddress: "",
+      customerPhone: "",
+      customerEmail: "",
+      customerId: "",
+      companyId: "",
+    }));
+    setPartyUi({ docId: q.id, mode: "fields" });
+  };
+
   const setItem = (id: string, updates: Partial<QuoteItem>) =>
     setQ((prev) => ({
       ...prev,
@@ -1512,6 +1622,8 @@ export default function QuotationPage() {
       id = "quote-seller-name";
       section = "quote-section-seller";
     } else if (p.target === "customer") {
+      // The card has no field to focus: open the five fields first.
+      setPartyUi({ docId: q.id, mode: "fields" });
       id = "quote-customer-contact";
       section = "quote-section-customer";
     } else if (p.target === "items") {
@@ -1846,6 +1958,16 @@ export default function QuotationPage() {
   if (sellerUi.docId !== q.id) setSellerUi({ docId: q.id, open: !q.sellerName.trim() });
   const sellerExpanded = sellerUi.docId === q.id ? sellerUi.open : !q.sellerName.trim();
 
+  // The customer card belongs to the document it was picked for: another
+  // document on screen (a new version, the original, a new quotation) starts
+  // with the fields. It also needs something to show — a card with nothing on
+  // it would leave the admin nowhere to type.
+  if (partyUi.docId !== q.id && partyUi.mode !== "fields") setPartyUi({ docId: q.id, mode: "fields" });
+  const customerCardShown =
+    partyUi.docId === q.id &&
+    partyUi.mode === "card" &&
+    [q.customerContact, q.customerCompany, q.customerAddress, q.customerPhone, q.customerEmail].some((v) => (v || "").trim() !== "");
+
   return (
     <>
     <div className="min-h-screen bg-[#F8FAFC]">
@@ -2177,112 +2299,54 @@ export default function QuotationPage() {
           {/* ลูกค้า */}
           <section id="quote-section-customer" className={SECTION}>
             <h2 className={H2}>ลูกค้า</h2>
-            <div className="grid grid-cols-2 gap-2">
-              <SearchableDropdown
-                className="w-full"
-                placeholder="เลือกลูกค้าจากระบบ"
-                value={q.customerId || ""}
-                options={dbCustomers.map(c => ({
-                  value: c.id,
-                  label: c.name,
-                  subLabel: c.companyName || ""
-                }))}
-                onChange={(val) => {
-                  const c = dbCustomers.find(x => x.id === val);
-                  if (c) {
-                    const comp = dbCompanies.find(x => x.id === c.companyId);
-                    // Task 14.2 — keep the id of the row that was picked, not
-                    // just its name.
-                    const customer = selectPartyFromSystem(c);
-                    // The company name shown may come from the customer's own
-                    // free-text `companyName` rather than from `comp`, so run
-                    // it back through the same "typed over" rule: the company
-                    // id survives only while the two names still agree.
-                    const company = applyTypedPartyName(
-                      selectPartyFromSystem(comp),
-                      c.companyName || comp?.name || ""
-                    );
-                    setQ(prev => ({
-                      ...prev,
-                      customerContact: customer.name,
-                      customerId: customer.id,
-                      customerCompany: company.name,
-                      companyId: company.id,
-                      customerAddress: comp ? formatAddress(comp) : prev.customerAddress,
-                      customerPhone: c.phone || comp?.phone || prev.customerPhone,
-                      customerEmail: c.email || prev.customerEmail
-                    }));
-                  }
-                }}
-                buttonClassName={PICKER}
+            {customerCardShown ? (
+              <CustomerCard
+                contact={q.customerContact}
+                company={q.customerCompany}
+                address={q.customerAddress}
+                phone={q.customerPhone}
+                email={q.customerEmail}
+                onEdit={() => setPartyUi({ docId: q.id, mode: "fields" })}
+                onChange={clearParty}
               />
-              <SearchableDropdown
-                className="w-full"
-                placeholder="เลือกบริษัทจากระบบ"
-                value={q.companyId || ""}
-                options={dbCompanies.map(c => ({
-                  value: c.id,
-                  label: c.name
-                }))}
-                onChange={(val) => {
-                  const comp = dbCompanies.find(x => x.id === val);
-                  if (comp) {
-                    // Task 14.2 — the picked company keeps its id.
-                    const company = selectPartyFromSystem(comp);
-                    // Validate if current customer is a known DB customer
-                    const currentCust = dbCustomers.find(c => c.name === q.customerContact);
-                    if (currentCust && currentCust.companyId && currentCust.companyId !== comp.id) {
-                      showToast(`ลูกค้า ${currentCust.name} ไม่ได้อยู่บริษัทนี้`, "error");
-                      // Clear customer name since user explicitly chose a different company
-                      setQ(prev => ({
-                        ...prev,
-                        // The name goes, so its id must go with it (task 14.3)
-                        // — otherwise the blob would carry a customerId that
-                        // no longer matches anything printed on the document.
-                        customerContact: "",
-                        customerId: "",
-                        customerCompany: company.name,
-                        companyId: company.id,
-                        customerAddress: formatAddress(comp),
-                        customerPhone: comp.phone || prev.customerPhone
-                      }));
-                      return;
-                    }
-
-                    setQ(prev => ({
-                      ...prev,
-                      customerCompany: company.name,
-                      companyId: company.id,
-                      customerAddress: formatAddress(comp),
-                      customerPhone: comp.phone || prev.customerPhone
-                    }));
-                  }
-                }}
-                buttonClassName={PICKER}
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className={labelCls}>ชื่อผู้ติดต่อ</label>
-                <input id="quote-customer-contact" className={inputCls} value={q.customerContact} onChange={(e) => setParty("customer", e.target.value)} />
-              </div>
-              <div>
-                <label className={labelCls}>บริษัทลูกค้า</label>
-                <input className={inputCls} value={q.customerCompany} onChange={(e) => setParty("company", e.target.value)} />
-              </div>
-              <div className="col-span-2">
-                <label className={labelCls}>ที่อยู่บริษัทลูกค้า</label>
-                <textarea rows={2} className={`${inputCls} resize-y`} value={q.customerAddress} onChange={(e) => set("customerAddress", e.target.value)} />
-              </div>
-              <div>
-                <label className={labelCls}>โทร</label>
-                <input className={inputCls} value={q.customerPhone} onChange={(e) => set("customerPhone", e.target.value)} />
-              </div>
-              <div>
-                <label className={labelCls}>อีเมล</label>
-                <input className={inputCls} value={q.customerEmail} onChange={(e) => set("customerEmail", e.target.value)} />
-              </div>
-            </div>
+            ) : (
+              <>
+                {/* One search over contacts AND companies. It is an action, not a
+                    stored choice: its value stays empty, so it always shows its prompt. */}
+                <SearchableDropdown
+                  className="w-full"
+                  placeholder="ค้นหาลูกค้า บริษัท หรือเบอร์โทร…"
+                  value=""
+                  options={partyList}
+                  onSearchChange={setPartySearch}
+                  filterOptions={false}
+                  onChange={pickParty}
+                  buttonClassName={PICKER}
+                />
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className={labelCls}>ชื่อผู้ติดต่อ</label>
+                    <input id="quote-customer-contact" className={inputCls} value={q.customerContact} onChange={(e) => setParty("customer", e.target.value)} />
+                  </div>
+                  <div>
+                    <label className={labelCls}>บริษัทลูกค้า</label>
+                    <input className={inputCls} value={q.customerCompany} onChange={(e) => setParty("company", e.target.value)} />
+                  </div>
+                  <div className="col-span-2">
+                    <label className={labelCls}>ที่อยู่บริษัทลูกค้า</label>
+                    <textarea rows={2} className={`${inputCls} resize-y`} value={q.customerAddress} onChange={(e) => set("customerAddress", e.target.value)} />
+                  </div>
+                  <div>
+                    <label className={labelCls}>โทร</label>
+                    <input className={inputCls} value={q.customerPhone} onChange={(e) => set("customerPhone", e.target.value)} />
+                  </div>
+                  <div>
+                    <label className={labelCls}>อีเมล</label>
+                    <input className={inputCls} value={q.customerEmail} onChange={(e) => set("customerEmail", e.target.value)} />
+                  </div>
+                </div>
+              </>
+            )}
           </section>
 
           {/* รายการสินค้า */}
