@@ -12,7 +12,7 @@ import {
   quotationDocNoPrefixes,
   splitDocNoVersion,
 } from "../lib/quotationNumber";
-import { toLocalDateString } from "../lib/dateFormat";
+import { displayDateTimeParts, toLocalDateString } from "../lib/dateFormat";
 import {
   computeQuoteTotals,
   CURRENT_TOTALS_VERSION,
@@ -39,6 +39,8 @@ import {
   type DraftContext,
   type QuoteDraft,
 } from "./quoteDraft";
+import { quoteProblems, type QuoteProblem } from "./quoteChecks";
+import QuoteSummaryBar from "./QuoteSummaryBar";
 
 // ── ใบเสนอราคา (Quotation builder) ──────────────────────────────────────────
 // Admin-only tool: fill the form on the left, see a live A4 sheet on the right,
@@ -328,11 +330,13 @@ function NumberInput({
   onChange,
   className,
   placeholder,
+  id,
 }: {
   value: number;
   onChange: (value: number) => void;
   className?: string;
   placeholder?: string;
+  id?: string;
 }) {
   const [text, setText] = useState(value === 0 ? "" : String(value));
   useEffect(() => {
@@ -342,6 +346,7 @@ function NumberInput({
   }, [value]);
   return (
     <input
+      id={id}
       type="text"
       inputMode="decimal"
       className={className}
@@ -434,6 +439,18 @@ function draftTimeLabel(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "-";
   return d.toLocaleString("th-TH", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+
+/** How many problems the "ยังขาดข้อมูลบางอย่าง" dialog spells out — it has no
+ *  scroll, and a quotation of many bare lines would run off the screen. */
+const MAX_PROBLEMS_IN_DIALOG = 8;
+
+/** The dialog's text: what is lacking (the first few), then the choice. */
+function incompleteMessage(problems: QuoteProblem[]): string {
+  const lines = problems.slice(0, MAX_PROBLEMS_IN_DIALOG).map((p) => `• ${p.text}`);
+  const more = problems.length - lines.length;
+  if (more > 0) lines.push(`…และอีก ${more} อย่าง`);
+  return `ใบเสนอราคานี้ยังขาด ${problems.length} อย่าง\n${lines.join("\n")}\n\nจะดาวน์โหลดต่อเลยก็ได้ หรือกลับไปแก้ก่อน`;
 }
 
 const thaiDate = (iso: string) => {
@@ -554,6 +571,16 @@ export default function QuotationPage() {
   const [collapsedItems, setCollapsedItems] = useState<ReadonlySet<string>>(new Set());
   // "ผู้เสนอราคา" (salesperson + our company lines): folded or open, per document.
   const [sellerUi, setSellerUi] = useState<{ docId: string; open: boolean }>({ docId: "", open: true });
+  // "บันทึก + ดาวน์โหลด PDF" pressed while the quotation lacks something: asked
+  // first (quoteChecks.ts), nothing saved until the admin says go on.
+  const [showIncompleteConfirm, setShowIncompleteConfirm] = useState(false);
+  // When the autosave last kept this document's draft (epoch ms) — shown beside
+  // the status chip while the document has unsaved edits.
+  const [draftSavedAt, setDraftSavedAt] = useState<number | null>(null);
+  // A field the summary bar's list sent the admin to. A fresh object per
+  // request so asking for the same field twice still scrolls and focuses.
+  // `section` is where to scroll if the field itself is not there.
+  const [focusRequest, setFocusRequest] = useState<{ id: string; section: string } | null>(null);
 
   // Redirect if not logged in (same client gate as the other admin pages)
   useEffect(() => {
@@ -964,6 +991,10 @@ export default function QuotationPage() {
   // ── Unsaved-changes guard ──
   // `stateFingerprint` (above) serializes only the user-editable fields.
   const isDirty = savedSnapshotRef.current !== "" && stateFingerprint(q) !== savedSnapshotRef.current;
+  // A document with nothing unsaved has no draft (the autosave below drops it),
+  // so there is no "last kept at" to claim — and an old one must not come back
+  // the next time the document turns dirty, before it is kept again.
+  if (!isDirty && draftSavedAt !== null) setDraftSavedAt(null);
 
   // ── Draft autosave ────────────────────────────────────────────────────────
   // While the document has unsaved edits it is kept, half a second after the
@@ -995,8 +1026,11 @@ export default function QuotationPage() {
     };
     draftPayloadRef.current = payload;
     const t = setTimeout(() => {
-      saveDraft(storage, payload.key, payload.draft, Date.now());
+      const now = Date.now();
+      // Only a draft the browser really took is one to say was kept.
+      const kept = saveDraft(storage, payload.key, payload.draft, now);
       draftPayloadRef.current = null;
+      if (kept) setDraftSavedAt(now);
     }, 500);
     return () => clearTimeout(t);
   }, [q, isDirty, isViewOnly, draftOffer, draftReady, draftCtx, cloneSource, owner]);
@@ -1006,7 +1040,10 @@ export default function QuotationPage() {
   useEffect(() => {
     const flush = () => {
       const p = draftPayloadRef.current;
-      if (p) saveDraft(browserStorage(), p.key, p.draft, Date.now());
+      if (p) {
+        const now = Date.now();
+        if (saveDraft(browserStorage(), p.key, p.draft, now)) setDraftSavedAt(now);
+      }
       draftPayloadRef.current = null;
     };
     const onVisibility = () => {
@@ -1019,6 +1056,18 @@ export default function QuotationPage() {
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, []);
+
+  // The summary bar's list sent the admin to a field: bring it into view and
+  // focus it. This runs after the render that opened whatever hid it (a folded
+  // line, the folded salesperson section), so the field exists by now.
+  useEffect(() => {
+    if (!focusRequest) return;
+    const el = document.getElementById(focusRequest.id) ?? document.getElementById(focusRequest.section);
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    // (jsdom has no scrollIntoView.)
+    if (typeof el.scrollIntoView === "function") el.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [focusRequest]);
 
   /** กู้คืน: the draft becomes the document on screen — still UNSAVED (the
    *  clean snapshot stays the saved document's), so leaving still asks. */
@@ -1213,6 +1262,10 @@ export default function QuotationPage() {
     vat,
     grandTotal,
   } = computeQuoteTotals(q);
+
+  // What the quotation still lacks — listed in the bar under the form, and asked
+  // about before "บันทึก + ดาวน์โหลด PDF". Never stops a save.
+  const problems = quoteProblems(q);
 
   // Does ANY line actually carry a discount? Drives the whole printed layout:
   // false (every quotation saved before this feature, and every new one where
@@ -1436,6 +1489,51 @@ export default function QuotationPage() {
     // while viewing it is not choosing a salesperson.
     if (!isViewOnly) rememberSeller(doc, owner);
     if (!isViewOnly) router.replace(`/quotation?id=${encodeURIComponent(doc.id)}`);
+  }
+
+  /** The admin picked a problem in the bar's list: open what hides its field,
+   *  then scroll to and focus it. */
+  function jumpToProblem(p: QuoteProblem) {
+    let id: string;
+    let section: string;
+    if (p.target.startsWith("item:")) {
+      const itemId = p.target.slice("item:".length);
+      // The key names the box: name / qty / price.
+      id = `item-${itemId}-${p.key.split(":")[0]}`;
+      section = `item-${itemId}`;
+      setCollapsedItems((prev) => {
+        if (!prev.has(itemId)) return prev;
+        const next = new Set(prev);
+        next.delete(itemId);
+        return next;
+      });
+    } else if (p.target === "seller") {
+      setSellerUi({ docId: q.id, open: true });
+      id = "quote-seller-name";
+      section = "quote-section-seller";
+    } else if (p.target === "customer") {
+      id = "quote-customer-contact";
+      section = "quote-section-customer";
+    } else if (p.target === "items") {
+      id = "quote-add-item";
+      section = "quote-section-items";
+    } else {
+      // "document": the number first, else the date.
+      id = q.docNo.trim() ? "quote-date" : "quote-doc-no";
+      section = "quote-section-document";
+    }
+    setFocusRequest({ id, section });
+  }
+
+  /** "บันทึก + ดาวน์โหลด PDF" while editing: with something lacking, ask first
+   *  (กลับไปแก้ = nothing saved, no PDF); otherwise straight on. Viewing a saved
+   *  quotation is left alone — it is what it is. */
+  function requestDownload() {
+    if (!isViewOnly && problems.length > 0) {
+      setShowIncompleteConfirm(true);
+      return;
+    }
+    handleDownload();
   }
 
   // ── Download → save record → generate PDF → ask keep/delete ───────────────
@@ -1782,6 +1880,21 @@ export default function QuotationPage() {
         />
       )}
 
+      {/* "บันทึก + ดาวน์โหลด PDF" with something lacking: ask before saving. */}
+      {showIncompleteConfirm && (
+        <ConfirmDialog
+          title="ยังขาดข้อมูลบางอย่าง"
+          message={incompleteMessage(problems)}
+          confirmText="ดาวน์โหลดต่อ"
+          cancelText="กลับไปแก้"
+          onConfirm={() => {
+            setShowIncompleteConfirm(false);
+            handleDownload();
+          }}
+          onCancel={() => setShowIncompleteConfirm(false)}
+        />
+      )}
+
       {/* Leaving an unsaved new version to edit the original instead (task 6) */}
       {showEditOriginalConfirm && cloneSource && (
         <ConfirmDialog
@@ -1873,6 +1986,13 @@ export default function QuotationPage() {
             <span className={`px-2.5 py-1 rounded-full text-xs font-semibold ${status.cls}`} data-testid="quote-status">
               {status.label}
             </span>
+            {/* When the autosave last kept the draft — only while there are
+                unsaved edits to keep. */}
+            {isDirty && !isViewOnly && draftSavedAt !== null && (
+              <span className="text-xs text-gray-400" data-testid="draft-saved-at">
+                เก็บร่างอัตโนมัติ {displayDateTimeParts(new Date(draftSavedAt).toISOString())?.time}
+              </span>
+            )}
           </div>
           <div className="flex items-center gap-2 flex-wrap">
             <AdminHomeButton guard={guardedNavigate} />
@@ -1889,7 +2009,7 @@ export default function QuotationPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={handleDownload}
+                  onClick={requestDownload}
                   disabled={generating || savingQuote || docNoDup || !!draftOffer}
                   className={PRIMARY_BUTTON}
                 >
@@ -1988,12 +2108,13 @@ export default function QuotationPage() {
               overwrite that very draft), and a save would drop it unasked. */}
           <fieldset disabled={!!draftOffer} className="space-y-4 min-w-0 disabled:opacity-60">
           {/* เอกสาร */}
-          <section className={SECTION}>
+          <section id="quote-section-document" className={SECTION}>
             <h2 className={H2}>เอกสาร</h2>
             <div className="grid grid-cols-[1fr_1fr_76px] gap-3">
               <div>
                 <label className={labelCls}>เลขที่ (No.)</label>
                 <input
+                  id="quote-doc-no"
                   className={`${inputCls} ${docNoDup ? "border-red-400 ring-1 ring-red-300" : ""}`}
                   value={q.docNo}
                   onChange={(e) => set("docNo", e.target.value)}
@@ -2054,7 +2175,7 @@ export default function QuotationPage() {
           </section>
 
           {/* ลูกค้า */}
-          <section className={SECTION}>
+          <section id="quote-section-customer" className={SECTION}>
             <h2 className={H2}>ลูกค้า</h2>
             <div className="grid grid-cols-2 gap-2">
               <SearchableDropdown
@@ -2143,7 +2264,7 @@ export default function QuotationPage() {
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className={labelCls}>ชื่อผู้ติดต่อ</label>
-                <input className={inputCls} value={q.customerContact} onChange={(e) => setParty("customer", e.target.value)} />
+                <input id="quote-customer-contact" className={inputCls} value={q.customerContact} onChange={(e) => setParty("customer", e.target.value)} />
               </div>
               <div>
                 <label className={labelCls}>บริษัทลูกค้า</label>
@@ -2165,7 +2286,7 @@ export default function QuotationPage() {
           </section>
 
           {/* รายการสินค้า */}
-          <section className={SECTION}>
+          <section id="quote-section-items" className={SECTION}>
             <div className="flex items-center justify-between gap-2">
               <h2 className={H2}>รายการสินค้า ({q.items.length})</h2>
               <div className="flex items-center gap-2">
@@ -2184,7 +2305,7 @@ export default function QuotationPage() {
                     {q.items.every((it) => collapsedItems.has(it.id)) ? "ขยายทั้งหมด" : "ย่อทั้งหมด"}
                   </button>
                 )}
-                <button type="button" onClick={addItem} className={`${PRIMARY_BUTTON} !py-1.5 !px-3 text-sm`}>
+                <button id="quote-add-item" type="button" onClick={addItem} className={`${PRIMARY_BUTTON} !py-1.5 !px-3 text-sm`}>
                   + เพิ่มรายการ
                 </button>
               </div>
@@ -2195,7 +2316,7 @@ export default function QuotationPage() {
               const itemSpecs = it.productId ? dbProductSpecs.filter((s) => s.productId === it.productId) : [];
               const descriptionRows = Math.min(12, Math.max(2, (it.description || "").split("\n").length + 1));
               return (
-                <div key={it.id} className="rounded-xl border border-gray-200 bg-white" data-testid="quote-item">
+                <div key={it.id} id={`item-${it.id}`} className="rounded-xl border border-gray-200 bg-white" data-testid="quote-item">
                   {/* Header: the line as the sheet will show it — and a click
                       folds the card to just this, for long quotations. */}
                   <div className={`flex items-center gap-2 px-3 py-2 ${collapsed ? "" : "border-b border-gray-100"}`}>
@@ -2261,7 +2382,7 @@ export default function QuotationPage() {
                           }))}
                         />
                       )}
-                      <input className={inputCls} placeholder="ชื่อเครื่อง / รุ่น" value={it.name}
+                      <input id={`item-${it.id}-name`} className={inputCls} placeholder="ชื่อเครื่อง / รุ่น" value={it.name}
                         onChange={(e) => setItem(it.id, { name: e.target.value })} />
                       {/* Grows with the text (2–12 rows): a spec pasted in
                           used to sit in a two-line box with its own scroll. */}
@@ -2292,7 +2413,7 @@ export default function QuotationPage() {
                       <div className="grid grid-cols-3 gap-2">
                         <div>
                           <label className={labelCls}>จำนวน</label>
-                          <input type="number" min={0} className={inputCls} value={it.qty}
+                          <input id={`item-${it.id}-qty`} type="number" min={0} className={inputCls} value={it.qty}
                             onChange={(e) => setItem(it.id, { qty: Math.max(0, Number(e.target.value)) })} />
                         </div>
                         <div>
@@ -2301,7 +2422,7 @@ export default function QuotationPage() {
                         </div>
                         <div>
                           <label className={labelCls}>ราคา/หน่วย (฿)</label>
-                          <NumberInput className={inputCls} placeholder="0.00"
+                          <NumberInput id={`item-${it.id}-price`} className={inputCls} placeholder="0.00"
                             value={it.unitPrice}
                             onChange={(v) => setItem(it.id, { unitPrice: v })} />
                         </div>
@@ -2450,7 +2571,7 @@ export default function QuotationPage() {
           {/* ผู้เสนอราคา — our salesperson and company lines. Set once and
               rarely changed (the salesperson is remembered, our lines come
               from the last quotation), so folded to one line once filled. */}
-          <section className={SECTION}>
+          <section id="quote-section-seller" className={SECTION}>
             <button
               type="button"
               onClick={() => setSellerUi({ docId: q.id, open: !sellerExpanded })}
@@ -2497,7 +2618,7 @@ export default function QuotationPage() {
                 <div className="grid grid-cols-2 gap-3">
                   <div className="col-span-2">
                     <label className={labelCls}>ชื่อเซลล์</label>
-                    <input className={inputCls} value={q.sellerName} onChange={(e) => set("sellerName", e.target.value)} />
+                    <input id="quote-seller-name" className={inputCls} value={q.sellerName} onChange={(e) => set("sellerName", e.target.value)} />
                   </div>
                   <div>
                     <label className={labelCls}>โทร (เซลล์)</label>
@@ -2525,6 +2646,20 @@ export default function QuotationPage() {
             )}
           </section>
           </fieldset>
+
+          {/* The money as it stands, and what is still lacking. Outside the
+              fieldset: it edits nothing, and its figures stay in view while a
+              draft waits to be answered. Not inside #quote-sheet. */}
+          <QuoteSummaryBar
+            fmt={fmt}
+            subtotal={subtotal}
+            discountTotal={lineDiscountTotal + discountValue}
+            vatEnabled={q.vatEnabled}
+            vat={vat}
+            grandTotal={grandTotal}
+            problems={draftOffer ? [] : problems}
+            onJump={jumpToProblem}
+          />
         </div>
         )}
 

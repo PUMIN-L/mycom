@@ -844,6 +844,20 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
   [`lib/quotationRetention.ts`](./app/lib/quotationRetention.ts), the constant
   the cleanup cron purges by (the page said "30 วัน" long after it became two
   years).
+- **The UX pass (the owner, 2026-12-03 — plan in steps A–G).** Rules every
+  step keeps: the PDF clones and MEASURES `#quote-sheet` (its ids, row
+  heights, `offsetWidth`), so the sheet is never `display:none` and never
+  transformed itself, and nothing visible is added inside it; no new fields
+  on `QuoteState` (the saved blob, the dirty fingerprint).
+  - **A — the summary bar** ([`QuoteSummaryBar.tsx`](./app/quotation/QuoteSummaryBar.tsx)),
+    stuck to the bottom of the FORM: รวม · ส่วนลด · VAT · สุทธิ from
+    `computeQuoteTotals`, and "ยังขาด n อย่าง" — `quoteProblems`
+    ([`quoteChecks.ts`](./app/quotation/quoteChecks.ts), pure: customer, no
+    lines, each line's name / qty / price, salesperson, number + date), each a
+    jump that unfolds what hides the field and focuses it. "บันทึก" is never
+    held back; "บันทึก + ดาวน์โหลด PDF" with something lacking asks first
+    (กลับไปแก้ = nothing saved). "เก็บร่างอัตโนมัติ HH:MM" beside the status
+    while there are unsaved edits — only once the browser really kept the draft.
 
 **The saved list (`/quotation/saved`)** lists the saved quotations, with a
 search box and a **date range** — it was a tab of the old `/billing/saved` until

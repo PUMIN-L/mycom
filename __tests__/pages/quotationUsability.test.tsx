@@ -116,6 +116,15 @@ async function openNew() {
   await waitFor(() => expect((field("เลขที่ (No.)") as HTMLInputElement).value).not.toBe(""));
   return utils;
 }
+/** Everything a quotation needs typed into the new one on screen (a customer,
+ *  one named, priced line, a salesperson) — so "บันทึก + ดาวน์โหลด PDF" goes
+ *  straight on instead of first asking about what is missing. */
+function fillCompleteQuotation() {
+  fireEvent.change(field("ชื่อผู้ติดต่อ"), { target: { value: "คุณลูกค้า" } });
+  fireEvent.change(screen.getByPlaceholderText("ชื่อเครื่อง / รุ่น"), { target: { value: "เครื่องชั่ง" } });
+  fireEvent.change(field("ราคา/หน่วย (฿)"), { target: { value: "1000" } });
+  fireEvent.change(field("ชื่อเซลล์"), { target: { value: "คุณวิชัย" } });
+}
 async function openSaved(search = "?id=q1") {
   visit(search);
   const utils = render(<QuotationPage />);
@@ -346,6 +355,7 @@ describe("6 · คืนค่าเริ่มต้น asks first", () => {
 describe("7 · save and download in one step while editing", () => {
   it("saves, then makes the PDF, then asks keep-or-delete", async () => {
     await openNew();
+    fillCompleteQuotation();
     fireEvent.click(screen.getByRole("button", { name: "บันทึก + ดาวน์โหลด PDF" }));
     await waitFor(() => expect(pdfSave).toHaveBeenCalledTimes(1));
     expect(posts).toHaveLength(1);
@@ -356,6 +366,7 @@ describe("7 · save and download in one step while editing", () => {
   it("makes no PDF when the save fails", async () => {
     postStatus = 500;
     await openNew();
+    fillCompleteQuotation();
     fireEvent.click(screen.getByRole("button", { name: "บันทึก + ดาวน์โหลด PDF" }));
     expect(await screen.findByText(/บันทึกใบเสนอราคาไม่สำเร็จ จึงยังไม่ได้สร้าง PDF/)).toBeInTheDocument();
     expect(pdfSave).not.toHaveBeenCalled();
@@ -363,6 +374,7 @@ describe("7 · save and download in one step while editing", () => {
 
   it("ลบทันที after it leaves a new quotation, not a link to a deleted one", async () => {
     await openNew();
+    fillCompleteQuotation();
     fireEvent.click(screen.getByRole("button", { name: "บันทึก + ดาวน์โหลด PDF" }));
     await screen.findByText("ดาวน์โหลดเรียบร้อย ✅");
     nav.replace.mockClear();
