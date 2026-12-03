@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect, useMemo, useRef, useCallback } from "react";
+import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from "react";
 import AdminHomeButton from "../components/AdminHomeButton";
 import { useRouter } from "next/navigation";
 import { useAuth } from "../context/AuthContext";
@@ -42,6 +42,7 @@ import {
 import { quoteProblems, type QuoteProblem } from "./quoteChecks";
 import QuoteSummaryBar from "./QuoteSummaryBar";
 import CustomerCard from "./CustomerCard";
+import FitToWidth from "./FitToWidth";
 import { partyOptions, parsePartyValue } from "./partyOptions";
 import { blankItemFields, isUntouchedItem } from "./untouchedItem";
 import { presetChoices } from "./conditionPresets";
@@ -612,6 +613,16 @@ export default function QuotationPage() {
   // request so asking for the same field twice still scrolls and focuses.
   // `section` is where to scroll if the field itself is not there.
   const [focusRequest, setFocusRequest] = useState<{ id: string; section: string } | null>(null);
+  // Below xl (1280px) the form and the sheet do not fit side by side: one shows
+  // at a time, picked by the tabs in the toolbar. Only CSS classes hide the other
+  // (the sheet is never display:none — the PDF measures it), so at xl and up this
+  // changes nothing. UI only, never saved.
+  const [view, setView] = useState<"edit" | "preview">("edit");
+  // The page's scroll position in each view, and the one to go back to: hiding
+  // the form shrinks the page, so without this "แก้ไข" would reopen at the top of
+  // a long form.
+  const viewScrollRef = useRef({ edit: 0, preview: 0 });
+  const pendingScrollRef = useRef<number | null>(null);
   // The customer section: after a customer or company is PICKED from the
   // system on this page, a summary card stands in for the five typed fields
   // ("card"); "fields" is the form as it always was — what a typed, loaded or
@@ -1121,6 +1132,15 @@ export default function QuotationPage() {
     // (jsdom has no scrollIntoView.)
     if (typeof el.scrollIntoView === "function") el.scrollIntoView({ block: "center", behavior: "smooth" });
   }, [focusRequest]);
+
+  // A tab was picked: put the page back where that view was left. A layout
+  // effect, so it runs before the focus effect above — a jump's own scroll to
+  // its field comes after this one.
+  useLayoutEffect(() => {
+    const y = pendingScrollRef.current;
+    pendingScrollRef.current = null;
+    if (y !== null && y !== window.scrollY) window.scrollTo(0, y);
+  }, [view]);
 
   /** กู้คืน: the draft becomes the document on screen — still UNSAVED (the
    *  clean snapshot stays the saved document's), so leaving still asks. */
@@ -1667,35 +1687,90 @@ export default function QuotationPage() {
     if (!isViewOnly) router.replace(`/quotation?id=${encodeURIComponent(doc.id)}`);
   }
 
-  /** The admin picked a problem in the bar's list: open what hides its field,
-   *  then scroll to and focus it. */
-  function jumpToProblem(p: QuoteProblem) {
+  /** Show the other view (below xl), remembering where the page was scrolled in
+   *  the one being left and going back to where the other was. */
+  function switchView(next: "edit" | "preview") {
+    if (next === view) return;
+    viewScrollRef.current[view] = window.scrollY;
+    pendingScrollRef.current = viewScrollRef.current[next];
+    setView(next);
+  }
+
+  /**
+   * Take the admin to a part of the form: open what hides it, then scroll to and
+   * focus it (the focus effect does that once this render has shown it). The one
+   * helper behind the summary bar's problem list and a click on the sheet.
+   * `target` is a `quoteProblems` target — customer, items, seller, document,
+   * `item:<line id>` — or what only the sheet asks for: "totals", "conditions".
+   * `fieldId` names another box than the usual one. An unknown target does
+   * nothing. Below xl the form may be hidden behind the ดูตัวอย่าง tab: it is
+   * switched back to แก้ไข in the same render, so the field is there to focus.
+   */
+  function jumpTo(target: string, fieldId?: string) {
     let id: string;
     let section: string;
-    if (p.target.startsWith("item:")) {
-      const itemId = p.target.slice("item:".length);
-      // The key names the box: name / qty / price.
-      id = `item-${itemId}-${p.key.split(":")[0]}`;
+    if (target.startsWith("item:")) {
+      const itemId = target.slice("item:".length);
+      id = fieldId ?? `item-${itemId}-name`;
       section = `item-${itemId}`;
       expandItem(itemId);
-    } else if (p.target === "seller") {
+    } else if (target === "seller") {
       setSellerUi({ docId: q.id, open: true });
-      id = "quote-seller-name";
+      id = fieldId ?? "quote-seller-name";
       section = "quote-section-seller";
-    } else if (p.target === "customer") {
+    } else if (target === "customer") {
       // The card has no field to focus: open the five fields first.
       setPartyUi({ docId: q.id, mode: "fields" });
-      id = "quote-customer-contact";
+      id = fieldId ?? "quote-customer-contact";
       section = "quote-section-customer";
-    } else if (p.target === "items") {
-      id = "quote-add-item";
+    } else if (target === "items") {
+      id = fieldId ?? "quote-add-item";
       section = "quote-section-items";
-    } else {
-      // "document": the number first, else the date.
-      id = q.docNo.trim() ? "quote-date" : "quote-doc-no";
+    } else if (target === "totals") {
+      id = fieldId ?? "quote-discount";
+      section = "quote-section-terms";
+    } else if (target === "conditions") {
+      // An area, not a box: the focus finds nothing to take and it is scrolled to.
+      id = fieldId ?? "quote-conditions";
+      section = "quote-section-terms";
+    } else if (target === "document") {
+      // The number first, else the date.
+      id = fieldId ?? (q.docNo.trim() ? "quote-date" : "quote-doc-no");
       section = "quote-section-document";
+    } else {
+      return;
     }
+    switchView("edit");
     setFocusRequest({ id, section });
+  }
+
+  /** The admin picked a problem in the bar's list. */
+  function jumpToProblem(p: QuoteProblem) {
+    // For a line the key names the box: name / qty / price.
+    const lineBox = p.target.startsWith("item:")
+      ? `item-${p.target.slice("item:".length)}-${p.key.split(":")[0]}`
+      : undefined;
+    jumpTo(p.target, lineBox);
+  }
+
+  /** A click anywhere on the sheet (edit mode): the nearest region marked
+   *  `data-jump` says where to go. */
+  function onSheetClick(e: { target: EventTarget }) {
+    // Selecting text on the sheet to copy it ends in a click as well.
+    if (window.getSelection()?.toString()) return;
+    const target = (e.target as Element).closest("[data-jump]")?.getAttribute("data-jump");
+    if (!target) return;
+    // The number, date and validity rows all land on the number's box.
+    jumpTo(target, target === "document" ? "quote-doc-no" : undefined);
+  }
+
+  /** The tabs' arrow keys: with two tabs, either arrow goes to the other. */
+  function onViewTabKeyDown(e: { key: string; preventDefault: () => void }) {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+    e.preventDefault();
+    const next = e.key === "Home" ? "edit" : e.key === "End" ? "preview" : view === "edit" ? "preview" : "edit";
+    switchView(next);
+    document.getElementById(`quote-tab-${next}`)?.focus();
   }
 
   /** "บันทึก + ดาวน์โหลด PDF" while editing: with something lacking, ask first
@@ -2155,6 +2230,16 @@ export default function QuotationPage() {
           -moz-appearance: textfield;
           appearance: textfield;
         }
+        /* The regions of the sheet that a click jumps from (edit mode). Only
+           under the live wrapper: the PDF's clones live in <body>, outside it,
+           so they never carry the hint. */
+        .quote-preview-live [data-jump] {
+          cursor: pointer;
+        }
+        .quote-preview-live [data-jump]:hover {
+          outline: 2px dashed rgb(251 146 60 / 0.6);
+          outline-offset: 2px;
+        }
       `}</style>
 
       {/* ── Toolbar ── one way back, the page's state, and its actions. */}
@@ -2232,6 +2317,38 @@ export default function QuotationPage() {
             )}
           </div>
         </div>
+        {/* Below xl: the form or the sheet, one at a time. In the toolbar so the
+            tabs stay in view while either is scrolled. At xl and up both sit side
+            by side and there is nothing to pick. */}
+        {!isViewOnly && (
+          <div className="xl:hidden border-t border-gray-100">
+            <div className="max-w-[1400px] mx-auto px-4 py-2">
+              <div role="tablist" aria-label="มุมมอง" className="flex w-full gap-1 rounded-xl bg-gray-100 p-1 sm:inline-flex sm:w-auto">
+                {([
+                  { key: "edit", label: "แก้ไข", pane: "quote-edit-pane" },
+                  { key: "preview", label: "ดูตัวอย่าง", pane: "quote-preview-pane" },
+                ] as const).map((t) => (
+                  <button
+                    key={t.key}
+                    id={`quote-tab-${t.key}`}
+                    type="button"
+                    role="tab"
+                    aria-selected={view === t.key}
+                    aria-controls={t.pane}
+                    tabIndex={view === t.key ? 0 : -1}
+                    onClick={() => switchView(t.key)}
+                    onKeyDown={onViewTabKeyDown}
+                    className={`flex-1 sm:flex-none px-5 py-1.5 rounded-lg text-sm font-semibold transition ${
+                      view === t.key ? "bg-white text-orange-600 shadow-sm" : "text-gray-600 hover:text-gray-900"
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
         {!isViewOnly && cloneSource && (
           <div className="border-t border-orange-100 bg-orange-50">
             <div className="max-w-[1400px] mx-auto px-4 py-2 flex items-center justify-between gap-3 flex-wrap text-sm">
@@ -2258,7 +2375,7 @@ export default function QuotationPage() {
             for, what is on it, its terms; the document's number and date on
             top; who is offering it (rarely changed) folded away at the end. */}
         {!isViewOnly && (
-        <div className="quote-form space-y-4">
+        <div id="quote-edit-pane" className={`quote-form space-y-4 ${view === "preview" ? "max-xl:hidden" : ""}`}>
           {/* A draft left from before (quoteDraft.ts): back, or away. */}
           {draftOffer && (
             <div role="status" className="rounded-2xl border border-orange-200 bg-orange-50 p-4" data-testid="draft-offer">
@@ -2626,12 +2743,12 @@ export default function QuotationPage() {
           </section>
 
           {/* ส่วนลด / VAT / เงื่อนไข */}
-          <section className={SECTION}>
+          <section id="quote-section-terms" className={SECTION}>
             <h2 className={H2}>ส่วนลด / VAT / เงื่อนไข</h2>
             <div>
               <label className={labelCls}>ส่วนลดท้ายใบ</label>
               <div className="flex items-center gap-2">
-                <NumberInput className={inputCls} placeholder="0"
+                <NumberInput id="quote-discount" className={inputCls} placeholder="0"
                   value={q.discount}
                   onChange={(v) => set("discount", v)} />
                 <DiscountTypeToggle
@@ -2651,7 +2768,7 @@ export default function QuotationPage() {
                 className="w-4 h-4 accent-orange-500" />
               คิดภาษีมูลค่าเพิ่ม (VAT 7%)
             </label>
-            <div className="space-y-3">
+            <div id="quote-conditions" className="space-y-3">
               <div className="flex items-center justify-between">
                 <span className="text-sm font-bold text-gray-800">เงื่อนไขอื่นๆ</span>
                 <div className="flex items-center gap-3">
@@ -2852,8 +2969,24 @@ export default function QuotationPage() {
         </div>
         )}
 
-        {/* ══ RIGHT: A4 sheet (what gets printed) ══ */}
-        <div className={`overflow-x-auto ${!isViewOnly ? "xl:sticky xl:top-[90px] xl:max-h-[calc(100vh-100px)] xl:overflow-y-auto" : ""} rounded-sm`}>
+        {/* ══ RIGHT: A4 sheet (what gets printed) ══
+            Below xl, in the แก้ไข view, it is moved off-screen and made invisible
+            — NEVER display:none: the PDF measures this sheet (its width, its
+            rows' heights), and a box that is not laid out measures 0. Invisible
+            also takes it out of the tab order and the screen reader's reading. */}
+        <div
+          id="quote-preview-pane"
+          className={`overflow-x-auto rounded-sm ${
+            isViewOnly
+              ? "w-full min-w-0"
+              : `xl:sticky xl:top-[90px] xl:max-h-[calc(100vh-100px)] xl:overflow-y-auto xl:[scrollbar-gutter:stable] ${
+                  view === "edit" ? "max-xl:fixed max-xl:-left-[10000px] max-xl:top-0 max-xl:w-[900px] max-xl:invisible" : ""
+                }`
+          }`}
+        >
+          {/* The sheet is scaled to the column by this wrapper (never itself);
+              the click-to-jump and its hover hint are edit mode only. */}
+          <FitToWidth className={isViewOnly ? "" : "quote-preview-live"} onClick={isViewOnly ? undefined : onSheetClick}>
           <div
             id="quote-sheet"
             className="bg-white shadow-lg border border-gray-200 rounded-sm mx-auto text-gray-900"
@@ -2891,7 +3024,7 @@ export default function QuotationPage() {
 
               {/* Doc info + customer */}
               <div id="quote-customer-info" className="flex justify-between gap-6 mt-3 text-[12.5px]">
-                <div className="flex-1">
+                <div className="flex-1" data-jump="customer">
                   <div className="font-bold text-gray-700 mb-1">เรียน (To)</div>
                   <div className="font-semibold">{q.customerContact || "-"}</div>
                   {q.customerCompany && <div>{q.customerCompany}</div>}
@@ -2901,26 +3034,26 @@ export default function QuotationPage() {
                 </div>
                 <table className="shrink-0 self-start text-[12.5px]">
                   <tbody>
-                    <tr>
+                    <tr data-jump="document">
                       <td className="pr-3 py-0.5 font-bold text-gray-700 text-right">เลขที่ (No.)</td>
                       <td className="py-0.5 text-right">{q.docNo || "-"}</td>
                     </tr>
-                    <tr>
+                    <tr data-jump="document">
                       <td className="pr-3 py-0.5 font-bold text-gray-700 text-right">วันที่ (Date)</td>
                       <td className="py-0.5 text-right">{thaiDate(q.docDate)}</td>
                     </tr>
-                    <tr>
+                    <tr data-jump="document">
                       <td className="pr-3 py-0.5 font-bold text-gray-700 text-right">ยืนราคา (Valid)</td>
                       <td className="py-0.5 text-right">{q.validDays} วัน</td>
                     </tr>
-                    <tr>
+                    <tr data-jump="seller">
                       <td className="pr-3 py-0.5 font-bold text-gray-700 align-top text-right">พนักงานขาย</td>
                       <td className="py-0.5 text-right">
                         <div className="text-gray-900">{q.sellerName || "-"}</div>
                       </td>
                     </tr>
                     {(q.sellerPhone || q.sellerEmail) && (
-                      <tr>
+                      <tr data-jump="seller">
                         <td colSpan={2} className="py-0.5 text-right">
                           <div className="text-[11.5px] text-gray-500 mt-0.5 flex flex-col items-end">
                             {q.sellerPhone && <div>โทร: {formatPhone(q.sellerPhone)}</div>}
@@ -2954,14 +3087,14 @@ export default function QuotationPage() {
               </thead>
               <tbody id="quote-tbody">
                 {q.items.length === 0 && (
-                  <tr>
+                  <tr data-jump="items">
                     <td colSpan={hasLineDiscounts ? 7 : 6} className="border border-gray-300 px-2 py-6 text-center text-gray-400">
                       — ยังไม่มีรายการสินค้า —
                     </td>
                   </tr>
                 )}
                 {q.items.map((it, idx) => (
-                  <tr key={it.id} className="align-top" data-item-id={it.id}>
+                  <tr key={it.id} className="align-top" data-item-id={it.id} data-jump={`item:${it.id}`}>
                     <td className="border border-gray-300 px-2 py-1.5 text-center">{idx + 1}</td>
                     <td className="border border-gray-300 px-2 py-1.5">
                       <div className="font-semibold">{it.name || "-"}</div>
@@ -3009,7 +3142,7 @@ export default function QuotationPage() {
                 {/* Only when a condition has something to print — a bare
                     heading on the customer's copy reads as if terms went missing. */}
                 {(q.conditions || []).some((cond) => cond.label || cond.value) && (
-                  <div className="space-y-0.5 text-gray-700">
+                  <div className="space-y-0.5 text-gray-700" data-jump="conditions">
                     <div className="font-bold text-gray-800">เงื่อนไข</div>
                     {(q.conditions || []).map((cond) => (
                       (cond.label || cond.value) ? (
@@ -3021,13 +3154,13 @@ export default function QuotationPage() {
                   </div>
                 )}
                 {q.note && (
-                  <div className="mt-3 space-y-0.5 text-gray-700">
+                  <div className="mt-3 space-y-0.5 text-gray-700" data-jump="conditions">
                     <div className="font-bold text-gray-800">หมายเหตุ</div>
                     <div className="whitespace-pre-line">{q.note}</div>
                   </div>
                 )}
               </div>
-              <table className="shrink-0 self-start w-[70mm] text-[12.5px]">
+              <table className="shrink-0 self-start w-[70mm] text-[12.5px]" data-jump="totals">
                 <tbody>
                   {/* Without line discounts: the single "รวมเป็นเงิน" row the
                       sheet has always had. With them: the gross first, the
@@ -3120,6 +3253,7 @@ export default function QuotationPage() {
               )}
             </div>
           </div>
+          </FitToWidth>
         </div>
       </div>
     </div>

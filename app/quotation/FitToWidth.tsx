@@ -1,0 +1,87 @@
+"use client";
+import { useLayoutEffect, useRef, type MouseEventHandler, type ReactNode } from "react";
+
+/**
+ * Shrinks its one child — the A4 sheet — to the width of the column it sits in,
+ * so a phone shows the whole page instead of a horizontal scroll.
+ *
+ * The PDF is made by MEASURING `#quote-sheet` (offsetWidth, the rows'
+ * offsetHeight) and cloning it into <body>. So the scale is never put on the
+ * sheet: it goes on a WRAPPER around it (`offsetWidth` / `offsetHeight` ignore
+ * an ancestor's transform, and the clones leave the wrapper behind), and the
+ * outer box is sized to what the scaled sheet takes up — otherwise the full-size
+ * box would keep its empty space and its scrollbar.
+ *
+ *   probe   a 0-height block as wide as the column: what the ResizeObserver
+ *           watches for width. Our own writes (below) never change its size, so
+ *           they cannot set the observer off again.
+ *   outer   `className` / `onClick` go here; sized to sheet × scale.
+ *   inner   `transform: scale(s)` from its top-left corner.
+ *
+ * The styles are written straight onto the elements (React never owns them), in
+ * the observer's own callback — a re-render would paint one frame with the old
+ * scale, a flash when a tab brings the sheet on-screen.
+ *
+ * s = min(1, column ÷ sheet). At 1 nothing is written at all, so a wide screen
+ * gets exactly the unwrapped sheet; with no ResizeObserver, or a layout that
+ * cannot be measured (a width of 0), likewise.
+ */
+export default function FitToWidth({
+  children,
+  className = "",
+  onClick,
+}: {
+  /** The sheet: ONE element — it is read as the wrapper's first child. */
+  children: ReactNode;
+  className?: string;
+  onClick?: MouseEventHandler<HTMLDivElement>;
+}) {
+  const probeRef = useRef<HTMLDivElement>(null);
+  const outerRef = useRef<HTMLDivElement>(null);
+  const innerRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    if (typeof ResizeObserver === "undefined") return;
+    const probe = probeRef.current;
+    const outer = outerRef.current;
+    const inner = innerRef.current;
+    const sheet = inner?.firstElementChild as HTMLElement | null | undefined;
+    if (!probe || !outer || !inner || !sheet) return;
+
+    const fit = () => {
+      const sheetW = sheet.offsetWidth;
+      const sheetH = sheet.offsetHeight;
+      const room = probe.clientWidth;
+      const s = sheetW > 0 && room > 0 ? Math.min(1, Math.floor((room / sheetW) * 10000) / 10000) : 1;
+      if (s >= 1) {
+        inner.style.transform = "";
+        inner.style.transformOrigin = "";
+        inner.style.width = "";
+        outer.style.width = "";
+        outer.style.height = "";
+        return;
+      }
+      const px = (n: number) => `${Number(n.toFixed(2))}px`;
+      inner.style.transform = `scale(${s})`;
+      inner.style.transformOrigin = "top left";
+      inner.style.width = px(sheetW);
+      outer.style.width = px(sheetW * s);
+      outer.style.height = px(sheetH * s);
+    };
+
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(probe); // the column's width (a phone turning, a tab opening)
+    observer.observe(sheet); // the sheet's height (a line added, a condition typed)
+    return () => observer.disconnect();
+  }, []);
+
+  return (
+    <>
+      <div ref={probeRef} data-fit="probe" aria-hidden="true" className="h-0" />
+      <div ref={outerRef} className={`mx-auto ${className}`} onClick={onClick}>
+        <div ref={innerRef}>{children}</div>
+      </div>
+    </>
+  );
+}

@@ -925,6 +925,43 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
     in another tab with no `setState` in an effect; every read and write is in
     try/catch, and a missing, unparsable or wrong-shaped value is no history.
     Nothing here is on the sheet or in `QuoteState`.
+  - **E — small screens, fit to width, click to jump**
+    ([`FitToWidth.tsx`](./app/quotation/FitToWidth.tsx)). Below xl (1280px) a
+    tablist in the sticky toolbar (`xl:hidden`, edit mode only) shows the form
+    (แก้ไข) or the sheet (ดูตัวอย่าง), one at a time. `view` is UI state and only
+    responsive CSS classes decide what shows, so at xl and up both stand side
+    by side as ever. The ดูตัวอย่าง view hides the FORM (`max-xl:hidden`). The
+    แก้ไข view moves the sheet's column away with
+    `max-xl:fixed max-xl:-left-[10000px] max-xl:invisible` and **never**
+    `display:none`: `generatePdf` reads the sheet's `offsetWidth` and its rows'
+    `offsetHeight`, and a box that is not laid out reads 0. (`invisible`
+    rather than `aria-hidden`: it is a media-query class, so the sheet stays
+    readable at xl, and it drops the sheet from the tab order too.) The
+    page remembers its scroll position per view, so แก้ไข does not reopen at the
+    top of a long form.
+    `FitToWidth` wraps the sheet — never the sheet itself: its
+    `offsetWidth` / `offsetHeight` ignore an ancestor's transform, and the PDF's
+    clones go to `<body>`, outside the wrapper. A `ResizeObserver` (guarded:
+    none, no scaling) writes `scale(s)`, s = min(1, column ÷ sheet), from the
+    top left onto an inner box and the scaled size onto the outer one — straight
+    to the DOM in its callback, so there is no re-render and no frame with the
+    old scale. It watches a 0-height probe for the column's width (our own
+    writes cannot change that, so they cannot loop) and the sheet for its height.
+    At s = 1 nothing is written. In edit mode a click on a region of the sheet
+    jumps to the field that makes it: the regions carry `data-jump` (customer;
+    the number / date / validity rows → document; the salesperson row; each
+    line → `item:<id>`; the totals; the conditions and the note → conditions),
+    ONE click handler on the wrapper reads `closest("[data-jump]")`, and
+    `jumpTo(target, fieldId?)` is shared with the summary bar's problem list. It
+    unfolds what hides the field, switches back to แก้ไข in the same render,
+    and asks `focusRequest` to scroll and focus. Selecting text to copy it is
+    not a jump. The ส่วนลด / VAT / เงื่อนไข section has the id
+    `quote-section-terms`; its bill discount `quote-discount` is the totals'
+    target and `quote-conditions` the conditions'. The pointer and the dashed
+    outline are CSS under `.quote-preview-live` only, which the PDF's clones
+    (in `<body>`) never sit in; view-only has neither the class nor the click.
+    Nothing here is visible on the sheet (data attributes only) or in
+    `QuoteState`.
 
 **The saved list (`/quotation/saved`)** lists the saved quotations, with a
 search box and a **date range** — it was a tab of the old `/billing/saved` until
