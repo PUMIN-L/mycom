@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import type { QuoteProblem } from "./quoteChecks";
+import { FOCUS_RING, SMALL_WARNING_BUTTON } from "./formStyles";
 
 /**
  * The bar stuck to the bottom of the quotation form: the money as it stands
@@ -61,7 +62,7 @@ export default function QuoteSummaryBar({
                   setOpen(false);
                   onJump(p);
                 }}
-                className="w-full text-left px-3 py-1.5 rounded-lg text-sm text-amber-800 hover:bg-amber-50 transition-colors"
+                className={`w-full text-left px-3 py-1.5 rounded-lg text-sm text-amber-800 hover:bg-amber-50 transition-colors ${FOCUS_RING}`}
               >
                 {p.text}
               </button>
@@ -85,7 +86,7 @@ export default function QuoteSummaryBar({
             onClick={() => setOpen((v) => !v)}
             aria-expanded={open}
             aria-controls={open ? "quote-problems-list" : undefined}
-            className="px-3 py-1.5 rounded-lg border border-amber-200 bg-amber-50 text-amber-700 text-sm font-semibold hover:bg-amber-100 transition-colors"
+            className={SMALL_WARNING_BUTTON}
           >
             ยังขาด {problems.length} อย่าง
           </button>

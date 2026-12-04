@@ -43,6 +43,31 @@ import { quoteProblems, type QuoteProblem } from "./quoteChecks";
 import QuoteSummaryBar from "./QuoteSummaryBar";
 import CustomerCard from "./CustomerCard";
 import FitToWidth from "./FitToWidth";
+import SectionHeading, { SectionBadge } from "./SectionHeading";
+import {
+  CHIP_BUTTON,
+  CHIP_BUTTON_ON,
+  DATE_INPUT,
+  FOCUS_RING,
+  HINT,
+  INPUT,
+  LABEL,
+  NAV_BUTTON,
+  PICKER,
+  PRIMARY_BUTTON,
+  SECONDARY_BUTTON,
+  SECTION,
+  SECTION_HEADING,
+  SMALL_ACCENT_TEXT_BUTTON,
+  SMALL_DANGER_TEXT_BUTTON,
+  SMALL_ORANGE_BUTTON,
+  SMALL_PRIMARY_BUTTON,
+  SMALL_SECONDARY_BUTTON,
+  SMALL_TEXT_BUTTON,
+  SMALL_WARNING_BUTTON,
+  SUBCARD,
+  SUBHEADING,
+} from "./formStyles";
 import { partyOptions, parsePartyValue } from "./partyOptions";
 import { blankItemFields, isUntouchedItem } from "./untouchedItem";
 import { presetChoices } from "./conditionPresets";
@@ -192,7 +217,7 @@ function DiscountTypeToggle({
   label: string;
 }) {
   return (
-    <div role="group" aria-label={label} className="inline-flex shrink-0 rounded-lg border border-gray-200 bg-gray-50 p-0.5">
+    <div role="group" aria-label={label} className="inline-flex h-[38px] shrink-0 items-center rounded-lg border border-gray-200 bg-gray-50 p-0.5">
       {(
         [
           ["amount", "฿", "บาท"],
@@ -206,7 +231,7 @@ function DiscountTypeToggle({
           aria-label={title}
           title={title}
           onClick={() => onChange(v)}
-          className={`min-w-9 px-2.5 py-1 rounded-md text-sm font-semibold transition-colors ${
+          className={`h-8 min-w-9 px-2.5 rounded-md text-sm font-semibold transition-colors ${FOCUS_RING} ${
             value === v ? "bg-white text-orange-600 shadow-sm" : "text-gray-500 hover:text-gray-800"
           }`}
         >
@@ -238,7 +263,7 @@ function IconButton({
       disabled={disabled}
       aria-label={label}
       title={label}
-      className={`w-7 h-7 inline-flex items-center justify-center rounded-lg text-gray-400 transition-colors disabled:opacity-30 disabled:cursor-not-allowed ${
+      className={`w-7 h-7 inline-flex items-center justify-center rounded-lg text-gray-400 transition-colors disabled:opacity-30 disabled:cursor-not-allowed ${FOCUS_RING} ${
         danger ? "hover:text-red-500 hover:bg-red-50" : "hover:text-orange-600 hover:bg-orange-50"
       }`}
     >
@@ -2154,20 +2179,9 @@ export default function QuotationPage() {
     );
   }
 
-  // The same look as /customers and /product-specs: white cards, one orange
-  // primary action, everything else plain.
-  const inputCls =
-    "w-full px-3 py-2 bg-white border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-orange-500 text-sm";
-  const labelCls = "block text-xs font-semibold text-gray-600 mb-1";
-  const SECTION = "bg-white rounded-2xl border border-gray-100 shadow-sm p-5 space-y-3";
-  const H2 = "text-sm font-bold text-gray-800";
-  const PICKER = "!px-3 !py-2 !rounded-lg !bg-white !border-gray-200 !shadow-none !text-sm h-[38px]";
-  const PRIMARY_BUTTON =
-    "px-4 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-sm font-semibold transition shadow-sm flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed";
-  const SECONDARY_BUTTON =
-    "px-4 py-2 rounded-xl bg-white border border-gray-200 text-gray-700 hover:bg-gray-50 text-sm font-semibold transition shadow-sm flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed";
-  const NAV_BUTTON =
-    "px-3 py-2 rounded-xl text-sm font-semibold text-gray-600 hover:text-gray-900 hover:bg-gray-100 transition flex items-center gap-1.5";
+  // The look of the form — white cards, one orange primary action, one focus
+  // ring — is one set of constants (formStyles.ts), shared with the components
+  // beside this page.
 
   // Where the document on screen stands, beside the title.
   const status = isViewOnly
@@ -2377,28 +2391,53 @@ export default function QuotationPage() {
         }
       `}</style>
 
-      {/* ── Toolbar ── one way back, the page's state, and its actions. */}
-      <div className="no-print sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-gray-200 shadow-sm">
-        <div className="max-w-[1400px] mx-auto px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
-          <div className="flex items-center gap-3 min-w-0 flex-wrap">
-            <button type="button" onClick={() => guardedNavigate("/quotation/saved")} className={NAV_BUTTON}>
-              <svg aria-hidden="true" className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 19l-7-7m0 0l7-7m-7 7h18" /></svg>
-              ใบเสนอราคาที่บันทึกไว้
-            </button>
-            <h1 className="text-xl font-bold text-gray-900">ใบเสนอราคา</h1>
-            <span className={`px-2.5 py-1 rounded-full text-xs font-semibold ${status.cls}`} data-testid="quote-status">
-              {status.label}
-            </span>
-            {/* When the autosave last kept the draft — only while there are
-                unsaved edits to keep. */}
-            {isDirty && !isViewOnly && draftSavedAt !== null && (
-              <span className="text-xs text-gray-400" data-testid="draft-saved-at">
-                เก็บร่างอัตโนมัติ {displayDateTimeParts(new Date(draftSavedAt).toISOString())?.time}
+      {/* ── Toolbar ── three groups: the way back, where the document stands,
+          and what can be done with it. Spacing (and one hairline) tells them
+          apart; on a phone each wraps onto its own line. It is as wide as the
+          buttons need, a little wider than the page below, so the three still
+          fit on one line at 1440 px: the sheet's pane sticks just under it.
+          Below sm (a phone) this whole bar would take about 300 px of a screen
+          that also carries the summary bar, so there it is `display: contents`:
+          its own box is gone, the row is plain page content that scrolls away,
+          and only the แก้ไข | ดูตัวอย่าง strip stays pinned — on its own
+          (`max-sm:sticky`), against the page container this bar sits in, which
+          holds the whole form. Whatever look the bar gave its children (white,
+          a line, a shadow) they carry again below sm. From sm up nothing
+          differs: the bar is sticky with the tabs inside it. */}
+      <div className="no-print sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-gray-200 shadow-sm max-sm:contents">
+        <div
+          className={`max-w-[1536px] mx-auto px-4 py-3 flex items-center justify-between gap-x-6 gap-y-2 flex-wrap max-sm:bg-white ${
+            isViewOnly ? "max-sm:border-b max-sm:border-gray-200 max-sm:shadow-sm" : ""
+          }`}
+        >
+          <div className="flex items-center gap-x-3 gap-y-1.5 min-w-0 flex-wrap">
+            <div role="group" aria-label="การนำทาง" className="flex items-center">
+              <button type="button" onClick={() => guardedNavigate("/quotation/saved")} className={NAV_BUTTON}>
+                <svg aria-hidden="true" className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 19l-7-7m0 0l7-7m-7 7h18" /></svg>
+                ใบเสนอราคาที่บันทึกไว้
+              </button>
+            </div>
+            <span aria-hidden="true" className="hidden md:block h-6 w-px bg-gray-200" />
+            <div role="group" aria-label="สถานะเอกสาร" className="flex items-center gap-x-3 gap-y-1 flex-wrap">
+              <h1 className="text-xl font-bold text-gray-900">ใบเสนอราคา</h1>
+              <span className={`inline-flex h-7 items-center rounded-full px-2.5 text-xs font-semibold ${status.cls}`} data-testid="quote-status">
+                {status.label}
               </span>
-            )}
+              {/* When the autosave last kept the draft — only while there are
+                  unsaved edits to keep. */}
+              {isDirty && !isViewOnly && draftSavedAt !== null && (
+                <span className={HINT} data-testid="draft-saved-at">
+                  เก็บร่างอัตโนมัติ {displayDateTimeParts(new Date(draftSavedAt).toISOString())?.time}
+                </span>
+              )}
+            </div>
           </div>
-          <div className="flex items-center gap-2 flex-wrap">
-            <AdminHomeButton guard={guardedNavigate} />
+          <div
+            role="group"
+            aria-label="การทำงานกับเอกสาร"
+            className="ml-auto flex items-center gap-2 flex-wrap max-sm:grid max-sm:w-full max-sm:grid-cols-2"
+          >
+            <AdminHomeButton guard={guardedNavigate} className="max-sm:col-span-2" />
             {!isViewOnly && (
               <>
                 <button
@@ -2424,7 +2463,7 @@ export default function QuotationPage() {
                   type="button"
                   onClick={requestDownload}
                   disabled={generating || savingQuote || docNoDup || !!draftOffer}
-                  className={PRIMARY_BUTTON}
+                  className={`${PRIMARY_BUTTON} max-sm:col-span-2`}
                 >
                   <svg aria-hidden="true" className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" /></svg>
                   {generating ? "กำลังสร้าง PDF..." : "บันทึก + ดาวน์โหลด PDF"}
@@ -2463,7 +2502,7 @@ export default function QuotationPage() {
                   type="button"
                   onClick={handleDownload}
                   disabled={docNoDup || generating}
-                  className={PRIMARY_BUTTON}
+                  className={`${PRIMARY_BUTTON} max-sm:col-span-2`}
                 >
                   <svg aria-hidden="true" className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" /></svg>
                   {generating ? "กำลังสร้าง PDF..." : "ดาวน์โหลด PDF"}
@@ -2476,7 +2515,7 @@ export default function QuotationPage() {
             tabs stay in view while either is scrolled. At xl and up both sit side
             by side and there is nothing to pick. */}
         {!isViewOnly && (
-          <div className="xl:hidden border-t border-gray-100">
+          <div className="xl:hidden border-t border-gray-100 max-sm:sticky max-sm:top-0 max-sm:z-20 max-sm:bg-white/95 max-sm:backdrop-blur max-sm:border-b max-sm:border-gray-200 max-sm:shadow-sm">
             <div className="max-w-[1400px] mx-auto px-4 py-2">
               <div role="tablist" aria-label="มุมมอง" className="flex w-full gap-1 rounded-xl bg-gray-100 p-1 sm:inline-flex sm:w-auto">
                 {([
@@ -2493,7 +2532,7 @@ export default function QuotationPage() {
                     tabIndex={view === t.key ? 0 : -1}
                     onClick={() => switchView(t.key)}
                     onKeyDown={onViewTabKeyDown}
-                    className={`flex-1 sm:flex-none px-5 py-1.5 rounded-lg text-sm font-semibold transition ${
+                    className={`flex-1 sm:flex-none px-5 py-1.5 rounded-lg text-sm font-semibold transition ${FOCUS_RING} ${
                       view === t.key ? "bg-white text-orange-600 shadow-sm" : "text-gray-600 hover:text-gray-900"
                     }`}
                   >
@@ -2505,7 +2544,7 @@ export default function QuotationPage() {
           </div>
         )}
         {!isViewOnly && cloneSource && (
-          <div className="border-t border-orange-100 bg-orange-50">
+          <div className="border-t border-orange-100 bg-orange-50 max-sm:border-b max-sm:border-orange-100">
             <div className="max-w-[1400px] mx-auto px-4 py-2 flex items-center justify-between gap-3 flex-wrap text-sm">
               <span className="font-semibold text-orange-800">
                 เวอร์ชันใหม่ {q.docNo || "-"} (ยังไม่ได้บันทึก) — จากใบเดิม {cloneSource.docNo || "-"}
@@ -2516,7 +2555,7 @@ export default function QuotationPage() {
                   isDirty ? setShowEditOriginalConfirm(true) : loadOriginalForEdit()
                 }
                 title={`เปิดใบเดิม ${cloneSource.docNo} ขึ้นมาแก้ไขแทน (ทิ้งเวอร์ชันใหม่นี้)`}
-                className="px-3 py-1.5 rounded-lg border border-orange-200 bg-white text-orange-700 text-sm font-semibold hover:bg-orange-100 transition"
+                className={SMALL_ORANGE_BUTTON}
               >
                 แก้ไขใบเดิม ({cloneSource.docNo || "-"}) แทน
               </button>
@@ -2548,10 +2587,10 @@ export default function QuotationPage() {
                 </p>
               )}
               <div className="mt-3 flex gap-2">
-                <button type="button" onClick={restoreDraft} className={`${PRIMARY_BUTTON} !py-1.5 !px-4 text-sm`}>
+                <button type="button" onClick={restoreDraft} className={SMALL_PRIMARY_BUTTON}>
                   กู้คืน
                 </button>
-                <button type="button" onClick={discardDraft} className={`${SECONDARY_BUTTON} !py-1.5 !px-4 text-sm`}>
+                <button type="button" onClick={discardDraft} className={SMALL_SECONDARY_BUTTON}>
                   ทิ้ง
                 </button>
               </div>
@@ -2564,19 +2603,21 @@ export default function QuotationPage() {
           <fieldset disabled={!!draftOffer} className="space-y-4 min-w-0 disabled:opacity-60">
           {/* เอกสาร */}
           <section id="quote-section-document" className={SECTION}>
-            <h2 className={H2}>เอกสาร</h2>
-            <div className="grid grid-cols-[1fr_1fr_76px] gap-3">
-              <div>
-                <label className={labelCls}>เลขที่ (No.)</label>
+            <SectionHeading n={1}>เอกสาร</SectionHeading>
+            {/* On a phone the number has a row of its own: in a third of the
+                width "QT031126-30" was cut off. */}
+            <div className="grid grid-cols-2 sm:grid-cols-[1fr_1fr_76px] gap-3">
+              <div className="col-span-2 sm:col-span-1">
+                <label className={LABEL}>เลขที่ (No.)</label>
                 <input
                   id="quote-doc-no"
-                  className={`${inputCls} ${docNoDup ? "border-red-400 ring-1 ring-red-300" : ""}`}
+                  className={`${INPUT} ${docNoDup ? "border-red-400 ring-1 ring-red-300" : ""}`}
                   value={q.docNo}
                   onChange={(e) => set("docNo", e.target.value)}
                 />
               </div>
               <div>
-                <label htmlFor="quote-date" className={labelCls}>วันที่ (Date)</label>
+                <label htmlFor="quote-date" className={LABEL}>วันที่ (Date)</label>
                 {/* The shared date picker (yyyy-mm-dd, Thai months) — the
                     browser's own date box showed "11/03/2026" (month first,
                     from the browser's language) beside a sheet reading
@@ -2587,13 +2628,13 @@ export default function QuotationPage() {
                   onChange={(d) => {
                     if (d) set("docDate", toLocalDateString(d));
                   }}
-                  className="!px-3 !py-2 !rounded-lg !bg-white focus:!ring-orange-500/30 focus:!border-orange-500"
+                  className={DATE_INPUT}
                 />
-                <p className="mt-1 text-[11px] text-gray-500" data-testid="quote-date-thai">{thaiDate(q.docDate)}</p>
+                <p className={`mt-1 ${HINT}`} data-testid="quote-date-thai">{thaiDate(q.docDate)}</p>
               </div>
               <div>
-                <label className={labelCls}>ยืนราคา (วัน)</label>
-                <input type="number" min={0} className={inputCls} value={q.validDays}
+                <label className={LABEL}>ยืนราคา (วัน)</label>
+                <input type="number" min={0} className={INPUT} value={q.validDays}
                   onChange={(e) => set("validDays", Math.max(0, Number(e.target.value)))} />
               </div>
             </div>
@@ -2621,7 +2662,7 @@ export default function QuotationPage() {
                 <button
                   type="button"
                   onClick={() => setDocNoLedgerAttempt((n) => n + 1)}
-                  className="mt-1 px-2 py-1 rounded border border-amber-400 text-amber-700 hover:bg-amber-50 transition"
+                  className={`mt-1 ${SMALL_WARNING_BUTTON}`}
                 >
                   🔄 ลองตรวจสอบเลขที่อีกครั้ง
                 </button>
@@ -2631,7 +2672,7 @@ export default function QuotationPage() {
 
           {/* ลูกค้า */}
           <section id="quote-section-customer" className={SECTION}>
-            <h2 className={H2}>ลูกค้า</h2>
+            <SectionHeading n={2}>ลูกค้า</SectionHeading>
             {customerCardShown ? (
               <CustomerCard
                 contact={q.customerContact}
@@ -2658,24 +2699,24 @@ export default function QuotationPage() {
                 />
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className={labelCls}>ชื่อผู้ติดต่อ</label>
-                    <input id="quote-customer-contact" className={inputCls} value={q.customerContact} onChange={(e) => setParty("customer", e.target.value)} />
+                    <label className={LABEL}>ชื่อผู้ติดต่อ</label>
+                    <input id="quote-customer-contact" className={INPUT} value={q.customerContact} onChange={(e) => setParty("customer", e.target.value)} />
                   </div>
                   <div>
-                    <label className={labelCls}>บริษัทลูกค้า</label>
-                    <input className={inputCls} value={q.customerCompany} onChange={(e) => setParty("company", e.target.value)} />
+                    <label className={LABEL}>บริษัทลูกค้า</label>
+                    <input className={INPUT} value={q.customerCompany} onChange={(e) => setParty("company", e.target.value)} />
                   </div>
                   <div className="col-span-2">
-                    <label className={labelCls}>ที่อยู่บริษัทลูกค้า</label>
-                    <textarea rows={2} className={`${inputCls} resize-y`} value={q.customerAddress} onChange={(e) => set("customerAddress", e.target.value)} />
+                    <label className={LABEL}>ที่อยู่บริษัทลูกค้า</label>
+                    <textarea rows={2} className={`${INPUT} resize-y`} value={q.customerAddress} onChange={(e) => set("customerAddress", e.target.value)} />
                   </div>
                   <div>
-                    <label className={labelCls}>โทร</label>
-                    <input className={inputCls} value={q.customerPhone} onChange={(e) => set("customerPhone", e.target.value)} />
+                    <label className={LABEL}>โทร</label>
+                    <input className={INPUT} value={q.customerPhone} onChange={(e) => set("customerPhone", e.target.value)} />
                   </div>
                   <div>
-                    <label className={labelCls}>อีเมล</label>
-                    <input className={inputCls} value={q.customerEmail} onChange={(e) => set("customerEmail", e.target.value)} />
+                    <label className={LABEL}>อีเมล</label>
+                    <input className={INPUT} value={q.customerEmail} onChange={(e) => set("customerEmail", e.target.value)} />
                   </div>
                 </div>
               </>
@@ -2684,36 +2725,40 @@ export default function QuotationPage() {
 
           {/* รายการสินค้า */}
           <section id="quote-section-items" className={SECTION}>
-            <div className="flex items-center justify-between gap-2">
-              <h2 className={H2}>รายการสินค้า ({q.items.length})</h2>
-              <div className="flex items-center gap-2">
-                {q.items.length > 1 && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setCollapsedItems(
-                        q.items.every((it) => collapsedItems.has(it.id))
-                          ? new Set()
-                          : new Set(q.items.map((it) => it.id))
-                      )
-                    }
-                    className="text-xs font-semibold text-gray-500 hover:text-gray-800 transition-colors"
-                  >
-                    {q.items.every((it) => collapsedItems.has(it.id)) ? "ขยายทั้งหมด" : "ย่อทั้งหมด"}
+            <SectionHeading
+              n={3}
+              actions={
+                <div className="ml-auto flex items-center gap-2">
+                  {q.items.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCollapsedItems(
+                          q.items.every((it) => collapsedItems.has(it.id))
+                            ? new Set()
+                            : new Set(q.items.map((it) => it.id))
+                        )
+                      }
+                      className={SMALL_TEXT_BUTTON}
+                    >
+                      {q.items.every((it) => collapsedItems.has(it.id)) ? "ขยายทั้งหมด" : "ย่อทั้งหมด"}
+                    </button>
+                  )}
+                  <button id="quote-add-item" type="button" onClick={addItem} className={SMALL_PRIMARY_BUTTON}>
+                    + รายการพิมพ์เอง
                   </button>
-                )}
-                <button id="quote-add-item" type="button" onClick={addItem} className={`${PRIMARY_BUTTON} !py-1.5 !px-3 text-sm`}>
-                  + รายการพิมพ์เอง
-                </button>
-              </div>
-            </div>
+                </div>
+              }
+            >
+              รายการสินค้า ({q.items.length})
+            </SectionHeading>
             {q.items.map((it, idx) => {
               const line = lines[idx];
               const collapsed = collapsedItems.has(it.id);
               const itemSpecs = it.productId ? dbProductSpecs.filter((s) => s.productId === it.productId) : [];
               const descriptionRows = Math.min(12, Math.max(2, (it.description || "").split("\n").length + 1));
               return (
-                <div key={it.id} id={`item-${it.id}`} className="rounded-xl border border-gray-200 bg-white" data-testid="quote-item">
+                <div key={it.id} id={`item-${it.id}`} className={`${SUBCARD} bg-white`} data-testid="quote-item">
                   {/* Header: the line as the sheet will show it — and a click
                       folds the card to just this, for long quotations. */}
                   <div className={`flex items-center gap-2 px-3 py-2 ${collapsed ? "" : "border-b border-gray-100"}`}>
@@ -2723,7 +2768,7 @@ export default function QuotationPage() {
                       onClick={() => toggleItemCollapsed(it.id)}
                       aria-expanded={!collapsed}
                       title={collapsed ? "ขยายรายการ" : "ย่อรายการ"}
-                      className="flex-1 min-w-0 text-left"
+                      className={`flex-1 min-w-0 text-left rounded-md ${FOCUS_RING}`}
                     >
                       <span className="block truncate text-sm font-semibold text-gray-800">{it.name || "รายการใหม่"}</span>
                       {collapsed && (
@@ -2776,11 +2821,11 @@ export default function QuotationPage() {
                           }))}
                         />
                       )}
-                      <input id={`item-${it.id}-name`} className={inputCls} placeholder="ชื่อเครื่อง / รุ่น" value={it.name}
+                      <input id={`item-${it.id}-name`} className={INPUT} placeholder="ชื่อเครื่อง / รุ่น" value={it.name}
                         onChange={(e) => setItem(it.id, { name: e.target.value })} />
                       {/* Grows with the text (2–12 rows): a spec pasted in
                           used to sit in a two-line box with its own scroll. */}
-                      <textarea rows={descriptionRows} className={`${inputCls} resize-y`} placeholder="รายละเอียด / สเปค (ถ้ามี)" value={it.description}
+                      <textarea rows={descriptionRows} className={`${INPUT} resize-y`} placeholder="รายละเอียด / สเปค (ถ้ามี)" value={it.description}
                         onChange={(e) => setItem(it.id, { description: e.target.value })} />
                       <div className="flex items-center gap-2">
                         {it.imageUrl ? (
@@ -2793,30 +2838,30 @@ export default function QuotationPage() {
                           type="button"
                           onClick={() => { uploadTargetRef.current = it.id; imageInputRef.current?.click(); }}
                           disabled={uploadingItemId === it.id}
-                          className="px-3 py-1.5 text-xs rounded-lg border border-gray-200 bg-white text-gray-700 hover:bg-gray-50 transition font-semibold disabled:opacity-50"
+                          className={SMALL_SECONDARY_BUTTON}
                         >
                           {uploadingItemId === it.id ? "กำลังอัปโหลด..." : "อัปโหลดรูป"}
                         </button>
                         {it.imageUrl && (
                           <button type="button" onClick={() => setItem(it.id, { imageUrl: "", imageUploaded: false })}
-                            className="px-3 py-1.5 text-xs rounded-lg text-gray-500 hover:text-red-500 transition font-semibold">
+                            className={SMALL_DANGER_TEXT_BUTTON}>
                             เอารูปออก
                           </button>
                         )}
                       </div>
                       <div className="grid grid-cols-3 gap-2">
                         <div>
-                          <label className={labelCls}>จำนวน</label>
-                          <input id={`item-${it.id}-qty`} type="number" min={0} className={inputCls} value={it.qty}
+                          <label className={LABEL}>จำนวน</label>
+                          <input id={`item-${it.id}-qty`} type="number" min={0} className={INPUT} value={it.qty}
                             onChange={(e) => setItem(it.id, { qty: Math.max(0, Number(e.target.value)) })} />
                         </div>
                         <div>
-                          <label className={labelCls}>หน่วย</label>
-                          <input className={inputCls} value={it.unit} onChange={(e) => setItem(it.id, { unit: e.target.value })} />
+                          <label className={LABEL}>หน่วย</label>
+                          <input className={INPUT} value={it.unit} onChange={(e) => setItem(it.id, { unit: e.target.value })} />
                         </div>
                         <div>
-                          <label className={labelCls}>ราคา/หน่วย (฿)</label>
-                          <NumberInput id={`item-${it.id}-price`} className={inputCls} placeholder="0.00"
+                          <label className={LABEL}>ราคา/หน่วย (฿)</label>
+                          <NumberInput id={`item-${it.id}-price`} className={INPUT} placeholder="0.00"
                             value={it.unitPrice}
                             onChange={(v) => setItem(it.id, { unitPrice: v })} />
                         </div>
@@ -2824,7 +2869,7 @@ export default function QuotationPage() {
                       {/* The usual units, one tap — the box above stays typeable,
                           and lights the chip it happens to spell. */}
                       <div role="group" aria-label={`หน่วยที่ใช้บ่อย รายการที่ ${idx + 1}`} className="flex flex-wrap items-center gap-1.5">
-                        <span aria-hidden="true" className="text-xs text-gray-400 mr-0.5">ใช้บ่อย</span>
+                        <span aria-hidden="true" className={`${HINT} mr-0.5`}>ใช้บ่อย</span>
                         {UNIT_CHOICES.map((u) => {
                           const on = it.unit === u;
                           return (
@@ -2833,11 +2878,7 @@ export default function QuotationPage() {
                               type="button"
                               aria-pressed={on}
                               onClick={() => setItem(it.id, { unit: u })}
-                              className={`px-2.5 py-0.5 text-xs rounded-full border font-semibold transition-colors ${
-                                on
-                                  ? "bg-orange-50 border-orange-300 text-orange-700"
-                                  : "bg-white border-gray-200 text-gray-600 hover:bg-gray-50"
-                              }`}
+                              className={on ? CHIP_BUTTON_ON : CHIP_BUTTON}
                             >
                               {u}
                             </button>
@@ -2850,10 +2891,10 @@ export default function QuotationPage() {
                           and the money this line comes to on its own row —
                           it used to overflow the card. */}
                       <div>
-                        <label className={labelCls}>ส่วนลดรายการนี้</label>
+                        <label className={LABEL}>ส่วนลดรายการนี้</label>
                         <div className="flex items-center gap-2">
                           <FormattedNumberInput
-                            className={inputCls}
+                            className={INPUT}
                             placeholder="0"
                             value={it.discount ?? 0}
                             onChange={(v) => setLineDiscount(it.id, v)}
@@ -2899,11 +2940,11 @@ export default function QuotationPage() {
 
           {/* ส่วนลด / VAT / เงื่อนไข */}
           <section id="quote-section-terms" className={SECTION}>
-            <h2 className={H2}>ส่วนลด / VAT / เงื่อนไข</h2>
+            <SectionHeading n={4}>ส่วนลด / VAT / เงื่อนไข</SectionHeading>
             <div>
-              <label className={labelCls}>ส่วนลดท้ายใบ</label>
+              <label className={LABEL}>ส่วนลดท้ายใบ</label>
               <div className="flex items-center gap-2">
-                <NumberInput id="quote-discount" className={inputCls} placeholder="0"
+                <NumberInput id="quote-discount" className={INPUT} placeholder="0"
                   value={q.discount}
                   onChange={(v) => set("discount", v)} />
                 <DiscountTypeToggle
@@ -2914,26 +2955,26 @@ export default function QuotationPage() {
               </div>
               {/* Says what quotationTotals.ts does: this discount comes off
                   the sum of the ALREADY line-discounted amounts, then VAT. */}
-              <p className="mt-1 text-xs text-gray-500">
+              <p className={`mt-1 ${HINT}`}>
                 หักจากยอดรวม{hasLineDiscounts ? `หลังหักส่วนลดรายรายการ (${fmt(afterLineDiscounts)} บาท)` : ""} แล้วจึงคิด VAT
               </p>
             </div>
             <label className="flex items-center gap-2 text-sm text-gray-700 font-medium">
               <input type="checkbox" checked={q.vatEnabled} onChange={(e) => set("vatEnabled", e.target.checked)}
-                className="w-4 h-4 accent-orange-500" />
+                className={`w-4 h-4 accent-orange-500 rounded ${FOCUS_RING}`} />
               คิดภาษีมูลค่าเพิ่ม (VAT 7%)
             </label>
             <div id="quote-conditions" className="space-y-3">
               <div className="flex items-center justify-between">
-                <span className="text-sm font-bold text-gray-800">เงื่อนไขอื่นๆ</span>
-                <div className="flex items-center gap-3">
+                <span className={SUBHEADING}>เงื่อนไขอื่นๆ</span>
+                <div className="flex items-center gap-1">
                   <button
                     type="button"
                     onClick={() => {
                       if (!isDefaultConditions(q.conditions)) setConfirmResetConditions(true);
                     }}
                     disabled={isDefaultConditions(q.conditions)}
-                    className="text-gray-500 hover:text-gray-700 text-sm font-medium flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed"
+                    className={SMALL_TEXT_BUTTON}
                   >
                     <svg aria-hidden="true" className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
                     คืนค่าเริ่มต้น
@@ -2944,7 +2985,7 @@ export default function QuotationPage() {
                       ...prev,
                       conditions: [...(prev.conditions || []), { id: randomId(), label: "", value: "" }]
                     }))}
-                    className="text-orange-600 hover:text-orange-700 text-sm font-medium flex items-center gap-1"
+                    className={SMALL_ACCENT_TEXT_BUTTON}
                   >
                     <svg aria-hidden="true" className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 4v16m8-8H4"/></svg>
                     เพิ่มเงื่อนไข
@@ -2961,7 +3002,7 @@ export default function QuotationPage() {
                   aria-labelledby="quote-condition-presets-caption"
                   className="flex flex-wrap items-center gap-1.5"
                 >
-                  <span id="quote-condition-presets-caption" className="text-xs text-gray-500">เพิ่มเงื่อนไขสำเร็จรูป:</span>
+                  <span id="quote-condition-presets-caption" className={HINT}>เพิ่มเงื่อนไขสำเร็จรูป:</span>
                   {conditionChoices.map((choice) => (
                     <button
                       key={`${choice.label}\u0000${choice.value}`}
@@ -2972,7 +3013,7 @@ export default function QuotationPage() {
                         ...prev,
                         conditions: [...(prev.conditions || []), { id: randomId(), label: choice.label, value: choice.value }]
                       }))}
-                      className="max-w-full sm:max-w-[16rem] truncate rounded-full border border-gray-200 bg-white px-2.5 py-1 text-xs text-gray-700 hover:border-orange-300 hover:bg-orange-50 hover:text-orange-700"
+                      className={`max-w-full sm:max-w-[16rem] truncate ${CHIP_BUTTON}`}
                     >
                       {choice.label}: {choice.value}
                     </button>
@@ -2981,7 +3022,7 @@ export default function QuotationPage() {
               )}
 
               {(q.conditions || []).map((cond, idx) => (
-                <div key={cond.id} className="p-3 bg-gray-50 border border-gray-200 rounded-lg space-y-2 relative">
+                <div key={cond.id} className={`${SUBCARD} p-3 bg-gray-50 space-y-2 relative`}>
                   <button
                     type="button"
                     aria-label={`ลบเงื่อนไข ${cond.label || idx + 1}`}
@@ -2989,14 +3030,14 @@ export default function QuotationPage() {
                       ...prev,
                       conditions: (prev.conditions || []).filter(c => c.id !== cond.id)
                     }))}
-                    className="absolute top-2 right-2 text-gray-400 hover:text-red-500"
+                    className={`absolute top-2 right-2 rounded-md text-gray-400 hover:text-red-500 ${FOCUS_RING}`}
                   >
                     <svg aria-hidden="true" className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"/></svg>
                   </button>
                   <div className="pr-8 space-y-2">
                     <input
                       placeholder="หัวข้อ (เช่น เงื่อนไขชำระเงิน)"
-                      className={`${inputCls} font-bold text-gray-800`}
+                      className={`${INPUT} font-bold text-gray-800`}
                       value={cond.label}
                       onChange={(e) => {
                         const value = e.target.value;
@@ -3009,7 +3050,7 @@ export default function QuotationPage() {
                     <textarea
                       rows={2}
                       placeholder="รายละเอียด"
-                      className={`${inputCls} resize-y`}
+                      className={`${INPUT} resize-y`}
                       value={cond.value}
                       onChange={(e) => {
                         const value = e.target.value;
@@ -3024,8 +3065,8 @@ export default function QuotationPage() {
               ))}
             </div>
             <div>
-              <label className={labelCls}>หมายเหตุเพิ่มเติม</label>
-              <textarea rows={2} className={`${inputCls} resize-y`} value={q.note} onChange={(e) => set("note", e.target.value)} />
+              <label className={LABEL}>หมายเหตุเพิ่มเติม</label>
+              <textarea rows={2} className={`${INPUT} resize-y`} value={q.note} onChange={(e) => set("note", e.target.value)} />
             </div>
           </section>
 
@@ -3037,19 +3078,26 @@ export default function QuotationPage() {
               type="button"
               onClick={() => setSellerUi({ docId: q.id, open: !sellerExpanded })}
               aria-expanded={sellerExpanded}
-              className="w-full flex items-center justify-between gap-3 text-left"
+              className={`w-full flex items-start gap-2.5 py-1 text-left rounded-lg ${FOCUS_RING}`}
             >
-              <span className="min-w-0">
-                <span className={`block ${H2}`}>ผู้เสนอราคา (พนักงานขาย / บริษัทเรา)</span>
+              <SectionBadge n={5} />
+              <span className="min-w-0 flex-1">
+                {/* The parenthetical stays on one line (it moves down whole when
+                    it does not fit, never breaking inside "บริษัทเรา"); a <small>,
+                    not a span, which the form's heading-order test reads. */}
+                <span className={`block ${SECTION_HEADING}`}>
+                  ผู้เสนอราคา{" "}
+                  <small className="whitespace-nowrap text-sm font-medium text-gray-500">(พนักงานขาย / บริษัทเรา)</small>
+                </span>
                 {!sellerExpanded && (
-                  <span className="block truncate text-xs text-gray-500 mt-0.5" data-testid="seller-summary">
+                  <span className={`block truncate mt-0.5 ${HINT}`} data-testid="seller-summary">
                     {[q.sellerName, q.companyPhone && `โทร ${q.companyPhone}`, q.companyTaxId && `เลขภาษี ${q.companyTaxId}`]
                       .filter(Boolean)
                       .join(" · ")}
                   </span>
                 )}
               </span>
-              <svg aria-hidden="true" className={`w-4 h-4 shrink-0 text-gray-400 transition-transform ${sellerExpanded ? "rotate-180" : ""}`} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7" /></svg>
+              <svg aria-hidden="true" className={`w-4 h-4 mt-1 shrink-0 text-gray-400 transition-transform ${sellerExpanded ? "rotate-180" : ""}`} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7" /></svg>
             </button>
             {sellerExpanded && (
               <div className="space-y-3 pt-1">
@@ -3078,28 +3126,28 @@ export default function QuotationPage() {
                 />
                 <div className="grid grid-cols-2 gap-3">
                   <div className="col-span-2">
-                    <label className={labelCls}>ชื่อเซลล์</label>
-                    <input id="quote-seller-name" className={inputCls} value={q.sellerName} onChange={(e) => set("sellerName", e.target.value)} />
+                    <label className={LABEL}>ชื่อเซลล์</label>
+                    <input id="quote-seller-name" className={INPUT} value={q.sellerName} onChange={(e) => set("sellerName", e.target.value)} />
                   </div>
                   <div>
-                    <label className={labelCls}>โทร (เซลล์)</label>
-                    <input className={inputCls} value={q.sellerPhone} onChange={(e) => set("sellerPhone", e.target.value)} />
+                    <label className={LABEL}>โทร (เซลล์)</label>
+                    <input className={INPUT} value={q.sellerPhone} onChange={(e) => set("sellerPhone", e.target.value)} />
                   </div>
                   <div>
-                    <label className={labelCls}>อีเมล (เซลล์)</label>
-                    <input className={inputCls} value={q.sellerEmail} onChange={(e) => set("sellerEmail", e.target.value)} />
+                    <label className={LABEL}>อีเมล (เซลล์)</label>
+                    <input className={INPUT} value={q.sellerEmail} onChange={(e) => set("sellerEmail", e.target.value)} />
                   </div>
                   <div>
-                    <label className={labelCls}>โทรบริษัท</label>
-                    <input className={inputCls} value={q.companyPhone} onChange={(e) => set("companyPhone", e.target.value)} />
+                    <label className={LABEL}>โทรบริษัท</label>
+                    <input className={INPUT} value={q.companyPhone} onChange={(e) => set("companyPhone", e.target.value)} />
                   </div>
                   <div>
-                    <label className={labelCls}>อีเมลบริษัท</label>
-                    <input className={inputCls} value={q.companyEmail} onChange={(e) => set("companyEmail", e.target.value)} />
+                    <label className={LABEL}>อีเมลบริษัท</label>
+                    <input className={INPUT} value={q.companyEmail} onChange={(e) => set("companyEmail", e.target.value)} />
                   </div>
                   <div className="col-span-2">
-                    <label className={labelCls}>เลขผู้เสียภาษี (บริษัทเรา)</label>
-                    <input className={inputCls} placeholder="0-0000-00000-00-0" value={q.companyTaxId}
+                    <label className={LABEL}>เลขผู้เสียภาษี (บริษัทเรา)</label>
+                    <input className={INPUT} placeholder="0-0000-00000-00-0" value={q.companyTaxId}
                       onChange={(e) => set("companyTaxId", e.target.value)} />
                   </div>
                 </div>

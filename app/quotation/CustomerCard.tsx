@@ -1,4 +1,5 @@
 "use client";
+import { SMALL_SECONDARY_BUTTON } from "./formStyles";
 
 /**
  * Who the quotation is for, as a card — shown in the form instead of the five
@@ -44,18 +45,10 @@ export default function CustomerCard({
         {reach && <p className="break-words">{reach}</p>}
       </div>
       <div className="flex flex-wrap gap-2">
-        <button
-          type="button"
-          onClick={onEdit}
-          className="px-3 py-1.5 rounded-lg border border-gray-200 bg-white text-gray-700 text-sm font-semibold hover:bg-gray-50 transition"
-        >
+        <button type="button" onClick={onEdit} className={SMALL_SECONDARY_BUTTON}>
           แก้ไขรายละเอียด
         </button>
-        <button
-          type="button"
-          onClick={onChange}
-          className="px-3 py-1.5 rounded-lg border border-gray-200 bg-white text-gray-700 text-sm font-semibold hover:bg-gray-50 transition"
-        >
+        <button type="button" onClick={onChange} className={SMALL_SECONDARY_BUTTON}>
           เปลี่ยนลูกค้า
         </button>
       </div>

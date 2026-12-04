@@ -1007,6 +1007,30 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
     text; the layout was checked by printing the real rendered DOM to PDF in
     headless Chrome (3 / 14 / 45 lines, edit and view-only, both
     `FitToWidth` states). Change this CSS and that check is due again.
+  - **F — the form's look.** Only the FORM was touched; `#quote-sheet`, the PDF
+    and the print are byte-for-byte what they were (a golden copy of the sheet's
+    markup is pinned in `__tests__/pages/fixtures/`). The look is one set of
+    constants in [`formStyles.ts`](./app/quotation/formStyles.ts) — cards, headings,
+    labels, `INPUT`, `PICKER`, `DATE_INPUT`, three button kinds (the toolbar's
+    `min-h-10`, small `h-8`, chip `h-7`) and `FOCUS_RING`, the ONE orange
+    `focus-visible:` ring every input, textarea and button wears — shared with
+    `CustomerCard` and `QuoteSummaryBar`; a new control takes its classes from there,
+    not from a one-off string. The shared `SearchableDropdown` and `DatePicker`
+    are NOT restyled: the ring and the sizes reach them through the
+    `buttonClassName` / `className` they already take. The five sections carry a
+    round orange number badge ([`SectionHeading.tsx`](./app/quotation/SectionHeading.tsx)),
+    `aria-hidden`, so a heading's accessible name is still just its words; the
+    fifth section is a disclosure button, not an `h2`, and keeps its badge as the
+    button's first child (the heading-order test reads it that way). The toolbar is
+    three `role="group"`s — navigation, the document's state (title, status,
+    autosave time), actions — wrapping tidily on a phone; it is wider than the
+    page (`max-w-[1536px]`) so all three still fit one line at 1440 px, as the
+    sheet's pane sticks at 90px under it. Below sm the sticky wrapper is
+    `max-sm:contents` (pure CSS), so the toolbar row scrolls away and only the tabs
+    strip stays pinned (`max-sm:sticky`, against the page container); from sm up the
+    whole toolbar is pinned with the tabs inside, as before. Layout cannot be tested
+    in jsdom: it was checked by rendering the real DOM in headless Chrome at 1440,
+    768 and 390 px.
 
 **The saved list (`/quotation/saved`)** lists the saved quotations, with a
 search box and a **date range** — it was a tab of the old `/billing/saved` until
