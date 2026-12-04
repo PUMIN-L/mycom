@@ -238,13 +238,17 @@ async function trimRevisions(
  * update simply never runs. Swallowing the error would be worse — a trim can
  * only fail for a real reason, and a housekeeping DELETE that quietly stops
  * working is how the unbounded growth this exists to fix comes back.
+ *
+ * RETURNS THE ID of the snapshot it wrote. Most callers ignore it; the guided
+ * word change on /customers hands it to the screen so that "เลิกทำ" can name
+ * the exact snapshot to put back.
  */
 export async function saveRevision(
   entityType: RevisionEntityType,
   entityId: string,
   data: unknown,
   conn?: Queryable
-): Promise<void> {
+): Promise<string> {
   const q: Queryable = conn ?? { query: (sql, params) => query(sql, params) };
   const id = crypto.randomUUID();
 
@@ -261,6 +265,7 @@ export async function saveRevision(
   );
 
   await trimRevisions(entityType, entityId, id, q);
+  return id;
 }
 
 /** History for one entity, newest first. */
@@ -283,4 +288,30 @@ export async function getRevision(id: string): Promise<Revision | null> {
     [id]
   );
   return rows.length > 0 ? rowToRevision(rows[0]) : null;
+}
+
+/**
+ * Several revisions by id in ONE query, keyed by id; an id that does not exist
+ * (or was trimmed away by `REVISION_KEEP`) is simply absent from the map.
+ *
+ * Pass `conn` from inside `withTransaction()` to read through the
+ * transaction's own connection — the undo of a guided word change reads up to a
+ * hundred snapshots in the same transaction that writes the notes back.
+ */
+export async function getRevisions(
+  ids: string[],
+  conn?: Queryable
+): Promise<Map<string, Revision>> {
+  const found = new Map<string, Revision>();
+  if (ids.length === 0) return found;
+  const q: Queryable = conn ?? { query: (sql, params) => query(sql, params) };
+  const result = (await q.query(
+    `SELECT * FROM revisions WHERE id IN (${ids.map(() => "?").join(", ")})`,
+    ids
+  )) as [RowDataPacket[], unknown];
+  for (const row of result?.[0] ?? []) {
+    const revision = rowToRevision(row);
+    found.set(revision.id, revision);
+  }
+  return found;
 }

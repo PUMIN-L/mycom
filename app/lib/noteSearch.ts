@@ -978,11 +978,99 @@ export function countMatches(
 
 // ── Replacing ────────────────────────────────────────────────────────────────
 
+/** One place the term was found in a note, and whether the change leaves it
+ *  alone. `[start, end)` indexes into the ORIGINAL note. */
+export interface ReplaceOccurrence {
+  start: number;
+  end: number;
+  /** The text here is already part of the new word — see `planReplace`. */
+  skip: boolean;
+}
+
 /**
- * The note with every match replaced, or `null` when the replace is REFUSED
- * (an over-long note, a zero-length match, or more matches than
- * `NOTE_MATCH_SCAN_CAP`). Null is never "no change" — a note with no matches
- * comes back unchanged, as a string.
+ * What changing a note WILL do. The screen draws its preview from this and the
+ * server writes `next` from it — both call `planReplace`, which is the only
+ * place the new note is computed, so what was previewed and what is written
+ * cannot drift apart.
+ */
+export interface ReplacePlan {
+  /** The note with every NON-skipped occurrence replaced; the note itself,
+   *  unchanged, when there was nothing to change; `null` when it is UNSAFE
+   *  (see `planReplace`) — never "no change". */
+  next: string | null;
+  /** Occurrences that are replaced. */
+  changed: number;
+  /** Occurrences left alone because they are already part of the new word. */
+  skipped: number;
+  /** Every occurrence found, changed and skipped alike, in note order. Empty
+   *  when `next` is null. */
+  occurrences: ReplaceOccurrence[];
+}
+
+function unsafePlan(): ReplacePlan {
+  return { next: null, changed: 0, skipped: 0, occurrences: [] };
+}
+
+/**
+ * The same letter-case folding the matcher's `i` flag uses (ECMAScript
+ * `Canonicalize` for a non-unicode pattern): one UTF-16 unit at a time, upper-
+ * cased, unless that yields more than one unit or would turn a non-ASCII
+ * character into an ASCII one. Folding per unit — not `toLowerCase()` over the
+ * whole string — keeps every index aligned with the original text, which the
+ * skip rule below depends on. Thai has no case, so it passes through untouched.
+ */
+function foldCase(text: string): string {
+  let out = "";
+  for (let i = 0; i < text.length; i++) {
+    const unit = text[i];
+    const upper = unit.toUpperCase();
+    out +=
+      upper.length !== 1 || (unit.charCodeAt(0) >= 128 && upper.charCodeAt(0) < 128)
+        ? unit
+        : upper;
+  }
+  return out;
+}
+
+/** Every index at which the term occurs inside the replacement — overlapping
+ *  occurrences included, because "the new word already stands here" can be true
+ *  of any of them (`aa` is at 0 AND at 1 of `aaa`). */
+function termOffsetsIn(
+  value: string,
+  matcher: NoteMatcher,
+  budget: NoteScanBudget,
+  label: string | null
+): number[] {
+  const offsets: number[] = [];
+  if (value === "") return offsets;
+  const regex = matcher.regex();
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(value)) !== null) {
+    if (match[0].length === 0) break;
+    offsets.push(match.index);
+    if (offsets.length >= NOTE_MATCH_SCAN_CAP) break;
+    // The regex is global, so the next search starts where it is told to: one
+    // past this start, not past this match's end.
+    regex.lastIndex = match.index + 1;
+    budget.check(label);
+  }
+  return offsets;
+}
+
+/**
+ * What changing `note` by `replacement` will do: how many occurrences are
+ * replaced, how many are left alone, and the finished note.
+ *
+ * THE SKIP RULE — and why it exists. Thai has no spaces, so the term "เวอร์"
+ * matches INSIDE "เวอร์เนีย". Replacing blindly, "เวอร์" → "เวอร์เนีย" turns an
+ * existing "เวอร์เนีย" into "เวอร์เนียเนีย". So an occurrence is SKIPPED when it
+ * is already part of the new word: for a position k at which the TERM occurs
+ * inside the REPLACEMENT (every such k, not only the first), the occurrence
+ * `[start, end)` is skipped when the note holds the whole replacement starting at
+ * `start - k`. Letter case is folded when — and only when — the matcher folds it
+ * (Aa off). A replacement that does not contain the term never skips anything.
+ * A skipped occurrence is copied through byte for byte, like everything else
+ * outside a replaced span.
  *
  * The replacement is LITERAL. This walks the note and splices, rather than
  * calling `String.prototype.replace`, for two reasons that both matter here:
@@ -1001,13 +1089,83 @@ export function countMatches(
  * byte. A customer note is dated lines, and the line breaks are what make it
  * readable as "what was said on which day".
  *
+ * `next` is `null` — UNSAFE — for an over-long note, a zero-length match, or
+ * more occurrences than `NOTE_MATCH_SCAN_CAP` (skipped ones count). Null is
+ * never "no change": a note with nothing to change comes back as itself.
+ *
  * THROWS `NoteScanBudgetError` when the pass runs out of time, on the same
- * schedule as `findMatches`. A refusal of one note is `null`; running out of
- * time is not a refusal of one note, it is the pass giving up, and the two must
- * not arrive through the same channel — the browser builds its confirm dialog
- * by calling this for up to 100 customers in a row, and "this customer cannot
- * be replaced" and "stop, the machine is bogged down" are different sentences
- * to put in front of an admin.
+ * schedule as `findMatches`. A refusal of one note is `next: null`; running out
+ * of time is not a refusal of one note, it is the pass giving up, and the two
+ * must not arrive through the same channel — the browser builds its preview by
+ * calling this for up to 100 customers in a row, and "this customer cannot be
+ * changed" and "stop, the machine is bogged down" are different sentences to put
+ * in front of an admin.
+ */
+export function planReplace(
+  note: string | null | undefined,
+  matcher: NoteMatcher,
+  replacement: string | null | undefined,
+  options?: NoteScanOptions
+): ReplacePlan {
+  const text = String(note ?? "");
+  if (text.length > NOTE_SEARCH_MAX_INPUT_LENGTH) return unsafePlan();
+
+  // An empty replacement still computes (the old applyReplace did, and the
+  // store test for it stays): the guided change refuses it at the door
+  // (`validateReplacement`), and here it is simply a deletion with no skips.
+  const value = String(replacement ?? "");
+
+  const budget = options?.budget ?? createScanBudget();
+  const label = options?.label ?? null;
+  budget.check(label);
+
+  const offsets = termOffsetsIn(value, matcher, budget, label);
+  // Folded once per note, and only when the skip rule can apply at all.
+  const folds = offsets.length > 0 && !matcher.matchCase;
+  const haystack = folds ? foldCase(text) : text;
+  const needle = folds ? foldCase(value) : value;
+
+  const regex = matcher.regex();
+  const occurrences: ReplaceOccurrence[] = [];
+  let out = "";
+  let cursor = 0;
+  let changed = 0;
+  let skipped = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = regex.exec(text)) !== null) {
+    // Backstop for a zero-width pattern that got past `buildMatcher`: refuse
+    // the whole note rather than splice the replacement in at every position.
+    if (match[0].length === 0) return unsafePlan();
+    if (occurrences.length >= NOTE_MATCH_SCAN_CAP) return unsafePlan();
+
+    const start = match.index;
+    const end = start + match[0].length;
+    // `startsWith(needle, from)` is false when the note is too short to hold
+    // the replacement there, which covers the end of the note; a negative
+    // `from` (the term sits nearer the start than its place in the replacement)
+    // is skipped explicitly.
+    const skip = offsets.some((k) => start - k >= 0 && haystack.startsWith(needle, start - k));
+    occurrences.push({ start, end, skip });
+
+    if (skip) {
+      skipped++;
+    } else {
+      out += text.slice(cursor, start) + value;
+      cursor = end;
+      changed++;
+    }
+    budget.check(label);
+  }
+
+  return { next: out + text.slice(cursor), changed, skipped, occurrences };
+}
+
+/**
+ * The note with every occurrence replaced, or `null` when the replace is
+ * REFUSED — `planReplace(...).next`, nothing more, so the server's write and the
+ * screen's preview are the one computation. See `planReplace` for the rules
+ * (the skip rule, the literal replacement, the unsafe cases, the budget).
  */
 export function applyReplace(
   note: string | null | undefined,
@@ -1015,35 +1173,50 @@ export function applyReplace(
   replacement: string | null | undefined,
   options?: NoteScanOptions
 ): string | null {
-  const text = String(note ?? "");
-  if (text.length > NOTE_SEARCH_MAX_INPUT_LENGTH) return null;
+  return planReplace(note, matcher, replacement, options).next;
+}
 
-  // An empty replacement is allowed on purpose: it means "delete this word",
-  // which is a real and reasonable thing to want. The confirm dialog says so
-  // in words rather than showing an empty arrow.
-  const value = String(replacement ?? "");
+// ── Showing what will change ─────────────────────────────────────────────────
 
-  const budget = options?.budget ?? createScanBudget();
-  const label = options?.label ?? null;
-  budget.check(label);
+/** One changed occurrence with the text around it — TEXT ONLY. The screen draws
+ *  `old` struck through, the new word after it, and the rest as it is; nothing
+ *  here is ever rendered as markup. */
+export interface PreviewPiece {
+  before: string;
+  old: string;
+  after: string;
+  /** The window was cut off at this end, i.e. show a "…". */
+  prefixTruncated: boolean;
+  suffixTruncated: boolean;
+}
 
-  const regex = matcher.regex();
-  let out = "";
-  let cursor = 0;
-  let replaced = 0;
-  let match: RegExpExecArray | null;
-
-  while ((match = regex.exec(text)) !== null) {
-    // Backstop for a zero-width pattern that got past `buildMatcher`: refuse
-    // the whole note rather than splice the replacement in at every position.
-    if (match[0].length === 0) return null;
-    if (++replaced > NOTE_MATCH_SCAN_CAP) return null;
-    out += text.slice(cursor, match.index) + value;
-    cursor = match.index + match[0].length;
-    budget.check(label);
+/**
+ * The first `limit` CHANGED occurrences of a plan, each with `context`
+ * characters of the real note on either side. Skipped occurrences are not
+ * listed (nothing about them changes); an unsafe plan has none.
+ */
+export function previewPieces(
+  note: string,
+  plan: ReplacePlan,
+  context: number = NOTE_SNIPPET_CONTEXT,
+  limit: number = Number.POSITIVE_INFINITY
+): PreviewPiece[] {
+  const pieces: PreviewPiece[] = [];
+  if (plan.next === null) return pieces;
+  for (const occurrence of plan.occurrences) {
+    if (occurrence.skip) continue;
+    if (pieces.length >= limit) break;
+    const from = Math.max(0, occurrence.start - context);
+    const to = Math.min(note.length, occurrence.end + context);
+    pieces.push({
+      before: note.slice(from, occurrence.start),
+      old: note.slice(occurrence.start, occurrence.end),
+      after: note.slice(occurrence.end, to),
+      prefixTruncated: from > 0,
+      suffixTruncated: to < note.length,
+    });
   }
-
-  return out + text.slice(cursor);
+  return pieces;
 }
 
 // ── Envelope validation ──────────────────────────────────────────────────────
@@ -1063,13 +1236,62 @@ export function validateReplaceItemCount(count: number): string | null {
   return null;
 }
 
-/** The Thai error for an over-long replacement, or null. */
-export function validateReplacement(replacement: string): string | null {
+/** The Thai error for a batch of undo items that is empty or too large, or
+ *  null. Same rule as the change itself — a refusal, never a trim. */
+export function validateUndoItemCount(count: number): string | null {
+  if (!Number.isInteger(count) || count < 1) {
+    return "กรุณาระบุอย่างน้อย 1 รายที่ต้องการเลิกทำ";
+  }
+  if (count > NOTE_REPLACE_MAX_ITEMS) {
+    return (
+      `เลิกทำได้ครั้งละไม่เกิน ${NOTE_REPLACE_MAX_ITEMS} ราย แต่ส่งมา ${count} ราย ` +
+      "กรุณาแบ่งเป็นหลายครั้ง (ระบบไม่ตัดส่วนเกินทิ้งให้ เพราะการเลิกทำแค่บางส่วนแล้วบอกว่าสำเร็จ อันตรายกว่าการปฏิเสธ)"
+    );
+  }
+  return null;
+}
+
+/** The two refusals of the new word that are NOT about its length. Exported so
+ *  the route can use the very same sentence for a word that the sanitiser
+ *  empties on the way in. */
+export const NOTE_REPLACEMENT_REASONS = {
+  /** No accidental delete: an empty new word would wipe the term out of every
+   *  note it touches. Deleting a word is done by hand, one customer at a time. */
+  empty: "กรุณาพิมพ์คำใหม่ — ถ้าต้องการลบคำ ให้เปิดแก้ในหน้าต่างลูกค้าทีละราย",
+  sameAsTerm: "คำใหม่เหมือนคำเดิม",
+} as const;
+
+/**
+ * The Thai reason the NEW WORD of a change may not be used, or null.
+ *
+ * The browser shows this under the box while the word is being typed and the
+ * route enforces it, so the two cannot disagree. Three refusals, in this order:
+ * empty (see `NOTE_REPLACEMENT_REASONS.empty`), longer than
+ * `NOTE_REPLACEMENT_MAX_LENGTH`, and — when `term` is given — equal to the term,
+ * folded the way the matcher folds (Aa off by default) because "company" →
+ * "COMPANY" is a no-op to a search that ignores case. In regular-expression mode
+ * the term is a pattern and not a word, so it is not compared.
+ *
+ * Only the EMPTY string is the accidental delete; a single space is a word.
+ */
+export function validateReplacement(
+  replacement: string,
+  term?: string,
+  options?: { matchCase?: boolean; useRegex?: boolean }
+): string | null {
+  if (replacement === "") return NOTE_REPLACEMENT_REASONS.empty;
   if (replacement.length > NOTE_REPLACEMENT_MAX_LENGTH) {
     return (
       `คำแทนที่ยาวเกินไป ใช้ได้ไม่เกิน ${NOTE_REPLACEMENT_MAX_LENGTH} ตัวอักษร ` +
       `(บันทึกของลูกค้าหนึ่งรายเก็บได้ทั้งหมดไม่เกิน ${CUSTOMER_NOTE_MAX_LENGTH} ตัวอักษรอยู่แล้ว)`
     );
+  }
+  if (term !== undefined && options?.useRegex !== true) {
+    const same =
+      options?.matchCase === true
+        ? replacement === term
+        : foldCase(replacement) === foldCase(term);
+    if (same) return NOTE_REPLACEMENT_REASONS.sameAsTerm;
   }
   return null;
 }

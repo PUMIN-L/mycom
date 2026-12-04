@@ -7,6 +7,7 @@ import {
 } from "../../../lib/customerNoteSearchStore";
 import type { NoteReplaceItem } from "../../../lib/customerNoteSearchStore";
 import {
+  NOTE_REPLACEMENT_REASONS,
   NOTE_SEARCH_MAX_INPUT_LENGTH,
   boundIncomingTerm,
   buildMatcher,
@@ -21,10 +22,17 @@ import {
  * Body: `{ term, matchCase, useRegex, replacement, items: [{ customerId,
  * expectedNote }] }`
  *
+ * The guided "เปลี่ยนคำนี้…" on /customers (CustomerNoteSearchPanel) sends this.
  * Rewrites the "บันทึกลูกค้า" call log of the listed customers — real business
  * history, years of it — so every guard on this path is enforced HERE and not
  * only in the browser. A disabled button is a courtesy; this is the control.
  *
+ *   • The new word may not be EMPTY and may not equal the term (no accidental
+ *     delete — a word is deleted by hand, one customer at a time).
+ *   • An occurrence that is already part of the new word is skipped
+ *     (`planReplace`, the same function the screen previews with).
+ *   • Each replaced customer comes back with `revisionId` and `note`, which
+ *     the screen sends to `POST /api/customers/note-replace/undo` for "เลิกทำ".
  *   • The pattern goes through `buildMatcher`, the same function the screen
  *     validates with, which refuses anything that can match the empty string.
  *     A hand-built request carrying `.*` is refused before a transaction is
@@ -65,9 +73,9 @@ export const POST = withRoute(
     const built = buildMatcher({ term, matchCase, useRegex });
     if (!built.ok) return jsonError(built.reason, 400);
 
-    // An empty replacement is allowed and means "delete this word" — a real
-    // thing to want, and the confirm dialog says so in words rather than
-    // showing an arrow pointing at nothing.
+    // An EMPTY replacement is refused (as is one equal to the term): the guided
+    // change has no "delete this word" — that is done by hand, in the customer
+    // window, one customer at a time.
     //
     // MEASURED BEFORE SANITISING, because that is the string the admin typed
     // and the string `CustomerNoteSearchPanel` measured before it let him press
@@ -84,9 +92,17 @@ export const POST = withRoute(
       0,
       NOTE_SEARCH_MAX_INPUT_LENGTH
     );
-    const replacementError = validateReplacement(rawReplacement);
+    const replacementError = validateReplacement(rawReplacement, built.matcher.term, {
+      matchCase,
+      useRegex,
+    });
     if (replacementError) return jsonError(replacementError, 400);
     const replacement = sanitizePlainText(rawReplacement);
+    // The sanitiser removes real HTML tags, so "<b></b>" arrives as "" — an
+    // empty word by the back door, which would delete the term everywhere.
+    // Refused with the same sentence. (Equal-to-the-term after sanitising needs
+    // no check: every occurrence is then already "the new word" and is skipped.)
+    if (replacement === "") return jsonError(NOTE_REPLACEMENT_REASONS.empty, 400);
 
     const rawItems = payload.items;
     if (!Array.isArray(rawItems) || rawItems.length === 0) {

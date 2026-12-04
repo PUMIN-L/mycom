@@ -19,12 +19,14 @@ import {
   NoteReplaceRefusedError,
   replaceInNotes,
   searchNotes,
+  undoNoteReplace,
 } from '@/app/lib/customerNoteSearchStore';
 import {
   CUSTOMER_NOTE_MAX_LENGTH,
   NOTE_REPLACE_MAX_ITEMS,
   NOTE_SEARCH_MAX_INPUT_LENGTH,
   buildMatcher,
+  planReplace,
 } from '@/app/lib/noteSearch';
 import type { NoteMatcher } from '@/app/lib/noteSearch';
 
@@ -664,5 +666,403 @@ describe('replaceInNotes — the staleness guard compares the note to itself', (
     });
     expect(report.results[0].code).toBe('stale');
     expect(updates()).toEqual([]);
+  });
+});
+
+// ════════════════════════════════════════════════════════════════════════════
+// The skip rule runs on the SERVER too — what is written is what was previewed
+// ════════════════════════════════════════════════════════════════════════════
+
+describe('replaceInNotes — an occurrence already part of the new word is skipped', () => {
+  it('เวอร์ → เวอร์เนีย writes "เวอร์เนีย และ เวอร์เนีย", never "เวอร์เนียเนีย"', async () => {
+    const note = 'เวอร์ และ เวอร์เนีย';
+    scriptTx([customer({ id: 'c1', note })]);
+    const report = await replaceInNotes({
+      matcher: matcher('เวอร์'),
+      replacement: 'เวอร์เนีย',
+      items: [{ customerId: 'c1', expectedNote: note }],
+    });
+
+    expect(report.replacedCount).toBe(1);
+    const update = conn.query.mock.calls.find((c) => /^UPDATE\b/i.test(sqlOf(c)))!;
+    expect(update[1][0]).toBe('เวอร์เนีย และ เวอร์เนีย');
+    expect(String(update[1][0])).not.toContain('เนียเนีย');
+    // The two occurrences were FOUND; one was left alone.
+    expect(report.results[0].matchCount).toBe(2);
+  });
+
+  it('a customer whose every occurrence is skipped is "unchanged": no UPDATE, no revision', async () => {
+    const note = 'ส่งเวอร์เนีย ให้ลูกค้าแล้ว';
+    scriptTx([customer({ id: 'c1', note })]);
+    const report = await replaceInNotes({
+      matcher: matcher('เวอร์'),
+      replacement: 'เวอร์เนีย',
+      items: [{ customerId: 'c1', expectedNote: note }],
+    });
+    expect(report.results[0].status).toBe('unchanged');
+    expect(report.unchangedCount).toBe(1);
+    expect(report.replacedCount).toBe(0);
+    expect(updates()).toEqual([]);
+    expect(revisionInserts()).toHaveLength(0);
+  });
+
+  it('the server and the screen compute the new note with the SAME function', async () => {
+    // The preview calls `planReplace`; the store must write exactly its `next`.
+    const note = '1/9/26 ถาม เวอร์ ราคา\n2/9/26 ส่งเวอร์เนีย ไปแล้ว\n3/9/26 เวอร์';
+    scriptTx([customer({ id: 'c1', note })]);
+    await replaceInNotes({
+      matcher: matcher('เวอร์'),
+      replacement: 'เวอร์เนีย',
+      items: [{ customerId: 'c1', expectedNote: note }],
+    });
+    const written = conn.query.mock.calls.find((c) => /^UPDATE\b/i.test(sqlOf(c)))![1][0];
+    expect(written).toBe(planReplace(note, matcher('เวอร์'), 'เวอร์เนีย').next);
+  });
+});
+
+describe('replaceInNotes — each replaced customer carries what the undo needs', () => {
+  it('revisionId is the snapshot written just before the UPDATE; note is what was written', async () => {
+    const note = '10/9/26 ตามเรื่องเวอร์เนีย';
+    scriptTx([customer({ id: 'c1', note })]);
+    const report = await replaceInNotes({
+      matcher: matcher('เวอร์เนีย'),
+      replacement: 'คาลิปเปอร์',
+      items: [{ customerId: 'c1', expectedNote: note }],
+    });
+
+    const [result] = report.results;
+    expect(result.status).toBe('replaced');
+    const insert = revisionInserts()[0];
+    expect(result.revisionId).toBe(insert[1][0]); // the INSERT's own id
+    expect(result.note).toBe('10/9/26 ตามเรื่องคาลิปเปอร์');
+    const update = conn.query.mock.calls.find((c) => /^UPDATE\b/i.test(sqlOf(c)))!;
+    expect(result.note).toBe(update[1][0]);
+    // The snapshot holds the OLD note — it is what the undo puts back.
+    expect(JSON.parse(insert[1][3]).note).toBe(note);
+  });
+
+  it('two customers get two different revision ids', async () => {
+    scriptTx([
+      customer({ id: 'c1', note: 'เวอร์เนีย ก' }),
+      customer({ id: 'c2', note: 'เวอร์เนีย ข' }),
+    ]);
+    const report = await replaceInNotes({
+      matcher: matcher('เวอร์เนีย'),
+      replacement: 'x',
+      items: [
+        { customerId: 'c1', expectedNote: 'เวอร์เนีย ก' },
+        { customerId: 'c2', expectedNote: 'เวอร์เนีย ข' },
+      ],
+    });
+    const ids = report.results.map((r) => r.revisionId);
+    expect(ids.every((id) => typeof id === 'string' && id.length > 0)).toBe(true);
+    expect(new Set(ids).size).toBe(2);
+  });
+
+  it('refused and unchanged customers carry null for both', async () => {
+    scriptTx([
+      customer({ id: 'c1', note: 'มีคนแก้ไปแล้ว' }),
+      customer({ id: 'c2', note: 'ไม่มีคำนั้น' }),
+    ]);
+    const report = await replaceInNotes({
+      matcher: matcher('เวอร์เนีย'),
+      replacement: 'x',
+      items: [
+        { customerId: 'c1', expectedNote: 'เวอร์เนีย' },
+        { customerId: 'c2', expectedNote: 'ไม่มีคำนั้น' },
+        { customerId: 'ghost', expectedNote: 'เวอร์เนีย' },
+      ],
+    });
+    expect(report.results.map((r) => r.status)).toEqual(['refused', 'unchanged', 'refused']);
+    for (const result of report.results) {
+      expect(result.revisionId).toBeNull();
+      expect(result.note).toBeNull();
+    }
+  });
+});
+
+// ════════════════════════════════════════════════════════════════════════════
+// undoNoteReplace — "เลิกทำ"
+//
+// It puts back, per customer, the note the change snapshotted — but ONLY while
+// the note is still exactly what the change wrote. A note edited since is named
+// and left alone: an undo that overwrote somebody's later work would be worse
+// than the change it undoes.
+// ════════════════════════════════════════════════════════════════════════════
+
+describe('undoNoteReplace', () => {
+  const OLD = '10/9/26 ตามเรื่องเวอร์เนีย';
+  const CHANGED = '10/9/26 ตามเรื่องคาลิปเปอร์';
+
+  /** A `revisions` row as the grouped read returns it. */
+  const snapshot = (over: Partial<Record<string, unknown>> = {}) => ({
+    id: 'rev-1',
+    entityType: 'customer',
+    entityId: 'c1',
+    data: JSON.stringify({ name: 'สมชาย', note: OLD }),
+    createdAt: '2026-12-04T10:00:00.000Z',
+    ...over,
+  });
+
+  /** Script the connection for an undo: the locking read of `customers`, the
+   *  grouped read of `revisions`, the revision-ceiling SELECT (nothing over the
+   *  ceiling) and one affected row for every write. */
+  function scriptUndo(customers: unknown[], revisions: unknown[], affectedRows = 1) {
+    conn.query.mockReset().mockImplementation((sql: string) => {
+      if (/^\s*SELECT/i.test(sql)) {
+        if (/FROM customers/i.test(sql)) return Promise.resolve([customers]);
+        if (/FROM revisions WHERE id IN/i.test(sql)) return Promise.resolve([revisions]);
+        return Promise.resolve([[]]);
+      }
+      return Promise.resolve([{ affectedRows }]);
+    });
+  }
+
+  const item = (over: Partial<{ customerId: string; revisionId: string; expectedNote: string }> = {}) => ({
+    customerId: 'c1',
+    revisionId: 'rev-1',
+    expectedNote: CHANGED,
+    ...over,
+  });
+
+  const undoUpdates = () => conn.query.mock.calls.filter((c) => /^UPDATE\b/i.test(sqlOf(c)));
+
+  it('puts the old note back, snapshotting the current one FIRST', async () => {
+    scriptUndo([customer({ id: 'c1', note: CHANGED })], [snapshot()]);
+    const report = await undoNoteReplace([item()]);
+
+    expect(report).toMatchObject({ restoredCount: 1, refusedCount: 0 });
+    expect(report.results[0]).toMatchObject({
+      customerId: 'c1',
+      customerName: 'สมชาย',
+      status: 'restored',
+      code: null,
+    });
+    expect(runTransaction).toHaveBeenCalledTimes(1);
+
+    // The order is the point: nothing is overwritten before its history exists.
+    const order = connSql().map((s) =>
+      /FROM customers/i.test(s) ? 'read-customers'
+        : /FROM revisions WHERE id IN/i.test(s) ? 'read-snapshots'
+        : /INSERT INTO revisions/i.test(s) ? 'revision'
+        : /\brevisions\b/i.test(s) ? 'trim'
+        : /^UPDATE\b/i.test(s) ? 'update'
+        : 'other'
+    );
+    expect(order).toEqual(['read-customers', 'read-snapshots', 'revision', 'trim', 'update']);
+
+    // The snapshot taken now holds the CHANGED note, so the undo is undoable.
+    expect(JSON.parse(revisionInserts()[0][1][3]).note).toBe(CHANGED);
+    expect(revisionInserts()[0][1][1]).toBe('customer');
+    expect(revisionInserts()[0][1][2]).toBe('c1');
+    expect(topQuery).not.toHaveBeenCalled(); // never the pool
+
+    // The write is narrow and guarded by the note we read.
+    const [update] = undoUpdates();
+    expect(sqlOf(update)).toBe('UPDATE customers SET note = ?, noteUpdatedAt = ? WHERE id = ? AND note = ?');
+    expect(update[1]).toEqual([
+      OLD,
+      expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/),
+      'c1',
+      CHANGED,
+    ]);
+  });
+
+  it('reads the customers FOR UPDATE and the snapshots in ONE grouped query each', async () => {
+    scriptUndo(
+      [
+        customer({ id: 'c1', note: CHANGED }),
+        customer({ id: 'c2', name: 'สมหญิง', note: 'ส่ง คาลิปเปอร์' }),
+      ],
+      [
+        snapshot(),
+        snapshot({ id: 'rev-2', entityId: 'c2', data: JSON.stringify({ name: 'สมหญิง', note: 'ส่ง เวอร์เนีย' }) }),
+      ]
+    );
+    const report = await undoNoteReplace([
+      item(),
+      item({ customerId: 'c2', revisionId: 'rev-2', expectedNote: 'ส่ง คาลิปเปอร์' }),
+    ]);
+    expect(report.restoredCount).toBe(2);
+
+    const reads = conn.query.mock.calls.filter((c) => /^\s*SELECT/i.test(sqlOf(c)) && !/ORDER BY/i.test(sqlOf(c)));
+    expect(reads).toHaveLength(2);
+    expect(sqlOf(reads[0])).toContain('FROM customers WHERE id IN (?, ?) FOR UPDATE');
+    expect(reads[0][1]).toEqual(['c1', 'c2']);
+    expect(sqlOf(reads[1])).toContain('FROM revisions WHERE id IN (?, ?)');
+    expect(reads[1][1]).toEqual(['rev-1', 'rev-2']);
+    expect(undoUpdates()).toHaveLength(2);
+    expect(report.results.map((r) => r.customerId)).toEqual(['c1', 'c2']);
+  });
+
+  it('REFUSES a note edited since the change — named, and not overwritten', async () => {
+    scriptUndo([customer({ id: 'c1', note: `${CHANGED}\n11/9/26 มีคนพิมพ์ต่อ` })], [snapshot()]);
+    const report = await undoNoteReplace([item()]);
+
+    expect(report.restoredCount).toBe(0);
+    expect(report.refusedCount).toBe(1);
+    expect(report.results[0]).toMatchObject({ customerName: 'สมชาย', status: 'refused', code: 'stale' });
+    expect(report.results[0].reason).toContain('มีคนแก้บันทึกของรายนี้ต่อหลังจากเปลี่ยนคำ');
+    expect(report.results[0].reason).toContain('กู้คืนเองได้');
+    expect(undoUpdates()).toEqual([]);
+    expect(revisionInserts()).toHaveLength(0);
+  });
+
+  it('refuses when the UPDATE matched nothing (edited between the read and the write)', async () => {
+    scriptUndo([customer({ id: 'c1', note: CHANGED })], [snapshot()], 0);
+    const report = await undoNoteReplace([item()]);
+    expect(report.results[0].code).toBe('stale');
+    expect(report.restoredCount).toBe(0);
+  });
+
+  it('refuses a customer that no longer exists', async () => {
+    scriptUndo([], [snapshot()]);
+    const report = await undoNoteReplace([item()]);
+    expect(report.results[0]).toMatchObject({ status: 'refused', code: 'not_found', customerName: '' });
+    expect(undoUpdates()).toEqual([]);
+  });
+
+  describe('refuses a revision that is not the old note of THIS customer', () => {
+    const cases: Array<[string, unknown[]]> = [
+      ['one that does not exist (or was trimmed away)', []],
+      ['one belonging to another customer', [snapshot({ entityId: 'c2' })]],
+      ['one of another entity type', [snapshot({ entityType: 'product' })]],
+      ['one with no note key', [snapshot({ data: JSON.stringify({ name: 'สมชาย' }) })]],
+      ['one whose note is not text', [snapshot({ data: JSON.stringify({ name: 'สมชาย', note: 42 }) })]],
+      ['one whose data is null', [snapshot({ data: 'null' })]],
+      ['one whose data is a list', [snapshot({ data: '[]' })]],
+      ['one whose data is not JSON', [snapshot({ data: 'not json{' })]],
+      ['one that already equals the current note', [snapshot({ data: JSON.stringify({ note: CHANGED }) })]],
+    ];
+
+    it.each(cases)('%s', async (_label, revisions) => {
+      scriptUndo([customer({ id: 'c1', note: CHANGED })], revisions);
+      const report = await undoNoteReplace([item()]);
+      expect(report.results[0]).toMatchObject({ status: 'refused', code: 'bad_revision' });
+      expect(report.results[0].reason.length).toBeGreaterThan(10);
+      expect(report.restoredCount).toBe(0);
+      expect(undoUpdates()).toEqual([]);
+      expect(revisionInserts()).toHaveLength(0);
+    });
+  });
+
+  it('restores a snapshot whose note was empty — to "" with no stamp, as the hand edit does', async () => {
+    scriptUndo(
+      [customer({ id: 'c1', note: CHANGED })],
+      [snapshot({ data: JSON.stringify({ name: 'สมชาย', note: null }) })]
+    );
+    const report = await undoNoteReplace([item()]);
+    expect(report.restoredCount).toBe(1);
+    expect(undoUpdates()[0][1]).toEqual(['', null, 'c1', CHANGED]);
+  });
+
+  it('puts the note back VERBATIM — it is not re-sanitised (no `&` turned into `&amp;`)', async () => {
+    const raw = '6/9/26 บริษัท A & B <ด่วน> เรื่องเวอร์เนีย';
+    scriptUndo(
+      [customer({ id: 'c1', note: CHANGED })],
+      [snapshot({ data: JSON.stringify({ name: 'สมชาย', note: raw }) })]
+    );
+    await undoNoteReplace([item()]);
+    expect(undoUpdates()[0][1][0]).toBe(raw);
+  });
+
+  it('writes only the note — no other customer column, and never a DELETE of a customer', async () => {
+    scriptUndo([customer({ id: 'c1', note: CHANGED })], [snapshot()]);
+    await undoNoteReplace([item()]);
+    for (const sql of updates()) {
+      for (const column of ['companyId', 'name', 'department', 'phone', 'email']) {
+        expect(sql).not.toContain(`${column} =`);
+      }
+    }
+    expect(allSql().some((s) => /DELETE/i.test(s) && !/\brevisions\b/i.test(s))).toBe(false);
+  });
+
+  it('one refusal does not roll the others back, and the report keeps submission order', async () => {
+    scriptUndo(
+      [
+        customer({ id: 'c1', note: CHANGED }),
+        customer({ id: 'c2', name: 'สมหญิง', note: 'มีคนแก้ไปแล้ว' }),
+        customer({ id: 'c3', name: 'สมปอง', note: 'ส่ง คาลิปเปอร์' }),
+      ],
+      [
+        snapshot(),
+        snapshot({ id: 'rev-2', entityId: 'c2' }),
+        snapshot({ id: 'rev-3', entityId: 'c3', data: JSON.stringify({ note: 'ส่ง เวอร์เนีย' }) }),
+      ]
+    );
+    const report = await undoNoteReplace([
+      item(),
+      item({ customerId: 'c2', revisionId: 'rev-2', expectedNote: 'ส่ง คาลิปเปอร์ ของเดิม' }),
+      item({ customerId: 'c3', revisionId: 'rev-3', expectedNote: 'ส่ง คาลิปเปอร์' }),
+    ]);
+    expect(report.restoredCount).toBe(2);
+    expect(report.refusedCount).toBe(1);
+    expect(report.results.map((r) => [r.customerId, r.status])).toEqual([
+      ['c1', 'restored'],
+      ['c2', 'refused'],
+      ['c3', 'restored'],
+    ]);
+    expect(undoUpdates()).toHaveLength(2);
+  });
+
+  it('refuses the second mention of the same customer instead of restoring twice', async () => {
+    scriptUndo([customer({ id: 'c1', note: CHANGED })], [snapshot()]);
+    const report = await undoNoteReplace([item(), item()]);
+    expect(report.restoredCount).toBe(1);
+    expect(report.results[1].code).toBe('stale');
+    expect(undoUpdates()).toHaveLength(1);
+  });
+
+  it('a failed snapshot means NO overwrite — the error leaves the transaction', async () => {
+    conn.query.mockReset().mockImplementation((sql: string) => {
+      if (/FROM customers/i.test(sql)) return Promise.resolve([[customer({ id: 'c1', note: CHANGED })]]);
+      if (/FROM revisions WHERE id IN/i.test(sql)) return Promise.resolve([[snapshot()]]);
+      if (/INSERT INTO revisions/i.test(sql)) return Promise.reject(new Error('revisions is full'));
+      return Promise.resolve([{ affectedRows: 1 }]);
+    });
+    await expect(undoNoteReplace([item()])).rejects.toThrow('revisions is full');
+    expect(undoUpdates()).toEqual([]);
+  });
+
+  it('refuses the whole batch, before opening a transaction, when it is empty or too big', async () => {
+    await expect(undoNoteReplace([])).rejects.toBeInstanceOf(NoteReplaceRefusedError);
+    const items = Array.from({ length: NOTE_REPLACE_MAX_ITEMS + 1 }, (_, i) =>
+      item({ customerId: `c${i}`, revisionId: `r${i}` })
+    );
+    await expect(undoNoteReplace(items)).rejects.toBeInstanceOf(NoteReplaceRefusedError);
+    expect(runTransaction).not.toHaveBeenCalled();
+    expect(conn.query).not.toHaveBeenCalled();
+  });
+
+  it('reads the tokens verbatim — an id with `&` is not reshaped into not_found', async () => {
+    scriptUndo([customer({ id: 'c&1', note: CHANGED })], [snapshot({ entityId: 'c&1' })]);
+    const report = await undoNoteReplace([item({ customerId: 'c&1' })]);
+    expect(conn.query.mock.calls[0][1]).toEqual(['c&1']);
+    expect(report.restoredCount).toBe(1);
+  });
+
+  it('a retried transaction starts from scratch — one result per customer, a new snapshot id', async () => {
+    const seen: string[] = [];
+    conn.query.mockReset().mockImplementation((sql: string, params?: unknown[]) => {
+      if (/FROM customers/i.test(sql)) return Promise.resolve([[customer({ id: 'c1', note: CHANGED })]]);
+      if (/FROM revisions WHERE id IN/i.test(sql)) return Promise.resolve([[snapshot()]]);
+      if (/^\s*SELECT/i.test(sql)) return Promise.resolve([[]]);
+      if (/INSERT INTO revisions/i.test(sql)) seen.push(String((params as unknown[])[0]));
+      return Promise.resolve([{ affectedRows: 1 }]);
+    });
+    let attempts = 0;
+    runTransaction.mockImplementation(async (fn: (c: typeof conn) => Promise<unknown>) => {
+      attempts++;
+      if (attempts === 1) {
+        await fn(conn).catch(() => undefined);
+        return fn(conn);
+      }
+      return fn(conn);
+    });
+    const report = await undoNoteReplace([item()]);
+    expect(report.results).toHaveLength(1);
+    expect(report.restoredCount).toBe(1);
+    expect(seen).toHaveLength(2);
+    expect(seen[0]).not.toBe(seen[1]);
   });
 });

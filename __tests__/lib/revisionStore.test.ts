@@ -3,7 +3,13 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 vi.mock('@/app/lib/db', () => ({ query: vi.fn() }));
 import { query } from '@/app/lib/db';
-import { saveRevision, listRevisions, getRevision, REVISION_KEEP } from '@/app/lib/revisionStore';
+import {
+  saveRevision,
+  listRevisions,
+  getRevision,
+  getRevisions,
+  REVISION_KEEP,
+} from '@/app/lib/revisionStore';
 
 beforeEach(() => vi.clearAllMocks());
 
@@ -20,6 +26,21 @@ describe('revisionStore', () => {
       expect(params![2]).toBe('c1'); // entityId
       expect(JSON.parse(params![3] as string)).toEqual({ title: 'old', n: 1 });
       expect(typeof params![4]).toBe('string'); // createdAt ISO
+    });
+
+    it('returns the id of the snapshot it wrote — the same one that went into the INSERT', async () => {
+      // The guided word change hands this id to the screen, so that "เลิกทำ"
+      // can name the exact snapshot to put back.
+      vi.mocked(query).mockResolvedValue([{ affectedRows: 1 }] as never);
+      const id = await saveRevision('customer', 'c1', { name: 'ก', note: 'ข' });
+      expect(typeof id).toBe('string');
+      expect(id.length).toBeGreaterThan(0);
+      expect(vi.mocked(query).mock.calls[0][1]![0]).toBe(id);
+
+      const conn = { query: vi.fn().mockResolvedValue([[]]) };
+      const viaConn = await saveRevision('customer', 'c1', { note: 'ค' }, conn);
+      expect(conn.query.mock.calls[0][1][0]).toBe(viaConn);
+      expect(viaConn).not.toBe(id);
     });
 
     it('serializes missing data as JSON null', async () => {
@@ -254,6 +275,45 @@ describe('revisionStore', () => {
     it('returns null when not found', async () => {
       vi.mocked(query).mockResolvedValue([[]] as any);
       expect(await getRevision('nope')).toBeNull();
+    });
+  });
+
+  // The undo of a guided word change reads a hundred snapshots at once, inside
+  // the transaction that writes the notes back.
+  describe('getRevisions', () => {
+    it('reads many snapshots with ONE query and returns them keyed by id', async () => {
+      const conn = {
+        query: vi.fn().mockResolvedValue([
+          [
+            { id: 'r1', entityType: 'customer', entityId: 'c1', data: '{"note":"เก่า"}', createdAt: 'a' },
+            { id: 'r2', entityType: 'customer', entityId: 'c2', data: { note: 'เก่า 2' }, createdAt: 'b' },
+          ],
+        ]),
+      };
+      const found = await getRevisions(['r1', 'r2', 'r-missing'], conn);
+
+      expect(conn.query).toHaveBeenCalledTimes(1);
+      const [sql, params] = conn.query.mock.calls[0];
+      expect(sql).toContain('SELECT * FROM revisions WHERE id IN (?, ?, ?)');
+      expect(params).toEqual(['r1', 'r2', 'r-missing']);
+      // Through the connection it was handed, never the pool.
+      expect(query).not.toHaveBeenCalled();
+      expect([...found.keys()]).toEqual(['r1', 'r2']);
+      expect(found.get('r1')?.data).toEqual({ note: 'เก่า' });
+      expect(found.get('r2')?.data).toEqual({ note: 'เก่า 2' });
+      expect(found.has('r-missing')).toBe(false);
+    });
+
+    it('uses the pool when no connection is passed, and sends no query for no ids', async () => {
+      vi.mocked(query).mockResolvedValue([
+        [{ id: 'r1', entityType: 'customer', entityId: 'c1', data: '{}', createdAt: 'a' }],
+      ] as never);
+      expect((await getRevisions(['r1'])).size).toBe(1);
+      expect(query).toHaveBeenCalledTimes(1);
+
+      vi.mocked(query).mockClear();
+      expect((await getRevisions([])).size).toBe(0);
+      expect(query).not.toHaveBeenCalled();
     });
   });
 });

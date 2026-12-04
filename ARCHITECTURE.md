@@ -357,8 +357,9 @@ as "PS". Consequences:
   be the catalog's rich title, a sale-derived expense row carries a rich
   category name — is shown with `displayText()` (`lib/stripHtml.ts`): a value
   holding a real tag (the same `containsHtmlTag` rule) → `htmlToText`, plain
-  text → as typed. (The note replace's old "will be removed on save" warning
-  used that rule too; the screen that showed it is gone — §5a.)
+  text → as typed. (The word change's "may differ from the preview" warning
+  under the new-word box uses that rule too — `replacementNeedsWarning` in
+  `lib/noteChange.ts`, §5a.)
 - Rich-text columns (product title/description, content title/blocks, category
   names) are untouched: they are HTML, and still stored with entities.
 
@@ -369,36 +370,85 @@ as "PS". Consequences:
 > tried and reverted. The same rule applies to any new server dependency with
 > native/ESM-loader quirks (see `mailer.ts`'s note).
 
-### 5a. Customer note search
+### 5a. Customer note search, and a guided word change with undo
 `GET /api/customers/note-search` (`app/lib/customerNoteSearchStore.ts`,
 matcher/regex-safety rules in `app/lib/noteSearch.ts`, screen
 `app/components/CustomerNoteSearchPanel.tsx`) — the "ค้นหาในบันทึก" block on
 `/customers`, separate from the existing name/company filter on that page,
-which this feature does not touch.
+which this feature does not touch. From the results, "เปลี่ยนคำนี้…" changes the
+word in the customers the admin ticks (`POST /api/customers/note-replace`) and
+"เลิกทำ" puts it back (`POST /api/customers/note-replace/undo`).
 
-- **The screen is SEARCH ONLY (since 2026-12-04, at the owner's request).** It
-  lists the customers whose `note` contains the word, with the text around each
-  hit; the replace part ("แทนที่ด้วย", "แทนที่ทั้งหมด", "แทนที่รายนี้", the
-  confirm dialog and its report) was taken off it. Staff open the customer
-  ("เปิดดูลูกค้า") and edit the note in `CustomerDetailsModal` like any other
-  note, which writes through `PUT /api/customers/[id]` with a revision snapshot.
+- **Two beats (owner, 2026-12-04).** (1) SEARCH is read-only: it lists the
+  customers whose `note` contains the word, with the text around each hit — only
+  GETs. (2) CHANGE starts only from the outlined orange button "เปลี่ยนคำนี้…"
+  beside the count (never red; no replace box before it is pressed). A bar
+  "เปลี่ยน “เวอร์” เป็น [ … ]" opens; every row gets a checkbox (ticked unless the
+  admin unticks it — a row with nothing to change is disabled and says
+  "ไม่มีจุดต้องเปลี่ยน") and a LIVE PREVIEW inside its own text (old word struck
+  through in red, new word in green, first 2 places + "…และอีก n จุด"); "เปลี่ยน N
+  ราย" asks one line ("เปลี่ยน “x” เป็น “y” ใน N ราย (M จุด)") in `ConfirmDialog`
+  and POSTs the ticked rows. Afterwards a strip ("✓ เปลี่ยนแล้ว N ราย [เลิกทำ]",
+  `NoteChangeStrip.tsx`) names every refused customer with its reason; the list
+  is searched again and the page re-reads its customer list (`onNotesChanged` →
+  `fetchData`, or the customer window would open — and its form would save — the
+  OLD note). The new word may not be EMPTY (deleting a word is done by hand in
+  the customer window, one customer at a time) nor equal to the term
+  (`validateReplacement(replacement, term, {matchCase, useRegex})`, one function
+  for the screen and the route; the route also refuses a word the sanitiser
+  empties, e.g. `<b></b>`).
+- **The preview and the write are ONE computation.** `planReplace(note, matcher,
+  replacement)` in `noteSearch.ts` returns `{ next, changed, skipped,
+  occurrences }`; the browser (through `previewNoteChange` in
+  `app/lib/noteChange.ts`, which never throws — a spent time budget becomes a
+  Thai message in the bar and the button is disabled) and `replaceInNotes` both
+  call it, `applyReplace` is now `planReplace(...).next`. **Skip rule:** Thai has
+  no spaces, so "เวอร์" matches INSIDE "เวอร์เนีย", and a blind replace would
+  write "เวอร์เนียเนีย". An occurrence is skipped when it is already part of the
+  new word: for every position k where the TERM occurs inside the REPLACEMENT,
+  the note holds the whole replacement starting at `start - k` (letter case
+  folded per UTF-16 unit only when the matcher folds it). A customer whose every
+  occurrence is skipped is `unchanged` (no UPDATE, no revision); the row says
+  "(ข้าม n จุดที่เป็น “…” อยู่แล้ว)".
+- **Undo — `undoNoteReplace` in the store, `POST /api/customers/note-replace/undo`.**
+  Each `replaced` result of a change carries `revisionId` (the snapshot written
+  just before the UPDATE — `saveRevision` now RETURNS its id) and `note` (the
+  note as written). The strip sends `{ items: [{ customerId, revisionId,
+  expectedNote }] }` (cap 100, a refusal never a trim). One `withTransaction`,
+  one grouped `FOR UPDATE` read of the customers, one grouped read of the
+  snapshots (`getRevisions`, one query); per customer: not found → refused; the
+  current note is not `expectedNote` (someone edited it after the change) →
+  `stale`, NAMED in the strip and NOT overwritten; the snapshot must be that
+  customer's own `customer` snapshot holding a `note` key, and differ from the
+  current note, else `bad_revision`; then a snapshot of the current row (the
+  undo is itself undoable) and `UPDATE … SET note=?, noteUpdatedAt=? WHERE id=?
+  AND note=?`. The old note is written back verbatim (it is the very string that
+  was in the column; sanitising it would alter what undo means). Answer
+  `{ restoredCount, refusedCount, results[] }`, a 400 with the same shape when
+  every customer was refused. The strip stays until ✕ or another change, so the
+  undo is available while the admin looks at the list; a snapshot trimmed away by
+  `REVISION_KEEP` (§9a) shows as `bad_revision` with a pointer to the customer's
+  history.
 - **The results follow a note edited from them.** The page holds a counter
   (`noteSearchVersion`) and passes it to the panel as `refreshKey`; it is
   bumped when the customer window saves a note, when the customer form saves,
   and when a customer is deleted. The panel's debounce effect lists `refreshKey`
-  as a dependency, so a bump searches the box's term again: the snippet updates,
-  or the row drops off once the word is gone. An empty box sends nothing, a
-  search still in flight is aborted (it describes the pre-save note), and
-  nothing in the panel changes the counter, so there is no loop.
-- **The server write path is kept, but no screen uses it.**
-  `POST /api/customers/note-replace` (`replaceInNotes` in the store, `applyReplace`
-  and friends in `noteSearch.ts`) was left in place, tested, pending the owner's
-  decision on a redesigned bulk replace. Nothing in the app calls it; the notes
-  below about writing, `expectedNote` and the refusal codes describe that
-  route, not anything the screen does today. Revisions written by past replaces
-  stay in `revisions` and are listed and restored like any other customer
+  (and its own `searchTick`, bumped after a change or an undo) as a dependency,
+  so a bump searches the box's term again: the snippet updates, or the row drops
+  off once the word is gone. An empty box sends nothing, a search still in
+  flight is aborted (it describes the pre-save note), and nothing in the panel
+  changes `refreshKey`, so there is no loop. It works in change mode too: the
+  preview is recomputed from the fresh rows, the typed word and the unticked
+  rows stay, and a search with another term — or no rows — closes the change
+  (`ChangeDraft.forTerm`).
+- **The server write path.** `POST /api/customers/note-replace`
+  (`replaceInNotes` in the store, `planReplace` / `validateReplacement` in
+  `noteSearch.ts`) is what "เปลี่ยน N ราย" calls; the notes below about writing,
+  `expectedNote` and the refusal codes describe it. A 400 whose body is a report
+  (every customer refused) is rendered as a report, not as a bare error.
+  Revisions written by a change are listed and restored like any other customer
   snapshot (§9a).
-- **What the (unused) replace path may write: exactly `customers.note` (with
+- **What the replace and undo paths may write: exactly `customers.note` (with
   its `noteUpdatedAt` stamp, §5b), plus a `revisions` row.** Nothing there ever
   touches `companyId`, `name`, `department`, `phone` or `email` —
   `__tests__/lib/customerNoteSearchStore.test.ts` asserts that from the SQL
@@ -447,8 +497,8 @@ which read as "the row was last saved" — a phone fix moves nobody.)
   `PUT /api/customers/[id]` (only when the sanitized note differs from the
   stored one — the same condition as its revision snapshot; returns the stored
   `noteUpdatedAt` so `CustomerDetailsModal` can patch the list in place),
-  note-replace (§5a — kept but unused by any screen), and the customer
-  restore (§9a). Emptying a note sets it
+  note-replace and its undo (§5a — "เปลี่ยนคำนี้…" / "เลิกทำ" on /customers),
+  and the customer restore (§9a). Emptying a note sets it
   NULL. A new writer of `note` must stamp it too, or that customer silently
   stops moving up the list.
 - **Pickers load `GET /api/customers?fields=list` — every column but `note`.**
@@ -640,10 +690,12 @@ lists and which window is open; the windows live beside it.
 - **Phones are shown dashed** — `formatThaiPhone` ([`lib/phone.ts`](./app/lib/phone.ts)):
   a bare Thai number ("0812345678") reads "081-234-5678"; anything typed with
   its own formatting stays as typed. Display only, and what CopyText copies.
-- **The note search (§5a, search only) is folded** behind "ค้นหาในบันทึก"
-  beside the list's search box; open, it sat above the list as a second,
-  bigger search box. It searches again when a note, a customer form or a
-  delete changes what its results describe.
+- **The note search (§5a — search first, then a guided word change with
+  undo) is folded** behind "ค้นหาในบันทึก" beside the list's search box; open,
+  it sat above the list as a second, bigger search box. It searches again when
+  a note, a customer form or a delete changes what its results describe, and
+  after it changes notes itself it tells the page (`onNotesChanged`) to re-read
+  the customer list.
 - **Every window on the page is `z-100`** — over the admin bell
   (`GlobalAdminBell`, `z-90`), which used to float on top of them and lead off
   the page when clicked. The page has `pb-32` so the bell does not cover the
@@ -2231,9 +2283,12 @@ the stores → `revisionStore` dependency stays acyclic. Restore is itself an
 update, so it too is undoable.
 
 **Customers** (`entityType: "customer"`) are in the same history: every write to
-`customers.note` — the ✏️ hand edit and the bulk note replace (§5a, now
-unused by any screen; the snapshots it wrote are still here) alike —
-snapshots the previous note first. Their restore writes **one column of data,
+`customers.note` — the ✏️ hand edit, the guided word change and its undo
+(§5a) alike — snapshots the previous note first. (`saveRevision` returns the id
+of the snapshot it wrote — the word change hands it to the screen so "เลิกทำ"
+names the exact snapshot — and `getRevisions(ids, conn?)` reads many by id in
+one query; the undo checks that the snapshot is that customer's own and holds a
+`note` before it writes anything.) Their restore writes **one column of data,
 `note`** (plus a fresh `noteUpdatedAt` stamp, §5b — never taken from the
 snapshot), and says so in the response (`restoredFields: ["note"]`), because
 `note` is the only field those writers ever overwrite; putting `name` / `phone`

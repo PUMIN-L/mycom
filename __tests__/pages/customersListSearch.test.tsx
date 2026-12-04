@@ -254,6 +254,50 @@ describe("/customers — the note search follows a note edited from its results"
     expect(within(panel).queryByText("คุณสมชาย ใจดี")).not.toBeInTheDocument();
   });
 
+  it("a word change made from the note search re-reads the customer list — the customer window must not open an OLD note", async () => {
+    installDatabase();
+    const base = override!;
+    // The server side of "เปลี่ยนคำนี้…": the note really changes in the
+    // database behind the mocked fetch.
+    override = (url, init) => {
+      if (url === "/api/customers/note-replace" && init?.method === "POST") {
+        lists.customers = (lists.customers as Array<ReturnType<typeof person>>).map((c) =>
+          c.id === "c1" ? { ...c, note: "ติดต่อแล้ว" } : c
+        );
+        return json({
+          replacedCount: 1,
+          unchangedCount: 0,
+          refusedCount: 0,
+          results: [{
+            customerId: "c1", customerName: "คุณสมชาย ใจดี", status: "replaced", matchCount: 1,
+            resultLength: 10, code: null, reason: "", revisionId: "rev-1", note: "ติดต่อแล้ว",
+          }],
+        });
+      }
+      return base(url, init);
+    };
+    const customerListGets = () =>
+      vi.mocked(fetch).mock.calls.filter(([u, i]) => String(u) === "/api/customers" && !(i as RequestInit | undefined)?.method);
+
+    const panel = await openPanelAndSearch();
+    const before = customerListGets().length;
+
+    fireEvent.click(within(panel).getByRole("button", { name: "เปลี่ยนคำนี้…" }));
+    fireEvent.change(within(panel).getByLabelText(/เปลี่ยน “โทร” เป็น/), { target: { value: "ติดต่อ" } });
+    fireEvent.click(within(panel).getByRole("button", { name: "เปลี่ยน 1 ราย" }));
+    const dialog = screen.getByText("เปลี่ยนคำในบันทึกลูกค้า").closest('div[class*="z-[100]"]') as HTMLElement;
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "เปลี่ยน 1 ราย" }));
+    });
+
+    await within(panel).findByRole("status", { name: "ผลการเปลี่ยนคำในบันทึก" });
+    await waitFor(() => expect(customerListGets().length).toBe(before + 1));
+    // The window opened from the list now holds the changed note.
+    fireEvent.click(screen.getByRole("row", { name: "ดูข้อมูล คุณสมชาย ใจดี" }));
+    fireEvent.click(await screen.findByRole("button", { name: "✏️ แก้ไข" }));
+    expect((screen.getByRole("textbox", { name: "บันทึกลูกค้า" }) as HTMLTextAreaElement).value).toBe("ติดต่อแล้ว");
+  });
+
   it("with the panel closed nothing is searched when a note is saved", async () => {
     installDatabase();
     render(<Customers />);

@@ -20,6 +20,7 @@ import { getSession } from '@/app/lib/session';
 
 import { GET as searchGET } from '@/app/api/customers/note-search/route';
 import { POST as replacePOST } from '@/app/api/customers/note-replace/route';
+import { POST as undoPOST } from '@/app/api/customers/note-replace/undo/route';
 import {
   NOTE_REPLACE_MAX_ITEMS,
   NOTE_SEARCH_TERM_MAX_LENGTH,
@@ -638,5 +639,287 @@ describe('POST /api/customers/note-replace — expectedNote is an identity check
     const select = conn.query.mock.calls.find((c) => /FOR UPDATE/i.test(sqlOf(c)))!;
     expect(select[1]).toEqual(['c&1']);
     expect((await res.json()).replacedCount).toBe(1);
+  });
+});
+
+// ════════════════════════════════════════════════════════════════════════════
+// The guided word change (owner 2026-12-04): the new word may not be empty or
+// the old word, the skip rule runs here too, and every replaced customer comes
+// back with what "เลิกทำ" needs.
+// ════════════════════════════════════════════════════════════════════════════
+
+describe('POST /api/customers/note-replace — the new word', () => {
+  const oneItem = [{ customerId: 'c1', expectedNote: 'เวอร์ ราคา' }];
+
+  it('refuses an EMPTY replacement — deleting a word is done by hand, one customer at a time', async () => {
+    const res = await replacePOST(replaceReq({ term: 'เวอร์', replacement: '', items: oneItem }));
+    expect(res.status).toBe(400);
+    const { error } = await res.json();
+    expect(error).toContain('กรุณาพิมพ์คำใหม่');
+    expect(error).toContain('ทีละราย');
+    expect(runTransaction).not.toHaveBeenCalled();
+    expect(writes()).toEqual([]);
+  });
+
+  it('refuses a missing replacement the same way', async () => {
+    const res = await replacePOST(replaceReq({ term: 'เวอร์', items: oneItem }));
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toContain('กรุณาพิมพ์คำใหม่');
+    expect(writes()).toEqual([]);
+  });
+
+  it('refuses a replacement that the sanitiser would turn into an empty one', async () => {
+    // "<b></b>" is a real tag pair and is removed on the way in — which would
+    // be a deletion by the back door.
+    const res = await replacePOST(replaceReq({ term: 'เวอร์', replacement: '<b></b>', items: oneItem }));
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toContain('กรุณาพิมพ์คำใหม่');
+    expect(runTransaction).not.toHaveBeenCalled();
+    expect(writes()).toEqual([]);
+  });
+
+  it('refuses a replacement equal to the term — "คำใหม่เหมือนคำเดิม", even in another case', async () => {
+    for (const replacement of ['เวอร์', 'Company']) {
+      const term = replacement === 'Company' ? 'COMPANY' : replacement;
+      const res = await replacePOST(replaceReq({ term, replacement, items: oneItem }));
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toBe('คำใหม่เหมือนคำเดิม');
+    }
+    expect(runTransaction).not.toHaveBeenCalled();
+    expect(writes()).toEqual([]);
+  });
+
+  it('accepts a different case when Aa is on', async () => {
+    conn.query.mockImplementation((sql: string) =>
+      /^\s*SELECT/i.test(sql)
+        ? Promise.resolve([[customerRow('c1', 'ส่ง COMPANY ไปแล้ว')]])
+        : Promise.resolve([{ affectedRows: 1 }])
+    );
+    const res = await replacePOST(
+      replaceReq({
+        term: 'COMPANY',
+        matchCase: true,
+        replacement: 'Company',
+        items: [{ customerId: 'c1', expectedNote: 'ส่ง COMPANY ไปแล้ว' }],
+      })
+    );
+    expect(res.status).toBe(200);
+  });
+
+  it('a replacement that merely CONTAINS the term is fine — and the skip rule keeps เวอร์เนีย whole', async () => {
+    const note = 'เวอร์ และ เวอร์เนีย';
+    conn.query.mockImplementation((sql: string) =>
+      /^\s*SELECT/i.test(sql)
+        ? Promise.resolve([[customerRow('c1', note)]])
+        : Promise.resolve([{ affectedRows: 1 }])
+    );
+    const res = await replacePOST(
+      replaceReq({
+        term: 'เวอร์',
+        replacement: 'เวอร์เนีย',
+        items: [{ customerId: 'c1', expectedNote: note }],
+      })
+    );
+    expect(res.status).toBe(200);
+    const update = conn.query.mock.calls.find((c) => /^UPDATE\b/i.test(sqlOf(c)))!;
+    expect(update[1][0]).toBe('เวอร์เนีย และ เวอร์เนีย');
+  });
+
+  it('a customer whose every occurrence is skipped is "unchanged" — a 200, nothing written', async () => {
+    const note = 'ส่งเวอร์เนีย ไปแล้ว';
+    conn.query.mockImplementation((sql: string) =>
+      /^\s*SELECT/i.test(sql)
+        ? Promise.resolve([[customerRow('c1', note)]])
+        : Promise.resolve([{ affectedRows: 1 }])
+    );
+    const res = await replacePOST(
+      replaceReq({
+        term: 'เวอร์',
+        replacement: 'เวอร์เนีย',
+        items: [{ customerId: 'c1', expectedNote: note }],
+      })
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.unchangedCount).toBe(1);
+    expect(body.results[0].status).toBe('unchanged');
+    expect(writes()).toEqual([]);
+  });
+
+  it('every replaced customer carries revisionId and note, for the undo', async () => {
+    const note = '10/9/26 ตามเรื่องเวอร์เนีย';
+    conn.query.mockImplementation((sql: string) =>
+      /^\s*SELECT/i.test(sql)
+        ? Promise.resolve([[customerRow('c1', note)]])
+        : Promise.resolve([{ affectedRows: 1 }])
+    );
+    const res = await replacePOST(
+      replaceReq({
+        term: 'เวอร์เนีย',
+        replacement: 'คาลิปเปอร์',
+        items: [{ customerId: 'c1', expectedNote: note }],
+      })
+    );
+    const body = await res.json();
+    const insert = conn.query.mock.calls.find((c) => /INSERT INTO revisions/i.test(sqlOf(c)))!;
+    expect(body.results[0].revisionId).toBe(insert[1][0]);
+    expect(body.results[0].note).toBe('10/9/26 ตามเรื่องคาลิปเปอร์');
+  });
+});
+
+// ════════════════════════════════════════════════════════════════════════════
+// POST /api/customers/note-replace/undo
+// ════════════════════════════════════════════════════════════════════════════
+
+describe('POST /api/customers/note-replace/undo', () => {
+  const OLD = '10/9/26 ตามเรื่องเวอร์เนีย';
+  const CHANGED = '10/9/26 ตามเรื่องคาลิปเปอร์';
+
+  const undoReq = (body: unknown, headers?: Record<string, string>) =>
+    new NextRequest('http://localhost:3000/api/customers/note-replace/undo', {
+      method: 'POST',
+      headers: {
+        origin: 'http://localhost:3000',
+        host: 'localhost:3000',
+        'content-type': 'application/json',
+        ...headers,
+      },
+      body: typeof body === 'string' ? body : JSON.stringify(body),
+    });
+
+  const snapshotRow = (over: Record<string, unknown> = {}) => ({
+    id: 'rev-1',
+    entityType: 'customer',
+    entityId: 'c1',
+    data: JSON.stringify({ name: 'สมชาย', note: OLD }),
+    createdAt: '2026-12-04T10:00:00.000Z',
+    ...over,
+  });
+
+  function scriptUndo(customers: unknown[], revisions: unknown[]) {
+    conn.query.mockImplementation((sql: string) => {
+      if (/^\s*SELECT/i.test(sql)) {
+        if (/FROM customers/i.test(sql)) return Promise.resolve([customers]);
+        if (/FROM revisions WHERE id IN/i.test(sql)) return Promise.resolve([revisions]);
+        return Promise.resolve([[]]);
+      }
+      return Promise.resolve([{ affectedRows: 1 }]);
+    });
+  }
+
+  const goodItem = { customerId: 'c1', revisionId: 'rev-1', expectedNote: CHANGED };
+
+  it('401s an anonymous request before any statement is issued', async () => {
+    vi.mocked(getSession).mockResolvedValue(null as never);
+    const res = await undoPOST(undoReq({ items: [goodItem] }));
+    expect(res.status).toBe(401);
+    expect(runTransaction).not.toHaveBeenCalled();
+    expect(writes()).toEqual([]);
+  });
+
+  it('refuses a cross-origin POST (the CSRF guard)', async () => {
+    const res = await undoPOST(undoReq({ items: [goodItem] }, { origin: 'http://evil.example' }));
+    expect(res.status).toBe(403);
+    expect(writes()).toEqual([]);
+  });
+
+  it('puts the old note back: revision first, then the guarded UPDATE', async () => {
+    scriptUndo([customerRow('c1', CHANGED)], [snapshotRow()]);
+    const res = await undoPOST(undoReq({ items: [goodItem] }));
+
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.restoredCount).toBe(1);
+    expect(body.refusedCount).toBe(0);
+    expect(body.results).toEqual([
+      { customerId: 'c1', customerName: 'สมชาย', status: 'restored', code: null, reason: '' },
+    ]);
+
+    const statements = allSql().filter((s) => /^(INSERT INTO revisions|UPDATE)\b/i.test(s));
+    expect(statements[0]).toMatch(/^INSERT INTO revisions/);
+    expect(statements[1]).toBe('UPDATE customers SET note = ?, noteUpdatedAt = ? WHERE id = ? AND note = ?');
+    const update = conn.query.mock.calls.find((c) => /^UPDATE\b/i.test(sqlOf(c)))!;
+    expect(update[1][0]).toBe(OLD);
+    expect(update[1][3]).toBe(CHANGED);
+  });
+
+  it('refuses a note edited since — 400 with the SAME shape when it is the only one', async () => {
+    scriptUndo([customerRow('c1', `${CHANGED}\n11/9/26 มีคนพิมพ์ต่อ`)], [snapshotRow()]);
+    const res = await undoPOST(undoReq({ items: [goodItem] }));
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.restoredCount).toBe(0);
+    expect(body.refusedCount).toBe(1);
+    expect(body.results[0].code).toBe('stale');
+    expect(body.results[0].customerName).toBe('สมชาย');
+    expect(updates()).toEqual([]);
+  });
+
+  it('a partly-refused batch is a 200 with the per-customer report', async () => {
+    scriptUndo(
+      [customerRow('c1', CHANGED), customerRow('c2', 'มีคนแก้ไปแล้ว', 'สมหญิง')],
+      [snapshotRow(), snapshotRow({ id: 'rev-2', entityId: 'c2' })]
+    );
+    const res = await undoPOST(
+      undoReq({
+        items: [goodItem, { customerId: 'c2', revisionId: 'rev-2', expectedNote: 'ส่ง คาลิปเปอร์' }],
+      })
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.restoredCount).toBe(1);
+    expect(body.refusedCount).toBe(1);
+    expect(body.results.map((r: { customerId: string }) => r.customerId)).toEqual(['c1', 'c2']);
+    expect(updates()).toHaveLength(1);
+  });
+
+  it("refuses another customer's revision — a hand-built request cannot write somebody else's old note", async () => {
+    scriptUndo([customerRow('c1', CHANGED)], [snapshotRow({ entityId: 'c2' })]);
+    const res = await undoPOST(undoReq({ items: [goodItem] }));
+    expect(res.status).toBe(400);
+    expect((await res.json()).results[0].code).toBe('bad_revision');
+    expect(updates()).toEqual([]);
+  });
+
+  const bad: Array<[string, unknown, string]> = [
+    ['no items key', {}, 'อย่างน้อย 1 ราย'],
+    ['items that is not an array', { items: 'c1' }, 'อย่างน้อย 1 ราย'],
+    ['no items at all', { items: [] }, 'อย่างน้อย 1 ราย'],
+  ];
+  it.each(bad)('refuses %s with a Thai reason and no statement', async (_label, body, expected) => {
+    const res = await undoPOST(undoReq(body));
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toContain(expected);
+    expect(runTransaction).not.toHaveBeenCalled();
+    expect(writes()).toEqual([]);
+  });
+
+  it('refuses a body that is not JSON', async () => {
+    const res = await undoPOST(undoReq('{not json'));
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toContain('รูปแบบข้อมูล');
+    expect(writes()).toEqual([]);
+  });
+
+  it('refuses a batch over the cap — never the first 100 of 140', async () => {
+    const items = Array.from({ length: NOTE_REPLACE_MAX_ITEMS + 1 }, (_, i) => ({
+      customerId: `c${i}`,
+      revisionId: `r${i}`,
+      expectedNote: 'x',
+    }));
+    const res = await undoPOST(undoReq({ items }));
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toContain(String(NOTE_REPLACE_MAX_ITEMS));
+    expect(runTransaction).not.toHaveBeenCalled();
+    expect(writes()).toEqual([]);
+  });
+
+  it('junk entries inside items are refused per customer, not a 500', async () => {
+    scriptUndo([], []);
+    const res = await undoPOST(undoReq({ items: [null, 42, {}] }));
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.refusedCount).toBe(3);
+    expect(writes()).toEqual([]);
   });
 });

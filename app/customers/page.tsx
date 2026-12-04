@@ -959,9 +959,11 @@ function CustomersInner() {
 
               {/* ── ค้นหาคำใน "บันทึกลูกค้า" ────────────────────────────────
                   A SECOND, separate search: it looks inside every customer's
-                  note instead of filtering this list by name. It only reads —
-                  to change a note, open the customer (เปิดดูลูกค้า) and edit it
-                  there. Folded away until its button is pressed. */}
+                  note instead of filtering this list by name. It searches
+                  first (read-only); "เปลี่ยนคำนี้…" then changes the word in
+                  the customers the admin ticks, with an undo. A single note is
+                  still edited by opening the customer (เปิดดูลูกค้า). Folded
+                  away until its button is pressed. */}
               {showNoteSearch && (
                 <div id="customer-note-search">
                   <CustomerNoteSearchPanel
@@ -976,6 +978,10 @@ function CustomersInner() {
                     // results (or a deleted customer) changes what the results
                     // describe: the panel searches its term again.
                     refreshKey={noteSearchVersion}
+                    // A word change (or its undo) wrote notes straight to the
+                    // database: re-read the list, or the customer window would
+                    // open — and its edit form would save — the OLD note.
+                    onNotesChanged={fetchData}
                     onUnauthorized={() => router.replace("/login")}
                   />
                 </div>

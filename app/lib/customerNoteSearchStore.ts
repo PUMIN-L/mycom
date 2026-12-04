@@ -2,23 +2,25 @@ import "server-only";
 import { query, withTransaction } from "./db";
 import type { RowDataPacket, ResultSetHeader } from "mysql2";
 import { sanitizePlainText } from "./sanitizeHtml";
-import { saveRevision } from "./revisionStore";
+import { getRevisions, saveRevision } from "./revisionStore";
+import type { Revision } from "./revisionStore";
 import {
   NOTE_SEARCH_MAX_INPUT_LENGTH,
   NOTE_SEARCH_ROW_CAP,
   NoteScanBudgetError,
-  applyReplace,
   createScanBudget,
   findMatches,
   noteLengthRefusal,
+  planReplace,
   readIdentityToken,
   validateReplaceItemCount,
+  validateUndoItemCount,
 } from "./noteSearch";
 import type {
   NoteMatch,
-  NoteMatchSummary,
   NoteMatcher,
   NoteScanOptions,
+  ReplacePlan,
 } from "./noteSearch";
 
 /**
@@ -217,6 +219,16 @@ export interface NoteReplaceItemResult {
   code: NoteReplaceRefusalCode | null;
   /** Thai. Empty string for `replaced`; explains itself otherwise. */
   reason: string;
+  /**
+   * For a `replaced` customer: the id of the snapshot written just before the
+   * UPDATE (it holds the note as it was), so the screen can offer "เลิกทำ" and
+   * the undo can name exactly that snapshot. `null` for everything else.
+   */
+  revisionId: string | null;
+  /** For a `replaced` customer: the note as it was WRITTEN. The undo sends it
+   *  back as its `expectedNote` — it only puts the old note back while the
+   *  note is still exactly this. `null` for everything else. */
+  note: string | null;
 }
 
 export interface NoteReplaceReport {
@@ -252,28 +264,30 @@ export class NoteReplaceRefusedError extends Error {
 }
 
 /**
- * The match count and the replaced note for one customer — with a scan that
- * ran out of time converted into `NoteReplaceRefusedError`.
+ * What changing one customer's note will do — with a scan that ran out of time
+ * converted into `NoteReplaceRefusedError`.
  *
- * WHY CONVERT IT. A budget abort is not one customer's refusal; it is the batch
- * giving up, and it must not land in `results` as a per-customer reason while
- * the other 39 customers get written. Throwing rolls the transaction back, so
- * nothing is written at all, and `NoteReplaceRefusedError` is the one class the
- * route already turns into a 400 carrying its own Thai text — which names the
- * customer the scan stalled on, instead of the opaque 500 an unrecognised
- * error would produce.
+ * `planReplace` is the ONE function that computes a new note: the screen
+ * previews with it and this store writes its `next`, so the value written is
+ * exactly the value that was shown (skip rule included — an occurrence that is
+ * already part of the new word is left alone here too).
+ *
+ * WHY CONVERT THE BUDGET ERROR. A budget abort is not one customer's refusal;
+ * it is the batch giving up, and it must not land in `results` as a
+ * per-customer reason while the other 39 customers get written. Throwing rolls
+ * the transaction back, so nothing is written at all, and
+ * `NoteReplaceRefusedError` is the one class the route already turns into a 400
+ * carrying its own Thai text — which names the customer the scan stalled on,
+ * instead of the opaque 500 an unrecognised error would produce.
  */
-function scanOrRefuse(
+function planOrRefuse(
   current: string,
   matcher: NoteMatcher,
   replacement: string,
   scan: NoteScanOptions
-): { summary: NoteMatchSummary; next: string | null } {
+): ReplacePlan {
   try {
-    return {
-      summary: findMatches(current, matcher, scan),
-      next: applyReplace(current, matcher, replacement, scan),
-    };
+    return planReplace(current, matcher, replacement, scan);
   } catch (error) {
     if (error instanceof NoteScanBudgetError) {
       throw new NoteReplaceRefusedError(error.message);
@@ -297,6 +311,8 @@ function refused(
     resultLength: 0,
     code,
     reason,
+    revisionId: null,
+    note: null,
   };
 }
 
@@ -446,14 +462,18 @@ export async function replaceInNotes(
         continue;
       }
 
-      // 3. The new note, computed from what THIS attempt read. Both calls
-      //    spend the batch's shared time budget and carry the customer's name,
-      //    so a scan that runs away is stopped and named rather than holding
-      //    every locked row in this transaction until something times out.
-      const { summary, next } = scanOrRefuse(current, matcher, replacement, {
+      // 3. The new note, computed from what THIS attempt read — by the same
+      //    `planReplace` the screen previewed with. The scan spends the
+      //    batch's shared time budget and carries the customer's name, so one
+      //    that runs away is stopped and named rather than holding every locked
+      //    row in this transaction until something times out. `matchCount`
+      //    counts every occurrence found, the skipped ones included.
+      const plan = planOrRefuse(current, matcher, replacement, {
         budget,
         label: customerName,
       });
+      const next = plan.next;
+      const matchCount = plan.occurrences.length;
       if (next === null) {
         results.push(
           refused(
@@ -462,24 +482,30 @@ export async function replaceInNotes(
             "unsafe_match",
             "คำค้นนี้จับคู่กับบันทึกของรายนี้ในลักษณะที่ระบบไม่ยอมเขียนทับ (ตำแหน่งว่าง หรือเจอมากผิดปกติ) " +
               "กรุณาระบุคำค้นให้เจาะจงขึ้นแล้วลองใหม่",
-            summary.count
+            matchCount
           )
         );
         continue;
       }
 
-      // 4. Nothing to do. Reported as `unchanged` with NO UPDATE issued, so a
-      //    summary can never claim "แก้ไขแล้ว 12 ราย" when 3 of them were
-      //    already correct.
+      // 4. Nothing to do. Reported as `unchanged` with NO UPDATE issued (and
+      //    no revision), so a summary can never claim "แก้ไขแล้ว 12 ราย" when 3
+      //    of them were already correct. This is also where a customer whose
+      //    every occurrence was SKIPPED — already part of the new word — lands.
       if (next === current) {
         results.push({
           customerId: item.customerId,
           customerName,
           status: "unchanged",
-          matchCount: summary.count,
+          matchCount,
           resultLength: current.length,
           code: null,
-          reason: "ไม่พบคำที่ต้องการแทนที่ในบันทึกของรายนี้แล้ว จึงไม่มีอะไรถูกเปลี่ยน",
+          reason:
+            plan.skipped > 0
+              ? "จุดที่เจอในบันทึกของรายนี้เป็นคำใหม่อยู่แล้ว จึงไม่มีอะไรถูกเปลี่ยน"
+              : "ไม่พบคำที่ต้องการแทนที่ในบันทึกของรายนี้แล้ว จึงไม่มีอะไรถูกเปลี่ยน",
+          revisionId: null,
+          note: null,
         });
         continue;
       }
@@ -490,7 +516,7 @@ export async function replaceInNotes(
       const lengthError = noteLengthRefusal(next);
       if (lengthError) {
         results.push(
-          refused(item.customerId, customerName, "too_long", lengthError, summary.count)
+          refused(item.customerId, customerName, "too_long", lengthError, matchCount)
         );
         continue;
       }
@@ -499,7 +525,7 @@ export async function replaceInNotes(
       //    connection so it rolls back with everything else. A snapshot that
       //    survives without its update is harmless; an update without its
       //    snapshot is the thing this whole change exists to prevent.
-      await saveRevision("customer", item.customerId, row, conn);
+      const revisionId = await saveRevision("customer", item.customerId, row, conn);
 
       // 7. The narrowest possible write: the note, plus the stamp of WHEN it
       //    changed (it only ever moves with the note), with the note we read
@@ -519,20 +545,25 @@ export async function replaceInNotes(
             customerName,
             "stale",
             "บันทึกของรายนี้ถูกแก้ไขพอดีระหว่างที่กำลังบันทึก ระบบจึงไม่เขียนทับให้ กรุณาค้นหาใหม่อีกครั้ง",
-            summary.count
+            matchCount
           )
         );
         continue;
       }
 
+      // `revisionId` and `note` are what the screen needs to offer "เลิกทำ":
+      // the snapshot just written (the note as it WAS) and the note as it is
+      // NOW, which the undo only overwrites while it is still exactly that.
       results.push({
         customerId: item.customerId,
         customerName,
         status: "replaced",
-        matchCount: summary.count,
+        matchCount,
         resultLength: next.length,
         code: null,
         reason: "",
+        revisionId,
+        note: next,
       });
 
       // Keep this attempt's view of the row current, so a second item naming
@@ -546,6 +577,207 @@ export async function replaceInNotes(
     return {
       replacedCount: results.filter((r) => r.status === "replaced").length,
       unchangedCount: results.filter((r) => r.status === "unchanged").length,
+      refusedCount: results.filter((r) => r.status === "refused").length,
+      results,
+    };
+  });
+}
+
+// ── Undo ─────────────────────────────────────────────────────────────────────
+
+export const NOTE_UNDO_REFUSAL_CODES = [
+  /** No such customer — deleted since the change. */
+  "not_found",
+  /** The note is no longer what the change wrote: somebody edited it after. */
+  "stale",
+  /** The revision named is missing, trimmed away, belongs to another customer or
+   *  entity type, or holds no note — it is not the "before" of THIS change. */
+  "bad_revision",
+] as const;
+export type NoteUndoRefusalCode = (typeof NOTE_UNDO_REFUSAL_CODES)[number];
+
+export interface NoteUndoItem {
+  customerId: string;
+  /** The snapshot `replaceInNotes` wrote for this customer — the note as it was. */
+  revisionId: string;
+  /**
+   * The note the change WROTE (`NoteReplaceItemResult.note`). The undo puts the
+   * old note back only while the note is still exactly this.
+   */
+  expectedNote: string;
+}
+
+export interface NoteUndoItemResult {
+  customerId: string;
+  /** Read inside the transaction, so a refusal names the customer. Empty when
+   *  the row was not found. */
+  customerName: string;
+  status: "restored" | "refused";
+  code: NoteUndoRefusalCode | null;
+  /** Thai. Empty string for `restored`; explains itself otherwise. */
+  reason: string;
+}
+
+export interface NoteUndoReport {
+  restoredCount: number;
+  refusedCount: number;
+  /** One entry per submitted item, in submission order. Never short. */
+  results: NoteUndoItemResult[];
+}
+
+const UNDO_REASONS = {
+  notFound:
+    "ไม่พบลูกค้ารายนี้แล้ว (อาจถูกลบไปหลังจากเปลี่ยนคำ) ระบบจึงเลิกทำให้ไม่ได้",
+  stale:
+    "มีคนแก้บันทึกของรายนี้ต่อหลังจากเปลี่ยนคำ ระบบจึงไม่เลิกทำให้ เพื่อไม่ให้งานนั้นหาย — " +
+    "ถ้าต้องการ เปิดประวัติของลูกค้ารายนี้แล้วกู้คืนเองได้",
+  badRevision:
+    "ไม่พบประวัติค่าเดิมที่ใช้เลิกทำของรายนี้ (อาจถูกเก็บกวาดไปแล้ว หรือไม่ใช่ประวัติของลูกค้ารายนี้) " +
+    "ระบบจึงไม่เขียนทับให้ — ถ้าต้องการ เปิดประวัติของลูกค้ารายนี้แล้วกู้คืนเองได้",
+} as const;
+
+function undoRefused(
+  customerId: string,
+  customerName: string,
+  code: NoteUndoRefusalCode,
+  reason: string
+): NoteUndoItemResult {
+  return { customerId, customerName, status: "refused", code, reason };
+}
+
+/**
+ * The note a snapshot holds, or null when this is not a usable "before" for
+ * THIS customer: no such revision, another entity type, another customer, no
+ * `note` key (an older or hand-made row would "restore" an empty string over a
+ * live call log), or a note that is not text. A `note` of null is a real stored
+ * value meaning "empty" and restores as "". Same checks as the restore route
+ * (`restoreCustomerNote`), minus the sanitising — see `undoNoteReplace`.
+ */
+function oldNoteOf(revision: Revision | undefined, customerId: string): string | null {
+  if (!revision || revision.entityType !== "customer" || revision.entityId !== customerId) {
+    return null;
+  }
+  const data = revision.data;
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+  if (!Object.hasOwn(data, "note")) return null;
+  const raw = (data as Record<string, unknown>).note;
+  if (raw !== null && typeof raw !== "string") return null;
+  return raw ?? "";
+}
+
+/**
+ * "เลิกทำ" — put back, per customer, the note a word change snapshotted, but
+ * ONLY while the note is still exactly what that change wrote.
+ *
+ * It follows `replaceInNotes` guard for guard, because it is the same kind of
+ * write:
+ *   • ONE transaction, a grouped `FOR UPDATE` read of the customers and ONE
+ *     grouped read of the snapshots — never one query per customer.
+ *   • A customer whose current note is not `expectedNote` is REFUSED and named
+ *     ("มีคนแก้บันทึกของรายนี้ต่อหลังจากเปลี่ยนคำ"): an undo that overwrote
+ *     somebody's later edit would be worse than the change it undoes. The
+ *     refusal is the right side to fail on after a lost acknowledgement too — a
+ *     replayed attempt reads the already-restored note, which is not
+ *     `expectedNote`.
+ *   • The snapshot must be this customer's, of type "customer", and hold a
+ *     `note` key. A hand-built request cannot write another customer's old note.
+ *   • HISTORY FIRST: `saveRevision` of the current row runs before the UPDATE,
+ *     through this transaction's connection, so the undo is itself undoable and
+ *     a failed snapshot rolls everything back.
+ *   • The write is `UPDATE … SET note = ?, noteUpdatedAt = ? WHERE id = ? AND
+ *     note = ?` — the note and its stamp, guarded by the note we read.
+ *
+ * THE OLD NOTE IS WRITTEN VERBATIM — not run through `sanitizePlainText`. It is
+ * the exact string that was in the column seconds ago, so restoring it
+ * byte-for-byte is what "undo" means; sanitising it would change any note that
+ * is not already a fixed point of the sanitiser (see "Values that cross a
+ * boundary" in `noteSearch.ts`). It needs no length check either: nothing
+ * truncates a direct UPDATE, and it is a note that was stored before.
+ */
+export async function undoNoteReplace(rawItems: NoteUndoItem[]): Promise<NoteUndoReport> {
+  // Read verbatim, like the replace: identity tokens, never sanitised.
+  const items: NoteUndoItem[] = (rawItems ?? []).map((item) => ({
+    customerId: readIdentityToken(item?.customerId).trim(),
+    revisionId: readIdentityToken(item?.revisionId).trim(),
+    expectedNote: readIdentityToken(item?.expectedNote),
+  }));
+
+  // Refusal, never a trim — and before a transaction is opened.
+  const countError = validateUndoItemCount(items.length);
+  if (countError) throw new NoteReplaceRefusedError(countError);
+
+  return withTransaction(async (conn: TxConn) => {
+    // Rebuilt every attempt: `withTransaction` retries the whole callback.
+    const results: NoteUndoItemResult[] = [];
+
+    const customerIds: string[] = [];
+    const revisionIds: string[] = [];
+    for (const item of items) {
+      if (item.customerId && !customerIds.includes(item.customerId)) customerIds.push(item.customerId);
+      if (item.revisionId && !revisionIds.includes(item.revisionId)) revisionIds.push(item.revisionId);
+    }
+
+    const state = new Map<string, RowDataPacket>();
+    if (customerIds.length > 0) {
+      const [rows] = await conn.query(
+        `SELECT id, companyId, name, department, phone, email, note
+         FROM customers WHERE id IN (${customerIds.map(() => "?").join(", ")}) FOR UPDATE`,
+        customerIds
+      );
+      for (const row of rows as RowDataPacket[]) {
+        state.set(String(row.id ?? ""), row);
+      }
+    }
+    const revisions = await getRevisions(revisionIds, conn);
+
+    for (const item of items) {
+      const row = state.get(item.customerId);
+      if (!row) {
+        results.push(undoRefused(item.customerId, "", "not_found", UNDO_REASONS.notFound));
+        continue;
+      }
+      const customerName = String(row.name ?? "");
+      const current = row.note === null || row.note === undefined ? "" : String(row.note);
+
+      // The guard that matters most: both sides RAW, compared as stored.
+      if (current !== item.expectedNote) {
+        results.push(undoRefused(item.customerId, customerName, "stale", UNDO_REASONS.stale));
+        continue;
+      }
+
+      // A snapshot that already equals the current note is not the "before" of
+      // a change (a change always writes a different note) — nothing to undo.
+      const oldNote = oldNoteOf(revisions.get(item.revisionId), item.customerId);
+      if (oldNote === null || oldNote === current) {
+        results.push(undoRefused(item.customerId, customerName, "bad_revision", UNDO_REASONS.badRevision));
+        continue;
+      }
+
+      // History BEFORE the overwrite — the undo is an edit like any other.
+      await saveRevision("customer", item.customerId, row, conn);
+
+      const [result] = await conn.query(
+        "UPDATE customers SET note = ?, noteUpdatedAt = ? WHERE id = ? AND note = ?",
+        [oldNote, oldNote ? new Date().toISOString() : null, item.customerId, current]
+      );
+      if ((result as ResultSetHeader)?.affectedRows === 0) {
+        results.push(undoRefused(item.customerId, customerName, "stale", UNDO_REASONS.stale));
+        continue;
+      }
+
+      results.push({
+        customerId: item.customerId,
+        customerName,
+        status: "restored",
+        code: null,
+        reason: "",
+      });
+      // So a second item naming the same customer is refused as stale.
+      row.note = oldNote;
+    }
+
+    return {
+      restoredCount: results.filter((r) => r.status === "restored").length,
       refusedCount: results.filter((r) => r.status === "refused").length,
       results,
     };
