@@ -1,8 +1,7 @@
 // @vitest-environment node
 /**
  * Which "<" in plain text starts a real HTML tag — the one rule the save
- * (sanitizePlainText) and the screen (displayText, the note-replace warning)
- * both follow. Anything else is a character the admin typed and must survive.
+ * (sanitizePlainText) and the screen (displayText) both follow. Anything else is a character the admin typed and must survive.
  */
 import { describe, it, expect } from "vitest";
 import { containsHtmlTag, escapeNonTagAngleBrackets, isHtmlTagAt } from "@/app/lib/htmlTags";

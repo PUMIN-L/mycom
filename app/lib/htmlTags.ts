@@ -1,7 +1,7 @@
 // Which "<" in a piece of PLAIN TEXT starts a real HTML tag. Pure, no
 // dependencies — shared by the server (sanitizePlainText) and the browser
-// (displayText, the note-replace warning), so what is removed on save and
-// what is read as HTML on screen follow the one rule.
+// (displayText), so what is removed on save and what is read as HTML on
+// screen follow the one rule.
 //
 // Why a rule at all: sanitize-html (like any HTML parser) treats EVERY "<"
 // followed by a letter as the start of a tag, and drops it together with the

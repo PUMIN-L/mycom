@@ -357,8 +357,8 @@ as "PS". Consequences:
   be the catalog's rich title, a sale-derived expense row carries a rich
   category name — is shown with `displayText()` (`lib/stripHtml.ts`): a value
   holding a real tag (the same `containsHtmlTag` rule) → `htmlToText`, plain
-  text → as typed. The note search-and-replace warning uses that rule too, so
-  "no warning" still means "stored exactly as typed".
+  text → as typed. (The note replace's old "will be removed on save" warning
+  used that rule too; the screen that showed it is gone — §5a.)
 - Rich-text columns (product title/description, content title/blocks, category
   names) are untouched: they are HTML, and still stored with entities.
 
@@ -369,14 +369,37 @@ as "PS". Consequences:
 > tried and reverted. The same rule applies to any new server dependency with
 > native/ESM-loader quirks (see `mailer.ts`'s note).
 
-### 5a. Customer note search-and-replace
-`GET /api/customers/note-search` + `POST /api/customers/note-replace`
-(`app/lib/customerNoteSearchStore.ts`, matcher/regex-safety rules in
-`app/lib/noteSearch.ts`) — the search block on `/customers`, separate from the
-existing name/company filter on that page, which this feature does not touch.
+### 5a. Customer note search
+`GET /api/customers/note-search` (`app/lib/customerNoteSearchStore.ts`,
+matcher/regex-safety rules in `app/lib/noteSearch.ts`, screen
+`app/components/CustomerNoteSearchPanel.tsx`) — the "ค้นหาในบันทึก" block on
+`/customers`, separate from the existing name/company filter on that page,
+which this feature does not touch.
 
-- **What this path may write: exactly `customers.note` (with its
-  `noteUpdatedAt` stamp, §5b), plus a `revisions` row.** Nothing here ever
+- **The screen is SEARCH ONLY (since 2026-12-04, at the owner's request).** It
+  lists the customers whose `note` contains the word, with the text around each
+  hit; the replace part ("แทนที่ด้วย", "แทนที่ทั้งหมด", "แทนที่รายนี้", the
+  confirm dialog and its report) was taken off it. Staff open the customer
+  ("เปิดดูลูกค้า") and edit the note in `CustomerDetailsModal` like any other
+  note, which writes through `PUT /api/customers/[id]` with a revision snapshot.
+- **The results follow a note edited from them.** The page holds a counter
+  (`noteSearchVersion`) and passes it to the panel as `refreshKey`; it is
+  bumped when the customer window saves a note, when the customer form saves,
+  and when a customer is deleted. The panel's debounce effect lists `refreshKey`
+  as a dependency, so a bump searches the box's term again: the snippet updates,
+  or the row drops off once the word is gone. An empty box sends nothing, a
+  search still in flight is aborted (it describes the pre-save note), and
+  nothing in the panel changes the counter, so there is no loop.
+- **The server write path is kept, but no screen uses it.**
+  `POST /api/customers/note-replace` (`replaceInNotes` in the store, `applyReplace`
+  and friends in `noteSearch.ts`) was left in place, tested, pending the owner's
+  decision on a redesigned bulk replace. Nothing in the app calls it; the notes
+  below about writing, `expectedNote` and the refusal codes describe that
+  route, not anything the screen does today. Revisions written by past replaces
+  stay in `revisions` and are listed and restored like any other customer
+  snapshot (§9a).
+- **What the (unused) replace path may write: exactly `customers.note` (with
+  its `noteUpdatedAt` stamp, §5b), plus a `revisions` row.** Nothing there ever
   touches `companyId`, `name`, `department`, `phone` or `email` —
   `__tests__/lib/customerNoteSearchStore.test.ts` asserts that from the SQL
   actually issued, not from a comment, precisely because a bulk path is the one
@@ -424,7 +447,8 @@ which read as "the row was last saved" — a phone fix moves nobody.)
   `PUT /api/customers/[id]` (only when the sanitized note differs from the
   stored one — the same condition as its revision snapshot; returns the stored
   `noteUpdatedAt` so `CustomerDetailsModal` can patch the list in place),
-  note-replace (§5a), and the customer restore (§9a). Emptying a note sets it
+  note-replace (§5a — kept but unused by any screen), and the customer
+  restore (§9a). Emptying a note sets it
   NULL. A new writer of `note` must stamp it too, or that customer silently
   stops moving up the list.
 - **Pickers load `GET /api/customers?fields=list` — every column but `note`.**
@@ -616,9 +640,10 @@ lists and which window is open; the windows live beside it.
 - **Phones are shown dashed** — `formatThaiPhone` ([`lib/phone.ts`](./app/lib/phone.ts)):
   a bare Thai number ("0812345678") reads "081-234-5678"; anything typed with
   its own formatting stays as typed. Display only, and what CopyText copies.
-- **The note search-and-replace (§5a) is folded** behind "ค้นหา-แทนที่ในบันทึก"
+- **The note search (§5a, search only) is folded** behind "ค้นหาในบันทึก"
   beside the list's search box; open, it sat above the list as a second,
-  bigger search box.
+  bigger search box. It searches again when a note, a customer form or a
+  delete changes what its results describe.
 - **Every window on the page is `z-100`** — over the admin bell
   (`GlobalAdminBell`, `z-90`), which used to float on top of them and lead off
   the page when clicked. The page has `pb-32` so the bell does not cover the
@@ -2206,7 +2231,8 @@ the stores → `revisionStore` dependency stays acyclic. Restore is itself an
 update, so it too is undoable.
 
 **Customers** (`entityType: "customer"`) are in the same history: every write to
-`customers.note` — the ✏️ hand edit and the bulk search-and-replace alike —
+`customers.note` — the ✏️ hand edit and the bulk note replace (§5a, now
+unused by any screen; the snapshots it wrote are still here) alike —
 snapshots the previous note first. Their restore writes **one column of data,
 `note`** (plus a fresh `noteUpdatedAt` stamp, §5b — never taken from the
 snapshot), and says so in the response (`restoredFields: ["note"]`), because

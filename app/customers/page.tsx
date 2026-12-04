@@ -10,10 +10,10 @@ import { CompanyForm, CustomerForm, SalespersonForm } from "./EntityForms";
 import { CompanyWindow, SalespersonWindow } from "./ViewWindows";
 import { KIND_NOUN, caretakerNotice, type DeleteKind } from "./linkHelpers";
 import type { Company, Salesperson } from "./types";
-// ค้นหา–แทนที่ใน "บันทึกลูกค้า" — an ADDITION to this tab, never a replacement.
-// It owns its own data and its own network calls, and it does not touch the
-// ชื่อลูกค้า/ชื่อบริษัท box below it, which still filters `filteredCustomers`
-// exactly as it always has.
+// ค้นหาในบันทึกลูกค้า (search only — the replace was removed 2026-12-04) — an
+// ADDITION to this tab, never a replacement. It owns its own data and its own
+// network calls, and it does not touch the ชื่อลูกค้า/ชื่อบริษัท box below it,
+// which still filters `filteredCustomers` exactly as it always has.
 import CustomerNoteSearchPanel from "../components/CustomerNoteSearchPanel";
 import Pagination from "../components/Pagination";
 import SortableTh from "../components/SortableTh";
@@ -315,10 +315,17 @@ function CustomersInner() {
   const [searchCustomerName, setSearchCustomerName] = useState("");
   const [searchCompany, setSearchCompany] = useState("");
   const [searchSalespersonName, setSearchSalespersonName] = useState("");
-  // The note search-and-replace (CustomerNoteSearchPanel), folded away until
-  // asked for: open, it sat ABOVE the name search as a second, bigger search
-  // box, and a name typed into it brought up a red "แทนที่ทั้งหมด".
+  // The note search (CustomerNoteSearchPanel), folded away until asked for:
+  // open, it sat ABOVE the name search as a second, bigger search box.
   const [showNoteSearch, setShowNoteSearch] = useState(false);
+  // Bumped whenever something the note search's results describe may have
+  // changed: a note saved in the customer window (opened from a result, or
+  // from the list), a note edited in the customer form, a customer deleted. The
+  // panel searches its term again on every bump — so a snippet updates, or the
+  // row drops off once the word is gone. A bump with the panel closed, or open
+  // but not yet searched, costs nothing: it sends no request.
+  const [noteSearchVersion, setNoteSearchVersion] = useState(0);
+  const refreshNoteSearch = () => setNoteSearchVersion((v) => v + 1);
 
   const [toast, setToast] = useState<{ message: string; type: "success" | "error" } | null>(null);
 
@@ -453,6 +460,8 @@ function CustomersInner() {
     setCustomerForm(null);
     showToast("บันทึกข้อมูลลูกค้าสำเร็จ", "success");
     fetchData();
+    // The form edits the note as well as the name and the company.
+    refreshNoteSearch();
   };
   const onSalespersonSaved = () => {
     setSalespersonForm(null);
@@ -467,6 +476,8 @@ function CustomersInner() {
     if (kind === "customer") {
       setCustomers((prev) => prev.filter((c) => c.id !== id));
       setViewingCustomer((v) => (v?.id === id ? null : v));
+      // A deleted customer must not stay in the note search's results.
+      refreshNoteSearch();
     } else if (kind === "company") {
       setCompanies((prev) => prev.filter((c) => c.id !== id));
       setViewingCompany((v) => (v?.id === id ? null : v));
@@ -908,8 +919,8 @@ function CustomersInner() {
               </div>
 
               {/* The list's one search box — name, company, เซลล์ผู้ดูแล,
-                  department, e-mail or phone — and, beside it, the way into the note
-                  search-and-replace. */}
+                  department, e-mail or phone — and, beside it, the way into the
+                  note search. */}
               <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-3 w-full md:w-auto md:flex-1">
                   <SearchBox
@@ -934,7 +945,7 @@ function CustomersInner() {
                     }`}
                   >
                     <svg aria-hidden="true" className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
-                    {showNoteSearch ? "ปิดค้นหาในบันทึก" : "ค้นหา-แทนที่ในบันทึก"}
+                    {showNoteSearch ? "ปิดค้นหาในบันทึก" : "ค้นหาในบันทึก"}
                   </button>
                 </div>
                 {/* What a green row means — it was never said anywhere. */}
@@ -948,8 +959,9 @@ function CustomersInner() {
 
               {/* ── ค้นหาคำใน "บันทึกลูกค้า" ────────────────────────────────
                   A SECOND, separate search: it looks inside every customer's
-                  note instead of filtering this list by name, and can replace
-                  what it finds. Folded away until its button is pressed. */}
+                  note instead of filtering this list by name. It only reads —
+                  to change a note, open the customer (เปิดดูลูกค้า) and edit it
+                  there. Folded away until its button is pressed. */}
               {showNoteSearch && (
                 <div id="customer-note-search">
                   <CustomerNoteSearchPanel
@@ -960,9 +972,10 @@ function CustomersInner() {
                       if (target) setViewingCustomer(target);
                       else showToast("ไม่พบลูกค้ารายนี้ในรายการแล้ว กรุณาโหลดหน้าใหม่", "error");
                     }}
-                    // A replaced note changes what this list holds, so it is
-                    // re-read rather than patched from the report.
-                    onReplaced={fetchData}
+                    // A note saved from the customer window opened out of the
+                    // results (or a deleted customer) changes what the results
+                    // describe: the panel searches its term again.
+                    refreshKey={noteSearchVersion}
                     onUnauthorized={() => router.replace("/login")}
                   />
                 </div>
@@ -1209,6 +1222,7 @@ function CustomersInner() {
           onSaved={(updated) => {
             setViewingCustomer(updated);
             setCustomers((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+            refreshNoteSearch();
           }}
           showToast={showToast}
           onEdit={() => {

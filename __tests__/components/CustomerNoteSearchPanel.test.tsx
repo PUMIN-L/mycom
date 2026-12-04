@@ -1,5 +1,5 @@
 /**
- * ค้นหา–แทนที่ใน "บันทึกลูกค้า" — the search block on /customers.
+ * ค้นหาในบันทึกลูกค้า — the read-only search block on /customers.
  *
  * The network is mocked in every test: this file is about what the SCREEN does
  * with a response, never about SQL (that is `__tests__/lib/noteSearch.test.ts`,
@@ -12,33 +12,31 @@
  * highlight drift without a test noticing.
  *
  * The rules worth pinning are the ones a refactor would quietly break:
- *   • pressing ค้นหา issues a GET and NOTHING ELSE — no write, ever;
+ *   • the panel only ever issues a GET to note-search — there is no write, no
+ *     replace box, no replace button, no confirm dialog (the replace was
+ *     removed on 2026-12-04 at the owner's request);
  *   • a refused pattern (`.*`, an empty term) never leaves the browser;
- *   • a ConfirmDialog showing the REAL before → after stands between every
- *     click and the POST, and cancelling it writes nothing;
- *   • a refused customer is NAMED with its reason, never folded into a count;
  *   • a capped result says how many more matched;
  *   • a note containing `<script>` is TEXT on the screen, not an element;
+ *   • when the page bumps `refreshKey` (a note was saved from the customer
+ *     window opened out of the results) the last term is searched again —
+ *     once, and never when nothing has been searched;
  *   • the page's own ชื่อลูกค้า/ชื่อบริษัท box still filters exactly as before.
  */
 
 import { render, screen, fireEvent, waitFor, within, cleanup, act, configure } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
-// The replace flow here (confirm → mocked fetch → report) settles within
-// ~100 ms alone, but under the full parallel run with coverage (the pre-push
-// hook) a starved worker has missed testing-library's 1 s default wait. No
-// test in this file waits for something to NOT appear, so a longer ceiling
-// costs the passing tests nothing. The test's own limit is raised with it:
-// a wait allowed 5 s inside a test limited to vitest's default 5 s just
-// trades one timeout for the other.
+// Under the full parallel run with coverage (the pre-push hook) a starved
+// worker has missed testing-library's 1 s default wait. No test in this file
+// waits for something to NOT appear through `waitFor`, so a longer ceiling
+// costs the passing tests nothing. The test's own limit is raised with it: a
+// wait allowed 5 s inside a test limited to vitest's default 5 s just trades
+// one timeout for the other.
 configure({ asyncUtilTimeout: 5_000 });
 vi.setConfig({ testTimeout: 30_000 });
 import { useState } from "react";
-import CustomerNoteSearchPanel, {
-  buildChangeExcerpt,
-  replacementNeedsWarning,
-} from "@/app/components/CustomerNoteSearchPanel";
+import CustomerNoteSearchPanel from "@/app/components/CustomerNoteSearchPanel";
 import type {
   CustomerNoteSearchResponse,
   CustomerNoteSearchRow,
@@ -121,23 +119,28 @@ function jsonResponse(body: unknown, status = 200): Response {
   return { ok: status < 400, status, json: async () => body } as unknown as Response;
 }
 
+/** What a real fetch rejects with when its signal is aborted. A plain Error
+ *  carrying the name, because jsdom's DOMException is not `instanceof` the
+ *  Error of the test realm (in a browser it is). */
+function abortError(): Error {
+  return Object.assign(new Error("The operation was aborted."), { name: "AbortError" });
+}
+
 // ── Harness ─────────────────────────────────────────────────────────────────
 
 interface Harness {
   onToast: ReturnType<typeof vi.fn>;
   onOpenCustomer: ReturnType<typeof vi.fn>;
-  onReplaced: ReturnType<typeof vi.fn>;
   onUnauthorized: ReturnType<typeof vi.fn>;
   fetchMock: ReturnType<typeof vi.fn>;
+  /** Re-renders the same panel with a new `refreshKey` — what the page does
+   *  when a note is saved. */
+  setRefreshKey: (key: number) => void;
 }
 
-function renderPanel(options?: {
-  search?: () => Response;
-  replace?: () => Response;
-}): Harness {
+function renderPanel(options?: { search?: () => Response }): Harness {
   const onToast = vi.fn();
   const onOpenCustomer = vi.fn();
-  const onReplaced = vi.fn();
   const onUnauthorized = vi.fn();
 
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
@@ -147,29 +150,26 @@ function renderPanel(options?: {
         ? options.search()
         : jsonResponse(searchResponse([ROW_A, ROW_B]));
     }
-    if (url.startsWith("/api/customers/note-replace")) {
-      return options?.replace
-        ? options.replace()
-        : jsonResponse({
-            replacedCount: 0,
-            unchangedCount: 0,
-            refusedCount: 0,
-            results: [],
-          });
-    }
     throw new Error(`unexpected fetch: ${url}`);
   });
   vi.stubGlobal("fetch", fetchMock);
 
-  render(
+  const element = (refreshKey: number) => (
     <CustomerNoteSearchPanel
       onToast={onToast}
       onOpenCustomer={onOpenCustomer}
-      onReplaced={onReplaced}
       onUnauthorized={onUnauthorized}
+      refreshKey={refreshKey}
     />
   );
-  return { onToast, onOpenCustomer, onReplaced, onUnauthorized, fetchMock };
+  const { rerender } = render(element(0));
+  return {
+    onToast,
+    onOpenCustomer,
+    onUnauthorized,
+    fetchMock,
+    setRefreshKey: (key) => rerender(element(key)),
+  };
 }
 
 /** Types a term and presses ค้นหา, then waits for the results table. */
@@ -181,29 +181,28 @@ async function search(term = TERM) {
   await screen.findByRole("table");
 }
 
-function replaceCalls(fetchMock: Harness["fetchMock"]) {
+function searchCalls(fetchMock: Harness["fetchMock"]) {
   return fetchMock.mock.calls.filter((call) =>
-    String(call[0]).startsWith("/api/customers/note-replace")
+    String(call[0]).startsWith("/api/customers/note-search")
   );
 }
 
-function replaceBody(fetchMock: Harness["fetchMock"]): Record<string, unknown> {
-  const call = replaceCalls(fetchMock)[0];
-  return JSON.parse(String((call![1] as RequestInit).body));
-}
-
-/** The shared ConfirmDialog's root. It is the only `z-[100]` overlay on this
- *  screen, so its presence IS "the confirmation is up". */
-function dialogEl(): HTMLElement | null {
-  return document.querySelector<HTMLElement>('div[class*="z-[100]"]');
-}
-
-function dialogText(): string {
-  return (dialogEl()?.textContent ?? "").replace(/\s+/g, " ");
+/** The term a recorded GET asked for. */
+function termOf(call: unknown[]): string | null {
+  return new URL(String(call[0]), "http://localhost").searchParams.get("term");
 }
 
 function normalised(el: HTMLElement): string {
   return (el.textContent ?? "").replace(/\s+/g, " ");
+}
+
+/** Long enough for the 200ms debounce to fire twice over if anything
+ *  re-scheduled it. Real timers: the component's own fetches are promises and
+ *  mixing them with a fake clock would prove less than it looks. */
+async function letTheDebounceRun(ms = 500) {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, ms));
+  });
 }
 
 afterEach(() => {
@@ -228,13 +227,13 @@ describe("การค้นหา", () => {
     expect(urls.length).toBeGreaterThanOrEqual(1);
     for (const url of urls) {
       expect(url).toContain("/api/customers/note-search");
+      expect(url).not.toContain("note-replace");
     }
     // All are GETs: either no init, or an init with only a signal. No body.
     for (const call of fetchMock.mock.calls) {
       expect(call[1]?.method ?? "GET").toBe("GET");
       expect(call[1]?.body).toBeUndefined();
     }
-    expect(replaceCalls(fetchMock)).toHaveLength(0);
   });
 
   it("ส่งปุ่ม Aa และ .* ไปกับคำขอ และค่าเริ่มต้นคือปิดทั้งคู่", async () => {
@@ -251,8 +250,6 @@ describe("การค้นหา", () => {
     expect(String(fetchMock.mock.calls[0][0])).not.toContain("useRegex");
   });
 
-
-
   it("คำค้นว่างถูกปฏิเสธในเบราว์เซอร์ ไม่ยิงคำขอ และไม่แสดงผลว่าง “ไม่พบ”", () => {
     const { fetchMock } = renderPanel();
     fireEvent.submit(screen.getByLabelText("คำที่ต้องการค้นในบันทึกลูกค้า"));
@@ -261,7 +258,39 @@ describe("การค้นหา", () => {
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
     expect(screen.queryByText(/ไม่พบคำว่า/)).not.toBeInTheDocument();
   });
+});
 
+// ── The replace is gone ─────────────────────────────────────────────────────
+
+describe("ไม่มีส่วนแทนที่แล้ว (ลบเมื่อ 2026-12-04)", () => {
+  it("หลังค้นเจอผล ไม่มีช่อง “แทนที่ด้วย” และไม่มีปุ่ม “แทนที่ทั้งหมด” หรือ “แทนที่รายนี้”", async () => {
+    renderPanel();
+    await search();
+
+    expect(screen.queryByLabelText("แทนที่ด้วย")).not.toBeInTheDocument();
+    expect(document.getElementById("customer-note-replacement")).toBeNull();
+    expect(screen.queryByRole("button", { name: "แทนที่ทั้งหมด (2 ราย)" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "แทนที่รายนี้" })).not.toBeInTheDocument();
+    // Not under any other wording either: no button on this panel says แทนที่.
+    expect(screen.queryByRole("button", { name: /แทนที่/ })).not.toBeInTheDocument();
+    // The panel's own text never mentions it — hints and help lines included.
+    expect(normalised(screen.getByLabelText("ค้นหาคำในบันทึกลูกค้า"))).not.toContain("แทนที่");
+    // The one thing left to do on a row is open the customer.
+    expect(screen.getAllByRole("button", { name: "เปิดดูลูกค้า" })).toHaveLength(2);
+  });
+
+  it("ไม่มีหน้ายืนยัน (dialog) ให้เปิด และการกด เปิดดูลูกค้า ไม่เขียนอะไร", async () => {
+    const { fetchMock, onOpenCustomer } = renderPanel();
+    await search();
+    fireEvent.click(screen.getAllByRole("button", { name: "เปิดดูลูกค้า" })[0]);
+
+    expect(onOpenCustomer).toHaveBeenCalledWith("c1");
+    expect(document.querySelector('div[class*="z-[100]"]')).toBeNull();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    for (const call of fetchMock.mock.calls) {
+      expect(call[1]?.method ?? "GET").toBe("GET");
+    }
+  });
 });
 
 // ── The results table ───────────────────────────────────────────────────────
@@ -313,7 +342,7 @@ describe("ตารางผลการค้นหา", () => {
     expect(screen.getByRole("table").querySelector("script")).toBeNull();
   });
 
-  it("เมื่อชนเพดานแถว บอกว่ายังเหลืออีกกี่ราย ไม่ตัดทิ้งเงียบๆ", async () => {
+  it("เมื่อชนเพดานแถว บอกว่ายังเหลืออีกกี่ราย ไม่ตัดทิ้งเงียบๆ และไม่พูดถึงการแทนที่", async () => {
     renderPanel({
       search: () =>
         jsonResponse(
@@ -322,10 +351,23 @@ describe("ตารางผลการค้นหา", () => {
     });
     await search();
 
-    const panel = screen.getByLabelText("ค้นหาคำในบันทึกลูกค้า");
-    expect(normalised(panel)).toContain("ยังมีอีก 40 ราย ที่ไม่ได้แสดง");
-    // And it says plainly that "แทนที่ทั้งหมด" only covers what is on screen.
-    expect(normalised(panel)).toContain("จะแก้เฉพาะ 2 รายที่เห็นบนจอนี้");
+    const text = normalised(screen.getByLabelText("ค้นหาคำในบันทึกลูกค้า"));
+    expect(text).toContain("พบใน 42 ราย รวม 60 จุด");
+    expect(text).toContain("แสดงได้ 2 ราย ยังมีอีก 40 ราย ที่ไม่ได้แสดง");
+    expect(text).toContain("กรุณาระบุคำค้นให้แคบลงแล้วค้นอีกครั้ง");
+    // The old clause about what "แทนที่ทั้งหมด" would cover is gone with it.
+    expect(text).not.toContain("แทนที่");
+    expect(text).not.toContain("จะแก้เฉพาะ");
+  });
+
+  it("ไม่พบเลย: บอกว่าไม่พบคำนั้น ไม่มีตาราง", async () => {
+    renderPanel({ search: () => jsonResponse(searchResponse([])) });
+    fireEvent.change(screen.getByLabelText("คำที่ต้องการค้นในบันทึกลูกค้า"), {
+      target: { value: TERM },
+    });
+    fireEvent.submit(screen.getByLabelText("คำที่ต้องการค้นในบันทึกลูกค้า"));
+    await screen.findByText(/ไม่พบคำว่า/);
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
   });
 
   it("บันทึกที่ยาวเกินจนค้นไม่ได้ถูกรายงาน ไม่ถูกนับเป็น “ไม่เจอ”", async () => {
@@ -339,263 +381,125 @@ describe("ตารางผลการค้นหา", () => {
   });
 });
 
-// ── Nothing is written without the dialog ───────────────────────────────────
+// ── Results follow a note edited from them ──────────────────────────────────
 
-describe("การแทนที่ต้องผ่านหน้ายืนยันเสมอ", () => {
-  it("กดแทนที่ทั้งหมดแล้วยังไม่มี POST — มีแต่หน้ายืนยันที่แสดงของเดิม → ของใหม่ ของจริง", async () => {
-    const { fetchMock } = renderPanel();
-    await search();
-
-    fireEvent.change(screen.getByLabelText("แทนที่ด้วย"), {
-      target: { value: "เวอร์เนียดิจิตอล" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "แทนที่ทั้งหมด (2 ราย)" }));
-
-    // The dialog is up and NOTHING has been written.
-    expect(dialogEl()).not.toBeNull();
-    expect(replaceCalls(fetchMock)).toHaveLength(0);
-
-    const text = dialogText();
-    expect(text).toContain("กำลังจะแก้ “บันทึกลูกค้า” ของ 2 ราย รวม 3 จุด");
-    expect(text).toContain("สมชาย ใจดี");
-    // REAL text, both sides — computed with `applyReplace`, the same function
-    // the store runs inside the transaction.
-    expect(text).toContain("เดิม: 6/9/26 ส่งเวอร์เนีย 2 ตัว ให้ลูกค้าแล้ว");
-    expect(text).toContain("ใหม่: 6/9/26 ส่งเวอร์เนียดิจิตอล 2 ตัว ให้ลูกค้าแล้ว");
-    expect(text).toContain("บันทึกการติดต่อจริงของลูกค้า");
-  });
-
-  it("ยกเลิกแล้วไม่มีอะไรถูกเขียนเลย", async () => {
-    const { fetchMock, onReplaced } = renderPanel();
-    await search();
-    fireEvent.click(screen.getByRole("button", { name: "แทนที่ทั้งหมด (2 ราย)" }));
-    expect(dialogEl()).not.toBeNull();
-
-    fireEvent.click(screen.getByRole("button", { name: "ยกเลิก" }));
-
-    expect(dialogEl()).toBeNull();
-    expect(replaceCalls(fetchMock)).toHaveLength(0);
-    expect(onReplaced).not.toHaveBeenCalled();
-  });
-
-  it("ยืนยันแล้วจึงส่ง POST พร้อม expectedNote ของทุกราย", async () => {
-    const { fetchMock, onReplaced } = renderPanel({
-      replace: () =>
-        jsonResponse({
-          replacedCount: 2,
-          unchangedCount: 0,
-          refusedCount: 0,
-          results: [
-            {
-              customerId: "c1",
-              customerName: "สมชาย ใจดี",
-              status: "replaced",
-              matchCount: 1,
-              resultLength: 40,
-              code: null,
-              reason: "",
-            },
-            {
-              customerId: "c2",
-              customerName: "สมหญิง รักดี",
-              status: "replaced",
-              matchCount: 2,
-              resultLength: 70,
-              code: null,
-              reason: "",
-            },
-          ],
-        }),
+describe("ผลค้นหาตามหลังการแก้บันทึก (refreshKey)", () => {
+  it("เมื่อ refreshKey เปลี่ยน ค้นคำเดิมใหม่ 1 ครั้ง — แถวที่ไม่มีคำนั้นแล้วหายไป และไม่วนซ้ำ", async () => {
+    let rows = [ROW_A, ROW_B];
+    const { fetchMock, setRefreshKey } = renderPanel({
+      search: () => jsonResponse(searchResponse(rows)),
     });
     await search();
-    fireEvent.change(screen.getByLabelText("แทนที่ด้วย"), {
-      target: { value: "เวอร์เนียดิจิตอล" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "แทนที่ทั้งหมด (2 ราย)" }));
-    fireEvent.click(screen.getByRole("button", { name: "แทนที่ 2 ราย" }));
+    expect(searchCalls(fetchMock)).toHaveLength(1);
+    expect(screen.getByText("สมชาย ใจดี")).toBeInTheDocument();
 
-    await waitFor(() => expect(replaceCalls(fetchMock)).toHaveLength(1));
-    const body = replaceBody(fetchMock);
-    expect(body.term).toBe(TERM);
-    expect(body.replacement).toBe("เวอร์เนียดิจิตอล");
-    expect(body.items).toEqual([
-      { customerId: "c1", expectedNote: NOTE_A },
-      { customerId: "c2", expectedNote: NOTE_B },
-    ]);
-    expect(onReplaced).toHaveBeenCalled();
+    // The admin opened สมชาย from the results and took the word out of his
+    // note: the database now answers with the other customer only.
+    rows = [ROW_B];
+    setRefreshKey(1);
+
+    await waitFor(() => expect(searchCalls(fetchMock)).toHaveLength(2));
+    await waitFor(() => expect(screen.queryByText("สมชาย ใจดี")).not.toBeInTheDocument());
+    expect(screen.getByText("สมหญิง รักดี")).toBeInTheDocument();
+    // The SAME term, byte for byte.
+    expect(termOf(searchCalls(fetchMock)[1])).toBe(TERM);
+
+    // And it stops there — one bump, one re-search, no loop.
+    await letTheDebounceRun();
+    expect(searchCalls(fetchMock)).toHaveLength(2);
   });
 
-  it("แทนที่รายคนส่งไปแค่รายนั้น", async () => {
-    const { fetchMock } = renderPanel();
-    await search();
-
-    const rowB = screen.getAllByRole("row")[2];
-    fireEvent.click(within(rowB).getByRole("button", { name: "แทนที่รายนี้" }));
-    expect(dialogText()).toContain("ของ 1 ราย");
-    fireEvent.click(screen.getByRole("button", { name: "แทนที่ 1 ราย" }));
-
-    await waitFor(() => expect(replaceCalls(fetchMock)).toHaveLength(1));
-    expect(replaceBody(fetchMock).items).toEqual([
-      { customerId: "c2", expectedNote: NOTE_B },
-    ]);
-  });
-
-  it("คำแทนที่ว่างบอกชัดว่าเป็นการลบคำ ไม่ใช่การแทนที่", async () => {
-    renderPanel();
-    await search();
-    fireEvent.click(screen.getByRole("button", { name: "แทนที่ทั้งหมด (2 ราย)" }));
-    const text = dialogText();
-    expect(text).toContain("นี่คือการ ลบ คำค้นออกจากบันทึก");
-    expect(text).toContain("เดิม: 6/9/26 ส่งเวอร์เนีย 2 ตัว ให้ลูกค้าแล้ว");
-    expect(text).toContain("ใหม่: 6/9/26 ส่ง 2 ตัว ให้ลูกค้าแล้ว");
-  });
-});
-
-// ── The report ──────────────────────────────────────────────────────────────
-
-describe("รายงานผลการแทนที่", () => {
-  it("รายที่ถูกปฏิเสธถูกเรียกชื่อพร้อมเหตุผล ไม่ถูกรวบเป็นตัวเลข", async () => {
-    const TOO_LONG =
-      "บันทึกใหม่จะยาว 2040 ตัวอักษร เกินเพดาน 2000 ตัวอักษรที่ระบบเก็บได้ กรุณาใช้คำแทนที่ที่สั้นลง";
-    const STALE = "บันทึกของลูกค้ารายนี้ถูกแก้ไขไปแล้วหลังจากที่หน้าจอค้นหามา ระบบจึงไม่เขียนทับให้";
-    const { fetchMock, onReplaced } = renderPanel({
-      replace: () =>
-        jsonResponse(
-          {
-            replacedCount: 0,
-            unchangedCount: 0,
-            refusedCount: 2,
-            results: [
-              {
-                customerId: "c1",
-                customerName: "สมชาย ใจดี",
-                status: "refused",
-                matchCount: 1,
-                resultLength: 0,
-                code: "too_long",
-                reason: TOO_LONG,
-              },
-              {
-                customerId: "c2",
-                customerName: "สมหญิง รักดี",
-                status: "refused",
-                matchCount: 2,
-                resultLength: 0,
-                code: "stale",
-                reason: STALE,
-              },
-            ],
-          },
-          // The route answers 400 when EVERY customer was refused. The reasons
-          // still have to appear — this must not fall through to a generic
-          // "ไม่สำเร็จ" toast with nothing on screen.
-          400
-        ),
+  it("แก้บันทึกแล้วตัวอย่างข้อความ (snippet) ของรายนั้นเปลี่ยนตาม", async () => {
+    const NOTE_A2 = "7/9/26 ลูกค้าถามเรื่องเวอร์เนียรุ่นใหม่ ส่งแคตตาล็อกไปแล้ว";
+    let rows = [ROW_A];
+    const { fetchMock, setRefreshKey } = renderPanel({
+      search: () => jsonResponse(searchResponse(rows)),
     });
     await search();
-    fireEvent.click(screen.getByRole("button", { name: "แทนที่ทั้งหมด (2 ราย)" }));
-    fireEvent.click(screen.getByRole("button", { name: "แทนที่ 2 ราย" }));
+    expect(normalised(screen.getByRole("table"))).toContain("ส่งเวอร์เนีย 2 ตัว");
 
-    await waitFor(() => expect(screen.getByText("ผลการแทนที่")).toBeInTheDocument());
-    expect(replaceCalls(fetchMock)).toHaveLength(1);
+    rows = [searchRow("c1", "สมชาย ใจดี", "บริษัท ก จำกัด", NOTE_A2)];
+    setRefreshKey(1);
 
-    const report = screen.getByText("ผลการแทนที่").parentElement as HTMLElement;
-    expect(normalised(report)).toContain("สมชาย ใจดี");
-    expect(normalised(report)).toContain(TOO_LONG);
-    expect(normalised(report)).toContain("สมหญิง รักดี");
-    expect(normalised(report)).toContain(STALE);
-    // Nothing was written, so the list is not re-read.
-    expect(onReplaced).not.toHaveBeenCalled();
+    await waitFor(() => expect(searchCalls(fetchMock)).toHaveLength(2));
+    await waitFor(() => expect(normalised(screen.getByRole("table"))).toContain("รุ่นใหม่"));
+    expect(normalised(screen.getByRole("table"))).not.toContain("ส่งเวอร์เนีย 2 ตัว");
   });
 
-  // Typing starts the 200 ms auto-search; pressing ค้นหา searched at once but
-  // left that timer running. It fired a moment later — a second, identical
-  // search, not flagged keepReport — and wiped the report the admin had just
-  // been shown. Under the parallel test run this is what made the test above
-  // fail at ~250 ms: the report appeared, then was gone one line later.
-  it("pressing ค้นหา cancels the pending auto-search, so it cannot wipe a report shown after", async () => {
-    const { fetchMock } = renderPanel({
-      replace: () =>
-        jsonResponse(
-          {
-            replacedCount: 0,
-            unchangedCount: 0,
-            refusedCount: 1,
-            results: [
-              { customerId: "c1", customerName: "สมชาย ใจดี", status: "refused", matchCount: 1, resultLength: 0, code: "stale", reason: "ถูกแก้ไขไปแล้ว" },
-            ],
-          },
-          400
-        ),
-    });
-    await search(); // types (timer starts) and presses ค้นหา at once
-    fireEvent.click(screen.getByRole("button", { name: "แทนที่ทั้งหมด (2 ราย)" }));
-    fireEvent.click(screen.getByRole("button", { name: "แทนที่ 2 ราย" }));
-    await screen.findByText("ผลการแทนที่");
-
-    // Well past the 200 ms debounce.
-    await act(() => new Promise((resolve) => setTimeout(resolve, 450)));
-
-    expect(screen.getByText("ผลการแทนที่")).toBeInTheDocument();
-    const searches = fetchMock.mock.calls.filter(([u]) => String(u).startsWith("/api/customers/note-search"));
-    expect(searches).toHaveLength(1); // no duplicate of the search just pressed
-  });
-
-  it("สำเร็จบางส่วนก็ยังบอกชื่อรายที่ทำไม่ได้", async () => {
-    const REASON = "ไม่พบลูกค้ารายนี้แล้ว อาจถูกลบไปหลังจากที่หน้าจอค้นหาครั้งล่าสุด";
-    renderPanel({
-      replace: () =>
-        jsonResponse({
-          replacedCount: 1,
-          unchangedCount: 0,
-          refusedCount: 1,
-          results: [
-            {
-              customerId: "c1",
-              customerName: "สมชาย ใจดี",
-              status: "replaced",
-              matchCount: 1,
-              resultLength: 40,
-              code: null,
-              reason: "",
-            },
-            {
-              customerId: "c2",
-              customerName: "สมหญิง รักดี",
-              status: "refused",
-              matchCount: 0,
-              resultLength: 0,
-              code: "not_found",
-              reason: REASON,
-            },
-          ],
-        }),
-    });
+  it("ค้นเจอไม่มีแถวเหลือ → บอกว่าไม่พบคำนั้นแล้ว", async () => {
+    let rows = [ROW_A];
+    const { setRefreshKey } = renderPanel({ search: () => jsonResponse(searchResponse(rows)) });
     await search();
-    fireEvent.click(screen.getByRole("button", { name: "แทนที่ทั้งหมด (2 ราย)" }));
-    fireEvent.click(screen.getByRole("button", { name: "แทนที่ 2 ราย" }));
 
-    await waitFor(() => expect(screen.getByText("ผลการแทนที่")).toBeInTheDocument());
-    const report = screen.getByText("ผลการแทนที่").parentElement as HTMLElement;
-    expect(normalised(report)).toContain("แทนที่สำเร็จ 1 ราย");
-    expect(normalised(report)).toContain("สมหญิง รักดี");
-    expect(normalised(report)).toContain(REASON);
-  });
-});
+    rows = [];
+    setRefreshKey(1);
 
-// ── The excerpt helper ──────────────────────────────────────────────────────
-
-describe("buildChangeExcerpt", () => {
-  it("คืน null เมื่อไม่มีอะไรเปลี่ยน", () => {
-    expect(buildChangeExcerpt(NOTE_A, NOTE_A)).toBeNull();
+    await screen.findByText(/ไม่พบคำว่า/);
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
   });
 
-  it("ยกมาทั้งบรรทัดที่เปลี่ยน จากสตริงจริงทั้งสองฝั่ง", () => {
-    const note = "1/1/26 บรรทัดแรก\n2/1/26 ส่งเวอร์เนีย\n3/1/26 บรรทัดท้าย";
-    const next = "1/1/26 บรรทัดแรก\n2/1/26 ส่งไม้บรรทัด\n3/1/26 บรรทัดท้าย";
-    const excerpt = buildChangeExcerpt(note, next)!;
-    expect(excerpt.before).toBe("…2/1/26 ส่งเวอร์เนีย…");
-    expect(excerpt.after).toBe("…2/1/26 ส่งไม้บรรทัด…");
+  it("ยังไม่เคยค้นอะไร → refreshKey เปลี่ยนก็ไม่ยิงคำขอ", async () => {
+    const { fetchMock, setRefreshKey } = renderPanel();
+    setRefreshKey(1);
+    setRefreshKey(2);
+    await letTheDebounceRun();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  });
+
+  it("ช่องค้นว่างอยู่ (ลบคำออกแล้ว) → refreshKey เปลี่ยนก็ไม่ยิงคำขอ", async () => {
+    const { fetchMock, setRefreshKey } = renderPanel();
+    await search();
+    expect(searchCalls(fetchMock)).toHaveLength(1);
+
+    fireEvent.change(screen.getByLabelText("คำที่ต้องการค้นในบันทึกลูกค้า"), {
+      target: { value: "" },
+    });
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    setRefreshKey(1);
+    await letTheDebounceRun();
+    expect(searchCalls(fetchMock)).toHaveLength(1);
+  });
+
+  it("การค้นที่ยังค้างอยู่ตอนบันทึก (ผลเก่า) ถูกยกเลิก แล้วค้นใหม่ แทนที่จะโชว์ข้อมูลก่อนแก้", async () => {
+    // A fetch that stays open until the test settles it, and rejects the way a
+    // real one does when its signal is aborted.
+    const pending: Array<(r: Response) => void> = [];
+    const fetchMock = vi.fn(
+      (_input: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((resolve, reject) => {
+          pending.push(resolve);
+          init?.signal?.addEventListener("abort", () =>
+            reject(abortError())
+          );
+        })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const props = {
+      onToast: vi.fn(),
+      onOpenCustomer: vi.fn(),
+      onUnauthorized: vi.fn(),
+    };
+    const { rerender } = render(<CustomerNoteSearchPanel {...props} refreshKey={0} />);
+
+    fireEvent.change(screen.getByLabelText("คำที่ต้องการค้นในบันทึกลูกค้า"), {
+      target: { value: TERM },
+    });
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    const firstSignal = (fetchMock.mock.calls[0][1] as RequestInit).signal as AbortSignal;
+    expect(firstSignal.aborted).toBe(false);
+
+    // The note is saved while that first answer is still on its way: it can
+    // only describe the note as it was BEFORE the save.
+    rerender(<CustomerNoteSearchPanel {...props} refreshKey={1} />);
+    expect(firstSignal.aborted).toBe(true);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    pending[1](jsonResponse(searchResponse([ROW_B])));
+    await screen.findByRole("table");
+    expect(screen.getByText("สมหญิง รักดี")).toBeInTheDocument();
+    expect(screen.queryByText("สมชาย ใจดี")).not.toBeInTheDocument();
+    expect(props.onToast).not.toHaveBeenCalled(); // an abort is not an error
   });
 });
 
@@ -658,218 +562,99 @@ describe("หน้ารายชื่อลูกค้า", () => {
     expect(screen.getByText("สมชาย ใจดี")).toBeInTheDocument();
     expect(screen.getByText("สมหญิง รักดี")).toBeInTheDocument();
   });
-
-
 });
-
 
 // ════════════════════════════════════════════════════════════════════════════
 // The panel under the props the REAL page passes
 //
-// `renderPanel` above hands the component four `vi.fn()`s, which are stable for
-// the life of the test — and stable props are exactly what hid this bug.
-// `app/customers/page.tsx` passes `onToast={showToast}`, a plain function
-// re-declared on every render, and `onUnauthorized={() => router.replace(…)}`,
-// an inline arrow. Those were in `runSearch`'s dependency list, so ANY parent
-// re-render produced a new `runSearch`, which tore down the debounce effect and
-// re-fired the search — WITHOUT `keepReport`, and aborting anything in flight.
+// `renderPanel` above hands the component `vi.fn()`s, which are stable for the
+// life of the test — and stable props are exactly what hid a bug once.
+// `app/customers/page.tsx` passes `onToast={showToast}` and
+// `onUnauthorized={() => router.replace(…)}`: functions that are NEW on every
+// render of the page. Held in `runSearch`'s dependency list they made ANY page
+// re-render tear down the debounce effect, re-fire the search and abort a
+// request the admin was waiting on. The props are held in refs now.
 // ════════════════════════════════════════════════════════════════════════════
 
-/** The prop shapes `app/customers/page.tsx` really uses: nothing memoised, a
- *  toast that re-renders the parent, and an `onReplaced` that kicks off the
- *  customer-list re-read (another parent state change). */
+/** The prop shapes `app/customers/page.tsx` really uses: nothing memoised, and
+ *  a toast that re-renders the parent. */
 function UnstableParent() {
   const [toast, setToast] = useState<string | null>(null);
-  const [listVersion, setListVersion] = useState(0);
+  const [renders, setRenders] = useState(0);
   return (
     <div>
       {toast && <p data-testid="page-toast">{toast}</p>}
-      <span data-testid="list-version">{listVersion}</span>
+      <button type="button" onClick={() => setRenders((n) => n + 1)}>
+        re-render parent ({renders})
+      </button>
       <CustomerNoteSearchPanel
         onToast={(message) => setToast(message)}
         onOpenCustomer={(customerId) => setToast(customerId)}
-        onReplaced={() => setListVersion((v) => v + 1)}
         onUnauthorized={() => setToast("unauthorized")}
       />
     </div>
   );
 }
 
-/** A batch like the one in the finding: most replaced, a few refused, and the
- *  refusals are named only in the report. */
-const PARTIAL_REPORT = {
-  replacedCount: 1,
-  unchangedCount: 0,
-  refusedCount: 1,
-  results: [
-    {
-      customerId: "c1",
-      customerName: "สมชาย ใจดี",
-      status: "replaced",
-      matchCount: 1,
-      resultLength: 40,
-      code: null,
-      reason: "",
-    },
-    {
-      customerId: "c2",
-      customerName: "สมหญิง รักดี",
-      status: "refused",
-      matchCount: 2,
-      resultLength: 0,
-      code: "stale",
-      reason:
-        "บันทึกของลูกค้ารายนี้ถูกแก้ไขไปแล้วหลังจากที่หน้าจอค้นหามา ระบบจึงไม่เขียนทับให้",
-    },
-  ],
-};
-
-/** Long enough for the 200ms debounce to fire twice over if anything
- *  re-scheduled it. Real timers: the component's own fetches are promises and
- *  mixing them with a fake clock would prove less than it looks. */
-async function letTheDebounceRun(ms = 500) {
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, ms));
-  });
-}
-
-describe("หน้าแม่เรนเดอร์ใหม่ ผลการแทนที่ต้องไม่หาย", () => {
-  function stubFetch() {
+describe("หน้าแม่เรนเดอร์ใหม่ ผลค้นหาต้องไม่ถูกค้นซ้ำหรือถูกยกเลิก", () => {
+  it("ไม่ยิงค้นหาซ้ำเพิ่มเพราะหน้าแม่เรนเดอร์ใหม่ (โทสต์ / ปุ่มอื่นในหน้า)", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.startsWith("/api/customers/note-search")) {
         return jsonResponse(searchResponse([ROW_A, ROW_B]));
       }
-      if (url.startsWith("/api/customers/note-replace")) {
-        return jsonResponse(PARTIAL_REPORT);
-      }
       throw new Error(`unexpected fetch: ${url}`);
     });
     vi.stubGlobal("fetch", fetchMock);
-    return fetchMock;
-  }
+    render(<UnstableParent />);
 
-  /** Type, let the debounce search run, replace, confirm. */
-  async function replaceEverything() {
     fireEvent.change(screen.getByLabelText("คำที่ต้องการค้นในบันทึกลูกค้า"), {
       target: { value: TERM },
     });
     await screen.findByRole("table");
-    fireEvent.click(screen.getByRole("button", { name: "แทนที่ทั้งหมด (2 ราย)" }));
-    fireEvent.click(screen.getByRole("button", { name: "แทนที่ 2 ราย" }));
-    await screen.findByText("ผลการแทนที่");
-  }
 
-  it("รายชื่อรายที่ทำไม่ได้ยังอยู่บนจอ หลังโทสต์ทำให้หน้าแม่เรนเดอร์ใหม่", async () => {
-    stubFetch();
-    render(<UnstableParent />);
-    await replaceEverything();
-
-    // The toast fired, so the parent has already re-rendered with brand-new
-    // prop identities — and `onReplaced` bumped its list state as well.
-    expect(screen.getByTestId("page-toast").textContent).toContain("ทำไม่ได้ 1 ราย");
-    expect(screen.getByTestId("list-version").textContent).toBe("1");
-
+    // A toast (the page re-renders with brand-new prop identities) …
+    fireEvent.click(screen.getAllByRole("button", { name: "เปิดดูลูกค้า" })[0]);
+    expect(screen.getByTestId("page-toast").textContent).toBe("c1");
+    // … and an unrelated state change in the parent.
+    fireEvent.click(screen.getByRole("button", { name: /re-render parent/ }));
     await letTheDebounceRun();
 
-    // THE ASSERTION. Before the fix, a fresh `runSearch` re-fired the debounce
-    // effect without `keepReport` about 200ms after the toast, `setReport(null)`
-    // ran, and this list — the only place the refused customers are named —
-    // vanished, leaving "ทำไม่ได้ 1 ราย" as the last thing the admin was told.
-    const report = screen.getByText("ผลการแทนที่").parentElement as HTMLElement;
-    expect(normalised(report)).toContain("สมหญิง รักดี");
-    expect(normalised(report)).toContain("ถูกแก้ไขไปแล้ว");
-    expect(normalised(report)).toContain("แทนที่สำเร็จ 1 ราย");
+    // Exactly the one search the debounce made. A second would be the parent's
+    // re-render leaking into this component.
+    expect(searchCalls(fetchMock)).toHaveLength(1);
+    expect(screen.getByRole("table")).toBeInTheDocument();
   });
 
-  it("ไม่ยิงค้นหาซ้ำเพิ่มเพราะหน้าแม่เรนเดอร์ใหม่", async () => {
-    const fetchMock = stubFetch();
-    render(<UnstableParent />);
-    await replaceEverything();
-    await letTheDebounceRun();
-
-    const searches = fetchMock.mock.calls.filter((c) =>
-      String(c[0]).startsWith("/api/customers/note-search")
+  it("การค้นที่กำลังรออยู่ไม่ถูกยกเลิกเพราะหน้าแม่เรนเดอร์ใหม่", async () => {
+    let settle!: (r: Response) => void;
+    const fetchMock = vi.fn(
+      (_input: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((resolve, reject) => {
+          settle = resolve;
+          init?.signal?.addEventListener("abort", () =>
+            reject(abortError())
+          );
+        })
     );
-    // Exactly two, and both are wanted: the debounce search the admin asked
-    // for, and the `keepReport` re-read that refreshes every row's
-    // `expectedNote` after a successful write. A third would be the parent's
-    // re-render leaking into this component — which is also what aborted a
-    // request the admin was still waiting on.
-    expect(searches).toHaveLength(2);
-    expect(replaceCalls(fetchMock)).toHaveLength(1);
-  });
-
-  it("พิมพ์คำใหม่ยังล้างรายงานเดิมตามเดิม", async () => {
-    // The fix must not turn into "the report never clears". A report describes
-    // the rows of the search that produced it; a NEW search has to drop it, or
-    // it reads as a report about whatever is on screen now.
-    stubFetch();
+    vi.stubGlobal("fetch", fetchMock);
     render(<UnstableParent />);
-    await replaceEverything();
-    await letTheDebounceRun();
-    expect(screen.queryByText("ผลการแทนที่")).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText("คำที่ต้องการค้นในบันทึกลูกค้า"), {
-      target: { value: "ใบเสนอราคา" },
+      target: { value: TERM },
     });
-    await waitFor(() => expect(screen.queryByText("ผลการแทนที่")).not.toBeInTheDocument());
-  });
-});
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    const signal = (fetchMock.mock.calls[0][1] as RequestInit).signal as AbortSignal;
 
-// The replacement goes through sanitizePlainText, which keeps `&`, `<` and `>`
-// as typed and only REMOVES a real HTML tag (lib/htmlTags.ts), so only that
-// case — or a typed character reference — can make the stored note differ
-// from the preview, and only those warn.
-const STORED_AS_TYPED = [
-  "A&B จำกัด", "5 < 10", "x > y", "a<1", "< ก", "",
-  // "<" + a letter that is not a real tag: a model, a size, an unfinished tag.
-  "PS<B-200", "รุ่น PS<B-200>", "Size <M>", "เกรด <A> หรือ <B>", "a<b c", "5<a", "<b>ตัวหนา",
-  "a</b", "<!-- x -->", "<?x",
-];
-const TAG_REMOVED = [
-  "<b>ตัวหนา</b>", "ดู <img src=x>", "</b>", "บรรทัด<br>ใหม่", "<img src=x onerror=alert(1)",
-  '<a href="x">ลิงก์</a>',
-];
+    // The page's 3-second toast timer, a save, anything: the parent re-renders
+    // while the admin is still waiting for the answer.
+    fireEvent.click(screen.getByRole("button", { name: /re-render parent/ }));
+    await letTheDebounceRun();
+    expect(signal.aborted).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
 
-describe("replacementNeedsWarning", () => {
-  it("does not warn for text that is stored exactly as typed", () => {
-    for (const r of STORED_AS_TYPED) {
-      expect(replacementNeedsWarning(r), r).toBe(false);
-    }
-  });
-
-  it("warns for a real tag, which the server removes", () => {
-    for (const r of TAG_REMOVED) {
-      expect(replacementNeedsWarning(r), r).toBe(true);
-    }
-  });
-});
-
-describe("replacementNeedsWarning — agrees with what the server stores", () => {
-  it("warns for a typed character reference, which is stored as the character", () => {
-    for (const r of ["&amp;", "A &lt; B", "&#60;", "&#x3c;", "&nbsp;"]) {
-      expect(replacementNeedsWarning(r), r).toBe(true);
-    }
-  });
-
-  it("whenever it does NOT warn, the server stores exactly what was typed", async () => {
-    const { sanitizePlainText } = await import("@/app/lib/sanitizeHtml");
-    for (const r of STORED_AS_TYPED) {
-      expect(sanitizePlainText(r), r).toBe(r);
-    }
-    // The entity check is deliberately cautious ("R&D;" looks like one): it
-    // may warn for text that is in fact kept, never the other way round.
-    for (const r of ["R&D; lab", "a & b; c", "ราคา <= 5", "เวอร์เนีย ดิจิตอล", "&", "&;", "& amp;", "100% & up"]) {
-      if (!replacementNeedsWarning(r)) expect(sanitizePlainText(r), r).toBe(r);
-    }
-  });
-
-  it("and whenever it DOES warn, the stored text really differs", async () => {
-    const { sanitizePlainText } = await import("@/app/lib/sanitizeHtml");
-    for (const r of [...TAG_REMOVED, "&amp;", "A &lt; B", "&#60;"]) {
-      expect(replacementNeedsWarning(r), r).toBe(true);
-      expect(sanitizePlainText(r), r).not.toBe(r);
-    }
+    settle(jsonResponse(searchResponse([ROW_A])));
+    await screen.findByRole("table");
+    expect(screen.getByText("สมชาย ใจดี")).toBeInTheDocument();
   });
 });

@@ -1,13 +1,15 @@
 /**
- * /customers — the lists: one search box per tab, the note search folded
- * away, a company's customer count, phones as people read them, no skeleton
- * flash on a reload, the pager taking you back to the top, and windows that
- * sit above the admin bell.
+ * /customers — the lists: one search box per tab, the note search (search
+ * only) folded away and searching again after a note is edited from its
+ * results, a company's customer count, phones as people read them, no
+ * skeleton flash on a reload, the pager taking you back to the top, and
+ * windows that sit above the admin bell.
  */
 import { render, screen, fireEvent, within, waitFor, act } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import Customers from "@/app/customers/page";
 import { downloadExcel } from "@/app/lib/xlsxExport";
+import { buildMatcher, findMatches } from "@/app/lib/noteSearch";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), prefetch: vi.fn(), back: vi.fn() }),
@@ -114,10 +116,12 @@ describe("/customers — one search box for the customers", () => {
     expect(rowNames()).toHaveLength(3);
   });
 
-  it("the note search-and-replace is folded away until its button is pressed", async () => {
+  it("the note search is folded away until its button is pressed", async () => {
     render(<Customers />);
     await loaded();
-    const toggle = screen.getByRole("button", { name: "ค้นหา-แทนที่ในบันทึก" });
+    // Search only: the old label "ค้นหา-แทนที่ในบันทึก" is gone with the replace.
+    expect(screen.queryByRole("button", { name: "ค้นหา-แทนที่ในบันทึก" })).not.toBeInTheDocument();
+    const toggle = screen.getByRole("button", { name: "ค้นหาในบันทึก" });
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("textbox", { name: "คำที่ต้องการค้นในบันทึกลูกค้า" })).not.toBeInTheDocument();
     // The list's own search box is the only one on the tab.
@@ -131,6 +135,154 @@ describe("/customers — one search box for the customers", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "ปิดค้นหาในบันทึก" }));
     expect(screen.queryByRole("textbox", { name: "คำที่ต้องการค้นในบันทึกลูกค้า" })).not.toBeInTheDocument();
+  });
+});
+
+describe("/customers — the note search follows a note edited from its results", () => {
+  /** What GET /api/customers/note-search answers, built with the real matcher
+   *  so the snippets and counts are the server's own. */
+  function noteSearchBody(term: string) {
+    const built = buildMatcher({ term });
+    if (!built.ok) throw new Error(built.reason);
+    const rows = (lists.customers as Array<ReturnType<typeof person>>).flatMap((c) => {
+      const summary = findMatches(c.note as string, built.matcher);
+      return summary.count === 0
+        ? []
+        : [{
+            customerId: c.id,
+            customerName: c.name,
+            companyName: c.companyName,
+            note: c.note,
+            matchCount: summary.count,
+            countCapped: summary.countCapped,
+            matches: summary.matches,
+          }];
+    });
+    return {
+      term, matchCase: false, useRegex: false, rows, total: rows.length, hidden: 0, cap: 100,
+      totalMatches: rows.reduce((sum, r) => sum + r.matchCount, 0), skippedOversize: 0,
+    };
+  }
+
+  /** The database behind the mocked fetch: a PUT stores the note, a DELETE
+   *  forgets the customer, and the note search reads whatever is stored. */
+  function installDatabase() {
+    override = (url, init) => {
+      if (url.startsWith("/api/customers/note-search")) {
+        return json(noteSearchBody(new URL(url, "http://localhost").searchParams.get("term") ?? ""));
+      }
+      if (init?.method === "PUT" && url === "/api/customers/c1") {
+        const body = JSON.parse(String(init.body));
+        lists.customers = (lists.customers as Array<ReturnType<typeof person>>).map((c) =>
+          c.id === "c1" ? { ...c, note: body.note } : c
+        );
+        return json({ success: true, noteUpdatedAt: "2026-12-04T03:00:00.000Z" });
+      }
+      if (init?.method === "DELETE" && url === "/api/customers/c1") {
+        lists.customers = (lists.customers as Array<{ id: string }>).filter((c) => c.id !== "c1");
+        return json({ success: true });
+      }
+      return undefined;
+    };
+  }
+  const noteSearchGets = () =>
+    vi.mocked(fetch).mock.calls.filter(([u]) => String(u).startsWith("/api/customers/note-search"));
+
+  /** Opens the panel and searches "โทร" — which only สมชาย's note ("โทรแล้ว")
+   *  holds — then waits for its results table. */
+  async function openPanelAndSearch() {
+    render(<Customers />);
+    await loaded();
+    fireEvent.click(screen.getByRole("button", { name: "ค้นหาในบันทึก" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "คำที่ต้องการค้นในบันทึกลูกค้า" }), {
+      target: { value: "โทร" },
+    });
+    const panel = document.getElementById("customer-note-search") as HTMLElement;
+    await within(panel).findByRole("table");
+    expect(within(panel).getByText("คุณสมชาย ใจดี")).toBeInTheDocument();
+    expect(noteSearchGets()).toHaveLength(1);
+    return panel;
+  }
+
+  it("saving the note in the customer window opened from a result searches again — the row drops off once the word is gone", async () => {
+    installDatabase();
+    const panel = await openPanelAndSearch();
+
+    fireEvent.click(within(panel).getByRole("button", { name: "เปิดดูลูกค้า" }));
+    fireEvent.click(await screen.findByRole("button", { name: "✏️ แก้ไข" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "บันทึกลูกค้า" }), {
+      target: { value: "ติดตามแล้ว" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
+
+    // A new GET of the note search — and what it reads is the saved note.
+    await waitFor(() => expect(noteSearchGets()).toHaveLength(2));
+    expect(new URL(String(noteSearchGets()[1][0]), "http://localhost").searchParams.get("term")).toBe("โทร");
+    await within(panel).findByText(/ไม่พบคำว่า/);
+    expect(within(panel).queryByRole("table")).not.toBeInTheDocument();
+    expect(within(panel).queryByText("คุณสมชาย ใจดี")).not.toBeInTheDocument();
+  });
+
+  it("a save that keeps the word updates that customer's snippet in the results", async () => {
+    installDatabase();
+    const panel = await openPanelAndSearch();
+    expect(panel.textContent).toContain("โทรแล้ว");
+
+    fireEvent.click(within(panel).getByRole("button", { name: "เปิดดูลูกค้า" }));
+    fireEvent.click(await screen.findByRole("button", { name: "✏️ แก้ไข" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "บันทึกลูกค้า" }), {
+      target: { value: "โทรหาอีกครั้งวันพุธ" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
+
+    await waitFor(() => expect(noteSearchGets()).toHaveLength(2));
+    await waitFor(() => expect(panel.textContent).toContain("โทรหาอีกครั้งวันพุธ"));
+    expect(panel.textContent).not.toContain("โทรแล้ว");
+  });
+
+  it("deleting a customer searches again, so the deleted customer is not left in the results", async () => {
+    installDatabase();
+    const panel = await openPanelAndSearch();
+
+    fireEvent.click(within(screen.getByRole("row", { name: "ดูข้อมูล คุณสมชาย ใจดี" })).getByRole("button", { name: "ลบ คุณสมชาย ใจดี" }));
+    const confirm = await within(screen.getByRole("alertdialog")).findByRole("button", { name: "ลบข้อมูล" });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    fireEvent.click(confirm);
+
+    await waitFor(() => expect(noteSearchGets()).toHaveLength(2));
+    await within(panel).findByText(/ไม่พบคำว่า/);
+    expect(within(panel).queryByText("คุณสมชาย ใจดี")).not.toBeInTheDocument();
+  });
+
+  it("with the panel closed nothing is searched when a note is saved", async () => {
+    installDatabase();
+    render(<Customers />);
+    await loaded();
+    fireEvent.click(screen.getByRole("row", { name: "ดูข้อมูล คุณสมชาย ใจดี" }));
+    fireEvent.click(await screen.findByRole("button", { name: "✏️ แก้ไข" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "บันทึกลูกค้า" }), {
+      target: { value: "ติดตามแล้ว" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
+    await screen.findByText(/บันทึกข้อมูลลูกค้าสำเร็จ/);
+    await act(async () => { await new Promise((r) => setTimeout(r, 400)); });
+    expect(noteSearchGets()).toHaveLength(0);
+  });
+
+  it("with the panel open but nothing searched yet, a save sends no search either", async () => {
+    installDatabase();
+    render(<Customers />);
+    await loaded();
+    fireEvent.click(screen.getByRole("button", { name: "ค้นหาในบันทึก" }));
+    fireEvent.click(screen.getByRole("row", { name: "ดูข้อมูล คุณสมชาย ใจดี" }));
+    fireEvent.click(await screen.findByRole("button", { name: "✏️ แก้ไข" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "บันทึกลูกค้า" }), {
+      target: { value: "ติดตามแล้ว" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
+    await screen.findByText(/บันทึกข้อมูลลูกค้าสำเร็จ/);
+    await act(async () => { await new Promise((r) => setTimeout(r, 400)); });
+    expect(noteSearchGets()).toHaveLength(0);
   });
 });
 
