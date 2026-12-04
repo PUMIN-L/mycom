@@ -47,6 +47,7 @@ import { partyOptions, parsePartyValue } from "./partyOptions";
 import { blankItemFields, isUntouchedItem } from "./untouchedItem";
 import { presetChoices } from "./conditionPresets";
 import { useConditionHistory } from "./useConditionHistory";
+import { quoteFileBase } from "./quoteFileName";
 
 // ── ใบเสนอราคา (Quotation builder) ──────────────────────────────────────────
 // Admin-only tool: fill the form on the left, see a live A4 sheet on the right,
@@ -467,12 +468,21 @@ function draftTimeLabel(iso: string): string {
  *  scroll, and a quotation of many bare lines would run off the screen. */
 const MAX_PROBLEMS_IN_DIALOG = 8;
 
-/** The dialog's text: what is lacking (the first few), then the choice. */
-function incompleteMessage(problems: QuoteProblem[]): string {
+/** The hint on "พิมพ์ / PDF คมชัด" — the browser's own print dialog, where
+ *  "บันทึกเป็น PDF" makes a PDF whose text is real, sharp and copyable. */
+const PRINT_TITLE = "พิมพ์ หรือเลือก «บันทึกเป็น PDF» ในหน้าต่างพิมพ์ — ตัวหนังสือคมชัด คัดลอกได้";
+const PRINT_ICON = (
+  <svg aria-hidden="true" className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" /></svg>
+);
+
+/** The dialog's text: what is lacking (the first few), then the choice. `action`
+ *  is what the admin pressed — the image PDF ("ดาวน์โหลด") or the print dialog
+ *  ("พิมพ์"). */
+function incompleteMessage(problems: QuoteProblem[], action: "ดาวน์โหลด" | "พิมพ์" = "ดาวน์โหลด"): string {
   const lines = problems.slice(0, MAX_PROBLEMS_IN_DIALOG).map((p) => `• ${p.text}`);
   const more = problems.length - lines.length;
   if (more > 0) lines.push(`…และอีก ${more} อย่าง`);
-  return `ใบเสนอราคานี้ยังขาด ${problems.length} อย่าง\n${lines.join("\n")}\n\nจะดาวน์โหลดต่อเลยก็ได้ หรือกลับไปแก้ก่อน`;
+  return `ใบเสนอราคานี้ยังขาด ${problems.length} อย่าง\n${lines.join("\n")}\n\nจะ${action}ต่อเลยก็ได้ หรือกลับไปแก้ก่อน`;
 }
 
 const thaiDate = (iso: string) => {
@@ -603,9 +613,12 @@ export default function QuotationPage() {
   const [collapsedItems, setCollapsedItems] = useState<ReadonlySet<string>>(new Set());
   // "ผู้เสนอราคา" (salesperson + our company lines): folded or open, per document.
   const [sellerUi, setSellerUi] = useState<{ docId: string; open: boolean }>({ docId: "", open: true });
-  // "บันทึก + ดาวน์โหลด PDF" pressed while the quotation lacks something: asked
-  // first (quoteChecks.ts), nothing saved until the admin says go on.
-  const [showIncompleteConfirm, setShowIncompleteConfirm] = useState(false);
+  // "บันทึก + ดาวน์โหลด PDF" (or "พิมพ์ / PDF คมชัด") pressed while the quotation
+  // lacks something: asked first (quoteChecks.ts), nothing saved until the admin
+  // says go on. Which button asked decides what "go on" does.
+  const [incompleteFor, setIncompleteFor] = useState<"download" | "print" | null>(null);
+  // "พิมพ์ / PDF คมชัด" is saving the document before it opens the print dialog.
+  const [printing, setPrinting] = useState(false);
   // When the autosave last kept this document's draft (epoch ms) — shown beside
   // the status chip while the document has unsaved edits.
   const [draftSavedAt, setDraftSavedAt] = useState<number | null>(null);
@@ -1620,7 +1633,7 @@ export default function QuotationPage() {
       pdf.addImage(imgData, "JPEG", 0, 0, pageW, pageH);
     }
 
-    pdf.save(`Quotation-${(q.docNo || "document").replace(/[^\w.-]/g, "_")}.pdf`);
+    pdf.save(`${quoteFileBase(q.docNo)}.pdf`);
     document.body.removeChild(container);
   }
 
@@ -1778,10 +1791,89 @@ export default function QuotationPage() {
    *  quotation is left alone — it is what it is. */
   function requestDownload() {
     if (!isViewOnly && problems.length > 0) {
-      setShowIncompleteConfirm(true);
+      setIncompleteFor("download");
       return;
     }
     handleDownload();
+  }
+
+  /** "พิมพ์ / PDF คมชัด" while editing: the same question as the download when
+   *  something is lacking (กลับไปแก้ = nothing saved, nothing printed). */
+  function requestPrint() {
+    if (!isViewOnly && problems.length > 0) {
+      setIncompleteFor("print");
+      return;
+    }
+    handlePrint();
+  }
+
+  // ── The file name "Save as PDF" suggests ───────────────────────────────────
+  // Chrome names that file after document.title. For the time of a print the
+  // title reads Quotation-<number> (the image download's name, minus .pdf —
+  // quoteFileName.ts) and `afterprint` puts it back. The first title seen is the
+  // one kept, so setting it twice (the button, then the browser's own
+  // `beforeprint`) cannot make the changed one the "old" one. Registered for the
+  // page's life, so plain Ctrl+P is covered as well as the button, editing or
+  // viewing.
+  const titleBeforePrintRef = useRef<string | null>(null);
+  const markPrintTitle = useCallback(() => {
+    if (titleBeforePrintRef.current === null) titleBeforePrintRef.current = document.title;
+    document.title = quoteFileBase(q.docNo);
+  }, [q.docNo]);
+  const restorePrintTitle = useCallback(() => {
+    if (titleBeforePrintRef.current === null) return;
+    document.title = titleBeforePrintRef.current;
+    titleBeforePrintRef.current = null;
+  }, []);
+  useEffect(() => {
+    window.addEventListener("beforeprint", markPrintTitle);
+    window.addEventListener("afterprint", restorePrintTitle);
+    return () => {
+      window.removeEventListener("beforeprint", markPrintTitle);
+      window.removeEventListener("afterprint", restorePrintTitle);
+      restorePrintTitle(); // leaving mid-print: the next page keeps its own title
+    };
+  }, [markPrintTitle, restorePrintTitle]);
+
+  // ── Print → (while editing) save first → the browser's print dialog ────────
+  // The image PDF below is a picture of the sheet; this is the sheet itself, so
+  // the text stays sharp and copyable. The print stylesheet (the <style> below)
+  // shows nothing but the sheet. Printing is not a throw-away download, so there
+  // is no keep-or-delete question after it.
+  async function handlePrint() {
+    if (printing || generating || savingRef.current) return;
+    // Viewing a saved quotation: print what is on screen, save nothing.
+    if (isViewOnly) {
+      markPrintTitle(); // some browsers read the title before `beforeprint` has run
+      window.print();
+      return;
+    }
+    // The front half of handleDownload — the same guards.
+    if (draftOffer) {
+      showToast("เลือก กู้คืน หรือ ทิ้ง ใบที่ค้างอยู่ก่อน", "error");
+      return;
+    }
+    if (docNoDup) {
+      showToast("เลขที่ใบเสนอราคานี้ซ้ำกับใบที่บันทึกไว้ กรุณาเปลี่ยนเลขที่ก่อน", "error");
+      return;
+    }
+    setPrinting(true);
+    savingRef.current = true;
+    let result: Awaited<ReturnType<typeof persist>>;
+    try {
+      // Saved first, as before a download: a paper handed out must carry a
+      // number the system knows. Not printed when the save did not land.
+      result = await persist();
+    } finally {
+      savingRef.current = false;
+      setPrinting(false);
+    }
+    if (result === "failed") {
+      showToast("บันทึกใบเสนอราคาไม่สำเร็จ จึงยังไม่ได้พิมพ์ กรุณาลองใหม่", "error");
+    }
+    if (result !== "saved") return;
+    markPrintTitle();
+    window.print();
   }
 
   // ── Download → save record → generate PDF → ask keep/delete ───────────────
@@ -2138,18 +2230,21 @@ export default function QuotationPage() {
         />
       )}
 
-      {/* "บันทึก + ดาวน์โหลด PDF" with something lacking: ask before saving. */}
-      {showIncompleteConfirm && (
+      {/* "บันทึก + ดาวน์โหลด PDF" / "พิมพ์ / PDF คมชัด" with something lacking:
+          ask before saving. */}
+      {incompleteFor && (
         <ConfirmDialog
           title="ยังขาดข้อมูลบางอย่าง"
-          message={incompleteMessage(problems)}
-          confirmText="ดาวน์โหลดต่อ"
+          message={incompleteMessage(problems, incompleteFor === "print" ? "พิมพ์" : "ดาวน์โหลด")}
+          confirmText={incompleteFor === "print" ? "พิมพ์ต่อ" : "ดาวน์โหลดต่อ"}
           cancelText="กลับไปแก้"
           onConfirm={() => {
-            setShowIncompleteConfirm(false);
-            handleDownload();
+            const goOn = incompleteFor;
+            setIncompleteFor(null);
+            if (goOn === "print") handlePrint();
+            else handleDownload();
           }}
-          onCancel={() => setShowIncompleteConfirm(false)}
+          onCancel={() => setIncompleteFor(null)}
         />
       )}
 
@@ -2240,6 +2335,46 @@ export default function QuotationPage() {
           outline: 2px dashed rgb(251 146 60 / 0.6);
           outline-offset: 2px;
         }
+
+        /* "พิมพ์ / PDF คมชัด": only the sheet prints (the way the accounting
+           papers do — paperPrint.ts). The page has no margin of its own: the
+           sheet brings its 12 mm / 14 mm inside itself, and box-decoration-break
+           repeats that on every page a long one runs to.
+           A browser prints with the PAGE's width, so below xl the layout of step
+           E (the off-screen pane, the scale of FitToWidth) is what applies even
+           on a wide screen — it is all taken off again here. */
+        @media print {
+          @page { size: A4; margin: 0; }
+          html, body, .min-h-screen { height: auto !important; min-height: 0 !important; background: #fff !important; }
+          body * { visibility: hidden !important; }
+          #quote-sheet, #quote-sheet * { visibility: visible !important; }
+          /* Nothing but the sheet takes room (the toolbar and the summary bar are
+             sticky: on every page they would sit over it). */
+          .no-print, #quote-edit-pane { display: none !important; }
+          #quote-preview-pane {
+            position: static !important; left: auto !important; top: auto !important;
+            width: auto !important; max-height: none !important; overflow: visible !important;
+          }
+          [data-fit="outer"], [data-fit="inner"] {
+            transform: none !important; width: auto !important; height: auto !important;
+          }
+          #quote-sheet {
+            position: absolute !important; left: 0 !important; top: 0 !important; margin: 0 !important;
+            width: 210mm !important; min-height: 0 !important;
+            box-shadow: none !important; border-color: transparent !important; border-radius: 0 !important;
+            -webkit-box-decoration-break: clone; box-decoration-break: clone;
+            -webkit-print-color-adjust: exact; print-color-adjust: exact;
+          }
+          #quote-sheet thead { display: table-header-group; }
+          #quote-header, #quote-customer-info, #quote-tbody tr, #quote-footer, #quote-signatures {
+            break-inside: avoid; page-break-inside: avoid;
+          }
+          /* The signatures stay with the totals. NOT the same for the table: with
+             break-after:avoid on #quote-table Chrome split the totals block in two
+             (checked in a headless print) — a last page of nothing but totals is the
+             lesser evil. */
+          #quote-footer { break-after: avoid; }
+        }
       `}</style>
 
       {/* ── Toolbar ── one way back, the page's state, and its actions. */}
@@ -2277,6 +2412,16 @@ export default function QuotationPage() {
                 </button>
                 <button
                   type="button"
+                  onClick={requestPrint}
+                  disabled={generating || savingQuote || printing || docNoDup || !!draftOffer}
+                  title={PRINT_TITLE}
+                  className={SECONDARY_BUTTON}
+                >
+                  {PRINT_ICON}
+                  พิมพ์ / PDF คมชัด
+                </button>
+                <button
+                  type="button"
                   onClick={requestDownload}
                   disabled={generating || savingQuote || docNoDup || !!draftOffer}
                   className={PRIMARY_BUTTON}
@@ -2303,6 +2448,16 @@ export default function QuotationPage() {
                 >
                   <svg aria-hidden="true" className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" /></svg>
                   {startingNewVersion ? "กำลังสร้างเวอร์ชันใหม่..." : "แก้ไข (New Ver.)"}
+                </button>
+                <button
+                  type="button"
+                  onClick={requestPrint}
+                  disabled={docNoDup || generating}
+                  title={PRINT_TITLE}
+                  className={SECONDARY_BUTTON}
+                >
+                  {PRINT_ICON}
+                  พิมพ์ / PDF คมชัด
                 </button>
                 <button
                   type="button"

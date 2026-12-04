@@ -18,6 +18,10 @@ import { useLayoutEffect, useRef, type MouseEventHandler, type ReactNode } from 
  *   outer   `className` / `onClick` go here; sized to sheet × scale.
  *   inner   `transform: scale(s)` from its top-left corner.
  *
+ * All three carry `data-fit` (probe / outer / inner): the print stylesheet in
+ * page.tsx names them to take the scale off again for the paper — a printed
+ * sheet is never scaled.
+ *
  * The styles are written straight onto the elements (React never owns them), in
  * the observer's own callback — a re-render would paint one frame with the old
  * scale, a flash when a tab brings the sheet on-screen.
@@ -79,8 +83,8 @@ export default function FitToWidth({
   return (
     <>
       <div ref={probeRef} data-fit="probe" aria-hidden="true" className="h-0" />
-      <div ref={outerRef} className={`mx-auto ${className}`} onClick={onClick}>
-        <div ref={innerRef}>{children}</div>
+      <div ref={outerRef} data-fit="outer" className={`mx-auto ${className}`} onClick={onClick}>
+        <div ref={innerRef} data-fit="inner">{children}</div>
       </div>
     </>
   );

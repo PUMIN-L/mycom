@@ -962,6 +962,51 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
     (in `<body>`) never sit in; view-only has neither the class nor the click.
     Nothing here is visible on the sheet (data attributes only) or in
     `QuoteState`.
+  - **G — crisp print / PDF.** A secondary toolbar button "พิมพ์ / PDF คมชัด"
+    (edit and view-only, next to the download) opens the browser's own print
+    dialog, where "บันทึกเป็น PDF" gives a PDF with real, selectable text — the
+    image PDF of "ดาวน์โหลด PDF" is a picture of the sheet, and stays exactly
+    as it was. Editing: `requestPrint` asks the same question as the download
+    when something is lacking (the dialog is shared, `incompleteFor` says which
+    button asked; the confirm reads "พิมพ์ต่อ"; กลับไปแก้ = nothing saved,
+    nothing printed), then `handlePrint` — the draft-offer and duplicate-number
+    guards, `persist()`, and only a save that landed calls `window.print()` (a
+    failed one → a toast, no print). No keep-or-delete prompt: a print is not a
+    throw-away download. Viewing a saved quotation: `window.print()` at once,
+    nothing saved. Chrome names a "Save as PDF" file after `document.title`,
+    so for the time of any print — the button or plain Ctrl+P — the title reads
+    `Quotation-<number>`, the image download's name without ".pdf" (both from
+    `quoteFileBase` in [`quoteFileName.ts`](./app/quotation/quoteFileName.ts)):
+    set on `beforeprint` (and right before the button's own `window.print()`,
+    as some browsers read the title early), put back on `afterprint`. The print
+    stylesheet is in the page's `<style>`, inside `@media print` only, so the
+    screen is untouched:
+    - `@page` is A4 with margin 0 (the sheet brings its own 12 / 14 mm, and
+      `box-decoration-break: clone` repeats that on every page); everything is
+      hidden by `visibility` but `#quote-sheet`; `.no-print` and the form are
+      `display:none` (the sticky toolbar and summary bar would sit over every
+      page, and what is only hidden still takes room — blank pages).
+    - **A browser prints with the PAGE's width**, so below xl — even on a wide
+      screen — step E's layout applies: the off-screen fixed pane and the
+      `FitToWidth` scale (which stays written on the elements). The stylesheet
+      takes both off again: `#quote-preview-pane` back to static, and the
+      wrappers, marked `data-fit="outer"` / `data-fit="inner"`, lose transform
+      and sizes with `!important` over the inline styles.
+    - The sheet goes absolute at the corner, 210 mm, `min-height:0` (its screen
+      297 mm would push a one-page quotation onto a blank second page), shadow
+      and rounding off, border transparent (the lines wrap as on screen), and
+      `print-color-adjust: exact` — without it the dark table header prints
+      white on white.
+    - `thead` repeats on every page; a line, the header block, the totals block
+      and the signatures are `break-inside: avoid`, and the signatures stay
+      with the totals (`break-after: avoid` on `#quote-footer`). NOT on
+      `#quote-table`: a headless Chrome print then split the totals block in
+      two. A last page of totals only is the lesser evil.
+
+    vitest cannot lay a page out, so it pins the logic and the stylesheet's
+    text; the layout was checked by printing the real rendered DOM to PDF in
+    headless Chrome (3 / 14 / 45 lines, edit and view-only, both
+    `FitToWidth` states). Change this CSS and that check is due again.
 
 **The saved list (`/quotation/saved`)** lists the saved quotations, with a
 search box and a **date range** — it was a tab of the old `/billing/saved` until

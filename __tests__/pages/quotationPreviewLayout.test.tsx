@@ -649,8 +649,12 @@ describe("the hover hint", () => {
     expect(all).toMatch(/outline:\s*2px dashed/);
   });
 
-  it("is never written for the sheet itself, which the PDF clones (nothing on #quote-sheet)", async () => {
+  it("is never written for the sheet itself, which the PDF clones (nothing on #quote-sheet outside @media print)", async () => {
     await openNew();
-    expect(pageCss()).not.toContain("#quote-sheet");
+    // Step G's print stylesheet names the sheet — it is the last thing in the
+    // <style> and applies to paper only (pinned in quotationPrint.test.tsx).
+    const screenCss = pageCss().replace(/@media print\s*\{[\s\S]*\}\s*$/, "");
+    expect(screenCss).not.toContain("@media print");
+    expect(screenCss).not.toContain("#quote-sheet");
   });
 });
