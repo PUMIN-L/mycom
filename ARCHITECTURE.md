@@ -1912,22 +1912,114 @@ see "The old /billing is removed" below). Files:
     invoice owes NOW (a credit note issued after billing cannot make a negative
     row). The detail route returns each invoice's `paper` (items + own figures,
     one read of `acc_documents`, one of `acc_document_lines`) and
-    `salespersonName`. Purple is one constant (`BILLING_PURPLE`), the font is
-    **CS ChatThai** (© Chanok Samiti, BoonUni, CC BY 4.0 — files and credit in
+    `salespersonName`. Purple is one constant (`BILLING_PURPLE` = **#754595**, the
+    sample's own) and the rule colour another (`BILLING_LINE` = #d5d5d5), the font
+    is **CS ChatThai** (© Chanok Samiti, BoonUni, CC BY 4.0 — files and credit in
     [`public/fonts/cs-chatthai/`](./public/fonts/cs-chatthai/), used by this paper
-    only), both in [`billingPaperStyle.ts`](./app/accounting/billing-notes/billingPaperStyle.ts),
+    only), all in [`billingPaperStyle.ts`](./app/accounting/billing-notes/billingPaperStyle.ts),
     every selector scoped to `.billing-paper` / `.bn-` so the other papers print
-    as before. **ONE print root holds both copies** (ต้นฉบับ then สำเนา — the shared
+    as before. **The text, rules and signatures are the sample's, MEASURED off its
+    PDF (owner, 2026-12-07, round 2)**: ONE regular weight — **nothing on the paper
+    is bold** (the root sets 400, and `th`, a bold element by default, is set to
+    400 too; the bold @font-face is declared for the red "ยกเลิก" stamp alone) — at
+    15 px (11.25 pt) in black, the labels (ลูกค้า, เลขที่ … ผู้ขาย, the totals'
+    labels, หมายเหตุ) purple, the title 28 px, ต้นฉบับ / สำเนา 16 px, line-height
+    1.165 (the sample's 13.1 pt pitch), every rule 1 px #d5d5d5; no grey text, no
+    `text-xs`/`text-base` anywhere (a test fails on a font-bold/semibold class or a
+    text-size/grey utility on any element but the stamp). **No corner** — neither
+    the purple triangle nor a number (the copy's word, ต้นฉบับ / สำเนา, is the only
+    mark). **The heading**: seller (our logo BESIDE our name, as before) and
+    customer on the left, the title block 79.7 mm wide on the right (its edge 7.3 mm
+    inside the margin) with rules above and below its five rows; no rule under the
+    heading. **The items table** is `table-layout: fixed` in the sample's nine
+    columns (6.31 · 18.4 · 9.75 · 8.22 · 12.99 · 11.08 · 9.17 · 11.08 · 12.99 %):
+    # · รายละเอียด · จำนวน · **unit (a column of its own, heading empty)** · ราคาต่อหน่วย
+    · ส่วนลด · ภาษี · หัก ณ ที่จ่าย · มูลค่า; a rule above the head, below it and
+    below every item row (the per-invoice sub-heading draws none), no vertical lines
+    (a phone scales the whole sheet — see the sheets below — so the table has no
+    scroll box and no minimum width of its own). **The
+    totals** are three groups in a 230 pt box on the right — รวมเป็นเงิน (+ หักส่วนลด,
+    หักเงินมัดจำ); the tax rows and จำนวนเงินรวมทั้งสิ้น at a looser pitch (`bn-trow-b1` /
+    `bn-trow-b`); a rule; then หักลดหนี้, หักรับชำระแล้ว, หักภาษี ณ ที่จ่ายทั้งสิ้น, ยอดจ่าย —
+    with the amount in words on the left, 10 pt BELOW the grand total's line
+    (`bn-baht`, a relative offset). **The signatures**: "ในนาม {customer}" flush left,
+    "ในนาม {us}" flush right (`bn-sig-right`, a column whose items sit flush right),
+    each side a pair of 95 pt lines 10 pt apart (the sample's own right pair is 95 +
+    90 pt) with its label centred under. The numbers were checked in headless Chrome
+    against the sample's PDF: every anchor within about 1 pt vertically and 1.5 pt
+    across (the seller block's x differs by the logo's width on purpose).
+    **ONE print root holds both copies** (ต้นฉบับ then สำเนา — the shared
     stylesheet makes a root `position: absolute`, so two roots would overprint);
-    the copy shows only in print, on a new page. In print the table heading
-    repeats, a row is never split, and the totals + signatures stay together; each
-    copy is a flex column at least one A4 page tall (`min-height: calc(297mm - 20mm
-    - 2mm)` — 2 mm short so rounding never spills a blank page), so on a one-page
-    copy the signatures (`.bn-sign`, `margin-top: auto`) sit at the foot of the
-    page as on the sample; a longer copy runs on and they follow the note. The
-    corner number is the COPY's (1, 2), not a running page number — CSS cannot
-    count pages without page-margin boxes, which the margin-0 design has no room
-    for. One button, "พิมพ์ / บันทึก PDF", prints both; the PDF's name is
+    the copy shows only in print. **Pages (step 2, 2026-12-08 — the owner's
+    12-item and 16-item FlowAccount samples).** The paper is a pile of fixed A4
+    **sheets** (`.bn-sheet`: 210 mm × **296 mm** — a hair under 297 so rounding can
+    never spill a blank page — `overflow: hidden`, the sample's 12.7 mm margin built
+    in as padding `12.7mm 12.7mm 0`, `break-after: page`, the copy's last sheet
+    `auto`). In print `[data-print-root].billing-paper { padding: 0 !important }`
+    takes off the shared stylesheet's 10 mm for THIS paper only (`PAPER_PRINT_CSS`
+    is untouched, byte for byte — it is the invoice's, receipt's and credit note's
+    too). The browser can neither repeat the whole heading on a page nor count
+    pages, so the paper cuts itself: a **pure paginator**
+    ([`billingPages.ts`](./app/lib/accounting/billingPages.ts), tested alone in
+    `__tests__/lib/accountingBillingPages.test.ts`) takes the MEASURED heights —
+    the table's head, each unit (an item row; an invoice's sub-heading is glued to
+    its first row, `glueUnits`), the totals, the note — and the room under the
+    heading, and answers which sheet holds what: (1) **every sheet repeats the
+    whole heading**, and the table head starts every sheet that has rows; (2) rows
+    fill a sheet in order, a row is never split, a sub-heading never ends a sheet
+    alone; (3) the **totals are never split** — if they do not fit under the last
+    rows they go to the next sheet under a repeated table head with no rows
+    (sample16); (4) **หมายเหตุ + the note + the signatures are ONE closing unit** on
+    the last sheet — if the note does not fit above the signatures (which are pinned,
+    below) the closing unit gets a sheet of its own: the heading, the note, the
+    signatures, NO table head (sample12); (5) "**หน้าที่ n/N**" at the sheet's
+    bottom-left (x 36 pt, baseline 825.5 pt), only when N > 1, numbered again from 1
+    on the copy. The sheet's numbers live in `BILLING_SHEET` (the stylesheet and the
+    paginator read the same ones): rows, totals and note may reach **788.05 pt**
+    from the top (the samples' limit is 787.7–788.85 pt: their 12-item totals end
+    at 787.7 and fit, a 17th row would end at 788.85 and did not; ours end at 787.5
+    and 788.6, so the limit sits between them), the signatures start at 944.5 px
+    (baseline 716.5 pt; lines at 778.3 pt, labels 790.5 pt) and are **absolutely
+    positioned from the sheet's top**, so they are at the same foot on every sheet,
+    the page number at 1089.8 px, and the closing unit must end 48 px above the
+    signatures. The row pitch is the samples' own — a two-line name is **41.63 px**
+    (31.22 pt; `td:nth-child(2)` padding-top 5.7 px — 5.9 px, which fitted the
+    1-item sample, drifted 2 pt over 12 rows and tipped the totals onto page 2).
+    **Measuring** ([`measureBillingPaper.ts`](./app/accounting/billing-notes/measureBillingPaper.ts)):
+    a hidden copy of ONE sheet of auto height inside the print root (`.bn-measure`:
+    `height: 0; overflow: hidden; visibility: hidden` on screen — it takes no room —
+    and `display: none !important` in print) holds the heading, ALL the rows, the
+    totals and the note in the same markup and width as the printed sheets;
+    every height is read off `getBoundingClientRect` tops (each unit runs to the
+    top of the next, the last to the table's foot) so the parts add up exactly. It is
+    measured in the real font: on mount and when the DATA changes (the key is the
+    content, so a parent that renders again with the same note does not re-measure),
+    when the font arrives (`document.fonts.ready` / `loadingdone`) or the
+    measurer's size changes, on `beforeprint` (Ctrl+P; `flushSync`), and from the
+    print button — the paper's ref (`BillingPaperHandle.prepareForPrint`) waits for a
+    loading font, measures, and only then does the page call `window.print()`.
+    Until there is a measure that matches the rows on the page (the first paint, no
+    layout engine such as jsdom) the paper is ONE flowing sheet with everything.
+    On screen each sheet of the original sits in
+    [`FitToWidth`](./app/quotation/FitToWidth.tsx) (a phone shows the A4 sheet
+    scaled to the column); printing resets that scale for this paper only. The
+    ยกเลิก stamp is on every sheet. A closing sheet's body is limited to the room
+    above the signatures, so a long note is **clipped there** rather than printed
+    over them (about 31 lines on a sheet of its own; `BILLING_LIMITS.note` is 1000
+    characters, which only reaches that with many line breaks). **Checked in headless
+    Chrome** (real layout and font; PDFs from `Page.printToPDF`) page by page against
+    the three samples — 1, 12 and 16 items give 1, 2 and 2 sheets per copy with the
+    same breaks, every table/head/totals rule within 0.5 pt and the signature lines,
+    labels (790.5) and page number (825.5) in place, no blank page — and a 2-invoice
+    25-line note (3 sheets), 100 items (7), a 500-character name (words, or Thai
+    with no spaces: 25–35 lines, it fits one sheet; the description cell has
+    `overflow-wrap: anywhere`, so an unbroken string wraps instead of running over
+    the figures — only an absurd 500 × "W", 46 lines, is taller than a sheet and is
+    clipped at its foot) and a 1000-character note. Not copied: the purple corner, the footer
+    text, and FlowAccount's glitch of dropping the หัก ณ ที่จ่าย column from the
+    repeated head on page 2 (ours keeps every column); an invoice's sub-heading is
+    not repeated on a sheet that continues its rows. One button, "พิมพ์ / บันทึก PDF",
+    prints both; the PDF's name is
     `{our company}_{number}_{customer}` ([`billingFileName.ts`](./app/lib/accounting/billingFileName.ts)),
     set as `document.title` on `beforeprint` and given back on `afterprint`
     (as the quotation does).

@@ -9,7 +9,7 @@
  *  • printing: one button for original + copy, the PDF's name; editing the note's text;
  *  • cancelling it with a reason; the list; its receipt printed as one.
  */
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within, act } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const router = { push: vi.fn(), replace: vi.fn(), prefetch: vi.fn(), back: vi.fn() };
@@ -309,6 +309,25 @@ describe("one billing note", () => {
       expect(titleAtPrint).toEqual([FILE]);
       window.dispatchEvent(new Event("afterprint"));
       expect(document.title).toBe(PAGE_TITLE);
+    });
+
+    it("the paper's font still arriving: the button waits for it (the sheets are cut from the real font), THEN prints — once, the file already named", async () => {
+      await loaded();
+      let arrive!: () => void;
+      const ready = new Promise<void>((resolve) => { arrive = resolve; });
+      Object.defineProperty(document, "fonts", { configurable: true, value: { status: "loading", ready, addEventListener: () => {}, removeEventListener: () => {} } });
+      try {
+        fireEvent.click(printButton());
+        // Not yet — but the file name is already set (some browsers read it before anything else runs).
+        expect(printSpy).not.toHaveBeenCalled();
+        expect(document.title).toBe(FILE);
+        arrive();
+        await act(async () => { await ready; });
+        await waitFor(() => expect(printSpy).toHaveBeenCalledTimes(1));
+        expect(titleAtPrint).toEqual([FILE]);
+      } finally {
+        delete (document as unknown as { fonts?: unknown }).fonts;
+      }
     });
 
     it("plain Ctrl+P (no button): beforeprint sets the name, afterprint gives the title back; the button AND beforeprint keep the first title", async () => {

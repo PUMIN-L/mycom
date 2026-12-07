@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import AccountingFrame from "../../AccountingFrame";
-import BillingNotePaper from "../BillingNotePaper";
+import BillingNotePaper, { type BillingPaperHandle } from "../BillingNotePaper";
 import DocumentDeleteDialog, { type DeletionImpactView } from "../../DocumentDeleteDialog";
 import PaymentDialog from "../../payments/PaymentDialog";
 import { Cert50Dialog, VoidPaymentDialog, type PaymentView } from "../../payments/PaymentsPanel";
@@ -123,6 +123,7 @@ function BillingNote({ id, onTitle }: { id: string; onTitle: (title: string) => 
   const [cert50, setCert50] = useState<PaymentView | null>(null);
   const [recorded, setRecorded] = useState<{ id: string; docNo: string; title: string }[] | null>(null);
   const [editingNote, setEditingNote] = useState(false);
+  const paperRef = useRef<BillingPaperHandle>(null);
   const again = () => setReload((n) => n + 1);
 
   // ── The file name "Save as PDF" suggests ───────────────────────────────────
@@ -212,7 +213,11 @@ function BillingNote({ id, onTitle }: { id: string; onTitle: (title: string) => 
       : `ออก${receiptTitle(kinds.has(true))}รวมใบเดียวจากระบบ`;
   const print = () => {
     markPrintTitle(); // some browsers read the title before `beforeprint` has run
-    window.print();
+    // The paper cuts itself into sheets from what it measured in the real font: make sure that is done
+    // (usually it is, and this is synchronous) — if the font is still arriving, wait for it, then print.
+    const ready = paperRef.current?.prepareForPrint();
+    if (ready) void ready.then(() => window.print(), () => window.print());
+    else window.print();
   };
 
   return (
@@ -237,6 +242,7 @@ function BillingNote({ id, onTitle }: { id: string; onTitle: (title: string) => 
         )}
 
         <BillingNotePaper
+          ref={paperRef}
           doc={{ ...n, salespersonName: state.salespersonName ?? "" }}
           invoices={state.invoices.map((i) => ({ ...i.paper, id: i.id, docNo: i.docNo, issueDate: i.issueDate, billedSatang: i.billedSatang, serviceBaseSatang: i.serviceBaseSatang }))}
           seller={state.seller ?? { name: "", address: "", taxId: "", branchCode: "", phone: "", email: "" }}
