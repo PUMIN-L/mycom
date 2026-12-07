@@ -1884,12 +1884,57 @@ see "The old /billing is removed" below). Files:
   - **A BN lists one customer's open invoices** (`acc_billing_items`: each
     invoice and what it owed when billed — read under its lock), numbered at
     once (BN + month + running number), pointing at our company's version, the
-    customer as on the latest of them; a due date (นัดชำระ / นัดรับเช็ค). Not a
+    customer as on the latest of them (the tax ID and branch come from the
+    customer's company record when the invoice carries none); a **credit in
+    days** (`creditDays`, 0–365; the form starts it from the invoices' own — the
+    most common, the larger on a tie — `defaultBillingCreditDays`) and the due
+    date it makes (`dueDate` = issue date + credit, stored when the note is
+    made; an old note may hold only the date — `billingCreditOf`). Not a
     tax document: cancelled with a reason (no password), but not once money
     came in against it. Its state is derived from its invoices as they are now
     (paid on it or directly): รอชำระ / ชำระบางส่วน / ชำระครบ / ยกเลิก. An
     invoice may be billed again (a lost note); an invoice on an OPEN note
     cannot be deleted.
+  - **The paper** ([`BillingNotePaper.tsx`](./app/accounting/billing-notes/BillingNotePaper.tsx),
+    the owner's FlowAccount sample, 2026-12-07; no FlowAccount branding):
+    our name followed by our branch, tax IDs without dashes, DD/MM/YYYY dates
+    (`formatSlashDate`), เครดิต / ครบกำหนด / ผู้ขาย (the note's salesperson),
+    and a table of the **items** of the invoices billed — a small heading per
+    invoice when there are several — then the totals (รวมเป็นเงิน … จำนวนเงินรวมทั้งสิ้น
+    with its baht text, หักลดหนี้, หักรับชำระแล้ว, หักภาษี ณ ที่จ่าย, ยอดจ่าย), หมายเหตุ and
+    "ในนาม …" signature lines. The money is **pure**:
+    [`billingPaperTotals.ts`](./app/lib/accounting/billingPaperTotals.ts) —
+    each invoice's own figures (VAT added on the base, taken out of inclusive
+    prices; an inclusive deposit comes off with its VAT, as on InvoicePaper), the
+    withholding is the payment dialog's `suggestedWhtSatang` on the BILLED share
+    (half up, invoice by invoice), so the rows reconcile to the satang and
+    ยอดจ่าย is what the dialog offers. The billed amount is capped at what the
+    invoice owes NOW (a credit note issued after billing cannot make a negative
+    row). The detail route returns each invoice's `paper` (items + own figures,
+    one read of `acc_documents`, one of `acc_document_lines`) and
+    `salespersonName`. Purple is one constant (`BILLING_PURPLE`), the font is
+    **CS ChatThai** (© Chanok Samiti, BoonUni, CC BY 4.0 — files and credit in
+    [`public/fonts/cs-chatthai/`](./public/fonts/cs-chatthai/), used by this paper
+    only), both in [`billingPaperStyle.ts`](./app/accounting/billing-notes/billingPaperStyle.ts),
+    every selector scoped to `.billing-paper` / `.bn-` so the other papers print
+    as before. **ONE print root holds both copies** (ต้นฉบับ then สำเนา — the shared
+    stylesheet makes a root `position: absolute`, so two roots would overprint);
+    the copy shows only in print, on a new page. In print the table heading
+    repeats, a row is never split, and the totals + signatures stay together; each
+    copy is a flex column at least one A4 page tall (`min-height: calc(297mm - 20mm
+    - 2mm)` — 2 mm short so rounding never spills a blank page), so on a one-page
+    copy the signatures (`.bn-sign`, `margin-top: auto`) sit at the foot of the
+    page as on the sample; a longer copy runs on and they follow the note. The
+    corner number is the COPY's (1, 2), not a running page number — CSS cannot
+    count pages without page-margin boxes, which the margin-0 design has no room
+    for. One button, "พิมพ์ / บันทึก PDF", prints both; the PDF's name is
+    `{our company}_{number}_{customer}` ([`billingFileName.ts`](./app/lib/accounting/billingFileName.ts)),
+    set as `document.title` on `beforeprint` and given back on `afterprint`
+    (as the quotation does).
+  - **Only its text can change after it is made**: `PATCH /api/accounting/billing-notes/[id]`
+    `{ note }` (`updateBillingNoteText`, under the document's lock; refused
+    when cancelled; audited `doc.update`) — "แก้หมายเหตุ" on the note's page. The
+    invoices, the credit and the dates stay as they were handed over.
   - **Money received against it** (`recordBillingPayment`, the payment dialog
     with `kind="billing"`): spread over its invoices that still owe, in its
     order (the oldest first) — `spreadBillingPayment`: the withholding by each

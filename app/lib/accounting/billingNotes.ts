@@ -14,13 +14,17 @@ import {
   BILLING_LIMITS,
   billedOutstandingSatang,
   billingNoteProblems,
+  billingNoteTextProblem,
   billingStatusOf,
+  cleanBillingNoteText,
   firstBillingProblem,
   spreadBillingPayment,
   type BilledInvoice,
   type BillingNoteInput,
   type BillingStatus,
 } from "./billingRules";
+import { dueDateOf } from "./invoiceRules";
+import type { BillingInvoicePaper, PaperLineIn } from "./billingPaperTotals";
 import { firstPaymentProblem, methodLabel, paymentProblems, receiptTitle, serviceBaseSatang, type PaymentInput } from "./paymentRules";
 import { assertBankAccountUsable, insertPaymentTx, insertReceiptTx, listPaymentsWhere, vatOnLivePayments, type AccPayment } from "./payments";
 
@@ -64,6 +68,8 @@ export interface OpenInvoice {
   totalSatang: number;
   paidSatang: number;
   outstandingSatang: number;
+  /** Its credit in days — the form starts the note's credit from these. */
+  creditDays: number;
   /** Open billing notes it is on already (it may be billed again — a lost one). */
   billedOn: { id: string; docNo: string | null }[];
 }
@@ -75,7 +81,7 @@ export async function openInvoicesFor(customer: { companyId: string; buyerName: 
   if (!byCompany && !name) return [];
   const rows = await run(
     null,
-    `SELECT id, docNo, issueDate, dueDate, totalSatang, paidSatang, creditedSatang FROM acc_documents
+    `SELECT id, docNo, issueDate, dueDate, creditDays, totalSatang, paidSatang, creditedSatang FROM acc_documents
       WHERE docType = 'INV' AND status = 'issued' AND paidSatang + creditedSatang < totalSatang
         AND ${byCompany ? "companyId = ?" : "(companyId IS NULL OR companyId = '') AND LOWER(TRIM(buyerName)) = ?"}
       ORDER BY issueDate ASC, docNo ASC LIMIT 500`,
@@ -103,6 +109,7 @@ export async function openInvoicesFor(customer: { companyId: string; buyerName: 
     totalSatang: num(r.totalSatang),
     paidSatang: num(r.paidSatang),
     outstandingSatang: Math.max(0, num(r.totalSatang) - num(r.creditedSatang) - num(r.paidSatang)),
+    creditDays: num(r.creditDays),
     billedOn: billed.get(String(r.id)) ?? [],
   }));
 }
@@ -142,6 +149,16 @@ export async function createBillingNote(input: BillingNoteInput, actor: Actor): 
     });
     // The customer as printed on the latest of the invoices.
     const latest = [...invoices].sort((a, b) => str(b.issueDate).localeCompare(str(a.issueDate)))[0];
+    // Its tax ID is on the paper: an invoice made before the customer's record had one lacks it — the record's own then.
+    let buyerTaxId = str(latest.buyerTaxId);
+    let buyerBranch = str(latest.buyerBranch);
+    if (!buyerTaxId && strOrNull(latest.companyId)) {
+      const [company] = await run(conn, "SELECT taxId, branchCode FROM companies WHERE id = ? LIMIT 1", [str(latest.companyId)]);
+      if (company && str(company.taxId).trim()) {
+        buyerTaxId = str(company.taxId).trim();
+        buyerBranch = buyerBranch || str(company.branchCode).trim();
+      }
+    }
     const amounts = invoices.map((r) => num(r.totalSatang) - num(r.creditedSatang) - num(r.paidSatang));
     const total = amounts.reduce((s, a) => s + a, 0);
     const docNo = await allocateDocNo(conn, "BN", input.issueDate);
@@ -155,15 +172,16 @@ export async function createBillingNote(input: BillingNoteInput, actor: Actor): 
       source: "internal",
       isTaxInvoice: 0,
       issueDate: input.issueDate,
-      dueDate: input.dueDate || null,
-      creditDays: 0,
+      // Credit in days (the form's) and the due date it makes — worked out here, never taken from the browser.
+      dueDate: dueDateOf(input.issueDate, input.creditDays),
+      creditDays: input.creditDays,
       companyId: strOrNull(latest.companyId),
       customerId: strOrNull(latest.customerId),
       salespersonId: strOrNull(latest.salespersonId),
       buyerName: str(latest.buyerName),
       buyerAddress: str(latest.buyerAddress),
-      buyerTaxId: str(latest.buyerTaxId),
-      buyerBranch: str(latest.buyerBranch),
+      buyerTaxId,
+      buyerBranch,
       sellerVersionId: versionId,
       priceMode: "exclusive",
       vatRate: num(latest.vatRate),
@@ -187,7 +205,7 @@ export async function createBillingNote(input: BillingNoteInput, actor: Actor): 
       action: "doc.issue",
       documentId: docId,
       docNo,
-      detail: `ออกใบวางบิล · ${str(latest.buyerName)} · ${invoices.length} ใบแจ้งหนี้ · ${formatSatang(total)} บาท${input.dueDate ? ` · นัดชำระ ${formatDisplayDate(input.dueDate)}` : ""}`,
+      detail: `ออกใบวางบิล · ${str(latest.buyerName)} · ${invoices.length} ใบแจ้งหนี้ · ${formatSatang(total)} บาท · เครดิต ${input.creditDays} วัน · ครบกำหนด ${formatDisplayDate(dueDateOf(input.issueDate, input.creditDays) ?? "")}`,
     });
     return docId;
   });
@@ -195,6 +213,32 @@ export async function createBillingNote(input: BillingNoteInput, actor: Actor): 
 }
 
 export const BILLING_VOID_REASON_MAX = BILLING_LIMITS.voidReason;
+
+/**
+ * The note's text (หมายเหตุ), typed when the note was made and edited here
+ * later — nothing else of a note is ever edited. Refused when the note is
+ * cancelled; the same text again writes nothing and leaves no line in the history.
+ */
+export async function updateBillingNoteText(id: string, noteText: string, actor: Actor): Promise<AccDocument> {
+  const note = cleanBillingNoteText(noteText);
+  const problem = billingNoteTextProblem(note);
+  if (problem) throw new ApiError(400, problem);
+  await withTransaction(async (conn) => {
+    const [bn] = await run(conn, "SELECT docType, status, docNo, note FROM acc_documents WHERE id = ? FOR UPDATE", [id]);
+    if (!bn || bn.docType !== "BN") throw new ApiError(404, "ไม่พบใบวางบิลนี้");
+    if (bn.status === "void") throw new ApiError(409, "ใบวางบิลนี้ถูกยกเลิกแล้ว — แก้หมายเหตุไม่ได้");
+    if (str(bn.note) === note) return;
+    await conn.query("UPDATE acc_documents SET note = ?, updatedAt = ? WHERE id = ?", [note, new Date().toISOString(), id]);
+    await writeAudit(conn, {
+      ...actor,
+      action: "doc.update",
+      documentId: id,
+      docNo: strOrNull(bn.docNo),
+      detail: `แก้หมายเหตุใบวางบิล · ${note ? (note.length > 100 ? `${note.slice(0, 100)}…` : note) : "ลบหมายเหตุ"}`,
+    });
+  });
+  return (await getAccDocument(id))!;
+}
 
 /** Cancels a billing note — with a reason; refused once money was received against it (void that first). */
 export async function voidBillingNote(id: string, reasonText: string, actor: Actor): Promise<AccDocument> {
@@ -292,7 +336,8 @@ export async function listBillingNotes(opts: { from?: string; to?: string; q?: s
   });
 }
 
-export interface BillingNoteInvoice extends BilledInvoice {
+/** A billed invoice as the payment side sees it — its totals NET of its credit notes. */
+export interface BillingNoteInvoiceCore extends BilledInvoice {
   docNo: string | null;
   issueDate: string;
   dueDate: string | null;
@@ -302,8 +347,15 @@ export interface BillingNoteInvoice extends BilledInvoice {
   outstandingSatang: number;
 }
 
+export interface BillingNoteInvoice extends BillingNoteInvoiceCore {
+  /** What the PAPER prints of it: its items and its own figures — before its credit notes. */
+  paper: BillingInvoicePaper;
+}
+
 export interface BillingNoteDetail {
   note: AccDocument;
+  /** The salesperson on the note — ผู้ขาย on the paper; "" when none (or one since deleted). */
+  salespersonName: string;
   billingStatus: BillingStatus;
   invoices: BillingNoteInvoice[];
   /** What its invoices still owe now — the most a payment against it may be. */
@@ -316,7 +368,7 @@ export interface BillingNoteDetail {
 }
 
 /** A billing note's invoices with how each stands now — `conn` reads them locked, in the note's order. */
-async function billedInvoices(conn: Exec, noteId: string): Promise<BillingNoteInvoice[]> {
+async function billedInvoices(conn: Exec, noteId: string): Promise<BillingNoteInvoiceCore[]> {
   const items = await run(null, "SELECT invoiceId, amountSatang FROM acc_billing_items WHERE billingNoteId = ? ORDER BY sortOrder ASC", [noteId]);
   if (items.length === 0) return [];
   const ids = items.map((r) => String(r.invoiceId));
@@ -360,10 +412,72 @@ async function billedInvoices(conn: Exec, noteId: string): Promise<BillingNoteIn
   });
 }
 
+/**
+ * The items and own figures of the billed invoices, for the paper — ONE read of
+ * the documents and ONE of their lines for all of them, never one per invoice.
+ */
+async function paperOf(invoiceIds: string[]): Promise<Map<string, BillingInvoicePaper>> {
+  const out = new Map<string, BillingInvoicePaper>();
+  if (invoiceIds.length === 0) return out;
+  const docs = await run(
+    null,
+    `SELECT id, priceMode, vatRate, discountSatang, depositSatang, vatBaseSatang, vatSatang, totalSatang, creditedSatang FROM acc_documents WHERE id IN (${marks(invoiceIds.length)})`,
+    invoiceIds
+  );
+  const lines = await run(
+    null,
+    `SELECT documentId, lineType, name, qty, unit, unitPriceSatang, discountSatang FROM acc_document_lines WHERE documentId IN (${marks(invoiceIds.length)}) ORDER BY documentId ASC, sortOrder ASC`,
+    invoiceIds
+  );
+  const linesOf = new Map<string, PaperLineIn[]>();
+  for (const l of lines) {
+    const key = String(l.documentId);
+    linesOf.set(key, [
+      ...(linesOf.get(key) ?? []),
+      { lineType: str(l.lineType), name: str(l.name), qty: num(l.qty), unit: str(l.unit), unitPriceSatang: num(l.unitPriceSatang), discountSatang: num(l.discountSatang) },
+    ]);
+  }
+  for (const d of docs) {
+    out.set(String(d.id), {
+      priceMode: d.priceMode === "inclusive" ? "inclusive" : "exclusive",
+      vatRate: num(d.vatRate),
+      discountSatang: num(d.discountSatang),
+      depositSatang: num(d.depositSatang),
+      vatBaseSatang: num(d.vatBaseSatang),
+      vatSatang: num(d.vatSatang),
+      totalSatang: num(d.totalSatang),
+      creditedSatang: num(d.creditedSatang),
+      lines: linesOf.get(String(d.id)) ?? [],
+    });
+  }
+  return out;
+}
+
 export async function billingNoteDetail(id: string): Promise<BillingNoteDetail | null> {
   const note = await getAccDocument(id);
   if (!note || note.docType !== "BN") return null;
-  const invoices = await billedInvoices(null, id);
+  const core = await billedInvoices(null, id);
+  const papers = await paperOf(core.map((i) => i.id));
+  // An invoice the second read did not find (deleted in between) keeps what the first knew, without items.
+  const invoices: BillingNoteInvoice[] = core.map((i) => ({
+    ...i,
+    paper: papers.get(i.id) ?? {
+      priceMode: "exclusive",
+      vatRate: 0,
+      discountSatang: 0,
+      depositSatang: 0,
+      vatBaseSatang: i.totalSatang - i.vatSatang,
+      vatSatang: i.vatSatang,
+      totalSatang: i.totalSatang,
+      creditedSatang: 0,
+      lines: [],
+    },
+  }));
+  let salespersonName = "";
+  if (note.salespersonId) {
+    const [sp] = await run(null, "SELECT name FROM salespeople WHERE id = ? LIMIT 1", [note.salespersonId]);
+    salespersonName = str(sp?.name).trim();
+  }
   const payments = await listPaymentsWhere("p.billingNoteId = ?", [id]);
   let defaultWhtPercent = 0;
   if (note.companyId) {
@@ -372,6 +486,7 @@ export async function billingNoteDetail(id: string): Promise<BillingNoteDetail |
   }
   return {
     note,
+    salespersonName,
     billingStatus: billingStatusOf(note, invoices),
     invoices,
     outstandingSatang: note.status === "issued" ? billedOutstandingSatang(invoices.filter((i) => i.status === "issued")) : 0,

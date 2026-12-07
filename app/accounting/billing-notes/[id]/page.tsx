@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import AccountingFrame from "../../AccountingFrame";
 import BillingNotePaper from "../BillingNotePaper";
 import DocumentDeleteDialog, { type DeletionImpactView } from "../../DocumentDeleteDialog";
@@ -14,6 +14,8 @@ import { errorMessageOf } from "../../../lib/apiErrorMessage";
 import { formatDisplayDate } from "../../../lib/dateFormat";
 import { formatSatang } from "../../../lib/accounting/money";
 import { methodLabel, receiptTitle } from "../../../lib/accounting/paymentRules";
+import { billingFileBase } from "../../../lib/accounting/billingFileName";
+import type { BillingInvoicePaper } from "../../../lib/accounting/billingPaperTotals";
 import {
   BILLING_LIMITS,
   BILLING_STATUS_LABELS,
@@ -42,6 +44,8 @@ interface InvoiceView extends BilledInvoice {
   status: string;
   billedSatang: number;
   outstandingSatang: number;
+  /** The items and figures the paper prints. */
+  paper: BillingInvoicePaper;
 }
 
 interface PaymentRow extends PaymentView {
@@ -57,6 +61,7 @@ interface Loaded {
     status: string;
     issueDate: string;
     dueDate: string | null;
+    creditDays: number;
     buyerName: string;
     buyerAddress: string;
     buyerTaxId: string;
@@ -65,6 +70,8 @@ interface Loaded {
     note: string;
     voidReason: string | null;
   };
+  /** ผู้ขาย on the paper — "" when the note has none. */
+  salespersonName: string;
   billingStatus: BillingStatus;
   invoices: InvoiceView[];
   outstandingSatang: number;
@@ -115,8 +122,36 @@ function BillingNote({ id, onTitle }: { id: string; onTitle: (title: string) => 
   const [voiding, setVoiding] = useState<PaymentView | null>(null);
   const [cert50, setCert50] = useState<PaymentView | null>(null);
   const [recorded, setRecorded] = useState<{ id: string; docNo: string; title: string }[] | null>(null);
-  const [copyLabel, setCopyLabel] = useState<string | null>("ต้นฉบับ");
+  const [editingNote, setEditingNote] = useState(false);
   const again = () => setReload((n) => n + 1);
+
+  // ── The file name "Save as PDF" suggests ───────────────────────────────────
+  // Chrome names that file after document.title. For the time of a print the title
+  // reads {our company}_{number}_{customer} (billingFileName.ts) and `afterprint`
+  // puts it back. The first title seen is the one kept, so setting it twice (the
+  // button, then the browser's own `beforeprint`) cannot make the changed one the
+  // "old" one. Registered for the page's life, so plain Ctrl+P is covered too.
+  const fileBase = state.status === "ok" ? billingFileBase({ sellerName: state.seller?.name ?? "", docNo: state.note.docNo, buyerName: state.note.buyerName }) : "";
+  const titleBeforePrintRef = useRef<string | null>(null);
+  const markPrintTitle = useCallback(() => {
+    if (!fileBase) return;
+    if (titleBeforePrintRef.current === null) titleBeforePrintRef.current = document.title;
+    document.title = fileBase;
+  }, [fileBase]);
+  const restorePrintTitle = useCallback(() => {
+    if (titleBeforePrintRef.current === null) return;
+    document.title = titleBeforePrintRef.current;
+    titleBeforePrintRef.current = null;
+  }, []);
+  useEffect(() => {
+    window.addEventListener("beforeprint", markPrintTitle);
+    window.addEventListener("afterprint", restorePrintTitle);
+    return () => {
+      window.removeEventListener("beforeprint", markPrintTitle);
+      window.removeEventListener("afterprint", restorePrintTitle);
+      restorePrintTitle(); // leaving mid-print: the next page keeps its own title
+    };
+  }, [markPrintTitle, restorePrintTitle]);
 
   useEffect(() => {
     let cancelled = false;
@@ -175,9 +210,9 @@ function BillingNote({ id, onTitle }: { id: string; onTitle: (title: string) => 
     kinds.size > 1
       ? "ออกใบเสร็จรวมจากระบบ 2 ใบ — ใบเสร็จรับเงิน (สินค้า) และใบเสร็จรับเงิน/ใบกำกับภาษี (บริการ)"
       : `ออก${receiptTitle(kinds.has(true))}รวมใบเดียวจากระบบ`;
-  const printAs = (label: string) => {
-    setCopyLabel(label);
-    setTimeout(() => window.print(), 0);
+  const print = () => {
+    markPrintTitle(); // some browsers read the title before `beforeprint` has run
+    window.print();
   };
 
   return (
@@ -202,10 +237,10 @@ function BillingNote({ id, onTitle }: { id: string; onTitle: (title: string) => 
         )}
 
         <BillingNotePaper
-          doc={n}
-          invoices={state.invoices.map((i) => ({ id: i.id, docNo: i.docNo, issueDate: i.issueDate, dueDate: i.dueDate, billedSatang: i.billedSatang }))}
+          doc={{ ...n, salespersonName: state.salespersonName ?? "" }}
+          invoices={state.invoices.map((i) => ({ ...i.paper, id: i.id, docNo: i.docNo, issueDate: i.issueDate, billedSatang: i.billedSatang, serviceBaseSatang: i.serviceBaseSatang }))}
           seller={state.seller ?? { name: "", address: "", taxId: "", branchCode: "", phone: "", email: "" }}
-          copyLabel={copyLabel}
+          whtPercent={state.defaultWhtPercent}
         />
 
         <section className="bg-white rounded-2xl border border-gray-200 p-5" aria-labelledby="billing-now">
@@ -293,10 +328,14 @@ function BillingNote({ id, onTitle }: { id: string; onTitle: (title: string) => 
               รับชำระตามใบวางบิล
             </button>
           )}
-          <div className="grid grid-cols-2 gap-2">
-            <button type="button" onClick={() => printAs("ต้นฉบับ")} className="px-3 py-2.5 rounded-xl bg-sky-600 text-white font-semibold hover:bg-sky-700">พิมพ์ต้นฉบับ</button>
-            <button type="button" onClick={() => printAs("สำเนา")} className="px-3 py-2.5 rounded-xl border border-sky-200 text-sky-700 font-semibold hover:bg-sky-50">พิมพ์สำเนา</button>
-          </div>
+          <button type="button" onClick={print} title="ต้นฉบับ + สำเนา ในไฟล์เดียว" className="w-full px-3 py-2.5 rounded-xl bg-sky-600 text-white font-semibold hover:bg-sky-700">
+            พิมพ์ / บันทึก PDF
+          </button>
+          {!cancelled && (
+            <button type="button" onClick={() => setEditingNote(true)} className="w-full px-3 py-2.5 rounded-xl border border-sky-200 text-sky-700 font-semibold hover:bg-sky-50">
+              แก้หมายเหตุ
+            </button>
+          )}
         </div>
         {!cancelled && live.length === 0 && (
           <button type="button" onClick={() => setDialog("void")} className="w-full px-4 py-2.5 rounded-xl border border-amber-300 text-amber-800 font-semibold hover:bg-amber-50">
@@ -329,6 +368,7 @@ function BillingNote({ id, onTitle }: { id: string; onTitle: (title: string) => 
           }}
         />
       )}
+      {editingNote && <EditNoteDialog id={n.id} saved={n.note} onCancel={() => setEditingNote(false)} onDone={() => { setEditingNote(false); again(); }} />}
       {dialog === "void" && <VoidBillingDialog id={n.id} docNo={n.docNo} onCancel={() => setDialog(null)} onDone={() => { setDialog(null); again(); }} />}
       {dialog === "delete" && (
         <DocumentDeleteDialog
@@ -342,6 +382,63 @@ function BillingNote({ id, onTitle }: { id: string; onTitle: (title: string) => 
       )}
       {voiding && <VoidPaymentDialog payment={voiding} onCancel={() => setVoiding(null)} onDone={() => { setVoiding(null); again(); }} />}
       {cert50 && <Cert50Dialog payment={cert50} onCancel={() => setCert50(null)} onSaved={() => { setCert50(null); again(); }} />}
+    </div>
+  );
+}
+
+/**
+ * The note's text — what the paper prints under หมายเหตุ. It is the only part of
+ * a billing note that can change after it is made: the invoices, the credit and
+ * the date are what the customer was handed. Starts from what is saved each time
+ * it opens; a refusal is shown and what was typed stays.
+ */
+function EditNoteDialog({ id, saved, onCancel, onDone }: { id: string; saved: string; onCancel: () => void; onDone: () => void }) {
+  const [text, setText] = useState(saved);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const ref = useRef<HTMLDivElement>(null);
+  useModalEscape(ref, () => {
+    if (!busy) onCancel();
+  });
+  const go = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/accounting/billing-notes/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ note: text.trim() }),
+      });
+      if (!res.ok) {
+        setError(await errorMessageOf(res, "บันทึกหมายเหตุไม่สำเร็จ"));
+        return;
+      }
+      onDone();
+    } catch {
+      setError("บันทึกหมายเหตุไม่สำเร็จ ตรวจสอบการเชื่อมต่อแล้วลองใหม่");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="fixed inset-0 z-110 flex items-center justify-center p-4">
+      <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={() => !busy && onCancel()}></div>
+      <div ref={ref} role="dialog" aria-modal="true" aria-label="แก้หมายเหตุ" className="relative bg-white rounded-2xl shadow-2xl p-6 w-full max-w-md space-y-3">
+        <h2 className="text-lg font-bold text-gray-900">แก้หมายเหตุ</h2>
+        <div>
+          <label htmlFor="billing-note-edit" className="block text-sm font-semibold text-gray-700 mb-1">หมายเหตุ (พิมพ์ในใบวางบิล)</label>
+          <textarea id="billing-note-edit" rows={4} className="w-full border border-gray-200 rounded-xl px-3 py-2 outline-none focus:ring-2 focus:ring-sky-500 resize-none"
+            maxLength={BILLING_LIMITS.note} value={text} onChange={(e) => setText(e.target.value)} />
+        </div>
+        {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+        <div className="flex gap-3 pt-2">
+          <button type="button" onClick={onCancel} disabled={busy} className="flex-1 px-4 py-2.5 rounded-xl border border-gray-300 font-semibold hover:bg-gray-50 disabled:opacity-60">ยกเลิก</button>
+          <button type="button" onClick={() => void go()} disabled={busy} className="flex-1 px-4 py-2.5 rounded-xl bg-sky-600 text-white font-semibold hover:bg-sky-700 disabled:opacity-60">
+            {busy ? "กำลังบันทึก…" : "บันทึก"}
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

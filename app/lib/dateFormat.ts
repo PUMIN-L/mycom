@@ -39,6 +39,22 @@ export function formatDisplayDate(value?: string | null): string {
   return `${Number(m[3])} ${DISPLAY_MONTHS[monthIndex]} ${m[1]}`;
 }
 
+/**
+ * "2026-12-07" -> "07/12/2026": day/month/Christian year, what a printed
+ * accounting paper writes (the owner's sample — not "7 Dec 2026", not a
+ * Buddhist year). Display-only, like formatDisplayDate: a timestamp is read on
+ * Bangkok's calendar, nothing gives "", and a value that is not a date comes
+ * back unchanged rather than as "Invalid Date".
+ */
+export function formatSlashDate(value?: string | null): string {
+  if (!value) return "";
+  const raw = String(value).trim();
+  const day = bangkokDayOf(raw) ?? raw;
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(day);
+  if (!m || Number(m[2]) < 1 || Number(m[2]) > 12) return raw;
+  return `${m[3]}/${m[2]}/${m[1]}`;
+}
+
 export interface DisplayDateTimeParts {
   /** Zero-padded ("05"), so a column of these lines up. */
   day: string;

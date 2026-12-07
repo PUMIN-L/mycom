@@ -1,0 +1,27 @@
+/**
+ * The name "Save as PDF" suggests for a billing note, without the extension:
+ * `{our company}_{number}_{customer}` — the owner's sample is
+ * "บริษัท โปรฟิน แล็บสเกล จำกัด_BL202612070001_คุณสมใจ.pdf". Chrome names the file
+ * after document.title, which the page sets to this for the time of a print.
+ *
+ * Thai is kept as it is; only what a file name may not hold (/ \ : * ? " < > |
+ * and line breaks) becomes a space, squeezed, and no part ends in a dot or a
+ * space (Windows would drop it). A part that is empty is left out; a long name
+ * is cut, never the number.
+ */
+const PART_MAX = 60;
+
+function safePart(text: string | null | undefined, max: number): string {
+  const clean = String(text ?? "")
+    .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, max)
+    .replace(/[.\s]+$/, "");
+  return clean;
+}
+
+export function billingFileBase(parts: { sellerName: string; docNo: string | null; buyerName: string }): string {
+  const name = [safePart(parts.sellerName, PART_MAX), safePart(parts.docNo, 40), safePart(parts.buyerName, PART_MAX)].filter(Boolean).join("_");
+  return name || "ใบวางบิล";
+}

@@ -4,6 +4,7 @@ import {
   branchLabel,
   checkThaiTaxId,
   formatTaxId,
+  formatTaxIdPlain,
   isValidThaiTaxId,
   normalizeBranchCode,
   normalizeTaxId,
@@ -99,5 +100,29 @@ describe("normalizeBranchCode / branchLabel", () => {
     expect(normalizeBranchCode("กรุงเทพ")).toBeNull();
     expect(branchLabel("")).toBe("");
     expect(branchLabel("x")).toBe("");
+  });
+});
+
+describe("formatTaxIdPlain — as the billing note prints it: digits, no dashes", () => {
+  it("takes the dashes and spaces out of a Thai tax ID, however it was typed", () => {
+    expect(formatTaxIdPlain("0-1255-69024-42-4")).toBe("0125569024424");
+    expect(formatTaxIdPlain("0125569024424")).toBe("0125569024424");
+    expect(formatTaxIdPlain(" 0 1055 51132 07 1 ")).toBe("0105551132071");
+  });
+
+  it("does the same for a number that is not 13 digits long (a typo is not ours to hide)", () => {
+    expect(formatTaxIdPlain("0-1255-6902")).toBe("012556902");
+  });
+
+  it("leaves an ID with letters as typed — a buyer abroad has its own kind, which dashes may belong to", () => {
+    expect(formatTaxIdPlain("GB 123-4567-89")).toBe("GB 123-4567-89");
+    expect(formatTaxIdPlain("  VAT-DE-123456789  ")).toBe("VAT-DE-123456789");
+  });
+
+  it("none in, none out", () => {
+    expect(formatTaxIdPlain("")).toBe("");
+    expect(formatTaxIdPlain(null)).toBe("");
+    expect(formatTaxIdPlain(undefined)).toBe("");
+    expect(formatTaxIdPlain("-")).toBe("");
   });
 });

@@ -22,6 +22,7 @@ vi.mock("@/app/lib/accounting/billingNotes", () => ({
   billingNoteDetail: vi.fn(),
   recordBillingPayment: vi.fn(async () => ({ receipts: [{ id: "re1", docNo: "RE2026110007", title: "ใบเสร็จรับเงิน" }], groupId: "g1" })),
   voidBillingNote: vi.fn(async () => ({ id: "bn1", status: "void" })),
+  updateBillingNoteText: vi.fn(async () => ({ id: "bn1", docType: "BN", note: "ใหม่" })),
 }));
 import * as billing from "@/app/lib/accounting/billingNotes";
 vi.mock("@/app/lib/accounting/documents", () => ({ deletionImpact: vi.fn(async () => ({ status: "issued" })) }));
@@ -32,7 +33,7 @@ vi.mock("@/app/lib/accounting/settings", () => ({
 
 import { GET as list, POST as create } from "@/app/api/accounting/billing-notes/route";
 import { GET as openInvoices } from "@/app/api/accounting/billing-notes/open-invoices/route";
-import { GET as getOne } from "@/app/api/accounting/billing-notes/[id]/route";
+import { GET as getOne, PATCH as editNote } from "@/app/api/accounting/billing-notes/[id]/route";
 import { POST as pay } from "@/app/api/accounting/billing-notes/[id]/payments/route";
 import { POST as cancel } from "@/app/api/accounting/billing-notes/[id]/void/route";
 
@@ -63,11 +64,19 @@ describe("the gate", () => {
     vi.mocked(getSession).mockResolvedValue(admin);
     vi.mocked(getTwoFactorUser).mockResolvedValue({ ...user, totpEnabled: false });
     expect((await create(req("/api/accounting/billing-notes", { method: "POST", body: {} }))).status).toBe(403);
+    expect((await editNote(req("/api/accounting/billing-notes/bn1", { method: "PATCH", body: { note: "x" } }), ctx("bn1"))).status).toBe(403);
     expect((await pay(req("/api/accounting/billing-notes/bn1/payments", { method: "POST", body: {} }), ctx("bn1"))).status).toBe(403);
     expect((await cancel(req("/api/accounting/billing-notes/bn1/void", { method: "POST", body: { reason: "x" } }), ctx("bn1"))).status).toBe(403);
     expect(billing.createBillingNote).not.toHaveBeenCalled();
     expect(billing.recordBillingPayment).not.toHaveBeenCalled();
     expect(billing.voidBillingNote).not.toHaveBeenCalled();
+    expect(billing.updateBillingNoteText).not.toHaveBeenCalled();
+  });
+
+  it("401s an anonymous note edit", async () => {
+    vi.mocked(getSession).mockResolvedValue(null);
+    expect((await editNote(req("/api/accounting/billing-notes/bn1", { method: "PATCH", body: { note: "x" } }), ctx("bn1"))).status).toBe(401);
+    expect(billing.updateBillingNoteText).not.toHaveBeenCalled();
   });
 });
 
@@ -81,13 +90,20 @@ describe("/api/accounting/billing-notes", () => {
 
   it("makes one from a cleaned body — each invoice once — 201", async () => {
     const res = await create(
-      req("/api/accounting/billing-notes", { method: "POST", body: { companyId: "co1", invoiceIds: ["A", "B", "A"], issueDate: "2026-11-19", dueDate: "2026-11-30", note: " นัดรับเช็ค " } })
+      req("/api/accounting/billing-notes", { method: "POST", body: { companyId: "co1", invoiceIds: ["A", "B", "A"], issueDate: "2026-11-19", creditDays: "30", note: " นัดรับเช็ค " } })
     );
     expect(res.status).toBe(201);
     expect(billing.createBillingNote).toHaveBeenCalledWith(
-      { companyId: "co1", buyerName: "", invoiceIds: ["A", "B"], issueDate: "2026-11-19", dueDate: "2026-11-30", note: "นัดรับเช็ค" },
+      { companyId: "co1", buyerName: "", invoiceIds: ["A", "B"], issueDate: "2026-11-19", creditDays: 30, note: "นัดรับเช็ค" },
       actor
     );
+  });
+
+  it("takes the credit in days — the due date is not the browser's to send (the store works it out)", async () => {
+    await create(req("/api/accounting/billing-notes", { method: "POST", body: { companyId: "co1", invoiceIds: ["A"], issueDate: "2026-11-19", creditDays: 45, dueDate: "2026-01-01", note: "" } }));
+    const [input] = vi.mocked(billing.createBillingNote).mock.calls[0];
+    expect(input).toMatchObject({ creditDays: 45 });
+    expect(input).not.toHaveProperty("dueDate");
   });
 
   it("lists a customer's open invoices, by record or by name", async () => {
@@ -112,6 +128,37 @@ describe("/api/accounting/billing-notes/[id]", () => {
     const [id, input, who] = vi.mocked(billing.recordBillingPayment).mock.calls[0];
     expect([id, who]).toEqual(["bn1", actor]);
     expect(input).toMatchObject({ amountSatang: 160500, method: "cheque", whtSatang: 1500, whtPercent: 3 });
+  });
+
+  it("PATCH changes the note's text only: cleaned, the editor named for the history — 200", async () => {
+    const res = await editNote(req("/api/accounting/billing-notes/bn1", { method: "PATCH", body: { note: "  เดี๋ยวค่อยเก็บเงิน  ", creditDays: 99, buyerName: "อย่าแตะ" } }), ctx("bn1"));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+    expect(billing.updateBillingNoteText).toHaveBeenCalledWith("bn1", "เดี๋ยวค่อยเก็บเงิน", actor);
+    expect(await res.json()).toMatchObject({ id: "bn1", note: "ใหม่" });
+  });
+
+  it("PATCH passes an overlong note on UNCUT (one character past the limit) so the store refuses it; an empty one clears the note", async () => {
+    await editNote(req("/api/accounting/billing-notes/bn1", { method: "PATCH", body: { note: "ก".repeat(5000) } }), ctx("bn1"));
+    expect(String(vi.mocked(billing.updateBillingNoteText).mock.calls[0][1])).toHaveLength(1001);
+    await editNote(req("/api/accounting/billing-notes/bn1", { method: "PATCH", body: { note: "" } }), ctx("bn1"));
+    expect(vi.mocked(billing.updateBillingNoteText).mock.calls[1][1]).toBe("");
+  });
+
+  it("PATCH without a text (missing, not a string, not JSON) is 400 — never read as 'clear the note'", async () => {
+    for (const body of [{}, { note: null }, { note: ["x"] }, { note: 5 }]) {
+      expect((await editNote(req("/api/accounting/billing-notes/bn1", { method: "PATCH", body }), ctx("bn1"))).status).toBe(400);
+    }
+    expect((await editNote(req("/api/accounting/billing-notes/bn1", { method: "PATCH", raw: "nope" }), ctx("bn1"))).status).toBe(400);
+    expect(billing.updateBillingNoteText).not.toHaveBeenCalled();
+  });
+
+  it("PATCH lets the store's refusals through — a cancelled note 409, too long 400, not a note 404", async () => {
+    const { ApiError } = await import("@/app/lib/apiHelpers");
+    for (const status of [409, 400, 404]) {
+      vi.mocked(billing.updateBillingNoteText).mockRejectedValueOnce(new ApiError(status, "ไม่ได้"));
+      expect((await editNote(req("/api/accounting/billing-notes/bn1", { method: "PATCH", body: { note: "x" } }), ctx("bn1"))).status).toBe(status);
+    }
   });
 
   it("cancels with the reason — no password; a body that is not JSON passes no reason", async () => {

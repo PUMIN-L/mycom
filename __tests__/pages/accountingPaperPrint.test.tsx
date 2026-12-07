@@ -15,6 +15,7 @@ import ReceiptPaper from "@/app/accounting/receipts/ReceiptPaper";
 import BillingNotePaper from "@/app/accounting/billing-notes/BillingNotePaper";
 import CreditNotePaper from "@/app/accounting/credit-notes/CreditNotePaper";
 import { PAPER_PRINT_CSS } from "@/app/accounting/paperPrint";
+import { BILLING_PAPER_CSS } from "@/app/accounting/billing-notes/billingPaperStyle";
 
 const SELLER = {
   name: "บริษัท โปรฟิน แล็บสเกล จำกัด",
@@ -68,9 +69,9 @@ const PAPERS: [string, () => ReactElement][] = [
     () => (
       <BillingNotePaper
         seller={SELLER}
-        copyLabel="ต้นฉบับ"
-        invoices={[{ id: "i1", docNo: "INV2026110001", issueDate: "2026-11-19", dueDate: "2026-12-19", billedSatang: 5243000 }]}
-        doc={{ docNo: "BN2026110001", status: "issued", issueDate: "2026-11-20", dueDate: "2026-12-19", ...BUYER, totalSatang: 5243000, note: "" }}
+        invoices={[{ id: "i1", docNo: "INV2026110001", issueDate: "2026-11-19", priceMode: "exclusive" as const, vatRate: 7, discountSatang: 0, depositSatang: 0, vatBaseSatang: 4900000, vatSatang: 343000, totalSatang: 5243000, creditedSatang: 0, billedSatang: 5243000, serviceBaseSatang: 0, lines: [{ lineType: "goods" as const, name: "COMETECH QC-548M1F", qty: 1, unit: "เครื่อง", unitPriceSatang: 5000000, discountSatang: 100000 }] }]}
+        doc={{ docNo: "BN2026110001", status: "issued", issueDate: "2026-11-20", dueDate: "2026-12-19", creditDays: 29, ...BUYER, note: "", salespersonName: "" }}
+        whtPercent={0}
       />
     ),
   ],
@@ -115,9 +116,10 @@ describe("no date, time or page title at the top of the printed sheet", () => {
     expect(PAPER_PRINT_CSS.trim().startsWith("@media print")).toBe(true);
   });
 
-  it.each(PAPERS)("%s prints with it", (_name, paper) => {
+  it.each(PAPERS)("%s prints with it", (name, paper) => {
     const { container } = render(paper());
     const styles = [...container.querySelectorAll("style")].map((s) => s.textContent);
-    expect(styles).toEqual([PAPER_PRINT_CSS]);
+    // The billing note adds its own rules (its font, its two copies) AFTER the shared sheet — which stays as it is.
+    expect(styles).toEqual(name === "billing note" ? [PAPER_PRINT_CSS, BILLING_PAPER_CSS] : [PAPER_PRINT_CSS]);
   });
 });

@@ -10,6 +10,7 @@ import {
   daysBetweenDateStrings,
   daysUntil,
   formatDisplayDate,
+  formatSlashDate,
   formatDisplayDateTime,
   displayDateTimeParts,
 } from '@/app/lib/dateFormat';
@@ -367,5 +368,30 @@ describe('bangkokDayOf', () => {
   it('is null when there is no date to read', async () => {
     const { bangkokDayOf } = await import('@/app/lib/dateFormat');
     for (const v of [null, undefined, '', 'ไม่ระบุ']) expect(bangkokDayOf(v)).toBeNull();
+  });
+});
+
+describe("formatSlashDate", () => {
+  it("writes a stored day as DD/MM/YYYY, the Christian year — a paper's date (07/12/2026, not 7 Dec 2026 or a Buddhist year)", () => {
+    expect(formatSlashDate("2026-12-07")).toBe("07/12/2026");
+    expect(formatSlashDate("2027-01-06")).toBe("06/01/2027");
+    expect(formatSlashDate("2026-11-30")).toBe("30/11/2026");
+  });
+
+  it("nothing in, nothing out", () => {
+    expect(formatSlashDate("")).toBe("");
+    expect(formatSlashDate(null)).toBe("");
+    expect(formatSlashDate(undefined)).toBe("");
+  });
+
+  it("keeps the day of a timestamp on Bangkok's calendar, like the other display formats", () => {
+    // 2026-12-06T18:30:00Z is already 7 December in Bangkok.
+    expect(formatSlashDate("2026-12-06T18:30:00.000Z")).toBe("07/12/2026");
+    expect(formatSlashDate("2026-12-07 08:00:00")).toBe("07/12/2026");
+  });
+
+  it("anything that is not a date comes back as it was, rather than an invalid date or an empty cell", () => {
+    expect(formatSlashDate("soon")).toBe("soon");
+    expect(formatSlashDate("2026-13-01")).toBe("2026-13-01");
   });
 });

@@ -1,0 +1,200 @@
+// The money on the billing note's paper (ใบวางบิล) — pure, shared by the paper
+// and its tests (ARCHITECTURE.md §8g, step 7).
+//
+// The paper lists the ITEMS of the invoices the note bills and, under them, the
+// totals the way the owner's FlowAccount sample does:
+//
+//   รวมเป็นเงิน                     Σ the items' values as each invoice's own paper shows them
+//   หักส่วนลด                       Σ the bills' discounts            (only when there is one)
+//   หักเงินมัดจำ                     Σ the deposits                    (only when there is one)
+//   มูลค่าที่ไม่มี/ยกเว้นภาษี          the VAT base of invoices without VAT
+//   มูลค่าที่คำนวณภาษี               the VAT base of the others
+//   ภาษีมูลค่าเพิ่ม                   Σ the invoices' VAT
+//   จำนวนเงินรวมทั้งสิ้น              Σ the invoices' totals  (= the three rows above, to the satang)
+//   หักลดหนี้                       Σ what their credit notes took off (only when there is one)
+//   หักรับชำระแล้ว                   what had been received before the note (only when there is some)
+//   หักภาษี ณ ที่จ่ายทั้งสิ้น           withholding on the BILLED share of the services
+//   ยอดจ่าย                         what the note asks for, less the withholding
+//
+// Nothing here is a new rule — each figure is the invoice's own (computeTotals:
+// VAT added on the base for exclusive prices, taken out of inclusive ones; an
+// inclusive deposit comes off WITH its VAT, as on InvoicePaper), and the
+// withholding is the payment dialog's suggestion (`suggestedWhtSatang`, half
+// up at the satang, invoice by invoice) — so what the paper says is what the
+// dialog would offer for paying the whole note.
+import { lineAmountSatang } from "./money";
+import { suggestedWhtSatang } from "./paymentRules";
+
+/** One item of an invoice. The value is worked out as InvoicePaper does: qty × price less the line's discount. */
+export interface PaperLineIn {
+  lineType: string;
+  name: string;
+  qty: number;
+  unit: string;
+  unitPriceSatang: number;
+  discountSatang: number;
+}
+
+/** What the paper prints of a billed invoice: its own figures (BEFORE any credit note) and its items. */
+export interface BillingInvoicePaper {
+  priceMode: "exclusive" | "inclusive";
+  vatRate: number;
+  /** The bill-level discount, and the deposit deducted (before VAT) — as on the invoice. */
+  discountSatang: number;
+  depositSatang: number;
+  /** The invoice's own figures, BEFORE any credit note. */
+  vatBaseSatang: number;
+  vatSatang: number;
+  totalSatang: number;
+  /** What its issued credit notes took off it, VAT included. */
+  creditedSatang: number;
+  lines: PaperLineIn[];
+}
+
+/** A billed invoice, as the paper needs it. */
+export interface PaperInvoiceIn extends BillingInvoicePaper {
+  id: string;
+  docNo: string | null;
+  issueDate: string;
+  /** What it owed when billed (a snapshot, `acc_billing_items.amountSatang`). */
+  billedSatang: number;
+  /** Its services before VAT, shrunk with its credit notes — the withholding base. */
+  serviceBaseSatang: number;
+}
+
+export interface PaperRow {
+  /** Running across the invoices. */
+  number: number;
+  name: string;
+  qty: number;
+  unit: string;
+  unitPriceSatang: number;
+  discountSatang: number;
+  /** "7 %", or "-" for an invoice without VAT. */
+  vatText: string;
+  /** "{rate} %" for a service when the customer withholds, else "ไม่หัก". */
+  whtText: string;
+  valueSatang: number;
+}
+
+export interface PaperGroup {
+  invoiceId: string;
+  docNo: string | null;
+  issueDate: string;
+  /** Its prices include VAT. */
+  inclusive: boolean;
+  rows: PaperRow[];
+}
+
+export type PaperTotalKey = "subtotal" | "discount" | "deposit" | "exempt" | "taxable" | "vat" | "grand" | "credited" | "earlier" | "wht" | "payable";
+
+export interface PaperTotalsRow {
+  key: PaperTotalKey;
+  label: string;
+  amountSatang: number;
+}
+
+export interface BillingPaperFigures {
+  groups: PaperGroup[];
+  rows: PaperTotalsRow[];
+  subtotalSatang: number;
+  discountSatang: number;
+  depositSatang: number;
+  exemptSatang: number;
+  taxableSatang: number;
+  vatSatang: number;
+  grandTotalSatang: number;
+  creditedSatang: number;
+  /** Received before the note was made (the invoice's total less credit less what the note billed). */
+  earlierSatang: number;
+  whtSatang: number;
+  payableSatang: number;
+  /** Every invoice's prices include VAT — the paper says so once, as the invoice's does. */
+  allInclusive: boolean;
+}
+
+/** A VAT rate in hundredths of a percent — the same reading as money.ts. */
+const rateHundredths = (vatRate: number) => Math.round(Number(vatRate) * 100);
+
+/** The deposit as the invoice's own paper shows it: with its VAT when the prices include it. */
+function depositShownSatang(inv: PaperInvoiceIn): number {
+  const deposit = Math.round(inv.depositSatang || 0);
+  return inv.priceMode === "inclusive" ? Math.round((deposit * (10000 + rateHundredths(inv.vatRate))) / 10000) : deposit;
+}
+
+/** รวมเป็นเงิน of one invoice: its items' values — or, with none to list, what its own figures say. */
+function subtotalOf(inv: PaperInvoiceIn): number {
+  if (inv.lines.length > 0) return inv.lines.reduce((sum, l) => sum + lineAmountSatang(l), 0);
+  const discount = Math.round(inv.discountSatang || 0);
+  return (inv.priceMode === "inclusive" ? inv.totalSatang : inv.vatBaseSatang) + discount + depositShownSatang(inv);
+}
+
+/** `whtPercent` is the customer's usual rate (0 = none withheld). */
+export function billingPaperFigures(invoices: readonly PaperInvoiceIn[], whtPercent: number): BillingPaperFigures {
+  const rate = Number(whtPercent) > 0 ? Number(whtPercent) : 0;
+  let number = 0;
+  const groups: PaperGroup[] = invoices.map((inv) => ({
+    invoiceId: inv.id,
+    docNo: inv.docNo,
+    issueDate: inv.issueDate,
+    inclusive: inv.priceMode === "inclusive",
+    rows: inv.lines.map((l) => ({
+      number: ++number,
+      name: l.name,
+      qty: l.qty,
+      unit: l.unit,
+      unitPriceSatang: l.unitPriceSatang,
+      discountSatang: l.discountSatang,
+      vatText: inv.vatRate > 0 ? `${inv.vatRate} %` : "-",
+      whtText: l.lineType === "service" && rate > 0 ? `${rate} %` : "ไม่หัก",
+      valueSatang: lineAmountSatang(l),
+    })),
+  }));
+
+  let subtotalSatang = 0;
+  let discountSatang = 0;
+  let depositSatang = 0;
+  let exemptSatang = 0;
+  let taxableSatang = 0;
+  let vatSatang = 0;
+  let grandTotalSatang = 0;
+  let creditedSatang = 0;
+  let earlierSatang = 0;
+  let whtSatang = 0;
+  let payableSatang = 0;
+  for (const inv of invoices) {
+    subtotalSatang += subtotalOf(inv);
+    discountSatang += Math.round(inv.discountSatang || 0);
+    depositSatang += depositShownSatang(inv);
+    if (inv.vatRate > 0) taxableSatang += inv.vatBaseSatang;
+    else exemptSatang += inv.vatBaseSatang;
+    vatSatang += inv.vatSatang;
+    grandTotalSatang += inv.totalSatang;
+    creditedSatang += inv.creditedSatang;
+    // What it owes by its own figures now. A credit note made AFTER the note was billed
+    // can leave this below what was billed: the paper then asks for what is owed now, not
+    // a larger, stale amount — so no row is ever negative.
+    const net = inv.totalSatang - inv.creditedSatang;
+    const billed = Math.max(0, Math.min(inv.billedSatang, net));
+    earlierSatang += net - billed;
+    payableSatang += billed;
+    whtSatang += suggestedWhtSatang(billed, net, inv.serviceBaseSatang, rate);
+  }
+  payableSatang -= whtSatang;
+
+  const allInclusive = invoices.length > 0 && invoices.every((i) => i.priceMode === "inclusive");
+  const rows: PaperTotalsRow[] = [{ key: "subtotal", label: "รวมเป็นเงิน", amountSatang: subtotalSatang }];
+  if (discountSatang > 0) rows.push({ key: "discount", label: "หักส่วนลด", amountSatang: discountSatang });
+  if (depositSatang > 0) rows.push({ key: "deposit", label: allInclusive ? "หักเงินมัดจำ (รวม VAT)" : "หักเงินมัดจำ", amountSatang: depositSatang });
+  rows.push(
+    { key: "exempt", label: "มูลค่าที่ไม่มี/ยกเว้นภาษี", amountSatang: exemptSatang },
+    { key: "taxable", label: "มูลค่าที่คำนวณภาษี", amountSatang: taxableSatang },
+    { key: "vat", label: "ภาษีมูลค่าเพิ่ม", amountSatang: vatSatang },
+    { key: "grand", label: "จำนวนเงินรวมทั้งสิ้น", amountSatang: grandTotalSatang }
+  );
+  if (creditedSatang > 0) rows.push({ key: "credited", label: "หักลดหนี้", amountSatang: creditedSatang });
+  if (earlierSatang > 0) rows.push({ key: "earlier", label: "หักรับชำระแล้ว", amountSatang: earlierSatang });
+  rows.push({ key: "wht", label: "หักภาษี ณ ที่จ่ายทั้งสิ้น", amountSatang: whtSatang }, { key: "payable", label: "ยอดจ่าย", amountSatang: payableSatang });
+
+  return { groups, rows, subtotalSatang, discountSatang, depositSatang, exemptSatang, taxableSatang, vatSatang, grandTotalSatang, creditedSatang, earlierSatang, whtSatang, payableSatang, allInclusive };
+}

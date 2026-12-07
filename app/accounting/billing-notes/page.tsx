@@ -139,7 +139,7 @@ function BillingNoteList() {
                 <th className="py-3 px-4 font-semibold">วันที่</th>
                 <th className="py-3 px-4 font-semibold">เลขที่</th>
                 <th className="py-3 px-4 font-semibold">ลูกค้า</th>
-                <th className="py-3 px-4 font-semibold">นัดชำระ</th>
+                <th className="py-3 px-4 font-semibold">ครบกำหนด</th>
                 <th className="py-3 px-4 font-semibold text-right">ยอดวางบิล</th>
                 <th className="py-3 px-4 font-semibold text-right">ยังค้าง</th>
                 <th className="py-3 px-4 font-semibold">สถานะ</th>

@@ -16,11 +16,11 @@ const BUYER = { buyerName: "บริษัท เอ จำกัด", buyerAdd
 
 afterEach(cleanup);
 
-/** The logo, and that it comes before our company's name on the paper. */
+/** The logo, and that it comes before our company's name on the paper (the billing note has two copies: the first is looked at). */
 function expectLogoBeforeSellerName() {
-  const logo = screen.getByRole("img", { name: "โลโก้บริษัท" });
+  const logo = screen.getAllByRole("img", { name: "โลโก้บริษัท" })[0];
   expect(logo).toHaveAttribute("src", SELLER_LOGO_SRC);
-  const name = screen.getByText(SELLER.name);
+  const name = screen.getAllByText(SELLER.name)[0];
   // DOCUMENT_POSITION_FOLLOWING: the name comes after the logo.
   expect(logo.compareDocumentPosition(name) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   // Side by side, not stacked: they share the seller block.
@@ -68,9 +68,9 @@ describe("the company logo on the accounting papers", () => {
     render(
       <BillingNotePaper
         seller={SELLER}
-        copyLabel={null}
-        invoices={[{ id: "i1", docNo: "INV2026110001", issueDate: "2026-11-01", dueDate: "2026-12-01", billedSatang: 107000 }]}
-        doc={{ docNo: "BN2026110001", status: "issued", issueDate: "2026-11-20", dueDate: "2026-12-01", ...BUYER, totalSatang: 107000, note: "" }}
+        invoices={[{ id: "i1", docNo: "INV2026110001", issueDate: "2026-11-01", priceMode: "exclusive", vatRate: 7, discountSatang: 0, depositSatang: 0, vatBaseSatang: 100000, vatSatang: 7000, totalSatang: 107000, creditedSatang: 0, billedSatang: 107000, serviceBaseSatang: 0, lines: [{ lineType: "goods", name: "ปั๊มน้ำ", qty: 1, unit: "ชิ้น", unitPriceSatang: 100000, discountSatang: 0 }] }]}
+        doc={{ docNo: "BN2026110001", status: "issued", issueDate: "2026-11-20", dueDate: "2026-12-01", creditDays: 11, ...BUYER, note: "", salespersonName: "" }}
+        whtPercent={0}
       />
     );
     expectLogoBeforeSellerName();

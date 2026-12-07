@@ -10,9 +10,14 @@
  */
 import { describe, it, expect } from "vitest";
 import {
+  BILLING_LIMITS,
+  billingCreditOf,
   billingNoteProblems,
+  billingNoteTextProblem,
   billingStatusOf,
   cleanBillingNoteInput,
+  cleanBillingNoteText,
+  defaultBillingCreditDays,
   firstBillingProblem,
   spreadBillingPayment,
   suggestedBillingWhtSatang,
@@ -21,20 +26,96 @@ import {
 
 describe("cleanBillingNoteInput / billingNoteProblems", () => {
   it("takes each invoice once, in the order given", () => {
-    const input = cleanBillingNoteInput({ companyId: "co1", invoiceIds: ["b", "a", "b", "", 5], issueDate: "2026-11-19", dueDate: "", note: " ส่งพร้อมเช็ค " });
+    const input = cleanBillingNoteInput({ companyId: "co1", invoiceIds: ["b", "a", "b", "", 5], issueDate: "2026-11-19", creditDays: 30, note: " ส่งพร้อมเช็ค " });
     expect(input.invoiceIds).toEqual(["b", "a", "5"]);
     expect(input.note).toBe("ส่งพร้อมเช็ค");
+    expect(input.creditDays).toBe(30);
   });
 
-  it("wants a customer, an invoice, a date — and a due date not before it", () => {
-    const ok = { companyId: "co1", buyerName: "", invoiceIds: ["a"], issueDate: "2026-11-19", dueDate: "2026-11-30", note: "" };
+  it("takes the credit as whole days: typed text and a number alike, none = 0, nonsense stays out of range to be refused", () => {
+    const days = (creditDays: unknown) => cleanBillingNoteInput({ creditDays }).creditDays;
+    expect(days("45")).toBe(45);
+    expect(days(" 7 ")).toBe(7);
+    expect(days(29.6)).toBe(30);
+    expect(days("")).toBe(0);
+    expect(days(undefined)).toBe(0);
+    expect(days(null)).toBe(0);
+    expect(days("abc")).toBe(-1);
+    // The old field is gone: a date typed as นัดชำระ is not read as credit.
+    expect(cleanBillingNoteInput({ dueDate: "2026-12-01" })).not.toHaveProperty("dueDate");
+  });
+
+  it("wants a customer, an invoice, a date — and a credit of 0–365 whole days", () => {
+    const ok = { companyId: "co1", buyerName: "", invoiceIds: ["a"], issueDate: "2026-11-19", creditDays: 30, note: "" };
     expect(firstBillingProblem(billingNoteProblems(ok))).toBeNull();
+    expect(firstBillingProblem(billingNoteProblems({ ...ok, creditDays: 0 }))).toBeNull();
+    expect(firstBillingProblem(billingNoteProblems({ ...ok, creditDays: 365 }))).toBeNull();
     expect(billingNoteProblems({ ...ok, companyId: "" }).buyerName).toBe("กรุณาเลือกลูกค้า");
     expect(billingNoteProblems({ ...ok, invoiceIds: [] }).invoiceIds).toBe("กรุณาเลือกใบแจ้งหนี้อย่างน้อย 1 ใบ");
     expect(billingNoteProblems({ ...ok, issueDate: "" }).issueDate).toBe("กรุณาเลือกวันที่วางบิล");
-    expect(billingNoteProblems({ ...ok, dueDate: "2026-11-18" }).dueDate).toBe("วันนัดชำระต้องไม่ก่อนวันที่วางบิล");
-    expect(billingNoteProblems({ ...ok, dueDate: "2026-02-30" }).dueDate).toBe("วันนัดชำระไม่ถูกต้อง");
+    expect(billingNoteProblems({ ...ok, creditDays: -1 }).creditDays).toBe("เครดิตต้องอยู่ระหว่าง 0–365 วัน");
+    expect(billingNoteProblems({ ...ok, creditDays: 366 }).creditDays).toBe("เครดิตต้องอยู่ระหว่าง 0–365 วัน");
+    expect(billingNoteProblems({ ...ok, creditDays: 1.5 }).creditDays).toBe("เครดิตต้องอยู่ระหว่าง 0–365 วัน");
     expect(billingNoteProblems({ ...ok, invoiceIds: Array.from({ length: 101 }, (_, i) => `i${i}`) }).invoiceIds).toContain("ไม่เกิน 100");
+    expect(BILLING_LIMITS.creditDays).toBe(365);
+  });
+
+  it("the first problem is the one highest on the form", () => {
+    const bad = { companyId: "co1", buyerName: "", invoiceIds: ["a"], issueDate: "2026-11-19", creditDays: 999, note: "x".repeat(BILLING_LIMITS.note + 1) };
+    expect(firstBillingProblem(billingNoteProblems(bad))).toBe("เครดิตต้องอยู่ระหว่าง 0–365 วัน");
+  });
+});
+
+describe("the note's text (typed when making it, edited later)", () => {
+  it("is trimmed, text or number only, and kept one past the limit so it can be refused rather than cut", () => {
+    expect(cleanBillingNoteText("  เดี๋ยวค่อยเก็บเงิน  ")).toBe("เดี๋ยวค่อยเก็บเงิน");
+    expect(cleanBillingNoteText(12)).toBe("12");
+    expect(cleanBillingNoteText({})).toBe("");
+    expect(cleanBillingNoteText("ก".repeat(BILLING_LIMITS.note + 50))).toHaveLength(BILLING_LIMITS.note + 1);
+  });
+
+  it("may be empty (the note removed), up to 1,000 characters, no more", () => {
+    expect(billingNoteTextProblem("")).toBeNull();
+    expect(billingNoteTextProblem("ก".repeat(BILLING_LIMITS.note))).toBeNull();
+    expect(billingNoteTextProblem("ก".repeat(BILLING_LIMITS.note + 1))).toBe(`หมายเหตุยาวเกิน ${BILLING_LIMITS.note} ตัวอักษร`);
+  });
+});
+
+describe("defaultBillingCreditDays — what the form starts with, from the invoices picked", () => {
+  const days = (...creditDays: number[]) => defaultBillingCreditDays(creditDays.map((d) => ({ creditDays: d })));
+  it("is the most common credit among them", () => {
+    expect(days(30, 30, 15)).toBe(30);
+    expect(days(15, 30, 15, 15, 30)).toBe(15);
+    expect(days(45)).toBe(45);
+  });
+  it("a tie goes to the larger", () => {
+    expect(days(15, 30)).toBe(30);
+    expect(days(0, 7, 7, 0)).toBe(7);
+  });
+  it("none picked: 0", () => {
+    expect(days()).toBe(0);
+  });
+  it("a credit of 0 counts like any other, and nonsense (null from an old row) is 0", () => {
+    expect(days(0, 0, 30)).toBe(0);
+    expect(defaultBillingCreditDays([{ creditDays: null as unknown as number }, { creditDays: NaN }, { creditDays: 30 }])).toBe(0);
+  });
+});
+
+describe("billingCreditOf — the เครดิต and ครบกำหนด a paper prints", () => {
+  it("a note made with credit days: that many days, and its due date", () => {
+    expect(billingCreditOf({ issueDate: "2026-12-07", dueDate: "2027-01-06", creditDays: 30 })).toEqual({ days: 30, dueDate: "2027-01-06" });
+  });
+  it("credit 0: due the day it is issued", () => {
+    expect(billingCreditOf({ issueDate: "2026-12-07", dueDate: "2026-12-07", creditDays: 0 })).toEqual({ days: 0, dueDate: "2026-12-07" });
+  });
+  it("an OLD note (credit 0, a date typed as นัดชำระ): the days between issue and that date; that date", () => {
+    expect(billingCreditOf({ issueDate: "2026-11-19", dueDate: "2026-11-30", creditDays: 0 })).toEqual({ days: 11, dueDate: "2026-11-30" });
+  });
+  it("credit days but no stored date: worked out from the issue date", () => {
+    expect(billingCreditOf({ issueDate: "2026-12-07", dueDate: null, creditDays: 30 })).toEqual({ days: 30, dueDate: "2027-01-06" });
+  });
+  it("neither: nothing to print", () => {
+    expect(billingCreditOf({ issueDate: "2026-12-07", dueDate: null, creditDays: 0 })).toEqual({ days: null, dueDate: null });
   });
 });
 

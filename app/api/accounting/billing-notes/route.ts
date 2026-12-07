@@ -17,8 +17,8 @@ export const GET = withRoute("โหลดรายการใบวางบ�
 });
 
 // POST /api/accounting/billing-notes — { companyId | buyerName, invoiceIds,
-// issueDate, dueDate, note }: a billing note for one customer's open invoices,
-// numbered at once.
+// issueDate, creditDays, note }: a billing note for one customer's open invoices,
+// numbered at once; the due date is the issue date + creditDays.
 export const POST = withRoute("ออกใบวางบิลไม่สำเร็จ", async (request: NextRequest) => {
   const { actor } = await requireAccountingUser();
   return noStoreJson(await createBillingNote(cleanBillingNoteInput(await request.json()), actor), { status: 201 });

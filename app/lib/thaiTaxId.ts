@@ -66,6 +66,17 @@ export function formatTaxId(raw: string | null | undefined): string {
 }
 
 /**
+ * The ID as the billing note prints it (the owner's sample): digits only, no
+ * dashes — "0-1255-69024-42-4" → "0125569024424". Only an ID made of digits,
+ * dashes and spaces is rewritten; one with letters (a buyer abroad) is kept as
+ * typed, since its dashes may belong to it. "-" typed for "none" is none.
+ */
+export function formatTaxIdPlain(raw: string | null | undefined): string {
+  const text = String(raw ?? "").trim();
+  return /^[\d\s-]*$/.test(text) ? text.replace(/[\s-]/g, "") : text;
+}
+
+/**
  * A branch as stored: five digits, or "" for none given. "สำนักงานใหญ่" (or
  * 0) is the head office; "1", "สาขา 1", "สาขาที่ 00001" are branch 00001.
  * null when it cannot be read as a branch at all.

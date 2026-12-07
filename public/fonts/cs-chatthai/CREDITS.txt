@@ -1,0 +1,24 @@
+CS ChatThai
+===========
+
+Files in this folder:
+  CSChatThai.otf        Regular (400)
+  CSChatThai-Bold.otf   Bold (700)
+
+Author:     Chanok Samiti
+Copyright:  (c) 2014 by Chanok Samiti. All rights reserved.
+Published:  BoonUni - http://boonuni.org
+Licence:    Creative Commons Attribution 4.0 International (CC BY 4.0)
+            https://creativecommons.org/licenses/by/4.0/
+
+The fonts are used as they were published - the files are unmodified copies of
+the ones in the CSChatThai 2.0 package (Regular and Bold). Under CC BY 4.0 they
+may be used, including commercially, and copied into a website, as long as the
+author is credited, the licence is linked and any change is indicated: this
+file is that credit.
+
+Where they are used: the billing note paper (ใบวางบิล) of the accounting module -
+app/accounting/billing-notes/BillingNotePaper.tsx, @font-face in
+app/accounting/billing-notes/billingPaperStyle.ts. Nowhere else.
+
+The fonts are provided "as is", without warranty of any kind.

@@ -2,12 +2,13 @@
 // (step 7, ARCHITECTURE.md §8g).
 //
 // A billing note lists one customer's open invoices for them to pay together
-// (on its due date — วันนัดชำระ). It is not a tax document. Money received
+// (within its credit — เครดิต N วัน, due on issue date + N). It is not a tax document. Money received
 // against it is spread over its invoices, oldest first: one payment row per
 // invoice (each invoice owes less), all under ONE receipt — two when goods and
 // services are mixed, since the services' receipt is the tax invoice and the
 // goods' is not.
-import { isValidDateString } from "../dateFormat";
+import { daysBetweenDateStrings, isValidDateString } from "../dateFormat";
+import { dueDateOf } from "./invoiceRules";
 import { allocateProportionally } from "./money";
 import { receiptVatSatang, suggestedWhtSatang } from "./paymentRules";
 
@@ -17,14 +18,32 @@ export interface BillingNoteInput {
   buyerName: string;
   invoiceIds: string[];
   issueDate: string;
-  /** วันนัดชำระ / นัดรับเช็ค — "" when not agreed. */
-  dueDate: string;
+  /** เครดิต: whole days from the issue date to the due date (0–365). The due date is the server's own sum. */
+  creditDays: number;
   note: string;
 }
 
-export const BILLING_LIMITS = { invoices: 100, note: 1000, voidReason: 300 } as const;
+export const BILLING_LIMITS = { invoices: 100, note: 1000, voidReason: 300, creditDays: 365 } as const;
 
 const text = (v: unknown, max: number) => (typeof v === "string" || typeof v === "number" ? String(v) : "").trim().slice(0, max);
+
+/** The credit as whole days: none (or empty) is 0; text that is not a number stays out of range, to be refused. */
+const creditDaysOf = (v: unknown): number => {
+  if (v === undefined || v === null || (typeof v === "string" && !v.trim())) return 0;
+  if (typeof v !== "string" && typeof v !== "number") return -1;
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.round(n) : -1;
+};
+
+/**
+ * The note's text — typed when the note is made, edited later. Kept one
+ * character past the limit so the check can say "too long" instead of cutting it silently.
+ */
+export const cleanBillingNoteText = (v: unknown): string => text(v, BILLING_LIMITS.note + 1);
+
+/** What is wrong with a note's text, in Thai — an empty one (the note taken off) is fine. */
+export const billingNoteTextProblem = (note: string): string | null =>
+  note.length > BILLING_LIMITS.note ? `หมายเหตุยาวเกิน ${BILLING_LIMITS.note} ตัวอักษร` : null;
 
 export function cleanBillingNoteInput(raw: unknown): BillingNoteInput {
   const b = (raw ?? {}) as Record<string, unknown>;
@@ -35,8 +54,8 @@ export function cleanBillingNoteInput(raw: unknown): BillingNoteInput {
     // Each invoice once, in the order given.
     invoiceIds: [...new Set(ids.map((id) => text(id, 36)).filter(Boolean))].slice(0, BILLING_LIMITS.invoices + 1),
     issueDate: text(b.issueDate, 10),
-    dueDate: text(b.dueDate, 10),
-    note: text(b.note, BILLING_LIMITS.note + 1),
+    creditDays: creditDaysOf(b.creditDays),
+    note: cleanBillingNoteText(b.note),
   };
 }
 
@@ -48,16 +67,49 @@ export function billingNoteProblems(input: BillingNoteInput): BillingNoteProblem
   if (input.invoiceIds.length === 0) p.invoiceIds = "กรุณาเลือกใบแจ้งหนี้อย่างน้อย 1 ใบ";
   else if (input.invoiceIds.length > BILLING_LIMITS.invoices) p.invoiceIds = `ใบวางบิลหนึ่งใบมีได้ไม่เกิน ${BILLING_LIMITS.invoices} ใบแจ้งหนี้`;
   if (!isValidDateString(input.issueDate)) p.issueDate = "กรุณาเลือกวันที่วางบิล";
-  if (input.dueDate) {
-    if (!isValidDateString(input.dueDate)) p.dueDate = "วันนัดชำระไม่ถูกต้อง";
-    else if (isValidDateString(input.issueDate) && input.dueDate < input.issueDate) p.dueDate = "วันนัดชำระต้องไม่ก่อนวันที่วางบิล";
+  if (!Number.isInteger(input.creditDays) || input.creditDays < 0 || input.creditDays > BILLING_LIMITS.creditDays) {
+    p.creditDays = `เครดิตต้องอยู่ระหว่าง 0–${BILLING_LIMITS.creditDays} วัน`;
   }
-  if (input.note.length > BILLING_LIMITS.note) p.note = `หมายเหตุยาวเกิน ${BILLING_LIMITS.note} ตัวอักษร`;
+  const noteProblem = billingNoteTextProblem(input.note);
+  if (noteProblem) p.note = noteProblem;
   return p;
 }
 
 export const firstBillingProblem = (p: BillingNoteProblems) =>
-  (["buyerName", "invoiceIds", "issueDate", "dueDate", "note"] as const).map((k) => p[k]).find(Boolean) ?? null;
+  (["buyerName", "invoiceIds", "issueDate", "creditDays", "note"] as const).map((k) => p[k]).find(Boolean) ?? null;
+
+/**
+ * The credit a new note starts with: the MOST COMMON credit among the invoices
+ * picked, a tie going to the larger; none picked is 0. The admin may type over it.
+ */
+export function defaultBillingCreditDays(invoices: readonly { creditDays: number }[]): number {
+  const counts = new Map<number, number>();
+  for (const inv of invoices) {
+    const d = Number.isFinite(Number(inv.creditDays)) ? Math.max(0, Math.round(Number(inv.creditDays))) : 0;
+    counts.set(d, (counts.get(d) ?? 0) + 1);
+  }
+  let best = 0;
+  let bestCount = 0;
+  for (const [days, count] of counts) {
+    if (count > bestCount || (count === bestCount && days > best)) {
+      best = days;
+      bestCount = count;
+    }
+  }
+  return best;
+}
+
+/**
+ * The เครดิต and ครบกำหนด a paper prints. A note made since this version has
+ * both stored. An OLD one (credit 0 and a date typed as นัดชำระ) reads as the
+ * days between its issue date and that date. With neither, nothing to print.
+ */
+export function billingCreditOf(note: { issueDate: string; dueDate: string | null; creditDays: number }): { days: number | null; dueDate: string | null } {
+  const stored = Number(note.creditDays) > 0 ? Math.round(Number(note.creditDays)) : 0;
+  const dueDate = note.dueDate && isValidDateString(note.dueDate) ? note.dueDate : stored > 0 ? dueDateOf(note.issueDate, stored) : null;
+  if (!dueDate) return { days: null, dueDate: null };
+  return { days: stored > 0 ? stored : Math.max(0, daysBetweenDateStrings(note.issueDate, dueDate) ?? 0), dueDate };
+}
 
 // ── Money received against a billing note ───────────────────────────────────
 

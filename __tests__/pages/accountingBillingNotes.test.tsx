@@ -1,10 +1,12 @@
 /**
  * Billing notes, through the real pages:
  *  • making one: the customer's invoices still owing, all ticked, the total
- *    following the ticks — nothing sent until one is picked;
+ *    following the ticks — nothing sent until one is picked; the credit in days
+ *    (starting from the invoices' own) with the due date worked out under it;
  *  • one note: the paper, its invoices as they stand now, money received
  *    against it — one dialog, one combined receipt (two when goods and
  *    services mix), the withholding worked out on each invoice's services;
+ *  • printing: one button for original + copy, the PDF's name; editing the note's text;
  *  • cancelling it with a reason; the list; its receipt printed as one.
  */
 import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
@@ -28,19 +30,22 @@ import ReceiptDocumentPage from "@/app/accounting/receipts/[id]/page";
 const SELLER = { name: "บริษัท โปรฟิน แล็บ จำกัด", address: "93 นนทบุรี", taxId: "0107537000114", branchCode: "00000", phone: "", email: "" };
 const SETTINGS = { seller: SELLER, sellerVersionId: "v1", vatRate: 7, creditDays: 30, bankAccounts: [] };
 const OPEN = [
-  { id: "A", docNo: "INV2026110001", issueDate: "2026-11-01", dueDate: "2026-12-01", totalSatang: 107000, paidSatang: 0, outstandingSatang: 107000, billedOn: [] },
-  { id: "B", docNo: "INV2026110002", issueDate: "2026-11-05", dueDate: "2026-12-05", totalSatang: 53500, paidSatang: 0, outstandingSatang: 53500, billedOn: [{ id: "bn0", docNo: "BN2026100003" }] },
+  { id: "A", docNo: "INV2026110001", issueDate: "2026-11-01", dueDate: "2026-12-01", creditDays: 30, totalSatang: 107000, paidSatang: 0, outstandingSatang: 107000, billedOn: [] },
+  { id: "B", docNo: "INV2026110002", issueDate: "2026-11-05", dueDate: "2026-11-20", creditDays: 15, totalSatang: 53500, paidSatang: 0, outstandingSatang: 53500, billedOn: [{ id: "bn0", docNo: "BN2026100003" }] },
 ];
 /** A: goods 1,070.00 (the tax invoice already) · B: services 535.00 (500.00 before VAT). */
 const NOTE = {
   note: {
-    id: "bn1", docNo: "BN2026110001", status: "issued", issueDate: "2026-11-19", dueDate: "2026-11-30", buyerName: "บริษัท เอ จำกัด",
-    buyerAddress: "1 ถนนงามวงศ์วาน", buyerTaxId: "0107537000114", buyerBranch: "00000", totalSatang: 160500, note: "", voidReason: null,
+    id: "bn1", docNo: "BN2026110001", status: "issued", issueDate: "2026-11-19", dueDate: "2026-12-19", creditDays: 30, buyerName: "บริษัท เอ จำกัด",
+    buyerAddress: "1 ถนนงามวงศ์วาน", buyerTaxId: "0107537000114", buyerBranch: "00000", totalSatang: 160500, note: "นัดรับเช็ควันศุกร์", voidReason: null,
   },
+  salespersonName: "Pumin Lomwong",
   billingStatus: "open",
   invoices: [
-    { id: "A", docNo: "INV2026110001", status: "issued", issueDate: "2026-11-01", dueDate: "2026-12-01", billedSatang: 107000, totalSatang: 107000, vatSatang: 7000, paidSatang: 0, vatPaidSatang: 0, outstandingSatang: 107000, serviceBaseSatang: 0, receiptIsTaxInvoice: false },
-    { id: "B", docNo: "INV2026110002", status: "issued", issueDate: "2026-11-05", dueDate: "2026-12-05", billedSatang: 53500, totalSatang: 53500, vatSatang: 3500, paidSatang: 0, vatPaidSatang: 0, outstandingSatang: 53500, serviceBaseSatang: 50000, receiptIsTaxInvoice: true },
+    { id: "A", docNo: "INV2026110001", status: "issued", issueDate: "2026-11-01", dueDate: "2026-12-01", billedSatang: 107000, totalSatang: 107000, vatSatang: 7000, paidSatang: 0, vatPaidSatang: 0, outstandingSatang: 107000, serviceBaseSatang: 0, receiptIsTaxInvoice: false,
+      paper: { priceMode: "exclusive", vatRate: 7, discountSatang: 0, depositSatang: 0, vatBaseSatang: 100000, vatSatang: 7000, totalSatang: 107000, creditedSatang: 0, lines: [{ lineType: "goods", name: "เครื่อง Thickness", qty: 1, unit: "เครื่อง", unitPriceSatang: 100000, discountSatang: 0 }] } },
+    { id: "B", docNo: "INV2026110002", status: "issued", issueDate: "2026-11-05", dueDate: "2026-12-05", billedSatang: 53500, totalSatang: 53500, vatSatang: 3500, paidSatang: 0, vatPaidSatang: 0, outstandingSatang: 53500, serviceBaseSatang: 50000, receiptIsTaxInvoice: true,
+      paper: { priceMode: "exclusive", vatRate: 7, discountSatang: 0, depositSatang: 0, vatBaseSatang: 50000, vatSatang: 3500, totalSatang: 53500, creditedSatang: 0, lines: [{ lineType: "service", name: "ติดตั้ง", qty: 1, unit: "งาน", unitPriceSatang: 50000, discountSatang: 0 }] } },
   ],
   outstandingSatang: 160500,
   receivedSatang: 0,
@@ -120,9 +125,69 @@ describe("making a billing note", () => {
     fireEvent.change(screen.getByLabelText("หมายเหตุ (พิมพ์ในใบวางบิล)"), { target: { value: "นัดรับเช็ควันศุกร์" } });
     fireEvent.click(screen.getByRole("button", { name: "ออกใบวางบิล" }));
     await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/accounting/billing-notes/bn1"));
+    // The credit starts from the invoices' own (30 and 15 days: a tie in count goes to the larger).
     expect(bodyOf("/api/accounting/billing-notes", "POST")).toEqual({
-      companyId: "co1", buyerName: "", invoiceIds: ["A", "B"], issueDate: "2026-11-19", dueDate: "", note: "นัดรับเช็ควันศุกร์",
+      companyId: "co1", buyerName: "", invoiceIds: ["A", "B"], issueDate: "2026-11-19", creditDays: 30, note: "นัดรับเช็ควันศุกร์",
     });
+  });
+
+  it("asks for the CREDIT in days — not a date agreed to pay — starting from the invoices', with the due date worked out live under it (DD/MM/YYYY)", async () => {
+    await loaded();
+    expect(screen.queryByLabelText(/นัดชำระ|นัดรับเช็ค/)).not.toBeInTheDocument();
+    const credit = screen.getByLabelText("เครดิต (วัน)");
+    expect(credit).toHaveValue("30");
+    // 19 Nov 2026 + 30 days
+    expect(screen.getByTestId("billing-due")).toHaveTextContent("ครบกำหนด 19/12/2026");
+    fireEvent.change(credit, { target: { value: "45" } });
+    expect(screen.getByTestId("billing-due")).toHaveTextContent("ครบกำหนด 03/01/2027");
+    fireEvent.change(credit, { target: { value: "0" } });
+    expect(screen.getByTestId("billing-due")).toHaveTextContent("ครบกำหนด 19/11/2026");
+  });
+
+  it("follows the invoices ticked until the credit is typed — then it stays as typed", async () => {
+    await loaded();
+    const credit = screen.getByLabelText("เครดิต (วัน)");
+    // Only B (15 days).
+    fireEvent.click(screen.getByRole("checkbox", { name: "วางบิล INV2026110001" }));
+    expect(credit).toHaveValue("15");
+    expect(screen.getByTestId("billing-due")).toHaveTextContent("ครบกำหนด 04/12/2026");
+    // Nothing ticked: 0.
+    fireEvent.click(screen.getByRole("checkbox", { name: "วางบิล INV2026110002" }));
+    expect(credit).toHaveValue("0");
+    fireEvent.click(screen.getByRole("checkbox", { name: "วางบิล INV2026110001" }));
+    expect(credit).toHaveValue("30");
+    // Typed: it is the admin's now.
+    fireEvent.change(credit, { target: { value: "7" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: "วางบิล INV2026110002" }));
+    expect(credit).toHaveValue("7");
+  });
+
+  it("sends the credit typed; a credit that is not 0–365 whole days is refused with nothing sent", async () => {
+    override = (path, init) => (path === "/api/accounting/billing-notes" && init?.method === "POST" ? json({ id: "bn1" }, 201) : undefined);
+    await loaded();
+    const credit = screen.getByLabelText("เครดิต (วัน)");
+    for (const bad of ["366", "-1", "abc", "1.5"]) {
+      fireEvent.change(credit, { target: { value: bad } });
+      fireEvent.click(screen.getByRole("button", { name: "ออกใบวางบิล" }));
+      expect(await screen.findByText("เครดิตต้องอยู่ระหว่าง 0–365 วัน")).toBeInTheDocument();
+      expect(screen.queryByTestId("billing-due")).not.toBeInTheDocument();
+    }
+    expect(calls("/api/accounting/billing-notes", "POST")).toHaveLength(0);
+    fireEvent.change(credit, { target: { value: " 60 " } });
+    fireEvent.click(screen.getByRole("button", { name: "ออกใบวางบิล" }));
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/accounting/billing-notes/bn1"));
+    expect(bodyOf("/api/accounting/billing-notes", "POST")).toMatchObject({ creditDays: 60 });
+    expect(bodyOf("/api/accounting/billing-notes", "POST")).not.toHaveProperty("dueDate");
+  });
+
+  it("an empty credit is 0 days", async () => {
+    override = (path, init) => (path === "/api/accounting/billing-notes" && init?.method === "POST" ? json({ id: "bn1" }, 201) : undefined);
+    await loaded();
+    fireEvent.change(screen.getByLabelText("เครดิต (วัน)"), { target: { value: "" } });
+    expect(screen.getByTestId("billing-due")).toHaveTextContent("ครบกำหนด 19/11/2026");
+    fireEvent.click(screen.getByRole("button", { name: "ออกใบวางบิล" }));
+    await waitFor(() => expect(calls("/api/accounting/billing-notes", "POST")).toHaveLength(1));
+    expect(bodyOf("/api/accounting/billing-notes", "POST")).toMatchObject({ creditDays: 0 });
   });
 });
 
@@ -132,14 +197,26 @@ describe("one billing note", () => {
   });
   async function loaded() {
     render(<BillingNotePage />);
-    await screen.findByTestId("billing-paper-invoices");
+    await screen.findByTestId("billing-paper");
   }
 
-  it("prints its invoices with what each owed when billed, and says what they owe now", async () => {
+  it("prints its invoices' ITEMS, the totals the note billed, the credit and the salesperson — and says what they owe now", async () => {
     await loaded();
-    const paper = within(screen.getByTestId("billing-paper-invoices"));
-    expect(paper.getByText("INV2026110001")).toBeInTheDocument();
-    expect(paper.getByText("1,605.00")).toBeInTheDocument();
+    const paper = within(screen.getByTestId("billing-copy-original"));
+    // Two invoices: a sub-heading above each one's items.
+    expect(paper.getByText("ใบแจ้งหนี้ INV2026110001 · 01/11/2026")).toBeInTheDocument();
+    expect(paper.getByText("ใบแจ้งหนี้ INV2026110002 · 05/11/2026")).toBeInTheDocument();
+    expect(paper.getByText("เครื่อง Thickness")).toBeInTheDocument();
+    expect(paper.getByText("ติดตั้ง")).toBeInTheDocument();
+    // 1,070.00 + 535.00 = 1,605.00; 3 % (the customer's usual) of B's 500.00 of services = 15.00.
+    const row = (label: string) => paper.getByText(label).closest("[data-row]")!.querySelector("[data-amount]")!.textContent;
+    expect([row("จำนวนเงินรวมทั้งสิ้น"), row("หักภาษี ณ ที่จ่ายทั้งสิ้น"), row("ยอดจ่าย")]).toEqual(["1,605.00", "15.00", "1,590.00"]);
+    expect(paper.getByText("ติดตั้ง").closest("tr")!.textContent).toContain("3 %");
+    // The right-hand block: the credit and the salesperson.
+    expect(paper.getByText("เครดิต", { selector: "dt" }).nextElementSibling).toHaveTextContent("30 วัน");
+    expect(paper.getByText("ครบกำหนด", { selector: "dt" }).nextElementSibling).toHaveTextContent("19/12/2026");
+    expect(paper.getByText("ผู้ขาย", { selector: "dt" }).nextElementSibling).toHaveTextContent("Pumin Lomwong");
+    expect(paper.getByText("นัดรับเช็ควันศุกร์")).toBeInTheDocument();
     expect(screen.getByTestId("billing-outstanding")).toHaveTextContent("1,605.00");
     expect(screen.getByText("รอชำระ")).toBeInTheDocument();
   });
@@ -200,6 +277,146 @@ describe("one billing note", () => {
     override = (path) => (path === "/api/accounting/billing-notes/bn1" ? json({ note: { id: "bn1" } }) : undefined);
     render(<BillingNotePage />);
     expect(await screen.findByText("โหลดใบวางบิลไม่สำเร็จ")).toBeInTheDocument();
+  });
+
+  // ── Printing: ONE button, both copies in one file, named {us}_{number}_{customer} ──
+  describe("printing", () => {
+    const PAGE_TITLE = "หน้าใบวางบิล";
+    const FILE = "บริษัท โปรฟิน แล็บ จำกัด_BN2026110001_บริษัท เอ จำกัด";
+    let titleAtPrint: string[];
+    let printSpy: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => {
+      document.title = PAGE_TITLE;
+      titleAtPrint = [];
+      printSpy = vi.spyOn(window, "print").mockImplementation(() => { titleAtPrint.push(document.title); });
+    });
+    afterEach(() => {
+      printSpy.mockRestore();
+    });
+    const printButton = () => screen.getByRole("button", { name: "พิมพ์ / บันทึก PDF" });
+
+    it("one button — พิมพ์ / บันทึก PDF, saying ต้นฉบับ + สำเนา come in one file — replaces the two (พิมพ์ต้นฉบับ / พิมพ์สำเนา)", async () => {
+      await loaded();
+      expect(printButton()).toHaveAttribute("title", "ต้นฉบับ + สำเนา ในไฟล์เดียว");
+      expect(screen.queryByRole("button", { name: "พิมพ์ต้นฉบับ" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "พิมพ์สำเนา" })).not.toBeInTheDocument();
+    });
+
+    it("prints once, with nothing to choose; the file is named {our company}_{number}_{customer} while print() runs, and put back at afterprint", async () => {
+      await loaded();
+      fireEvent.click(printButton());
+      expect(printSpy).toHaveBeenCalledTimes(1);
+      expect(titleAtPrint).toEqual([FILE]);
+      window.dispatchEvent(new Event("afterprint"));
+      expect(document.title).toBe(PAGE_TITLE);
+    });
+
+    it("plain Ctrl+P (no button): beforeprint sets the name, afterprint gives the title back; the button AND beforeprint keep the first title", async () => {
+      await loaded();
+      expect(document.title).toBe(PAGE_TITLE);
+      window.dispatchEvent(new Event("beforeprint"));
+      expect(document.title).toBe(FILE);
+      window.dispatchEvent(new Event("afterprint"));
+      expect(document.title).toBe(PAGE_TITLE);
+      fireEvent.click(printButton());
+      window.dispatchEvent(new Event("beforeprint"));
+      window.dispatchEvent(new Event("afterprint"));
+      expect(document.title).toBe(PAGE_TITLE);
+    });
+
+    it("leaving the page during a print gives the title back, and the listeners go", async () => {
+      const { unmount } = render(<BillingNotePage />);
+      await screen.findByTestId("billing-paper");
+      window.dispatchEvent(new Event("beforeprint"));
+      expect(document.title).toBe(FILE);
+      unmount();
+      expect(document.title).toBe(PAGE_TITLE);
+      window.dispatchEvent(new Event("beforeprint"));
+      expect(document.title).toBe(PAGE_TITLE);
+    });
+
+    it("a name with characters a file may not hold (/ : ? …) comes out clean", async () => {
+      override = (path) =>
+        path === "/api/accounting/billing-notes/bn1" ? json({ ...NOTE, seller: { ...SELLER, name: "A/B: Lab?" }, note: { ...NOTE.note, buyerName: 'ร้าน "ใหม่"' } }) : undefined;
+      await loaded();
+      window.dispatchEvent(new Event("beforeprint"));
+      expect(document.title).toBe("A B Lab_BN2026110001_ร้าน ใหม่");
+    });
+  });
+
+  // ── The note's text: typed when making it, edited here ──────────────────────
+  describe("แก้หมายเหตุ", () => {
+    const editor = () => screen.getByLabelText("หมายเหตุ (พิมพ์ในใบวางบิล)") as HTMLTextAreaElement;
+
+    it("opens the note in a textarea (not above 1,000 characters), saves it with PATCH { note }, and the paper shows the new one", async () => {
+      let note = "นัดรับเช็ควันศุกร์";
+      override = (path, init) => {
+        if (path === "/api/accounting/billing-notes/bn1" && init?.method === "PATCH") {
+          note = JSON.parse(String(init.body)).note;
+          return json({ id: "bn1", note });
+        }
+        if (path === "/api/accounting/billing-notes/bn1" && (init?.method ?? "GET") === "GET") return json({ ...NOTE, note: { ...NOTE.note, note } });
+        return undefined;
+      };
+      await loaded();
+      expect(screen.queryByLabelText("หมายเหตุ (พิมพ์ในใบวางบิล)")).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "แก้หมายเหตุ" }));
+      expect(editor()).toHaveValue("นัดรับเช็ควันศุกร์");
+      expect(editor()).toHaveAttribute("maxlength", "1000");
+      fireEvent.change(editor(), { target: { value: "เดี๋ยวค่อยเก็บเงิน" } });
+      fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
+      await waitFor(() => expect(within(screen.getByTestId("billing-copy-original")).getByText("เดี๋ยวค่อยเก็บเงิน")).toBeInTheDocument());
+      expect(bodyOf("/api/accounting/billing-notes/bn1", "PATCH")).toEqual({ note: "เดี๋ยวค่อยเก็บเงิน" });
+      // Closed again, the copy has it too.
+      expect(screen.queryByLabelText("หมายเหตุ (พิมพ์ในใบวางบิล)")).not.toBeInTheDocument();
+      expect(within(screen.getByTestId("billing-copy-duplicate")).getByText("เดี๋ยวค่อยเก็บเงิน")).toBeInTheDocument();
+    });
+
+    it("a note emptied takes the หมายเหตุ off the paper", async () => {
+      let note = "นัดรับเช็ควันศุกร์";
+      override = (path, init) => {
+        if (path === "/api/accounting/billing-notes/bn1" && init?.method === "PATCH") {
+          note = JSON.parse(String(init.body)).note;
+          return json({ id: "bn1", note });
+        }
+        if (path === "/api/accounting/billing-notes/bn1" && (init?.method ?? "GET") === "GET") return json({ ...NOTE, note: { ...NOTE.note, note } });
+        return undefined;
+      };
+      await loaded();
+      fireEvent.click(screen.getByRole("button", { name: "แก้หมายเหตุ" }));
+      fireEvent.change(editor(), { target: { value: "" } });
+      fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
+      await waitFor(() => expect(within(screen.getByTestId("billing-copy-original")).queryByText("หมายเหตุ")).not.toBeInTheDocument());
+      expect(bodyOf("/api/accounting/billing-notes/bn1", "PATCH")).toEqual({ note: "" });
+    });
+
+    it("says why when the server refuses, and keeps what was typed", async () => {
+      override = (path, init) => (path === "/api/accounting/billing-notes/bn1" && init?.method === "PATCH" ? json({ error: "ใบวางบิลนี้ถูกยกเลิกแล้ว — แก้หมายเหตุไม่ได้" }, 409) : undefined);
+      await loaded();
+      fireEvent.click(screen.getByRole("button", { name: "แก้หมายเหตุ" }));
+      fireEvent.change(editor(), { target: { value: "ใหม่" } });
+      fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent("แก้หมายเหตุไม่ได้");
+      expect(editor()).toHaveValue("ใหม่");
+    });
+
+    it("ยกเลิก closes it with nothing sent", async () => {
+      await loaded();
+      fireEvent.click(screen.getByRole("button", { name: "แก้หมายเหตุ" }));
+      fireEvent.change(editor(), { target: { value: "ไม่เอา" } });
+      fireEvent.click(screen.getByRole("button", { name: "ยกเลิก" }));
+      expect(screen.queryByLabelText("หมายเหตุ (พิมพ์ในใบวางบิล)")).not.toBeInTheDocument();
+      expect(calls("/api/accounting/billing-notes/bn1", "PATCH")).toHaveLength(0);
+      // Opened again, it starts from what is saved — not from what was typed and dropped.
+      fireEvent.click(screen.getByRole("button", { name: "แก้หมายเหตุ" }));
+      expect(editor()).toHaveValue("นัดรับเช็ควันศุกร์");
+    });
+
+    it("a cancelled note's text cannot be edited — no button", async () => {
+      override = (path) => (path === "/api/accounting/billing-notes/bn1" ? json({ ...NOTE, billingStatus: "cancelled", note: { ...NOTE.note, status: "void", voidReason: "ผิด" } }) : undefined);
+      await loaded();
+      expect(screen.queryByRole("button", { name: "แก้หมายเหตุ" })).not.toBeInTheDocument();
+    });
   });
 });
 
