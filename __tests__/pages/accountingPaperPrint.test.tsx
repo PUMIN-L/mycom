@@ -95,11 +95,18 @@ const PAPERS: [string, () => ReactElement][] = [
 afterEach(cleanup);
 
 describe("the addresses on the papers: a space after each label word", () => {
-  it.each(PAPERS)("%s — ours and the customer's", (_name, paper) => {
+  it.each(PAPERS)("%s — ours and the customer's", (name, paper) => {
     const { container } = render(paper());
     const text = container.textContent ?? "";
-    expect(text).toContain(OURS);
-    expect(text).toContain(THEIRS);
+    if (name === "billing note") {
+      // The billing note (round 3, 2026-12-08) breaks the address to a new line at the district; the words and spaces are the same.
+      expect(text).toContain("93 ถนน งามวงศ์วาน ตำบล บางเขน\nอำเภอ เมืองนนทบุรี จ. นนทบุรี 11000");
+      expect(text).toContain("เลขที่ 88 หมู่ 8 ซอย 8 ถนน วงเวียนกลาง ตำบล บนบก\nอำเภอ มีไก่ จังหวัด นอนมา 88888");
+    } else {
+      // Every other paper keeps its address on its own lines, as before.
+      expect(text).toContain(OURS);
+      expect(text).toContain(THEIRS);
+    }
     // And never the joined form.
     expect(text).not.toContain("อำเภอเมืองนนทบุรี");
     expect(text).not.toContain("ตำบลบนบก");

@@ -20,6 +20,7 @@ import BillingNotePaper from "@/app/accounting/billing-notes/BillingNotePaper";
 import { BILLING_LINE, BILLING_PAPER_CSS, BILLING_PURPLE } from "@/app/accounting/billing-notes/billingPaperStyle";
 import { PAPER_PRINT_CSS } from "@/app/accounting/paperPrint";
 import { BILLING_SHEET } from "@/app/lib/accounting/billingPages";
+import { breakAtDistrict } from "@/app/lib/accounting/billingAddress";
 import { spaceAddressLabels } from "@/app/lib/thaiAddressSpacing";
 import type { PaperInvoiceIn } from "@/app/lib/accounting/billingPaperTotals";
 
@@ -246,6 +247,36 @@ describe("the heading: our company, and the right-hand block", () => {
     purple(duplicate().getByTestId("billing-copy-label"));
   });
 
+  it("round 3: the purple prints as #754595 whatever the print dialog's 'Background graphics' says — print-color-adjust: exact, on THIS paper only", () => {
+    // Chrome, with 'Background graphics' off (its default) and print-color-adjust: economy, darkens a text colour it judges
+    // too light for a white page: #754595 printed as #331e41 on the owner's real PDF. 'exact' keeps what we wrote.
+    const paperRule = rule(".billing-paper");
+    expect(paperRule).toMatch(/-webkit-print-color-adjust:\s*exact/);
+    expect(paperRule).toMatch(/(?:^|[\s;])print-color-adjust:\s*exact/);
+    // The property is inherited: the whole paper has it from its root, and no other paper's stylesheet changed.
+    expect(PAPER_PRINT_CSS).not.toContain("print-color-adjust");
+    expect(BILLING_PAPER_CSS.match(/print-color-adjust/g)!.length).toBe(2);
+    const { container } = render(paper());
+    expect(container.querySelector("[data-print-root]")!.className).toContain("billing-paper");
+  });
+
+  it("round 3: the seller block (logo, name, address, tax ID, phone) starts level with the top of the title, not at the sample's lower y — the customer follows it, the right block stays", () => {
+    const px = (css: string, prop: string) => parseFloat(css.match(new RegExp(`(?:^|[\\s;])${prop}:\\s*(-?[\\d.]+)px`))![1]);
+    const left = rule(".billing-paper .bn-head-left");
+    // Level with the title (its line box starts 12.1 px down, its glyphs a hair above that): a few px, not the old 69.3 px.
+    expect(left).not.toMatch(/69\.3px/);
+    expect(px(left, "padding-top")).toBeGreaterThanOrEqual(0);
+    expect(Math.abs(px(left, "padding-top") - px(rule(".billing-paper .bn-title"), "margin-top"))).toBeLessThanOrEqual(6);
+    // The logo image has ~6 pt of clear space above the penguin: a small nudge up brings the penguin and the first text line both within 2 pt of the title top.
+    const nudge = px(rule(".billing-paper .bn-head-left img"), "margin-top");
+    expect(nudge).toBeLessThan(0);
+    expect(nudge).toBeGreaterThanOrEqual(-6);
+    // The customer keeps its gap under the seller block; the right block does not move.
+    expect(rule(".billing-paper .bn-customer")).toMatch(/margin-top:\s*13\.5px/);
+    expect(rule(".billing-paper .bn-title")).toMatch(/margin-top:\s*12\.1px/);
+    expect(rule(".billing-paper .bn-details")).toMatch(/margin-top:\s*9\.5px/);
+  });
+
   it("no full-width rule under the heading — the table's top rule is the first one across the page", () => {
     const { container } = render(paper());
     const head = container.querySelector('[data-testid="billing-copy-original"] .bn-head') as HTMLElement;
@@ -257,8 +288,40 @@ describe("the heading: our company, and the right-hand block", () => {
   it("the customer: name, address (spaced after each label word), tax ID", () => {
     render(paper());
     expect(original().getByTestId("billing-buyer-name").textContent).toBe("คุณสมใจ");
-    expect(original().getByText(spaceAddressLabels(DOC.buyerAddress))).toBeInTheDocument();
+    // Spaced after each label word, then broken at the district (a Bangkok address: before เขต).
+    expect(original().getByTestId("billing-buyer-address").textContent).toBe(breakAtDistrict(spaceAddressLabels(DOC.buyerAddress)));
     expect(spaceAddressLabels(DOC.buyerAddress)).not.toBe(DOC.buyerAddress);
+  });
+
+  it("round 3: the seller's address breaks to a new line at อำเภอ, so the postcode is not left alone — on both copies", () => {
+    const seller = { ...SELLER, address: "93 ถนนงามวงศ์วาน ตำบลบางเขน อำเภอเมืองนนทบุรี จ.นนทบุรี 11000" };
+    render(paper({ seller }));
+    for (const scope of [original(), duplicate()]) {
+      const p = scope.getByTestId("billing-seller-address");
+      expect(p.textContent).toBe("93 ถนน งามวงศ์วาน ตำบล บางเขน\nอำเภอ เมืองนนทบุรี จ. นนทบุรี 11000");
+      // The break is a real line break in a pre-line paragraph.
+      expect(p.className).toContain("whitespace-pre-line");
+    }
+  });
+
+  it("round 3: a Bangkok customer's address breaks before เขต (as the sample's does); the break is made after the spacing", () => {
+    render(paper());
+    const p = original().getByTestId("billing-buyer-address");
+    expect(p.textContent).toBe("157,159 ซอย เอกชัย 85 แขวง ท่าข้าม\nเขต บางขุนเทียน กรุงเทพมหานคร 10150");
+    expect(p.className).toContain("whitespace-pre-line");
+  });
+
+  it("round 3: a customer outside Bangkok breaks before อำเภอ; one with no district is left as it was", () => {
+    render(paper({ doc: { buyerAddress: "5 หมู่ 3 ต.ในเมือง อ.เมือง จ.ขอนแก่น 40000" } }));
+    expect(original().getByTestId("billing-buyer-address").textContent).toBe("5 หมู่ 3 ต. ในเมือง\nอ. เมือง จ. ขอนแก่น 40000");
+    cleanup();
+    render(paper({ doc: { buyerAddress: "5 หมู่ 3 ต.ในเมือง จ.ขอนแก่น 40000" } }));
+    expect(original().getByTestId("billing-buyer-address").textContent).toBe("5 หมู่ 3 ต. ในเมือง จ. ขอนแก่น 40000");
+  });
+
+  it("round 3: no customer address, no address line (as before)", () => {
+    render(paper({ doc: { buyerAddress: "" } }));
+    expect(original().queryByTestId("billing-buyer-address")).toBeNull();
   });
 
   it("the customer's branch, when given, follows its name in brackets like ours", () => {

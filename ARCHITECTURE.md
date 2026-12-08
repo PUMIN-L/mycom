@@ -1923,7 +1923,13 @@ see "The old /billing is removed" below). Files:
     is bold** (the root sets 400, and `th`, a bold element by default, is set to
     400 too; the bold @font-face is declared for the red "ยกเลิก" stamp alone) — at
     15 px (11.25 pt) in black, the labels (ลูกค้า, เลขที่ … ผู้ขาย, the totals'
-    labels, หมายเหตุ) purple, the title 28 px, ต้นฉบับ / สำเนา 16 px, line-height
+    labels, หมายเหตุ) purple (**printed exactly**: `.billing-paper` carries
+    `-webkit-print-color-adjust: exact; print-color-adjust: exact` — with the print
+    dialog's "Background graphics" off, its default, Chrome's `economy` DARKENS a
+    text colour it judges too light for white, and #754595 printed as #331e41 on the
+    owner's real PDF; `exact` is inherited, so the whole paper keeps its colours, and
+    the red ยกเลิก stamp prints in its real light red; verify a print change with
+    BOTH settings, `printBackground` false and true), the title 28 px, ต้นฉบับ / สำเนา 16 px, line-height
     1.165 (the sample's 13.1 pt pitch), every rule 1 px #d5d5d5; no grey text, no
     `text-xs`/`text-base` anywhere (a test fails on a font-bold/semibold class or a
     text-size/grey utility on any element but the stamp). **No corner** — neither
@@ -1931,7 +1937,27 @@ see "The old /billing is removed" below). Files:
     mark). **The heading**: seller (our logo BESIDE our name, as before) and
     customer on the left, the title block 79.7 mm wide on the right (its edge 7.3 mm
     inside the margin) with rules above and below its five rows; no rule under the
-    heading. **The items table** is `table-layout: fixed` in the sample's nine
+    heading. **Round 3 (2026-12-08)**: the seller block (logo, name, address, tax ID,
+    phone) starts **level with the top of the ใบวางบิล title** — `.bn-head-left
+    { padding-top: 13px }` (it was 69.3 px, the sample's lower y) and the logo nudged
+    up 4 px (`.bn-head-left img`: the image has ~6 pt of clear space above the
+    penguin), measured in Chrome — title glyphs 47.0 pt, first text line 46.5, penguin
+    48.5, so both are within 2 pt; the customer follows it up keeping its 13.5 px gap,
+    the right block does not move, and the table starts under whichever column is
+    taller (so about 40 pt higher than FlowAccount's 239.9 pt: 18 rows fit a sheet
+    where theirs holds 16, and the totals stay on page 1 up to 13 rows where theirs
+    up to 12 — the paginator measures `bodyTop`, nothing is hard-coded).
+    **The address breaks at the district** (round 3): after `spaceAddressLabels`
+    (which is shared and unchanged) the paper runs the seller's and the customer's
+    address through [`breakAtDistrict`](./app/lib/accounting/billingAddress.ts) — one
+    line break in place of the whitespace before the FIRST marker that starts a word:
+    "อำเภอ", "อ." before a name (not "อ.ส.ม."), and "เขต" in a Bangkok address only
+    (กรุงเทพ / กทม; not เขตอุตสาหกรรม / เขตประกอบการ) — so the postcode is not left
+    alone on a line: "93 ถนน งามวงศ์วาน ตำบล บางเขน" / "อำเภอ เมืองนนทบุรี จ. นนทบุรี
+    11000". Nothing is added at the text's start, before a marker that already starts
+    a line, or when the writer's own line break is above it; no marker → unchanged.
+    The address `<p>` is `whitespace-pre-line`. The invoice's, receipt's and credit
+    note's addresses are untouched. **The items table** is `table-layout: fixed` in the sample's nine
     columns (6.31 · 18.4 · 9.75 · 8.22 · 12.99 · 11.08 · 9.17 · 11.08 · 12.99 %):
     # · รายละเอียด · จำนวน · **unit (a column of its own, heading empty)** · ราคาต่อหน่วย
     · ส่วนลด · ภาษี · หัก ณ ที่จ่าย · มูลค่า; a rule above the head, below it and

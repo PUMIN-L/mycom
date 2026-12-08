@@ -45,24 +45,38 @@ export const BILLING_LINE = "#d5d5d5";
  * the page); on screen each sheet of the original is scaled to the column by
  * FitToWidth, and printing takes that scale off again.
  *
- * The heading, as the sample has it: the seller and the customer on the left
- * (the seller starts lower, beside where the title sits), the title block on
- * the right — 79.7 mm wide, its right edge 7.3 mm inside the margin. The table
- * is a fixed layout in the sample's nine column widths; the totals are three
- * groups (รวมเป็นเงิน…; the tax rows; the rows that take off) in a 230 pt box
- * on the right, the amount in words on the left 10 pt below the grand total.
+ * The heading: the seller block (logo, name, address, tax ID, phone) and the
+ * customer on the left, the title block on the right — 79.7 mm wide, its right
+ * edge 7.3 mm inside the margin. The seller block starts LEVEL WITH THE TOP OF
+ * THE TITLE (round 3, the owner 2026-12-08; the sample starts it ~40 pt lower):
+ * the title's glyphs top out at 47 pt, the first text line's at 46.5 and the
+ * penguin's at 48.5 (the logo image has ~6 pt of clear space above it, so it is
+ * nudged up 4 px); the customer follows it up keeping its gap, the right block
+ * does not move, and the table starts under whichever column is taller. The
+ * table is a fixed layout in the sample's nine column widths; the totals are
+ * three groups (รวมเป็นเงิน…; the tax rows; the rows that take off) in a 230 pt
+ * box on the right, the amount in words on the left 10 pt below the grand total.
+ *
+ * Colour: the paper asks for `print-color-adjust: exact`. Chrome, with the print
+ * dialog's "Background graphics" off (its default) and the default `economy`,
+ * DARKENS a text colour it judges too light for a white page — the purple
+ * #754595 printed as #331e41 on the owner's real PDF (round 3). `exact` keeps
+ * the colours as written, whatever that checkbox says; the property is inherited,
+ * so the root carries it for the whole paper (and no other paper's stylesheet
+ * changes).
  */
 export const BILLING_PAPER_CSS = `
 @font-face { font-family: "CS ChatThai"; src: url("/fonts/cs-chatthai/CSChatThai.otf") format("opentype"); font-weight: 400; font-style: normal; font-display: swap; }
 @font-face { font-family: "CS ChatThai"; src: url("/fonts/cs-chatthai/CSChatThai-Bold.otf") format("opentype"); font-weight: 700; font-style: normal; font-display: swap; }
-.billing-paper { font-family: "CS ChatThai", var(--font-thai, system-ui), system-ui, sans-serif; font-size: 15px; line-height: 1.165; font-weight: 400; color: #000000; }
+.billing-paper { font-family: "CS ChatThai", var(--font-thai, system-ui), system-ui, sans-serif; font-size: 15px; line-height: 1.165; font-weight: 400; color: #000000; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 .billing-paper .bn-sheet { position: relative; width: 210mm; height: ${BILLING_SHEET.heightMm}mm; box-sizing: border-box; padding: ${BILLING_SHEET.sideMarginMm}mm ${BILLING_SHEET.sideMarginMm}mm 0; overflow: hidden; background: #ffffff; box-shadow: 0 0 0 1px #e5e7eb, 0 1px 3px rgba(0, 0, 0, 0.12); }
 .billing-paper .bn-sheet-flow { height: auto; min-height: ${BILLING_SHEET.heightMm}mm; overflow: visible; }
 .billing-paper .bn-measure { position: absolute; left: 0; top: 0; width: 210mm; height: 0; overflow: hidden; visibility: hidden; pointer-events: none; }
 .billing-paper .bn-measure .bn-sheet { height: auto; overflow: visible; box-shadow: none; }
 .billing-paper .bn-fit { margin-bottom: 16px; }
 .billing-paper .bn-head { position: relative; display: grid; grid-template-columns: 1fr 79.7mm; column-gap: 4.2mm; padding-right: 7.3mm; }
-.billing-paper .bn-head-left { padding-top: 69.3px; }
+.billing-paper .bn-head-left { padding-top: 13px; }
+.billing-paper .bn-head-left img { margin-top: -4px; }
 .billing-paper .bn-body { display: flow-root; margin-top: 13.9px; }
 .billing-paper .bn-title { font-size: 28px; line-height: 1; margin-top: 12.1px; }
 .billing-paper .bn-copy-word { font-size: 16px; line-height: 1; margin-top: -4.1px; }

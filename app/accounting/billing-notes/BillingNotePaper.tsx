@@ -9,6 +9,7 @@ import { formatSatang, satangToBaht } from "../../lib/accounting/money";
 import { billingCreditOf } from "../../lib/accounting/billingRules";
 import { billingPaperFigures, type BillingPaperFigures, type PaperGroup, type PaperInvoiceIn, type PaperRow } from "../../lib/accounting/billingPaperTotals";
 import { billingBodyLimits, paginateBillingPaper, type PaperPage } from "../../lib/accounting/billingPages";
+import { breakAtDistrict } from "../../lib/accounting/billingAddress";
 import type { SellerProfile } from "../../lib/accounting/types";
 import SellerLogo from "../SellerLogo";
 import FitToWidth from "../../quotation/FitToWidth";
@@ -330,7 +331,7 @@ function Heading({ ctx, original, ids }: { ctx: PaperContext; original: boolean;
               {seller.name || "— ยังไม่ได้ตั้งชื่อบริษัท —"}
               {sellerBranch && <> <span>({sellerBranch})</span></>}
             </p>
-            <p className="whitespace-pre-line">{spaceAddressLabels(seller.address)}</p>
+            <p data-testid={id("billing-seller-address")} className="whitespace-pre-line">{breakAtDistrict(spaceAddressLabels(seller.address))}</p>
             <p className="tabular-nums">เลขประจำตัวผู้เสียภาษี {formatTaxIdPlain(seller.taxId) || "—"}</p>
             {contact && <p>{contact}</p>}
           </div>
@@ -341,7 +342,11 @@ function Heading({ ctx, original, ids }: { ctx: PaperContext; original: boolean;
             {doc.buyerName || "—"}
             {buyerBranch && <> <span>({buyerBranch})</span></>}
           </p>
-          {doc.buyerAddress && <p className="whitespace-pre-line">{spaceAddressLabels(doc.buyerAddress)}</p>}
+          {doc.buyerAddress && (
+            <p data-testid={id("billing-buyer-address")} className="whitespace-pre-line">
+              {breakAtDistrict(spaceAddressLabels(doc.buyerAddress))}
+            </p>
+          )}
           {doc.buyerTaxId && <p className="tabular-nums">เลขประจำตัวผู้เสียภาษี {formatTaxIdPlain(doc.buyerTaxId)}</p>}
         </div>
       </div>
