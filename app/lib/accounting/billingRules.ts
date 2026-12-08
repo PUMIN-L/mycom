@@ -94,6 +94,60 @@ export function billingNoteProblems(input: BillingNoteInput): BillingNoteProblem
 export const firstBillingProblem = (p: BillingNoteProblems) =>
   (["buyerName", "invoiceIds", "issueDate", "creditDays", "note"] as const).map((k) => p[k]).find(Boolean) ?? null;
 
+// ── Editing a note (owner, 2026-12-08: "แก้ได้ทุกอย่างจนกว่าจะรับเงิน") ──────────
+
+/** The parts of a note an edit can touch, as the form sees them — before and after. */
+export interface BillingNoteEditState {
+  companyId: string;
+  /** The customer's name — only looked at for one typed by hand (no record). */
+  buyerName: string;
+  /** In the note's order: it is the order money is spread over them. */
+  invoiceIds: string[];
+  issueDate: string;
+  creditDays: number;
+  /** "" for none. */
+  salespersonId: string;
+  note: string;
+}
+
+export interface BillingNoteEditChanges {
+  customer: boolean;
+  invoices: boolean;
+  issueDate: boolean;
+  creditDays: boolean;
+  salesperson: boolean;
+  note: boolean;
+}
+
+const nameKey = (name: string) => name.trim().toLowerCase();
+
+/**
+ * What an edit changes. The customer is the record when there is one (the
+ * printed name is not compared then — it is taken from the invoices again);
+ * one typed by hand is known by its name, in any case and with any spaces
+ * around it. The invoices differ when the lists do, ORDER included.
+ */
+export function billingNoteEditChanges(before: BillingNoteEditState, after: BillingNoteEditState): BillingNoteEditChanges {
+  const sameCustomer = before.companyId || after.companyId ? before.companyId === after.companyId : nameKey(before.buyerName) === nameKey(after.buyerName);
+  return {
+    customer: !sameCustomer,
+    invoices: before.invoiceIds.length !== after.invoiceIds.length || before.invoiceIds.some((id, i) => id !== after.invoiceIds[i]),
+    issueDate: before.issueDate !== after.issueDate,
+    creditDays: before.creditDays !== after.creditDays,
+    salesperson: before.salespersonId !== after.salespersonId,
+    note: before.note !== after.note,
+  };
+}
+
+/**
+ * Once money is received against a note the customer, the invoices, the date and
+ * the credit are what that money was taken against — an edit of them is refused.
+ * The ผู้ขาย and the text stay open.
+ */
+export const billingEditBlockedByPayment = (c: BillingNoteEditChanges): boolean => c.customer || c.invoices || c.issueDate || c.creditDays;
+
+export const billingEditChanged = (c: BillingNoteEditChanges): boolean => Object.values(c).some(Boolean);
+
 /**
  * The credit a new note starts with: the MOST COMMON credit among the invoices
  * picked, a tie going to the larger; none picked is 0. The admin may type over it.

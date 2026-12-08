@@ -13,6 +13,9 @@ import { recomputePaidSatang, syncSaleReceiptRef } from "./paymentLedger";
 import {
   BILLING_LIMITS,
   billedOutstandingSatang,
+  billingEditBlockedByPayment,
+  billingEditChanged,
+  billingNoteEditChanges,
   billingNoteProblems,
   billingNoteTextProblem,
   billingStatusOf,
@@ -20,6 +23,7 @@ import {
   firstBillingProblem,
   spreadBillingPayment,
   type BilledInvoice,
+  type BillingNoteEditState,
   type BillingNoteInput,
   type BillingStatus,
 } from "./billingRules";
@@ -40,7 +44,9 @@ import { assertBankAccountUsable, insertPaymentTx, insertReceiptTx, listPayments
 //
 // Locks: the billing note first, then its invoices (in one statement), then
 // their payments and receipts. Voiding the group and deleting its receipt take
-// the billing note first too, so they queue behind each other.
+// the billing note first too, so they queue behind each other. Editing a note
+// (`updateBillingNote`) follows the same order: the note, its items and live
+// payments, then the new invoice set.
 
 interface Actor {
   userId: string;
@@ -72,16 +78,28 @@ export interface OpenInvoice {
   creditDays: number;
   /** Its salesperson ("" when none) — the form's ผู้ขาย starts from the latest invoice's. */
   salespersonId: string;
-  /** Open billing notes it is on already (it may be billed again — a lost one). */
+  /** Open billing notes it is on already (it may be billed again — a lost one). The note being edited is not counted. */
   billedOn: { id: string; docNo: string | null }[];
+  /**
+   * Only when a note is being edited and this invoice is on it: what the invoice is
+   * billed at on that note — what it stays at when kept, whatever it owes now.
+   */
+  billedOnThisNoteSatang?: number;
 }
 
-/** A customer's invoices still owing, oldest first — by the customer record, or the printed name for one typed by hand. */
-export async function openInvoicesFor(customer: { companyId: string; buyerName: string }): Promise<OpenInvoice[]> {
+/**
+ * A customer's invoices still owing, oldest first — by the customer record, or the
+ * printed name for one typed by hand.
+ *
+ * `forNoteId` is the note the edit form is open on: its invoices come with what
+ * they are billed at on it, and the ones that owe nothing now (paid directly
+ * since) come too, with nothing outstanding — the admin may keep them on the note.
+ */
+export async function openInvoicesFor(customer: { companyId: string; buyerName: string }, forNoteId?: string): Promise<OpenInvoice[]> {
   const byCompany = Boolean(customer.companyId);
   const name = customer.buyerName.trim().toLowerCase();
   if (!byCompany && !name) return [];
-  const rows = await run(
+  const owing = await run(
     null,
     `SELECT id, docNo, issueDate, dueDate, creditDays, salespersonId, totalSatang, paidSatang, creditedSatang FROM acc_documents
       WHERE docType = 'INV' AND status = 'issued' AND paidSatang + creditedSatang < totalSatang
@@ -89,14 +107,38 @@ export async function openInvoicesFor(customer: { companyId: string; buyerName: 
       ORDER BY issueDate ASC, docNo ASC LIMIT 500`,
     [byCompany ? customer.companyId : name]
   );
+  // The note's own invoices: ONE read, joined to the invoices (their figures are needed for the ones owing nothing).
+  const onNote = new Map<string, number>();
+  const settled: RowDataPacket[] = [];
+  if (forNoteId) {
+    const items = await run(
+      null,
+      `SELECT bi.invoiceId, bi.amountSatang, i.id, i.docNo, i.status, i.issueDate, i.dueDate, i.creditDays, i.salespersonId, i.companyId, i.buyerName,
+              i.totalSatang, i.paidSatang, i.creditedSatang
+         FROM acc_billing_items bi JOIN acc_documents i ON i.id = bi.invoiceId
+        WHERE bi.billingNoteId = ? ORDER BY bi.sortOrder ASC`,
+      [forNoteId]
+    );
+    const listed = new Set(owing.map((r) => String(r.id)));
+    for (const it of items) {
+      onNote.set(String(it.invoiceId), num(it.amountSatang));
+      // Only an issued invoice of the customer asked for may stay on the note.
+      const ours = byCompany ? str(it.companyId) === customer.companyId : !str(it.companyId) && sameName(it.buyerName, customer.buyerName);
+      if (!listed.has(String(it.invoiceId)) && it.status === "issued" && ours) settled.push(it);
+    }
+  }
+  const rows =
+    settled.length === 0
+      ? owing
+      : [...owing, ...settled].sort((a, b) => str(a.issueDate).localeCompare(str(b.issueDate)) || str(a.docNo).localeCompare(str(b.docNo)));
   const ids = rows.map((r) => String(r.id));
   const billed = new Map<string, { id: string; docNo: string | null }[]>();
   if (ids.length > 0) {
     const refs = await run(
       null,
       `SELECT bi.invoiceId, b.id, b.docNo FROM acc_billing_items bi JOIN acc_documents b ON b.id = bi.billingNoteId
-        WHERE bi.invoiceId IN (${marks(ids.length)}) AND b.status = 'issued'`,
-      ids
+        WHERE bi.invoiceId IN (${marks(ids.length)}) AND b.status = 'issued'${forNoteId ? " AND b.id <> ?" : ""}`,
+      forNoteId ? [...ids, forNoteId] : ids
     );
     for (const r of refs) {
       const key = String(r.invoiceId);
@@ -114,12 +156,65 @@ export async function openInvoicesFor(customer: { companyId: string; buyerName: 
     creditDays: num(r.creditDays),
     salespersonId: str(r.salespersonId),
     billedOn: billed.get(String(r.id)) ?? [],
+    ...(onNote.has(String(r.id)) ? { billedOnThisNoteSatang: onNote.get(String(r.id)) } : {}),
   }));
 }
 
 // ── Make / cancel ────────────────────────────────────────────────────────────
 
 const sameName = (a: unknown, b: unknown) => str(a).trim().toLowerCase() === str(b).trim().toLowerCase();
+
+/** What an invoice owes right now: its total less its credit notes and what was paid. */
+const owingOf = (r: RowDataPacket) => num(r.totalSatang) - num(r.creditedSatang) - num(r.paidSatang);
+
+/**
+ * The invoices a note is made of, locked (one statement) and checked: each must be
+ * there and an invoice (404), issued (409), the customer's (400) — and still owing
+ * (409), unless it is `kept` (already on the note being edited: it stays at the amount
+ * it was billed at even if it was paid since). Returned in the order given.
+ */
+async function lockedInvoicesFor(
+  conn: Pick<PoolConnection, "query">,
+  input: Pick<BillingNoteInput, "companyId" | "buyerName" | "invoiceIds">,
+  kept: ReadonlyMap<string, number> = new Map()
+): Promise<RowDataPacket[]> {
+  const rows = await run(
+    conn,
+    `SELECT id, docType, status, docNo, issueDate, companyId, customerId, salespersonId, buyerName, buyerAddress, buyerTaxId, buyerBranch,
+            vatRate, totalSatang, paidSatang, creditedSatang
+       FROM acc_documents WHERE id IN (${marks(input.invoiceIds.length)}) FOR UPDATE`,
+    input.invoiceIds
+  );
+  const byId = new Map(rows.map((r) => [String(r.id), r]));
+  return input.invoiceIds.map((invoiceId) => {
+    const r = byId.get(invoiceId);
+    if (!r || r.docType !== "INV") throw new ApiError(404, "ไม่พบใบแจ้งหนี้บางใบ — กรุณาเปิดหน้านี้ใหม่");
+    if (r.status !== "issued") throw new ApiError(409, `ใบแจ้งหนี้ ${str(r.docNo) || "ร่าง"} ยังไม่ได้ออกหรือถูกยกเลิกแล้ว`);
+    if (!kept.has(invoiceId) && num(r.paidSatang) + num(r.creditedSatang) >= num(r.totalSatang)) throw new ApiError(409, `ใบแจ้งหนี้ ${str(r.docNo)} ชำระครบแล้ว`);
+    const ours = input.companyId ? str(r.companyId) === input.companyId : !str(r.companyId) && sameName(r.buyerName, input.buyerName);
+    if (!ours) throw new ApiError(400, `ใบแจ้งหนี้ ${str(r.docNo)} เป็นของลูกค้ารายอื่น — ใบวางบิลหนึ่งใบเป็นของลูกค้ารายเดียว`);
+    return r;
+  });
+}
+
+/**
+ * The customer as printed on the latest of the invoices (the first of a tie, in the
+ * order given) — with the tax ID the paper prints: an invoice made before the
+ * customer's record had one lacks it, so the record's own is taken then.
+ */
+async function buyerSnapshotOf(conn: Pick<PoolConnection, "query">, invoices: RowDataPacket[]) {
+  const latest = [...invoices].sort((a, b) => str(b.issueDate).localeCompare(str(a.issueDate)))[0];
+  let buyerTaxId = str(latest.buyerTaxId);
+  let buyerBranch = str(latest.buyerBranch);
+  if (!buyerTaxId && strOrNull(latest.companyId)) {
+    const [company] = await run(conn, "SELECT taxId, branchCode FROM companies WHERE id = ? LIMIT 1", [str(latest.companyId)]);
+    if (company && str(company.taxId).trim()) {
+      buyerTaxId = str(company.taxId).trim();
+      buyerBranch = buyerBranch || str(company.branchCode).trim();
+    }
+  }
+  return { latest, buyerTaxId, buyerBranch };
+}
 
 /**
  * Makes a billing note for one customer's open invoices: its number, the
@@ -133,35 +228,8 @@ export async function createBillingNote(input: BillingNoteInput, actor: Actor): 
   const { versionId } = await getSellerProfile();
   if (!versionId) throw new ApiError(409, "ยังไม่ได้ตั้งข้อมูลบริษัทสำหรับพิมพ์บนเอกสาร — ไปที่ ตั้งค่าบัญชี ก่อน");
   const id = await withTransaction(async (conn) => {
-    const rows = await run(
-      conn,
-      `SELECT id, docType, status, docNo, issueDate, companyId, customerId, salespersonId, buyerName, buyerAddress, buyerTaxId, buyerBranch,
-              vatRate, totalSatang, paidSatang, creditedSatang
-         FROM acc_documents WHERE id IN (${marks(input.invoiceIds.length)}) FOR UPDATE`,
-      input.invoiceIds
-    );
-    const byId = new Map(rows.map((r) => [String(r.id), r]));
-    const invoices = input.invoiceIds.map((invoiceId) => {
-      const r = byId.get(invoiceId);
-      if (!r || r.docType !== "INV") throw new ApiError(404, "ไม่พบใบแจ้งหนี้บางใบ — กรุณาเปิดหน้านี้ใหม่");
-      if (r.status !== "issued") throw new ApiError(409, `ใบแจ้งหนี้ ${str(r.docNo) || "ร่าง"} ยังไม่ได้ออกหรือถูกยกเลิกแล้ว`);
-      if (num(r.paidSatang) + num(r.creditedSatang) >= num(r.totalSatang)) throw new ApiError(409, `ใบแจ้งหนี้ ${str(r.docNo)} ชำระครบแล้ว`);
-      const ours = input.companyId ? str(r.companyId) === input.companyId : !str(r.companyId) && sameName(r.buyerName, input.buyerName);
-      if (!ours) throw new ApiError(400, `ใบแจ้งหนี้ ${str(r.docNo)} เป็นของลูกค้ารายอื่น — ใบวางบิลหนึ่งใบเป็นของลูกค้ารายเดียว`);
-      return r;
-    });
-    // The customer as printed on the latest of the invoices.
-    const latest = [...invoices].sort((a, b) => str(b.issueDate).localeCompare(str(a.issueDate)))[0];
-    // Its tax ID is on the paper: an invoice made before the customer's record had one lacks it — the record's own then.
-    let buyerTaxId = str(latest.buyerTaxId);
-    let buyerBranch = str(latest.buyerBranch);
-    if (!buyerTaxId && strOrNull(latest.companyId)) {
-      const [company] = await run(conn, "SELECT taxId, branchCode FROM companies WHERE id = ? LIMIT 1", [str(latest.companyId)]);
-      if (company && str(company.taxId).trim()) {
-        buyerTaxId = str(company.taxId).trim();
-        buyerBranch = buyerBranch || str(company.branchCode).trim();
-      }
-    }
+    const invoices = await lockedInvoicesFor(conn, input);
+    const { latest, buyerTaxId, buyerBranch } = await buyerSnapshotOf(conn, invoices);
     // ผู้ขาย: the one chosen on the form ("" none) — or, not given, the latest invoice's as before.
     const chosen = input.salespersonId !== null && input.salespersonId !== undefined;
     const salespersonId = chosen ? input.salespersonId! : str(latest.salespersonId);
@@ -172,7 +240,7 @@ export async function createBillingNote(input: BillingNoteInput, actor: Actor): 
       if (!sp && chosen) throw new ApiError(400, "ไม่พบเซลล์ที่เลือก — อาจถูกลบไปแล้ว กรุณาเลือกผู้ขายใหม่");
       salespersonName = str(sp?.name).trim();
     }
-    const amounts = invoices.map((r) => num(r.totalSatang) - num(r.creditedSatang) - num(r.paidSatang));
+    const amounts = invoices.map(owingOf);
     const total = amounts.reduce((s, a) => s + a, 0);
     const docNo = await allocateDocNo(conn, "BN", input.issueDate);
     const docId = crypto.randomUUID();
@@ -225,12 +293,142 @@ export async function createBillingNote(input: BillingNoteInput, actor: Actor): 
   return (await getAccDocument(id))!;
 }
 
+/**
+ * Edits a billing note (owner, 2026-12-08: "แก้ได้ทุกอย่างจนกว่าจะรับเงิน"): the
+ * customer, the invoices, the date, the credit, the ผู้ขาย and the text — all of it
+ * until money is received against the note, then only the ผู้ขาย and the text.
+ * The note's NUMBER never changes (not even when the date moves to another month).
+ *
+ * In ONE transaction, the note locked first (the lock order), then its items and
+ * live payments, then — only when the customer or the invoices changed — the new
+ * invoice set. An invoice already on the note keeps the amount it was billed at (it
+ * need not still owe); a new one is billed at what it owes now. `expectedUpdatedAt`
+ * (what the page opened) turns an edit over someone else's newer one into a 409.
+ * Nothing changed writes nothing and leaves no line in the history.
+ */
+export async function updateBillingNote(id: string, input: BillingNoteInput, actor: Actor, expectedUpdatedAt?: string): Promise<AccDocument> {
+  const problem = firstBillingProblem(billingNoteProblems(input));
+  if (problem) throw new ApiError(400, problem);
+  await withTransaction(async (conn) => {
+    const [bn] = await run(
+      conn,
+      `SELECT id, docType, status, docNo, issueDate, creditDays, companyId, salespersonId, buyerName, totalSatang, note, updatedAt
+         FROM acc_documents WHERE id = ? FOR UPDATE`,
+      [id]
+    );
+    if (!bn || bn.docType !== "BN") throw new ApiError(404, "ไม่พบใบวางบิลนี้");
+    if (bn.status === "void") throw new ApiError(409, "ใบวางบิลนี้ถูกยกเลิกแล้ว — แก้ไขไม่ได้");
+    if (expectedUpdatedAt && str(bn.updatedAt) !== expectedUpdatedAt) throw new ApiError(409, "ใบวางบิลนี้ถูกแก้ไขไปแล้ว — กรุณาเปิดหน้านี้ใหม่");
+    // Locking reads: what the decision below rests on must be what is committed NOW, not a snapshot.
+    const items = await run(conn, "SELECT invoiceId, amountSatang FROM acc_billing_items WHERE billingNoteId = ? ORDER BY sortOrder ASC FOR UPDATE", [id]);
+    const [live] = await run(conn, "SELECT COUNT(*) AS n FROM acc_payments WHERE billingNoteId = ? AND voidedAt IS NULL FOR UPDATE", [id]);
+
+    const before: BillingNoteEditState = {
+      companyId: str(bn.companyId),
+      buyerName: str(bn.buyerName),
+      invoiceIds: items.map((it) => String(it.invoiceId)),
+      issueDate: str(bn.issueDate),
+      creditDays: num(bn.creditDays),
+      salespersonId: str(bn.salespersonId),
+      note: str(bn.note),
+    };
+    const after: BillingNoteEditState = {
+      companyId: input.companyId,
+      buyerName: input.buyerName,
+      invoiceIds: input.invoiceIds,
+      issueDate: input.issueDate,
+      creditDays: input.creditDays,
+      // Not given: the note keeps the one it has.
+      salespersonId: input.salespersonId === null || input.salespersonId === undefined ? before.salespersonId : input.salespersonId,
+      note: input.note,
+    };
+    const changes = billingNoteEditChanges(before, after);
+    if (num(live?.n) > 0 && billingEditBlockedByPayment(changes)) throw new ApiError(409, "ใบวางบิลนี้มีการรับชำระแล้ว — แก้ได้เฉพาะผู้ขายและหมายเหตุ");
+    if (!billingEditChanged(changes)) return;
+
+    // ผู้ขาย: a new one must be there; an unchanged one is never checked (an old note may point at a deleted salesperson).
+    const peopleNames = new Map<string, string>();
+    if (changes.salesperson) {
+      const wanted = [before.salespersonId, after.salespersonId].filter(Boolean);
+      if (wanted.length > 0) {
+        for (const sp of await run(conn, `SELECT id, name FROM salespeople WHERE id IN (${marks(wanted.length)})`, wanted)) peopleNames.set(String(sp.id), str(sp.name).trim());
+      }
+      if (after.salespersonId && !peopleNames.has(after.salespersonId)) throw new ApiError(400, "ไม่พบเซลล์ที่เลือก — อาจถูกลบไปแล้ว กรุณาเลือกผู้ขายใหม่");
+    }
+
+    // Only what changed is written: an old note's due date (a date typed as นัดชำระ, credit 0) survives an edit of its text.
+    const columns: Record<string, unknown> = {};
+    if (changes.issueDate || changes.creditDays) {
+      columns.issueDate = input.issueDate;
+      columns.creditDays = input.creditDays;
+      // The server's own sum — never the browser's.
+      columns.dueDate = dueDateOf(input.issueDate, input.creditDays);
+    }
+    if (changes.salesperson) columns.salespersonId = strOrNull(after.salespersonId);
+    if (changes.note) columns.note = input.note;
+
+    const parts: string[] = [];
+    if (changes.issueDate) parts.push(`วันที่ ${formatDisplayDate(before.issueDate)} → ${formatDisplayDate(after.issueDate)}`);
+    if (changes.creditDays) parts.push(`เครดิต ${before.creditDays} → ${after.creditDays} วัน`);
+    if (changes.salesperson) parts.push(`ผู้ขาย ${peopleNames.get(before.salespersonId) || "–"} → ${peopleNames.get(after.salespersonId) || "–"}`);
+
+    if (changes.customer || changes.invoices) {
+      // The new set, locked AFTER the note. Those already on it are kept at what they were billed at.
+      const kept = new Map(items.map((it) => [String(it.invoiceId), num(it.amountSatang)]));
+      const invoices = await lockedInvoicesFor(conn, input, kept);
+      const { latest, buyerTaxId, buyerBranch } = await buyerSnapshotOf(conn, invoices);
+      const amounts = invoices.map((r) => kept.get(String(r.id)) ?? owingOf(r));
+      const total = amounts.reduce((s, a) => s + a, 0);
+      await conn.query("DELETE FROM acc_billing_items WHERE billingNoteId = ?", [id]);
+      const cols = ["id", "billingNoteId", "invoiceId", "sortOrder", "amountSatang"];
+      await conn.query(
+        `INSERT INTO acc_billing_items (${cols.join(", ")}) VALUES ${invoices.map(() => `(${marks(cols.length)})`).join(", ")}`,
+        invoices.flatMap((r, i) => [crypto.randomUUID(), id, String(r.id), i, amounts[i]])
+      );
+      Object.assign(columns, {
+        companyId: strOrNull(latest.companyId),
+        customerId: strOrNull(latest.customerId),
+        buyerName: str(latest.buyerName),
+        buyerAddress: str(latest.buyerAddress),
+        buyerTaxId,
+        buyerBranch,
+        vatRate: num(latest.vatRate),
+        totalSatang: total,
+      });
+
+      if (changes.customer) parts.push(`ลูกค้า ${before.buyerName} → ${str(latest.buyerName)}`);
+      if (changes.invoices) {
+        const added = invoices.filter((r) => !before.invoiceIds.includes(String(r.id))).map((r) => str(r.docNo));
+        const goneIds = before.invoiceIds.filter((invoiceId) => !after.invoiceIds.includes(invoiceId));
+        // A removed invoice's number — not in the new set, so read here (its number never changes once issued).
+        const goneNos = new Map<string, string>();
+        if (goneIds.length > 0) {
+          for (const r of await run(conn, `SELECT id, docNo FROM acc_documents WHERE id IN (${marks(goneIds.length)})`, goneIds)) goneNos.set(String(r.id), str(r.docNo));
+        }
+        const gone = goneIds.map((invoiceId) => goneNos.get(invoiceId) || invoiceId);
+        const said = [added.length > 0 ? `เพิ่ม ${added.join(", ")}` : "", gone.length > 0 ? `เอาออก ${gone.join(", ")}` : ""].filter(Boolean);
+        // Neither added nor taken off: the same invoices, in another order.
+        parts.push(`ใบแจ้งหนี้ ${said.length > 0 ? said.join(" · ") : "เปลี่ยนลำดับ"}`);
+      }
+      if (total !== num(bn.totalSatang)) parts.push(`ยอด ${formatSatang(num(bn.totalSatang))} → ${formatSatang(total)} บาท`);
+    }
+    if (changes.note) parts.push("แก้หมายเหตุ");
+
+    // The number (`docNo`) and the company's version are never in this list.
+    const row: Record<string, unknown> = { ...columns, updatedAt: new Date().toISOString() };
+    const keys = Object.keys(row);
+    await conn.query(`UPDATE acc_documents SET ${keys.map((k) => `${k} = ?`).join(", ")} WHERE id = ?`, [...Object.values(row), id]);
+    await writeAudit(conn, { ...actor, action: "doc.update", documentId: id, docNo: strOrNull(bn.docNo), detail: ["แก้ไขใบวางบิล", ...parts].join(" · ") });
+  });
+  return (await getAccDocument(id))!;
+}
+
 export const BILLING_VOID_REASON_MAX = BILLING_LIMITS.voidReason;
 
 /**
- * The note's text (หมายเหตุ), typed when the note was made and edited here
- * later — nothing else of a note is ever edited. Refused when the note is
- * cancelled; the same text again writes nothing and leaves no line in the history.
+ * The note's text (หมายเหตุ) alone — the quick edit on the note's page (PATCH);
+ * `updateBillingNote` edits the whole note. Refused when the note is cancelled;
+ * the same text again writes nothing and leaves no line in the history.
  */
 export async function updateBillingNoteText(id: string, noteText: string, actor: Actor): Promise<AccDocument> {
   const note = cleanBillingNoteText(noteText);

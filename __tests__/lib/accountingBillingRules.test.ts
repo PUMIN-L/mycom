@@ -12,6 +12,9 @@ import { describe, it, expect } from "vitest";
 import {
   BILLING_LIMITS,
   billingCreditOf,
+  billingEditBlockedByPayment,
+  billingEditChanged,
+  billingNoteEditChanges,
   billingNoteProblems,
   billingNoteTextProblem,
   billingStatusOf,
@@ -23,6 +26,8 @@ import {
   spreadBillingPayment,
   suggestedBillingWhtSatang,
   type BilledInvoice,
+  type BillingNoteEditChanges,
+  type BillingNoteEditState,
 } from "@/app/lib/accounting/billingRules";
 
 describe("cleanBillingNoteInput / billingNoteProblems", () => {
@@ -102,6 +107,66 @@ describe("the note's text (typed when making it, edited later)", () => {
     expect(billingNoteTextProblem("")).toBeNull();
     expect(billingNoteTextProblem("ก".repeat(BILLING_LIMITS.note))).toBeNull();
     expect(billingNoteTextProblem("ก".repeat(BILLING_LIMITS.note + 1))).toBe(`หมายเหตุยาวเกิน ${BILLING_LIMITS.note} ตัวอักษร`);
+  });
+});
+
+// ── Editing a note (owner, 2026-12-08: "แก้ได้ทุกอย่างจนกว่าจะรับเงิน") ──
+describe("billingNoteEditChanges — what an edit changes", () => {
+  const before: BillingNoteEditState = {
+    companyId: "co1", buyerName: "บริษัท เอ จำกัด", invoiceIds: ["A", "B"], issueDate: "2026-11-19", creditDays: 30, salespersonId: "sp1", note: "นัดรับเช็ค",
+  };
+  const none: BillingNoteEditChanges = { customer: false, invoices: false, issueDate: false, creditDays: false, salesperson: false, note: false };
+
+  it("the same state changes nothing", () => {
+    expect(billingNoteEditChanges(before, { ...before, invoiceIds: [...before.invoiceIds] })).toEqual(none);
+  });
+
+  it("each field on its own", () => {
+    expect(billingNoteEditChanges(before, { ...before, issueDate: "2026-11-20" })).toEqual({ ...none, issueDate: true });
+    expect(billingNoteEditChanges(before, { ...before, creditDays: 45 })).toEqual({ ...none, creditDays: true });
+    expect(billingNoteEditChanges(before, { ...before, salespersonId: "sp2" })).toEqual({ ...none, salesperson: true });
+    expect(billingNoteEditChanges(before, { ...before, salespersonId: "" })).toEqual({ ...none, salesperson: true });
+    expect(billingNoteEditChanges(before, { ...before, note: "" })).toEqual({ ...none, note: true });
+    expect(billingNoteEditChanges(before, { ...before, invoiceIds: ["A"] })).toEqual({ ...none, invoices: true });
+    expect(billingNoteEditChanges(before, { ...before, invoiceIds: ["A", "B", "C"] })).toEqual({ ...none, invoices: true });
+  });
+
+  it("the ORDER of the invoices counts — it is the order money is spread in", () => {
+    expect(billingNoteEditChanges(before, { ...before, invoiceIds: ["B", "A"] })).toEqual({ ...none, invoices: true });
+  });
+
+  it("the customer: by the record's id — the printed name is not looked at then", () => {
+    expect(billingNoteEditChanges(before, { ...before, companyId: "co2" })).toEqual({ ...none, customer: true });
+    expect(billingNoteEditChanges(before, { ...before, buyerName: "" })).toEqual(none);
+    expect(billingNoteEditChanges(before, { ...before, buyerName: "ชื่ออื่น" })).toEqual(none);
+    // From a customer typed by hand to one on record, and back.
+    expect(billingNoteEditChanges({ ...before, companyId: "" }, before)).toEqual({ ...none, customer: true });
+    expect(billingNoteEditChanges(before, { ...before, companyId: "" })).toEqual({ ...none, customer: true });
+  });
+
+  it("a customer typed by hand: by name, whatever its case and the spaces around it", () => {
+    const byHand = { ...before, companyId: "", buyerName: "ร้าน บี" };
+    expect(billingNoteEditChanges(byHand, { ...byHand, buyerName: "  ร้าน บี  " })).toEqual(none);
+    expect(billingNoteEditChanges({ ...byHand, buyerName: "Shop B" }, { ...byHand, buyerName: " shop b" })).toEqual(none);
+    expect(billingNoteEditChanges(byHand, { ...byHand, buyerName: "ร้าน ซี" })).toEqual({ ...none, customer: true });
+  });
+});
+
+describe("billingEditBlockedByPayment / billingEditChanged", () => {
+  const none: BillingNoteEditChanges = { customer: false, invoices: false, issueDate: false, creditDays: false, salesperson: false, note: false };
+
+  it("once money came in, the customer, the invoices, the date and the credit are refused — the ผู้ขาย and the note are not", () => {
+    expect(billingEditBlockedByPayment({ ...none, customer: true })).toBe(true);
+    expect(billingEditBlockedByPayment({ ...none, invoices: true })).toBe(true);
+    expect(billingEditBlockedByPayment({ ...none, issueDate: true })).toBe(true);
+    expect(billingEditBlockedByPayment({ ...none, creditDays: true })).toBe(true);
+    expect(billingEditBlockedByPayment({ ...none, salesperson: true, note: true })).toBe(false);
+    expect(billingEditBlockedByPayment(none)).toBe(false);
+  });
+
+  it("changed: any one change at all", () => {
+    expect(billingEditChanged(none)).toBe(false);
+    for (const key of Object.keys(none) as (keyof BillingNoteEditChanges)[]) expect(billingEditChanged({ ...none, [key]: true })).toBe(true);
   });
 });
 

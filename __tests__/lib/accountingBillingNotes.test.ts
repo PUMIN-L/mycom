@@ -30,7 +30,7 @@ let seq = 0;
 vi.mock("@/app/lib/accounting/numbering", () => ({ allocateDocNo: vi.fn(async (_c: unknown, type: string) => `${type}20261100${String(++seq).padStart(2, "0")}`) }));
 import { allocateDocNo } from "@/app/lib/accounting/numbering";
 
-import { billingNoteDetail, createBillingNote, listBillingNotes, openInvoicesFor, recordBillingPayment, updateBillingNoteText, voidBillingNote } from "@/app/lib/accounting/billingNotes";
+import { billingNoteDetail, createBillingNote, listBillingNotes, openInvoicesFor, recordBillingPayment, updateBillingNote, updateBillingNoteText, voidBillingNote } from "@/app/lib/accounting/billingNotes";
 import { suggestedBillingWhtSatang } from "@/app/lib/accounting/billingRules";
 import type { PaymentInput } from "@/app/lib/accounting/paymentRules";
 
@@ -117,6 +117,81 @@ describe("openInvoicesFor", () => {
     const [sql, params] = vi.mocked(query).mock.calls[0];
     expect(String(sql)).toContain("LOWER(TRIM(buyerName)) = ?");
     expect(params).toEqual(["ร้าน บี"]);
+  });
+
+  it("without a note to edit it reads nothing of any note's items, and says nothing of 'this note'", async () => {
+    vi.mocked(query).mockImplementation(router([
+      [/FROM acc_documents\s+WHERE docType = 'INV' AND status = 'issued'/, () => INV_ROWS],
+    ]) as never);
+    const rows = await openInvoicesFor({ companyId: "co1", buyerName: "" });
+    expect(rows.every((r) => !("billedOnThisNoteSatang" in r))).toBe(true);
+    const sqls = vi.mocked(query).mock.calls.map(([sql]) => String(sql));
+    expect(sqls.some((s) => s.includes("JOIN acc_documents i ON i.id = bi.invoiceId"))).toBe(false);
+    expect(sqls.some((s) => s.includes("b.id <> ?"))).toBe(false);
+  });
+
+  // ── For the edit form: the note being edited (owner, 2026-12-08) ──
+  describe("for the note being edited (forNoteId)", () => {
+    // A is on the note at 1,000.00 (it owes 1,070.00 now); D was paid directly since; E is another customer's; F was cancelled.
+    const D = { ...INV_ROWS[0], id: "D", docNo: "INV2026100009", issueDate: "2026-10-09", dueDate: "2026-11-08", totalSatang: 53000, paidSatang: 53000, creditedSatang: 0, salespersonId: "sp2" };
+    const itemOf = (row: Record<string, unknown>, amountSatang: number) => ({ invoiceId: row.id, amountSatang, ...row });
+    const E = { ...INV_ROWS[0], id: "E", docNo: "INV2026100001", companyId: "co2", paidSatang: 107000 };
+    const F = { ...INV_ROWS[0], id: "F", docNo: "INV2026100002", status: "void", paidSatang: 0 };
+    const forNoteDb = (items: Record<string, unknown>[] = [itemOf(INV_ROWS[0], 100000), itemOf(D, 53000)]) =>
+      vi.mocked(query).mockImplementation(router([
+        [/FROM acc_documents\s+WHERE docType = 'INV' AND status = 'issued'/, () => INV_ROWS],
+        [/FROM acc_billing_items bi JOIN acc_documents i ON i\.id = bi\.invoiceId\s+WHERE bi\.billingNoteId = \?/, () => items],
+        [/FROM acc_billing_items bi JOIN acc_documents b ON/, () => [{ invoiceId: "B", id: "bn0", docNo: "BN2026100003" }]],
+      ]) as never);
+
+    it("says what each of the note's own invoices is billed at on it — and leaves the note itself out of 'on another note'", async () => {
+      forNoteDb();
+      const rows = await openInvoicesFor({ companyId: "co1", buyerName: "" }, "bn1");
+      const a = rows.find((r) => r.id === "A")!;
+      expect([a.billedOnThisNoteSatang, a.outstandingSatang]).toEqual([100000, 107000]);
+      const b = rows.find((r) => r.id === "B")!;
+      expect(b.billedOnThisNoteSatang).toBeUndefined();
+      expect(b.billedOn.map((x) => x.docNo)).toEqual(["BN2026100003"]);
+      const refs = vi.mocked(query).mock.calls.find(([sql]) => String(sql).includes("JOIN acc_documents b ON"))!;
+      expect(String(refs[0])).toContain("b.id <> ?");
+      // Every invoice on the list (the appended one too) and the note itself, last.
+      expect([...(refs[1] as string[]).slice(0, -1)].sort()).toEqual(["A", "B", "D"]);
+      expect((refs[1] as string[]).at(-1)).toBe("bn1");
+      // The note's items: ONE read, in the note's order.
+      const reads = vi.mocked(query).mock.calls.filter(([sql]) => String(sql).includes("JOIN acc_documents i ON i.id = bi.invoiceId"));
+      expect(reads).toHaveLength(1);
+      expect(String(reads[0][0])).toContain("ORDER BY bi.sortOrder ASC");
+      expect(reads[0][1]).toEqual(["bn1"]);
+    });
+
+    it("an invoice of the note that owes nothing now (paid directly since) comes too — with 0 owing — the list still oldest first", async () => {
+      forNoteDb();
+      const rows = await openInvoicesFor({ companyId: "co1", buyerName: "" }, "bn1");
+      expect(rows.map((r) => [r.id, r.docNo, r.outstandingSatang, r.billedOnThisNoteSatang])).toEqual([
+        ["D", "INV2026100009", 0, 53000],
+        ["A", "INV2026110001", 107000, 100000],
+        ["B", "INV2026110002", 53500, undefined],
+      ]);
+      const d = rows[0];
+      expect([d.issueDate, d.dueDate, d.totalSatang, d.paidSatang, d.creditDays, d.salespersonId]).toEqual(["2026-10-09", "2026-11-08", 53000, 53000, 30, "sp2"]);
+    });
+
+    it("only the asked customer's invoices — one of the note's that belongs to another, or was cancelled, is not offered", async () => {
+      forNoteDb([itemOf(INV_ROWS[0], 100000), itemOf(E, 107000), itemOf(F, 107000)]);
+      const rows = await openInvoicesFor({ companyId: "co1", buyerName: "" }, "bn1");
+      expect(rows.map((r) => r.id)).toEqual(["A", "B"]);
+    });
+
+    it("a customer typed by hand: the note's invoice matched by name, whatever its case and spaces", async () => {
+      const byName = { ...D, companyId: "", buyerName: " ร้าน บี " };
+      const other = { ...D, id: "G", companyId: "co1", buyerName: "ร้าน บี" };
+      vi.mocked(query).mockImplementation(router([
+        [/FROM acc_documents\s+WHERE docType = 'INV' AND status = 'issued'/, () => []],
+        [/JOIN acc_documents i ON i\.id = bi\.invoiceId/, () => [itemOf(byName, 53000), itemOf(other, 53000)]],
+      ]) as never);
+      const rows = await openInvoicesFor({ companyId: "", buyerName: "  ร้าน บี" }, "bn1");
+      expect(rows.map((r) => r.id)).toEqual(["D"]);
+    });
   });
 });
 
@@ -546,5 +621,328 @@ describe("updateBillingNoteText — the note typed under หมายเหต�
     vi.mocked(getAccDocument).mockResolvedValue(BN as never);
     await updateBillingNoteText("bn1", "ก".repeat(1000), actor);
     expect(withTransaction).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ── Editing a note after it is made (owner, 2026-12-08: "แก้ได้ทุกอย่างจนกว่าจะรับเงิน") ──
+describe("updateBillingNote — everything until money is received, then only ผู้ขาย and หมายเหตุ", () => {
+  // The note as stored: A (1,070.00) and B (535.00) billed, ผู้ขาย Pumin, credit 30 days.
+  const NOTE_ROW = {
+    id: "bn1", docType: "BN", status: "issued", docNo: "BN2026110001", issueDate: "2026-11-19", creditDays: 30, companyId: "co1", salespersonId: "sp1",
+    buyerName: "บริษัท เอ จำกัด", totalSatang: 160500, note: "นัดรับเช็ค", updatedAt: "2026-11-19T03:00:00.000Z",
+  };
+  const ITEMS = [{ invoiceId: "A", amountSatang: 107000 }, { invoiceId: "B", amountSatang: 53500 }];
+  // C: not on the note yet, issued 10 Nov for 800.00 — 100.00 paid, so it owes 700.00; its own address.
+  const INV_C = { ...INV_ROWS[0], id: "C", docNo: "INV2026110003", issueDate: "2026-11-10", totalSatang: 80000, vatSatang: 5000, paidSatang: 10000, buyerAddress: "99 ถนนใหม่" };
+  const PEOPLE = [{ id: "sp1", name: "Pumin Lomwong" }, { id: "sp9", name: "สมหญิง ขายเก่ง" }];
+  const INPUT = { companyId: "co1", buyerName: "", invoiceIds: ["A", "B"], issueDate: "2026-11-19", creditDays: 30, note: "นัดรับเช็ค", salespersonId: null as string | null };
+
+  interface Db {
+    note?: Record<string, unknown>;
+    items?: Record<string, unknown>[];
+    live?: number;
+    invoices?: Record<string, unknown>[];
+  }
+  const editDb = (o: Db = {}) => {
+    const invoices = o.invoices ?? [...INV_ROWS, INV_C];
+    conn.query.mockImplementation(router([
+      [/FROM acc_documents WHERE id = \? FOR UPDATE/, () => [{ ...NOTE_ROW, ...o.note }]],
+      [/FROM acc_billing_items WHERE billingNoteId = \? ORDER BY sortOrder ASC FOR UPDATE/, () => o.items ?? ITEMS],
+      [/COUNT\(\*\) AS n FROM acc_payments WHERE billingNoteId = \? AND voidedAt IS NULL FOR UPDATE/, () => [{ n: o.live ?? 0 }]],
+      [/FROM salespeople WHERE id IN/, (p) => PEOPLE.filter((x) => p.includes(x.id))],
+      [/FROM acc_documents WHERE id IN \(.*\) FOR UPDATE/, (p) => invoices.filter((r) => p.includes(r.id))],
+      [/SELECT id, docNo FROM acc_documents WHERE id IN/, (p) => [...INV_ROWS, INV_C].filter((r) => p.includes(r.id)).map((r) => ({ id: r.id, docNo: r.docNo }))],
+    ]));
+    vi.mocked(getAccDocument).mockResolvedValue({ ...BN, creditDays: 30 } as never);
+  };
+  /** The one UPDATE of the note: its columns and the value each gets. */
+  const updateOf = () => {
+    const calls = conn.query.mock.calls.filter(([sql]) => String(sql).startsWith("UPDATE acc_documents SET"));
+    expect(calls.length).toBeLessThanOrEqual(1);
+    if (calls.length === 0) return null;
+    const [sql, values] = calls[0] as [string, unknown[]];
+    const cols = sql.match(/^UPDATE acc_documents SET (.+) WHERE id = \?$/)![1].split(", ").map((c) => c.replace(/ = \?$/, ""));
+    return { cols, get: (c: string) => values[cols.indexOf(c)], where: values[values.length - 1] };
+  };
+  const wrote = () => statements().some((s) => /^(UPDATE|DELETE|INSERT)/.test(s));
+  const auditDetail = () => String(vi.mocked(writeAudit).mock.calls[0][1].detail);
+
+  it("nothing changed: no write, no line in the history, no item rewrite — and no look at the invoices", async () => {
+    editDb();
+    const doc = await updateBillingNote("bn1", INPUT, actor);
+    expect(wrote()).toBe(false);
+    expect(writeAudit).not.toHaveBeenCalled();
+    expect(statements().some((s) => /WHERE id IN \(.*\) FOR UPDATE/.test(s))).toBe(false);
+    expect(doc).toMatchObject({ id: "bn1" });
+  });
+
+  it("locks the note first (it is the lock order), then reads its items and counts its live payments under locks", async () => {
+    editDb();
+    await updateBillingNote("bn1", INPUT, actor);
+    const at = (re: RegExp) => statements().findIndex((s) => re.test(s));
+    expect(at(/FROM acc_documents WHERE id = \? FOR UPDATE/)).toBe(0);
+    expect(at(/FROM acc_billing_items WHERE billingNoteId = \? ORDER BY sortOrder ASC FOR UPDATE/)).toBeGreaterThan(0);
+    expect(at(/COUNT\(\*\) AS n FROM acc_payments WHERE billingNoteId = \? AND voidedAt IS NULL FOR UPDATE/)).toBeGreaterThan(0);
+  });
+
+  it("the date, the credit, the ผู้ขาย and the text: ONE update — the due date the server's own sum — the number never written", async () => {
+    editDb();
+    await updateBillingNote("bn1", { ...INPUT, issueDate: "2026-11-20", creditDays: 45, salespersonId: "sp9", note: "เปลี่ยนนัด" }, actor);
+    const u = updateOf()!;
+    expect(u.where).toBe("bn1");
+    expect(u.get("issueDate")).toBe("2026-11-20");
+    expect(u.get("creditDays")).toBe(45);
+    // 20 Nov 2026 + 45 days
+    expect(u.get("dueDate")).toBe("2027-01-04");
+    expect(u.get("salespersonId")).toBe("sp9");
+    expect(u.get("note")).toBe("เปลี่ยนนัด");
+    expect(u.get("updatedAt")).toEqual(expect.any(String));
+    // The number and the company's version never change — not even when the date moves to another month.
+    expect(u.cols).not.toContain("docNo");
+    expect(u.cols).not.toContain("sellerVersionId");
+    expect(allocateDocNo).not.toHaveBeenCalled();
+    // The items and the customer were not touched.
+    expect(u.cols).not.toContain("totalSatang");
+    expect(u.cols).not.toContain("buyerName");
+    expect(statements().some((s) => s.includes("acc_billing_items") && /^(DELETE|INSERT)/.test(s))).toBe(false);
+    expect(writeAudit).toHaveBeenCalledTimes(1);
+    expect(writeAudit).toHaveBeenCalledWith(conn, expect.objectContaining({ ...actor, action: "doc.update", documentId: "bn1", docNo: "BN2026110001" }));
+    expect(auditDetail()).toBe("แก้ไขใบวางบิล · วันที่ 19 Nov 2026 → 20 Nov 2026 · เครดิต 30 → 45 วัน · ผู้ขาย Pumin Lomwong → สมหญิง ขายเก่ง · แก้หมายเหตุ");
+  });
+
+  it("the history says only what changed — '–' for no ผู้ขาย", async () => {
+    editDb();
+    await updateBillingNote("bn1", { ...INPUT, salespersonId: "" }, actor);
+    expect(auditDetail()).toBe("แก้ไขใบวางบิล · ผู้ขาย Pumin Lomwong → –");
+    expect(updateOf()!.get("salespersonId")).toBeNull();
+    vi.mocked(writeAudit).mockClear();
+    editDb({ note: { salespersonId: "" } });
+    await updateBillingNote("bn1", { ...INPUT, salespersonId: "sp9" }, actor);
+    expect(auditDetail()).toBe("แก้ไขใบวางบิล · ผู้ขาย – → สมหญิง ขายเก่ง");
+  });
+
+  it("only the text: the due date of an old note (credit 0, a date typed as นัดชำระ) is left as it is", async () => {
+    editDb({ note: { creditDays: 0, dueDate: "2026-12-20" } });
+    await updateBillingNote("bn1", { ...INPUT, creditDays: 0, note: "" }, actor);
+    const u = updateOf()!;
+    expect(u.cols).toContain("note");
+    expect(u.cols).not.toContain("dueDate");
+    expect(u.cols).not.toContain("issueDate");
+    expect(u.cols).not.toContain("creditDays");
+    expect(auditDetail()).toBe("แก้ไขใบวางบิล · แก้หมายเหตุ");
+  });
+
+  it("no ผู้ขาย sent (null) keeps the stored one — and looks nothing up", async () => {
+    editDb();
+    await updateBillingNote("bn1", { ...INPUT, note: "ใหม่", salespersonId: null }, actor);
+    expect(updateOf()!.cols).not.toContain("salespersonId");
+    expect(statements().some((s) => s.includes("FROM salespeople"))).toBe(false);
+  });
+
+  describe("ผู้ขาย — must exist when it is changed to someone, never checked when unchanged", () => {
+    it("a salesperson that is not there (deleted meanwhile): 400, nothing written", async () => {
+      editDb();
+      await expect(updateBillingNote("bn1", { ...INPUT, salespersonId: "gone" }, actor)).rejects.toMatchObject({
+        status: 400, message: "ไม่พบเซลล์ที่เลือก — อาจถูกลบไปแล้ว กรุณาเลือกผู้ขายใหม่",
+      });
+      expect(wrote()).toBe(false);
+      expect(writeAudit).not.toHaveBeenCalled();
+    });
+
+    it("the note's own, since deleted, is fine to keep — the name in the history is '–' then", async () => {
+      editDb({ note: { salespersonId: "gone" } });
+      await updateBillingNote("bn1", { ...INPUT, salespersonId: "gone", note: "ใหม่" }, actor);
+      expect(updateOf()!.cols).toEqual(expect.arrayContaining(["note", "updatedAt"]));
+      expect(updateOf()!.cols).not.toContain("salespersonId");
+      expect(statements().some((s) => s.includes("FROM salespeople"))).toBe(false);
+      // …and changing it to someone on the list reads both names in ONE query.
+      vi.mocked(writeAudit).mockClear();
+      conn.query.mockClear();
+      await updateBillingNote("bn1", { ...INPUT, salespersonId: "sp9" }, actor);
+      expect(statements().filter((s) => s.includes("FROM salespeople"))).toHaveLength(1);
+      expect(auditDetail()).toBe("แก้ไขใบวางบิล · ผู้ขาย – → สมหญิง ขายเก่ง");
+    });
+  });
+
+  describe("the invoices (or the customer) changed", () => {
+    const lockOf = (s: string) => /WHERE id IN \(.*\) FOR UPDATE/.test(s);
+
+    it("locks the note BEFORE the invoices; a kept invoice keeps the amount it was billed at (even paid since), a new one is billed at what it owes now", async () => {
+      // A was paid in full directly since — it stays on the note at what it was billed.
+      editDb({ invoices: [{ ...INV_ROWS[0], paidSatang: 107000 }, INV_C] });
+      await updateBillingNote("bn1", { ...INPUT, invoiceIds: ["A", "C"] }, actor);
+      const sqls = statements();
+      expect(sqls.findIndex((s) => /FROM acc_documents WHERE id = \? FOR UPDATE/.test(s))).toBeLessThan(sqls.findIndex(lockOf));
+      const items = conn.query.mock.calls.find(([sql]) => String(sql).startsWith("INSERT INTO acc_billing_items"))!;
+      // sortOrder 0..n in the order given; C owes 800.00 − 100.00.
+      expect((items[1] as unknown[]).filter((_, i) => i % 5 >= 2)).toEqual(["A", 0, 107000, "C", 1, 70000]);
+      expect((items[1] as unknown[]).filter((_, i) => i % 5 === 1)).toEqual(["bn1", "bn1"]);
+      // Fresh ids for the new rows.
+      expect(new Set((items[1] as unknown[]).filter((_, i) => i % 5 === 0)).size).toBe(2);
+      // The old rows go first.
+      const deleteAt = sqls.findIndex((s) => s.startsWith("DELETE FROM acc_billing_items WHERE billingNoteId = ?"));
+      expect(deleteAt).toBeGreaterThan(sqls.findIndex(lockOf));
+      expect(deleteAt).toBeLessThan(sqls.findIndex((s) => s.startsWith("INSERT INTO acc_billing_items")));
+      expect(conn.query).toHaveBeenCalledWith("DELETE FROM acc_billing_items WHERE billingNoteId = ?", ["bn1"]);
+    });
+
+    it("the total is the sum of what is billed; the customer as printed comes from the LATEST invoice of the new set; the vat rate too", async () => {
+      editDb({ invoices: [INV_ROWS[0], { ...INV_C, issueDate: "2026-11-10", vatRate: "10.00" }] });
+      await updateBillingNote("bn1", { ...INPUT, invoiceIds: ["A", "C"] }, actor);
+      const u = updateOf()!;
+      // 1,070.00 (A, as billed) + 700.00 (C, owing now)
+      expect(u.get("totalSatang")).toBe(177000);
+      // C (10 Nov) is later than A (1 Nov).
+      expect([u.get("buyerAddress"), u.get("vatRate")]).toEqual(["99 ถนนใหม่", 10]);
+      expect([u.get("companyId"), u.get("customerId"), u.get("buyerName"), u.get("buyerTaxId"), u.get("buyerBranch")]).toEqual(["co1", "c1", "บริษัท เอ จำกัด", "0107537000114", "00000"]);
+      expect(u.cols).not.toContain("docNo");
+      expect(u.cols).not.toContain("sellerVersionId");
+      expect(u.cols).not.toContain("issueDate");
+    });
+
+    it("the history names the invoices added and taken off, and the total before → after", async () => {
+      editDb();
+      await updateBillingNote("bn1", { ...INPUT, invoiceIds: ["A", "C"] }, actor);
+      expect(auditDetail()).toBe("แก้ไขใบวางบิล · ใบแจ้งหนี้ เพิ่ม INV2026110003 · เอาออก INV2026110002 · ยอด 1,605.00 → 1,770.00 บาท");
+    });
+
+    it("the tax ID falls back to the customer record's when the latest invoice has none — as when the note was made", async () => {
+      conn.query.mockReset();
+      editDb({ invoices: [{ ...INV_ROWS[0], buyerTaxId: "", buyerBranch: "" }, { ...INV_C, buyerTaxId: "", buyerBranch: "" }] });
+      const base = conn.query.getMockImplementation()!;
+      conn.query.mockImplementation(async (sql: string, params: unknown[] = []) =>
+        /SELECT taxId, branchCode FROM companies WHERE id = \?/.test(sql) ? [[{ taxId: "0105551132071", branchCode: "00001" }], []] : base(sql, params));
+      await updateBillingNote("bn1", { ...INPUT, invoiceIds: ["A", "C"] }, actor);
+      expect([updateOf()!.get("buyerTaxId"), updateOf()!.get("buyerBranch")]).toEqual(["0105551132071", "00001"]);
+    });
+
+    it("reordering alone rewrites the items in the new order — the billed amounts kept, the total the same", async () => {
+      editDb();
+      await updateBillingNote("bn1", { ...INPUT, invoiceIds: ["B", "A"] }, actor);
+      const items = conn.query.mock.calls.find(([sql]) => String(sql).startsWith("INSERT INTO acc_billing_items"))!;
+      expect((items[1] as unknown[]).filter((_, i) => i % 5 >= 2)).toEqual(["B", 0, 53500, "A", 1, 107000]);
+      expect(updateOf()!.get("totalSatang")).toBe(160500);
+      expect(auditDetail()).toBe("แก้ไขใบวางบิล · ใบแจ้งหนี้ เปลี่ยนลำดับ");
+    });
+
+    it("the customer changed: the new customer's invoices, the new customer on the note and in the history", async () => {
+      const X = { ...INV_ROWS[0], id: "X", docNo: "INV2026110009", companyId: "co2", customerId: "c2", buyerName: "บริษัท บี จำกัด", buyerAddress: "2 ถนนบี", totalSatang: 50000, paidSatang: 0 };
+      editDb({ invoices: [X] });
+      await updateBillingNote("bn1", { ...INPUT, companyId: "co2", invoiceIds: ["X"] }, actor);
+      const u = updateOf()!;
+      expect([u.get("companyId"), u.get("customerId"), u.get("buyerName"), u.get("totalSatang")]).toEqual(["co2", "c2", "บริษัท บี จำกัด", 50000]);
+      expect(auditDetail()).toBe("แก้ไขใบวางบิล · ลูกค้า บริษัท เอ จำกัด → บริษัท บี จำกัด · ใบแจ้งหนี้ เพิ่ม INV2026110009 · เอาออก INV2026110001, INV2026110002 · ยอด 1,605.00 → 500.00 บาท");
+    });
+
+    it("a new invoice that owes nothing now: 409 — and nothing changed", async () => {
+      editDb({ invoices: [...INV_ROWS, { ...INV_C, paidSatang: 80000 }] });
+      await expect(updateBillingNote("bn1", { ...INPUT, invoiceIds: ["A", "B", "C"] }, actor)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("ชำระครบแล้ว") });
+      expect(wrote()).toBe(false);
+      expect(writeAudit).not.toHaveBeenCalled();
+    });
+
+    it("an invoice already on the note need not still owe — a credit note that settled it does not stop the edit", async () => {
+      editDb({ invoices: [{ ...INV_ROWS[0], creditedSatang: 107000 }, INV_ROWS[1]] });
+      await updateBillingNote("bn1", { ...INPUT, note: "ใหม่", invoiceIds: ["B", "A"] }, actor);
+      expect(updateOf()!.get("totalSatang")).toBe(160500);
+    });
+
+    it("another customer's invoice: 400, as when making one", async () => {
+      editDb({ invoices: [INV_ROWS[0], { ...INV_C, companyId: "co2" }] });
+      await expect(updateBillingNote("bn1", { ...INPUT, invoiceIds: ["A", "C"] }, actor)).rejects.toMatchObject({
+        status: 400, message: "ใบแจ้งหนี้ INV2026110003 เป็นของลูกค้ารายอื่น — ใบวางบิลหนึ่งใบเป็นของลูกค้ารายเดียว",
+      });
+      expect(wrote()).toBe(false);
+    });
+
+    it("an invoice typed-by-hand customer's: matched by name, whatever its case and spaces", async () => {
+      const byHand = (r: Record<string, unknown>) => ({ ...r, companyId: "", customerId: "", buyerName: "ร้าน บี " });
+      editDb({ note: { companyId: "", buyerName: "ร้าน บี" }, invoices: [byHand(INV_ROWS[0]), byHand(INV_C)] });
+      await updateBillingNote("bn1", { ...INPUT, companyId: "", buyerName: "  ร้าน บี", invoiceIds: ["A", "C"] }, actor);
+      expect(updateOf()!.get("totalSatang")).toBe(177000);
+      conn.query.mockClear();
+      editDb({ note: { companyId: "", buyerName: "ร้าน บี" }, invoices: [byHand(INV_ROWS[0]), { ...byHand(INV_C), buyerName: "ร้าน ซี" }] });
+      await expect(updateBillingNote("bn1", { ...INPUT, companyId: "", buyerName: "ร้าน บี", invoiceIds: ["A", "C"] }, actor)).rejects.toMatchObject({ status: 400 });
+    });
+
+    it("an invoice that is not there, or not an invoice: 404; one cancelled or still a draft: 409", async () => {
+      editDb({ invoices: [INV_ROWS[0]] });
+      await expect(updateBillingNote("bn1", { ...INPUT, invoiceIds: ["A", "C"] }, actor)).rejects.toMatchObject({ status: 404 });
+      editDb({ invoices: [INV_ROWS[0], { ...INV_C, docType: "RE" }] });
+      await expect(updateBillingNote("bn1", { ...INPUT, invoiceIds: ["A", "C"] }, actor)).rejects.toMatchObject({ status: 404 });
+      editDb({ invoices: [INV_ROWS[0], { ...INV_C, status: "void" }] });
+      await expect(updateBillingNote("bn1", { ...INPUT, invoiceIds: ["A", "C"] }, actor)).rejects.toMatchObject({ status: 409 });
+      editDb({ invoices: [INV_ROWS[0], { ...INV_C, status: "draft" }] });
+      await expect(updateBillingNote("bn1", { ...INPUT, invoiceIds: ["A", "C"] }, actor)).rejects.toMatchObject({ status: 409 });
+      expect(wrote()).toBe(false);
+    });
+  });
+
+  describe("once money is received against the note", () => {
+    const BLOCKED = "ใบวางบิลนี้มีการรับชำระแล้ว — แก้ได้เฉพาะผู้ขายและหมายเหตุ";
+
+    it("the date, the credit, the invoices and the customer are refused — 409, nothing locked after the note, nothing written", async () => {
+      for (const change of [{ issueDate: "2026-11-20" }, { creditDays: 45 }, { invoiceIds: ["A"] }, { invoiceIds: ["B", "A"] }, { companyId: "co2", invoiceIds: ["X"] }]) {
+        editDb({ live: 1 });
+        conn.query.mockClear();
+        await expect(updateBillingNote("bn1", { ...INPUT, ...change }, actor)).rejects.toMatchObject({ status: 409, message: BLOCKED });
+        expect(wrote()).toBe(false);
+        expect(statements().some((s) => /WHERE id IN \(.*\) FOR UPDATE/.test(s))).toBe(false);
+      }
+      expect(writeAudit).not.toHaveBeenCalled();
+    });
+
+    it("the ผู้ขาย and the text alone are allowed — and nothing else is written", async () => {
+      editDb({ live: 2 });
+      await updateBillingNote("bn1", { ...INPUT, salespersonId: "sp9", note: "รับเช็คแล้ว" }, actor);
+      const u = updateOf()!;
+      expect([...u.cols].sort()).toEqual(["note", "salespersonId", "updatedAt"]);
+      expect(auditDetail()).toBe("แก้ไขใบวางบิล · ผู้ขาย Pumin Lomwong → สมหญิง ขายเก่ง · แก้หมายเหตุ");
+      expect(statements().some((s) => s.includes("acc_billing_items") && /^(DELETE|INSERT)/.test(s))).toBe(false);
+    });
+
+    it("the same figures again (an unchanged form) are not an 'edit' — nothing written", async () => {
+      editDb({ live: 1 });
+      await updateBillingNote("bn1", INPUT, actor);
+      expect(wrote()).toBe(false);
+    });
+  });
+
+  describe("refusals before anything is written", () => {
+    it("a stale page: the note was changed since it was opened — 409", async () => {
+      editDb();
+      await expect(updateBillingNote("bn1", { ...INPUT, note: "ใหม่" }, actor, "2026-11-18T00:00:00.000Z")).rejects.toMatchObject({
+        status: 409, message: "ใบวางบิลนี้ถูกแก้ไขไปแล้ว — กรุณาเปิดหน้านี้ใหม่",
+      });
+      expect(wrote()).toBe(false);
+      // The page that is up to date goes through; so does a request that sends none.
+      await updateBillingNote("bn1", { ...INPUT, note: "ใหม่" }, actor, NOTE_ROW.updatedAt);
+      expect(updateOf()).not.toBeNull();
+      conn.query.mockClear();
+      await updateBillingNote("bn1", { ...INPUT, note: "ใหม่อีก" }, actor);
+      expect(updateOf()).not.toBeNull();
+    });
+
+    it("a cancelled note: 409", async () => {
+      editDb({ note: { status: "void" } });
+      await expect(updateBillingNote("bn1", { ...INPUT, note: "ใหม่" }, actor)).rejects.toMatchObject({ status: 409, message: "ใบวางบิลนี้ถูกยกเลิกแล้ว — แก้ไขไม่ได้" });
+      expect(wrote()).toBe(false);
+    });
+
+    it("not a billing note, or not there: 404", async () => {
+      editDb({ note: { docType: "INV" } });
+      await expect(updateBillingNote("bn1", INPUT, actor)).rejects.toMatchObject({ status: 404, message: "ไม่พบใบวางบิลนี้" });
+      conn.query.mockImplementation(router([]));
+      await expect(updateBillingNote("zzz", INPUT, actor)).rejects.toMatchObject({ status: 404 });
+      expect(wrote()).toBe(false);
+    });
+
+    it("a problem with what was sent: 400 with the first one, before a transaction is opened", async () => {
+      await expect(updateBillingNote("bn1", { ...INPUT, creditDays: 366 }, actor)).rejects.toMatchObject({ status: 400, message: "เครดิตต้องอยู่ระหว่าง 0–365 วัน" });
+      await expect(updateBillingNote("bn1", { ...INPUT, invoiceIds: [] }, actor)).rejects.toMatchObject({ status: 400, message: "กรุณาเลือกใบแจ้งหนี้อย่างน้อย 1 ใบ" });
+      await expect(updateBillingNote("bn1", { ...INPUT, issueDate: "" }, actor)).rejects.toMatchObject({ status: 400 });
+      await expect(updateBillingNote("bn1", { ...INPUT, note: "ก".repeat(1001) }, actor)).rejects.toMatchObject({ status: 400 });
+      expect(withTransaction).not.toHaveBeenCalled();
+    });
   });
 });

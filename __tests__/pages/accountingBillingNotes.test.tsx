@@ -475,6 +475,25 @@ describe("one billing note", () => {
     });
   });
 
+  // ── The whole note can be edited until money is received (owner, 2026-12-08) ──
+  describe("แก้ไขใบวางบิล", () => {
+    it("a link to the edit page — beside แก้หมายเหตุ, which stays", async () => {
+      await loaded();
+      const link = screen.getByRole("link", { name: "แก้ไขใบวางบิล" });
+      expect(link).toHaveAttribute("href", "/accounting/billing-notes/bn1/edit");
+      expect(screen.getByRole("button", { name: "แก้หมายเหตุ" })).toBeInTheDocument();
+      // The same look as แก้หมายเหตุ (a link needs `block` and a centred label to fill the width as a button does).
+      expect(link.className).toContain("w-full px-3 py-2.5 rounded-xl border border-sky-200 text-sky-700 font-semibold hover:bg-sky-50");
+      expect(screen.getByRole("button", { name: "แก้หมายเหตุ" }).className).toContain("w-full px-3 py-2.5 rounded-xl border border-sky-200 text-sky-700 font-semibold hover:bg-sky-50");
+    });
+
+    it("none on a cancelled note", async () => {
+      override = (path) => (path === "/api/accounting/billing-notes/bn1" ? json({ ...NOTE, billingStatus: "cancelled", note: { ...NOTE.note, status: "void", voidReason: "ผิด" } }) : undefined);
+      await loaded();
+      expect(screen.queryByRole("link", { name: "แก้ไขใบวางบิล" })).not.toBeInTheDocument();
+    });
+  });
+
   // ── The note's text: typed when making it, edited here ──────────────────────
   describe("แก้หมายเหตุ", () => {
     const editor = () => screen.getByLabelText("หมายเหตุ (พิมพ์ในใบวางบิล)") as HTMLTextAreaElement;

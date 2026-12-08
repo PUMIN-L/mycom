@@ -23,6 +23,7 @@ vi.mock("@/app/lib/accounting/billingNotes", () => ({
   recordBillingPayment: vi.fn(async () => ({ receipts: [{ id: "re1", docNo: "RE2026110007", title: "ใบเสร็จรับเงิน" }], groupId: "g1" })),
   voidBillingNote: vi.fn(async () => ({ id: "bn1", status: "void" })),
   updateBillingNoteText: vi.fn(async () => ({ id: "bn1", docType: "BN", note: "ใหม่" })),
+  updateBillingNote: vi.fn(async () => ({ id: "bn1", docType: "BN", note: "แก้ทั้งใบ", updatedAt: "2026-11-20T00:00:00.000Z" })),
 }));
 import * as billing from "@/app/lib/accounting/billingNotes";
 vi.mock("@/app/lib/accounting/documents", () => ({ deletionImpact: vi.fn(async () => ({ status: "issued" })) }));
@@ -33,7 +34,7 @@ vi.mock("@/app/lib/accounting/settings", () => ({
 
 import { GET as list, POST as create } from "@/app/api/accounting/billing-notes/route";
 import { GET as openInvoices } from "@/app/api/accounting/billing-notes/open-invoices/route";
-import { GET as getOne, PATCH as editNote } from "@/app/api/accounting/billing-notes/[id]/route";
+import { GET as getOne, PATCH as editNote, PUT as editBillingNote } from "@/app/api/accounting/billing-notes/[id]/route";
 import { POST as pay } from "@/app/api/accounting/billing-notes/[id]/payments/route";
 import { POST as cancel } from "@/app/api/accounting/billing-notes/[id]/void/route";
 
@@ -116,7 +117,17 @@ describe("/api/accounting/billing-notes", () => {
 
   it("lists a customer's open invoices, by record or by name", async () => {
     await openInvoices(req("/api/accounting/billing-notes/open-invoices?buyerName=%E0%B8%A3%E0%B9%89%E0%B8%B2%E0%B8%99"));
-    expect(billing.openInvoicesFor).toHaveBeenCalledWith({ companyId: "", buyerName: "ร้าน" });
+    expect(billing.openInvoicesFor).toHaveBeenCalledWith({ companyId: "", buyerName: "ร้าน" }, undefined);
+  });
+
+  it("passes the note being edited (forNote) so its own invoices are listed with what they are billed at — cut to 64 characters", async () => {
+    await openInvoices(req("/api/accounting/billing-notes/open-invoices?companyId=co1&forNote=bn1"));
+    expect(billing.openInvoicesFor).toHaveBeenLastCalledWith({ companyId: "co1", buyerName: "" }, "bn1");
+    await openInvoices(req(`/api/accounting/billing-notes/open-invoices?companyId=co1&forNote=${"x".repeat(100)}`));
+    expect(vi.mocked(billing.openInvoicesFor).mock.calls[1][1]).toBe("x".repeat(64));
+    // An empty one is no note at all.
+    await openInvoices(req("/api/accounting/billing-notes/open-invoices?companyId=co1&forNote="));
+    expect(vi.mocked(billing.openInvoicesFor).mock.calls[2][1]).toBeUndefined();
   });
 });
 
@@ -166,6 +177,53 @@ describe("/api/accounting/billing-notes/[id]", () => {
     for (const status of [409, 400, 404]) {
       vi.mocked(billing.updateBillingNoteText).mockRejectedValueOnce(new ApiError(status, "ไม่ได้"));
       expect((await editNote(req("/api/accounting/billing-notes/bn1", { method: "PATCH", body: { note: "x" } }), ctx("bn1"))).status).toBe(status);
+    }
+  });
+
+  it("PUT edits the whole note from a cleaned body — each invoice once, the editor named, the page's updatedAt passed for the stale check — 200", async () => {
+    const res = await editBillingNote(
+      req("/api/accounting/billing-notes/bn1", {
+        method: "PUT",
+        body: { companyId: "co1", invoiceIds: ["A", "B", "A"], issueDate: "2026-11-20", creditDays: "45", note: " แก้ใหม่ ", salespersonId: " sp9 ", dueDate: "2026-01-01", expectedUpdatedAt: "2026-11-19T03:00:00.000Z" },
+      }),
+      ctx("bn1")
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+    expect(billing.updateBillingNote).toHaveBeenCalledWith(
+      "bn1",
+      { companyId: "co1", buyerName: "", invoiceIds: ["A", "B"], issueDate: "2026-11-20", creditDays: 45, note: "แก้ใหม่", salespersonId: "sp9" },
+      actor,
+      "2026-11-19T03:00:00.000Z"
+    );
+    // The due date is not the browser's to send.
+    expect(vi.mocked(billing.updateBillingNote).mock.calls[0][1]).not.toHaveProperty("dueDate");
+    expect(await res.json()).toMatchObject({ id: "bn1", note: "แก้ทั้งใบ" });
+  });
+
+  it("PUT without expectedUpdatedAt (or one that is not text) passes none; a long one is cut to 40 characters; no ผู้ขาย sent keeps the note's (null)", async () => {
+    const body = { companyId: "co1", invoiceIds: ["A"], issueDate: "2026-11-20", creditDays: 30, note: "" };
+    await editBillingNote(req("/api/accounting/billing-notes/bn1", { method: "PUT", body }), ctx("bn1"));
+    expect(vi.mocked(billing.updateBillingNote).mock.calls[0][3]).toBeUndefined();
+    expect(vi.mocked(billing.updateBillingNote).mock.calls[0][1]).toMatchObject({ salespersonId: null });
+    await editBillingNote(req("/api/accounting/billing-notes/bn1", { method: "PUT", body: { ...body, expectedUpdatedAt: 12345 } }), ctx("bn1"));
+    expect(vi.mocked(billing.updateBillingNote).mock.calls[1][3]).toBeUndefined();
+    await editBillingNote(req("/api/accounting/billing-notes/bn1", { method: "PUT", body: { ...body, expectedUpdatedAt: "y".repeat(80) } }), ctx("bn1"));
+    expect(vi.mocked(billing.updateBillingNote).mock.calls[2][3]).toBe("y".repeat(40));
+  });
+
+  it("PUT is behind the gate — 401 anonymous, 403 without two-factor — and lets the store's refusals through (a paid note 409, a problem 400, not a note 404)", async () => {
+    vi.mocked(getSession).mockResolvedValue(null);
+    expect((await editBillingNote(req("/api/accounting/billing-notes/bn1", { method: "PUT", body: {} }), ctx("bn1"))).status).toBe(401);
+    vi.mocked(getSession).mockResolvedValue(admin);
+    vi.mocked(getTwoFactorUser).mockResolvedValue({ ...user, totpEnabled: false });
+    expect((await editBillingNote(req("/api/accounting/billing-notes/bn1", { method: "PUT", body: {} }), ctx("bn1"))).status).toBe(403);
+    expect(billing.updateBillingNote).not.toHaveBeenCalled();
+    vi.mocked(getTwoFactorUser).mockResolvedValue(user);
+    const { ApiError } = await import("@/app/lib/apiHelpers");
+    for (const status of [409, 400, 404]) {
+      vi.mocked(billing.updateBillingNote).mockRejectedValueOnce(new ApiError(status, "ไม่ได้"));
+      expect((await editBillingNote(req("/api/accounting/billing-notes/bn1", { method: "PUT", body: { companyId: "co1" } }), ctx("bn1"))).status).toBe(status);
     }
   });
 

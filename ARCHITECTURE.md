@@ -2087,10 +2087,57 @@ see "The old /billing is removed" below). Files:
     `{our company}_{number}_{customer}` ([`billingFileName.ts`](./app/lib/accounting/billingFileName.ts)),
     set as `document.title` on `beforeprint` and given back on `afterprint`
     (as the quotation does).
-  - **Only its text can change after it is made**: `PATCH /api/accounting/billing-notes/[id]`
-    `{ note }` (`updateBillingNoteText`, under the document's lock; refused
-    when cancelled; audited `doc.update`) — "แก้หมายเหตุ" on the note's page. The
-    invoices, the credit and the dates stay as they were handed over.
+  - **A note can be edited after it is made — everything until money is
+    received, then only ผู้ขาย and หมายเหตุ** (owner, 2026-12-08: "แก้ได้ทุกอย่าง
+    จนกว่าจะรับเงิน"). `PUT /api/accounting/billing-notes/[id]` (`updateBillingNote`;
+    the body is the create body, cleaned by `cleanBillingNoteInput`, plus
+    `expectedUpdatedAt`): customer, invoices, date, credit, ผู้ขาย, หมายเหตุ. What an
+    edit changes is the pure `billingNoteEditChanges(before, after)` (customer by
+    record id — a customer typed by hand by name, any case; the invoice list
+    ORDER counts, it is the order money is spread in); `billingEditBlockedByPayment`
+    says which changes a live payment forbids (customer, invoices, date, credit →
+    **409** "ใบวางบิลนี้มีการรับชำระแล้ว — แก้ได้เฉพาะผู้ขายและหมายเหตุ"; the ผู้ขาย and
+    the text pass). **The BN number never changes** (`docNo` and `sellerVersionId`
+    are never in the UPDATE — not even when the date moves to another month). In
+    ONE transaction, in the lock order: the note (`FOR UPDATE`; not a BN 404, void
+    409, `expectedUpdatedAt` ≠ stored `updatedAt` 409 "ถูกแก้ไขไปแล้ว"), then its
+    items and its live-payment count (both locking reads), then — only when the
+    customer or the invoices changed — the new invoice set (one `FOR UPDATE`
+    statement, via `lockedInvoicesFor`, shared with create: each exists and is an
+    INV 404, issued 409, the customer's 400). **Items**: an invoice already on the
+    note keeps the amount it was billed at and need not still owe (it may have
+    been paid directly since); a NEW one must still owe (409) and is billed at what
+    it owes now (total − credited − paid); the rows are deleted and re-inserted
+    in the order given (`sortOrder` 0..n), `totalSatang` is their sum, and the buyer
+    snapshot (customer, address, tax ID with the companies-record fallback, branch,
+    VAT rate) is re-taken from the LATEST invoice of the new set (`buyerSnapshotOf`,
+    shared with create). The new ผู้ขาย must exist (400) — an UNCHANGED id is never
+    checked (an old note may point at a deleted salesperson); none sent keeps the
+    stored one. **Only what changed is written**: `issueDate` / `creditDays` /
+    `dueDate` (= `dueDateOf(issueDate, creditDays)`, the server's own sum) only when
+    the date or credit changed — so an edit of the text leaves an OLD note's typed due
+    date alone. Nothing changed writes nothing and leaves no audit line; otherwise ONE
+    `doc.update` line says only what changed (date, credit, ผู้ขาย names with "–" for
+    none, customer, invoices added / taken off by number, total before → after,
+    "แก้หมายเหตุ"). `PATCH { note }` (`updateBillingNoteText`) stays as the quick
+    "แก้หมายเหตุ" dialog on the note's page. The edit page
+    [`[id]/edit/page.tsx`](./app/accounting/billing-notes/[id]/edit/page.tsx) reads
+    `GET …/[id]` and hands the shared form
+    [`BillingNoteForm`](./app/accounting/billing-notes/BillingNoteForm.tsx)
+    (`mode="new"` is the old create page; `mode="edit"`) the note and `locked` (a
+    live payment — one without `voidedAt`); a cancelled note says so, no form. In
+    edit the form starts from the note: its invoices ticked (the others listed, not
+    ticked — `GET open-invoices?…&forNote=<id>` adds `billedOnThisNoteSatang` to the
+    note's own invoices, leaves the note itself out of "อยู่ในใบวางบิล … แล้ว", and
+    lists the ones that owe nothing now, "ชำระครบแล้ว — คงไว้ในใบวางบิลได้"), each at
+    the amount it stays billed at; the credit as if typed, the ผู้ขาย as if chosen.
+    Changing the customer behaves like a new note for the new customer (all
+    ticked, credit and ผู้ขาย following the invoices), and back to the note's own
+    customer restores the note's own. The same invoices keep the note's own order
+    on save; **locked** sends the note's own invoices, customer, date and credit
+    untouched (only ผู้ขาย and หมายเหตุ can differ) and shows them inside
+    `<fieldset disabled>`. A "แก้ไขใบวางบิล" button on the note's page (not on a cancelled
+    one) leads there; the saved edit returns to the note.
   - **Money received against it** (`recordBillingPayment`, the payment dialog
     with `kind="billing"`): spread over its invoices that still owe, in its
     order (the oldest first) — `spreadBillingPayment`: the withholding by each

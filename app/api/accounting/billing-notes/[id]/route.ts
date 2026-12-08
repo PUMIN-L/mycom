@@ -1,8 +1,8 @@
 import { NextRequest } from "next/server";
 import { withRoute, jsonError, ApiError } from "../../../../lib/apiHelpers";
 import { noStoreJson, requireAccountingUser } from "../../../../lib/accounting/guard";
-import { billingNoteDetail, updateBillingNoteText } from "../../../../lib/accounting/billingNotes";
-import { cleanBillingNoteText } from "../../../../lib/accounting/billingRules";
+import { billingNoteDetail, updateBillingNote, updateBillingNoteText } from "../../../../lib/accounting/billingNotes";
+import { cleanBillingNoteInput, cleanBillingNoteText } from "../../../../lib/accounting/billingRules";
 import { deletionImpact } from "../../../../lib/accounting/documents";
 import { getSellerProfile, getSellerVersion } from "../../../../lib/accounting/settings";
 
@@ -21,8 +21,23 @@ export const GET = withRoute("โหลดใบวางบิลไม่ส�
   return noStoreJson({ ...detail, seller, impact: await deletionImpact(id) });
 });
 
-// PATCH /api/accounting/billing-notes/[id] — { note }: the text under หมายเหตุ,
-// the only thing of a billing note that is edited. Refused once it is
+// PUT /api/accounting/billing-notes/[id] — { companyId | buyerName, invoiceIds,
+// issueDate, creditDays, note, salespersonId?, expectedUpdatedAt? }: edits the
+// whole note — until money is received against it, then only the ผู้ขาย and the
+// text (409 otherwise). The number never changes; the due date is the issue date
+// + creditDays, worked out by the store. `expectedUpdatedAt` is what the edit page
+// opened: a note edited since is a 409. Refused once it is cancelled.
+export const PUT = withRoute("แก้ไขใบวางบิลไม่สำเร็จ", async (request: NextRequest, { params }: Ctx) => {
+  const { actor } = await requireAccountingUser();
+  const { id } = await params;
+  // A body that is not JSON reads as an empty one: the store refuses it (no invoice picked).
+  const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+  const expected = typeof body?.expectedUpdatedAt === "string" ? body.expectedUpdatedAt.slice(0, 40) : undefined;
+  return noStoreJson(await updateBillingNote(id, cleanBillingNoteInput(body), actor, expected));
+});
+
+// PATCH /api/accounting/billing-notes/[id] — { note }: only the text under
+// หมายเหตุ (the edit page's PUT changes the rest). Refused once it is
 // cancelled, or past BILLING_LIMITS.note characters; an empty text takes it off.
 export const PATCH = withRoute("แก้หมายเหตุใบวางบิลไม่สำเร็จ", async (request: NextRequest, { params }: Ctx) => {
   const { actor } = await requireAccountingUser();

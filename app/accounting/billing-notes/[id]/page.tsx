@@ -338,6 +338,11 @@ function BillingNote({ id, onTitle }: { id: string; onTitle: (title: string) => 
             พิมพ์ / บันทึก PDF
           </button>
           {!cancelled && (
+            <Link href={`/accounting/billing-notes/${n.id}/edit`} className="block w-full px-3 py-2.5 rounded-xl border border-sky-200 text-sky-700 font-semibold hover:bg-sky-50 text-center">
+              แก้ไขใบวางบิล
+            </Link>
+          )}
+          {!cancelled && (
             <button type="button" onClick={() => setEditingNote(true)} className="w-full px-3 py-2.5 rounded-xl border border-sky-200 text-sky-700 font-semibold hover:bg-sky-50">
               แก้หมายเหตุ
             </button>
@@ -393,10 +398,10 @@ function BillingNote({ id, onTitle }: { id: string; onTitle: (title: string) => 
 }
 
 /**
- * The note's text — what the paper prints under หมายเหตุ. It is the only part of
- * a billing note that can change after it is made: the invoices, the credit and
- * the date are what the customer was handed. Starts from what is saved each time
- * it opens; a refusal is shown and what was typed stays.
+ * The note's text — what the paper prints under หมายเหตุ. A quick edit of just
+ * this (PATCH { note }); the rest of the note is edited on its own page
+ * (แก้ไขใบวางบิล). Starts from what is saved each time it opens; a refusal is
+ * shown and what was typed stays.
  */
 function EditNoteDialog({ id, saved, onCancel, onDone }: { id: string; saved: string; onCancel: () => void; onDone: () => void }) {
   const [text, setText] = useState(saved);
