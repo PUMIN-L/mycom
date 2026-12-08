@@ -26,19 +26,26 @@ import { useLayoutEffect, useRef, type MouseEventHandler, type ReactNode } from 
  * the observer's own callback — a re-render would paint one frame with the old
  * scale, a flash when a tab brings the sheet on-screen.
  *
- * s = min(1, column ÷ sheet). At 1 nothing is written at all, so a wide screen
- * gets exactly the unwrapped sheet; with no ResizeObserver, or a layout that
- * cannot be measured (a width of 0), likewise.
+ * s = min(maxScale, column ÷ sheet). At 1 nothing is written at all, so a wide
+ * screen gets exactly the unwrapped sheet; with no ResizeObserver, or a layout
+ * that cannot be measured (a width of 0), likewise. `maxScale` is 1 by default
+ * (shrink only — the quotation); the billing note passes more, so on a wide
+ * screen its sheet also GROWS to the column (owner, 2026-12-08: bigger letters
+ * to read) — its print stylesheet takes the scale off again, so the PDF is the
+ * same either way.
  */
 export default function FitToWidth({
   children,
   className = "",
   onClick,
+  maxScale = 1,
 }: {
   /** The sheet: ONE element — it is read as the wrapper's first child. */
   children: ReactNode;
   className?: string;
   onClick?: MouseEventHandler<HTMLDivElement>;
+  /** The most it may GROW the sheet to fill a wide column; 1 (the default) = shrink only. */
+  maxScale?: number;
 }) {
   const probeRef = useRef<HTMLDivElement>(null);
   const outerRef = useRef<HTMLDivElement>(null);
@@ -56,8 +63,8 @@ export default function FitToWidth({
       const sheetW = sheet.offsetWidth;
       const sheetH = sheet.offsetHeight;
       const room = probe.clientWidth;
-      const s = sheetW > 0 && room > 0 ? Math.min(1, Math.floor((room / sheetW) * 10000) / 10000) : 1;
-      if (s >= 1) {
+      const s = sheetW > 0 && room > 0 ? Math.min(Math.max(1, maxScale), Math.floor((room / sheetW) * 10000) / 10000) : 1;
+      if (s === 1) {
         inner.style.transform = "";
         inner.style.transformOrigin = "";
         inner.style.width = "";
@@ -78,7 +85,7 @@ export default function FitToWidth({
     observer.observe(probe); // the column's width (a phone turning, a tab opening)
     observer.observe(sheet); // the sheet's height (a line added, a condition typed)
     return () => observer.disconnect();
-  }, []);
+  }, [maxScale]);
 
   return (
     <>

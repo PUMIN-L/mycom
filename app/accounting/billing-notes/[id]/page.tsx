@@ -31,7 +31,7 @@ export default function BillingNotePage() {
   const { id } = useParams<{ id: string }>();
   const [title, setTitle] = useState("ใบวางบิล");
   return (
-    <AccountingFrame tab="billing" title={title}>
+    <AccountingFrame tab="billing" title={title} wide>
       <BillingNote id={String(id)} onTitle={setTitle} />
     </AccountingFrame>
   );

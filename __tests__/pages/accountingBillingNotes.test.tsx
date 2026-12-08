@@ -104,6 +104,12 @@ describe("making a billing note", () => {
     await screen.findByTestId("billing-candidates");
   }
 
+  it("the module's usual width (only one note's own page is wider)", async () => {
+    await loaded();
+    expect(document.querySelector("main .max-w-7xl")).not.toBeNull();
+    expect(document.querySelector('main [class~="max-w-[100rem]"]')).toBeNull();
+  });
+
   it("lists the customer's invoices still owing, all ticked — says one is on another note — the total following the ticks", async () => {
     await loaded();
     expect(calls("/api/accounting/billing-notes/open-invoices")[0][0]).toContain("companyId=co1");
@@ -199,6 +205,13 @@ describe("one billing note", () => {
     render(<BillingNotePage />);
     await screen.findByTestId("billing-paper");
   }
+
+  it("the page is wider than the module's others, so the paper has room to grow on screen (owner, 2026-12-08: bigger letters to read)", async () => {
+    await loaded();
+    const main = document.querySelector("main")!;
+    expect(main.querySelector('[class~="max-w-[100rem]"]')).not.toBeNull();
+    expect(main.querySelector(".max-w-7xl")).toBeNull();
+  });
 
   it("prints its invoices' ITEMS, the totals the note billed, the credit and the salesperson — and says what they owe now", async () => {
     await loaded();

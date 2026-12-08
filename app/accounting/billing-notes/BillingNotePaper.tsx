@@ -15,7 +15,7 @@ import SellerLogo from "../SellerLogo";
 import FitToWidth from "../../quotation/FitToWidth";
 import { PAPER_PRINT_CSS } from "../paperPrint";
 import { spaceAddressLabels } from "../../lib/thaiAddressSpacing";
-import { BILLING_PAPER_CSS, BILLING_PURPLE } from "./billingPaperStyle";
+import { BILLING_PAPER_CSS, BILLING_PURPLE, BILLING_SCREEN_MAX_SCALE } from "./billingPaperStyle";
 import { measureBillingPaper, type BillingPaperMeasure } from "./measureBillingPaper";
 
 export interface BillingPaperDocument {
@@ -222,12 +222,12 @@ export default function BillingNotePaper({
   );
 
   return (
-    <div data-print-root="" data-testid="billing-paper" className="billing-paper relative mx-auto w-full max-w-[210mm]">
+    <div data-print-root="" data-testid="billing-paper" className="billing-paper relative mx-auto w-full">
       <style>{PAPER_PRINT_CSS}</style>
       <style>{BILLING_PAPER_CSS}</style>
       <section data-testid="billing-copy-original" className="bn-copy">
         {pages.map((page, i) => (
-          <FitToWidth key={i} className="bn-fit">
+          <FitToWidth key={i} className="bn-fit" maxScale={BILLING_SCREEN_MAX_SCALE}>
             {sheet("original", page, i)}
           </FitToWidth>
         ))}
@@ -280,6 +280,13 @@ function Sheet({
         <div aria-hidden="true" className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden">
           <span className="text-[90px] font-black text-red-200/80 -rotate-12 select-none">ยกเลิก</span>
         </div>
+      )}
+
+      {kind === "duplicate" && !measuring && (
+        // The สำเนา's mark: a small purple triangle in the bottom-left corner (BILLING_SHEET.copyCorner).
+        <svg data-testid="billing-copy-corner" aria-hidden="true" className="bn-copy-corner" viewBox="0 0 100 100" preserveAspectRatio="none">
+          <polygon points="0,0 0,100 100,100" fill={BILLING_PURPLE} />
+        </svg>
       )}
 
       <Heading ctx={ctx} original={kind === "original"} ids={ids} />

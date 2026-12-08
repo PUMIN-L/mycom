@@ -84,19 +84,25 @@ export default function AccountingFrame({
   tab,
   title,
   actions,
+  wide = false,
   children,
 }: {
   tab: AccountingTabKey;
   title: string;
   /** Buttons at the right of the title (e.g. สร้างใหม่). */
   actions?: ReactNode;
+  /**
+   * A wider page (100 rem instead of the module's 80): one billing note, so its
+   * paper has room to grow on screen (owner, 2026-12-08: bigger letters to read).
+   */
+  wide?: boolean;
   children: ReactNode;
 }) {
   const { gate, retry } = useAccountingGate();
 
   return (
     <main className="min-h-screen bg-gray-50 pb-32">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8">
+      <div className={`${wide ? "max-w-[100rem]" : "max-w-7xl"} mx-auto px-4 sm:px-6 py-8`}>
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-4">
           <div className="min-w-0">
             <p className="text-sm text-gray-500 mb-1">ระบบบัญชี</p>

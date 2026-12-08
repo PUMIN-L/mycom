@@ -22,6 +22,17 @@ export const BILLING_PURPLE = "#754595";
 export const BILLING_LINE = "#d5d5d5";
 
 /**
+ * On screen each sheet of the original fits its column — shrinking on a phone and,
+ * on a wide screen, GROWING up to this (owner, 2026-12-08: "ในเว็ปให้ขยายใบวางบิล
+ * ให้ตัวใหญ่ขึ้นเพื่ออ่านง่ายๆหน่อย แต่ใน pdf เหมือนเดิม"): 15 px letters up to 22.5 px.
+ * Printing takes the scale off (`[data-fit]` in the print rules), so the PDF is the same.
+ */
+export const BILLING_SCREEN_MAX_SCALE = 1.5;
+
+/** A4's height: the copy's corner is placed from the paper's bottom edge (a sheet starts at the paper's top). */
+const A4_HEIGHT_MM = 297;
+
+/**
  * The font is CS ChatThai (© 2014 Chanok Samiti, BoonUni — CC BY 4.0; the
  * attribution is public/fonts/cs-chatthai/CREDITS.txt). Used by this paper only.
  * Nothing on the paper is bold, so only the regular face is ever loaded; the
@@ -111,6 +122,7 @@ export const BILLING_PAPER_CSS = `
 .billing-paper .bn-note { margin-top: 17.5px; }
 .billing-paper .bn-sign { position: absolute; top: ${BILLING_SHEET.signTopPx}px; left: ${BILLING_SHEET.sideMarginMm}mm; right: ${BILLING_SHEET.sideMarginMm}mm; display: flex; justify-content: space-between; }
 .billing-paper .bn-pageno { position: absolute; top: ${BILLING_SHEET.pageNumberTopPx}px; left: ${BILLING_SHEET.sideMarginMm}mm; }
+.billing-paper .bn-copy-corner { position: absolute; left: ${BILLING_SHEET.copyCorner.insetMm}mm; top: ${A4_HEIGHT_MM - BILLING_SHEET.copyCorner.insetMm - BILLING_SHEET.copyCorner.sizeMm}mm; width: ${BILLING_SHEET.copyCorner.sizeMm}mm; height: ${BILLING_SHEET.copyCorner.sizeMm}mm; }
 .billing-paper .bn-sig-pair { display: flex; gap: 13.33px; margin-top: 75.3px; }
 .billing-paper .bn-sig-box { width: 126.67px; }
 .billing-paper .bn-sig-line { border-top: 1px solid ${BILLING_LINE}; }

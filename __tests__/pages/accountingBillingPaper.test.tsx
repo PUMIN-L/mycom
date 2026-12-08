@@ -106,12 +106,19 @@ describe("one print root, both copies", () => {
     }
   });
 
-  it("no corner: neither the purple triangle nor the copy's number — on either copy, and nothing of it left in the styles", () => {
+  it("no top-right corner: neither the purple triangle nor the copy's number — on either copy, and nothing of it left in the styles", () => {
     const { container } = render(paper());
     expect(container.querySelector('[data-testid="billing-corner"]')).toBeNull();
-    expect(container.querySelector("svg")).toBeNull();
-    expect(container.querySelector("polygon")).toBeNull();
-    expect(BILLING_PAPER_CSS).not.toMatch(/bn-corner|--bn-pad/);
+    expect(BILLING_PAPER_CSS).not.toMatch(/\.bn-corner\b|--bn-pad/);
+    // The original carries no triangle at all. The copy carries ONE drawing per sheet — the small mark in its
+    // BOTTOM-LEFT corner the owner asked for on 2026-12-08 (accountingBillingPages.test.tsx), not the old top-right one.
+    expect(container.querySelector('[data-testid="billing-copy-original"] svg, [data-testid="billing-copy-original"] polygon')).toBeNull();
+    const copySvgs = [...container.querySelectorAll('[data-testid="billing-copy-duplicate"] svg')];
+    expect(copySvgs.length).toBeGreaterThan(0);
+    for (const svg of copySvgs) {
+      expect(svg.getAttribute("data-testid")).toBe("billing-copy-corner");
+      expect(svg.textContent).toBe("");
+    }
     // The only lone 1 / 2 on a copy are the table's own (the # column and the quantity) — never a number floating at the top.
     for (const kind of ["original", "duplicate"]) {
       const copy = container.querySelector(`[data-testid="billing-copy-${kind}"]`)!;

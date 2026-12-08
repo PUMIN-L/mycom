@@ -1019,7 +1019,9 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
     `FitToWidth` wraps the sheet — never the sheet itself: its
     `offsetWidth` / `offsetHeight` ignore an ancestor's transform, and the PDF's
     clones go to `<body>`, outside the wrapper. A `ResizeObserver` (guarded:
-    none, no scaling) writes `scale(s)`, s = min(1, column ÷ sheet), from the
+    none, no scaling) writes `scale(s)`, s = min(maxScale, column ÷ sheet) —
+    `maxScale` 1 by default, shrink only, as here; the billing note passes 1.5 so
+    its sheet also grows (§8g) — from the
     top left onto an inner box and the scaled size onto the outer one — straight
     to the DOM in its callback, so there is no re-render and no frame with the
     old scale. It watches a 0-height probe for the column's width (our own
@@ -1938,9 +1940,15 @@ see "The old /billing is removed" below). Files:
     BOTH settings, `printBackground` false and true), the title 28 px, ต้นฉบับ / สำเนา 16 px, line-height
     1.165 (the sample's 13.1 pt pitch), every rule 1 px #d5d5d5; no grey text, no
     `text-xs`/`text-base` anywhere (a test fails on a font-bold/semibold class or a
-    text-size/grey utility on any element but the stamp). **No corner** — neither
-    the purple triangle nor a number (the copy's word, ต้นฉบับ / สำเนา, is the only
-    mark). **The heading**: seller (our logo BESIDE our name, as before) and
+    text-size/grey utility on any element but the stamp). **No top-right corner** —
+    neither FlowAccount's purple triangle nor a number. **The copy's corner (owner,
+    2026-12-08)**: every sheet of the สำเนา — never the ต้นฉบับ — has a small purple
+    right-angled triangle in its BOTTOM-LEFT corner (`BILLING_SHEET.copyCorner`: 6 mm
+    a side, the right angle 4 mm in from the paper's left and bottom edges, inside
+    what a printer prints; the whole of it ends at 10 mm, 2.7 mm before "หน้าที่ n/N"
+    at the 12.7 mm margin — 8 mm a side came within 0.7 mm and read as touching it).
+    An inline `<svg>` in `BILLING_PURPLE`, absolutely placed, so it takes no room and
+    moves nothing; not drawn in the measurer. **The heading**: seller (our logo BESIDE our name, as before) and
     customer on the left, the title block 79.7 mm wide on the right (its edge 7.3 mm
     inside the margin) with rules above and below its five rows; no rule under the
     heading. **Round 3 (2026-12-08)**: the seller block (logo, name, address, tax ID,
@@ -2034,7 +2042,18 @@ see "The old /billing is removed" below). Files:
     layout engine such as jsdom) the paper is ONE flowing sheet with everything.
     On screen each sheet of the original sits in
     [`FitToWidth`](./app/quotation/FitToWidth.tsx) (a phone shows the A4 sheet
-    scaled to the column); printing resets that scale for this paper only. The
+    scaled to the column) with `maxScale` = `BILLING_SCREEN_MAX_SCALE` (1.5), so a
+    wide screen shows it GROWN to the column, up to 1.5× (owner, 2026-12-08: bigger
+    letters to read on screen, the PDF exactly as before). The note's page passes
+    `wide` to `AccountingFrame` (100 rem instead of the module's 80) for the room —
+    measured in Chrome: 1.11× at a 1280 px window, 1.31× at 1440, 1.5× from about
+    1900 px up, 0.43× on a 390 px phone; the letters are redrawn crisp at the scale,
+    not stretched. The paper's root has no 210 mm cap (each sheet is 210 mm itself).
+    Growing needs a column that does NOT shrink to its content: under a fit-content
+    or flex-ROW ancestor the column is exactly the sheet (794 px) and nothing grows
+    (the real page is body flex-col → block → grid `1fr`). Printing resets that
+    scale for this paper only — a PDF printed from the 1.5× screen has every text
+    run where the 1× one has it, in all eight test cases. The
     ยกเลิก stamp is on every sheet. A closing sheet's body is limited to the room
     above the signatures, so a long note is **clipped there** rather than printed
     over them (about 31 lines on a sheet of its own; `BILLING_LIMITS.note` is 1000
@@ -2047,7 +2066,7 @@ see "The old /billing is removed" below). Files:
     with no spaces: 25–35 lines, it fits one sheet; the description cell has
     `overflow-wrap: anywhere`, so an unbroken string wraps instead of running over
     the figures — only an absurd 500 × "W", 46 lines, is taller than a sheet and is
-    clipped at its foot) and a 1000-character note. Not copied: the purple corner, the footer
+    clipped at its foot) and a 1000-character note. Not copied: the purple top-right corner, the footer
     text, and FlowAccount's glitch of dropping the หัก ณ ที่จ่าย column from the
     repeated head on page 2 (ours keeps every column); an invoice's sub-heading is
     not repeated on a sheet that continues its rows. One button, "พิมพ์ / บันทึก PDF",
