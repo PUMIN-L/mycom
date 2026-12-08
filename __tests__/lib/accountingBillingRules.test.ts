@@ -11,6 +11,8 @@
 import { describe, it, expect } from "vitest";
 import {
   BILLING_LIMITS,
+  BILLING_STATUS_LABELS,
+  BILLING_STATUS_STYLES,
   billingCreditOf,
   billingEditBlockedByPayment,
   billingEditChanged,
@@ -25,10 +27,15 @@ import {
   firstBillingProblem,
   spreadBillingPayment,
   suggestedBillingWhtSatang,
+  typedBillingInputOf,
+  typedBillingNoteChanges,
   type BilledInvoice,
   type BillingNoteEditChanges,
   type BillingNoteEditState,
+  type TypedBillingNoteChanges,
+  type TypedBillingState,
 } from "@/app/lib/accounting/billingRules";
+import type { InvoiceInput } from "@/app/lib/accounting/invoiceRules";
 
 describe("cleanBillingNoteInput / billingNoteProblems", () => {
   it("takes each invoice once, in the order given", () => {
@@ -267,5 +274,124 @@ describe("billingStatusOf", () => {
     // Billed after half was paid: nothing has come in since.
     expect(billingStatusOf({ status: "issued" }, [inv(100, 50, 50)])).toBe("open");
     expect(billingStatusOf({ status: "void" }, [inv(100, 100, 100)])).toBe("cancelled");
+  });
+});
+
+// ── A note of typed items (owner, 2026-12-08: "ใบวางบิลสร้างใหม่เองได้โดยที่ไม่ต้องมีใบแจ้งหนี้ค้างชำระ") ──
+describe("typedBillingInputOf — what a note of typed items does not carry is forced off", () => {
+  const typed: InvoiceInput = {
+    issueDate: "2026-12-08", creditDays: 30, companyId: "co1", customerId: "c1", salespersonId: "sp1", buyerName: "บริษัท เอ จำกัด",
+    buyerAddress: "1 ถนนงามวงศ์วาน", buyerTaxId: "0107537000114", buyerBranch: "00000", priceMode: "inclusive", discountSatang: 500,
+    isTaxInvoice: true, customerPoNo: "PO-1", projectName: "โครงการ", note: "นัดรับเช็ค", salesOrderId: "so1", depositSatang: 10000,
+    lines: [
+      { lineType: "goods", productId: "p1", name: "เครื่องชั่ง", qty: 2, unit: "เครื่อง", unitPriceSatang: 100000, discountSatang: 1000, isMachine: true, serials: "SN-1, SN-2", warrantyMonths: 12, sourceLineId: "L1" },
+      { lineType: "service", productId: "", name: "ติดตั้ง", qty: 1, unit: "งาน", unitPriceSatang: 50000, discountSatang: 0, isMachine: false, serials: "", warrantyMonths: null },
+    ],
+  };
+
+  it("no tax invoice, no customer PO no., no project name, no customer PO link, no deposit", () => {
+    const out = typedBillingInputOf(typed);
+    expect([out.isTaxInvoice, out.customerPoNo, out.projectName, out.salesOrderId, out.depositSatang]).toEqual([false, "", "", "", 0]);
+  });
+
+  it("on every line: no machine, no serials, no warranty, no PO line to deliver", () => {
+    const out = typedBillingInputOf(typed);
+    for (const l of out.lines) expect([l.isMachine, l.serials, l.warrantyMonths, l.sourceLineId]).toEqual([false, "", null, ""]);
+  });
+
+  it("everything else is untouched — the customer, date, credit, ผู้ขาย, price mode, discounts, note, and each line's items and money", () => {
+    const out = typedBillingInputOf(typed);
+    expect(out).toMatchObject({
+      issueDate: "2026-12-08", creditDays: 30, companyId: "co1", customerId: "c1", salespersonId: "sp1", buyerName: "บริษัท เอ จำกัด",
+      buyerAddress: "1 ถนนงามวงศ์วาน", buyerTaxId: "0107537000114", buyerBranch: "00000", priceMode: "inclusive", discountSatang: 500, note: "นัดรับเช็ค",
+    });
+    expect(out.lines.map((l) => [l.lineType, l.productId, l.name, l.qty, l.unit, l.unitPriceSatang, l.discountSatang])).toEqual([
+      ["goods", "p1", "เครื่องชั่ง", 2, "เครื่อง", 100000, 1000],
+      ["service", "", "ติดตั้ง", 1, "งาน", 50000, 0],
+    ]);
+  });
+
+  it("does not change what it was given", () => {
+    typedBillingInputOf(typed);
+    expect(typed.isTaxInvoice).toBe(true);
+    expect(typed.lines[0].isMachine).toBe(true);
+  });
+});
+
+describe("typedBillingNoteChanges — what an edit of a note of typed items changes", () => {
+  const before: TypedBillingState = {
+    companyId: "co1", customerId: "c1", buyerName: "บริษัท เอ จำกัด", buyerAddress: "1 ถนนงามวงศ์วาน", buyerTaxId: "0107537000114", buyerBranch: "00000",
+    issueDate: "2026-12-08", creditDays: 30, salespersonId: "sp1", priceMode: "exclusive", discountSatang: 0, note: "นัดรับเช็ค",
+    lines: [
+      { lineType: "goods", productId: "p1", name: "เครื่องชั่ง", qty: 2, unit: "เครื่อง", unitPriceSatang: 100000, discountSatang: 0 },
+      { lineType: "service", productId: "", name: "ติดตั้ง", qty: 1, unit: "งาน", unitPriceSatang: 50000, discountSatang: 0 },
+    ],
+  };
+  const none: TypedBillingNoteChanges = { customer: false, issueDate: false, creditDays: false, salesperson: false, priceMode: false, discount: false, lines: false, note: false };
+  const copy = (): TypedBillingState => ({ ...before, lines: before.lines.map((l) => ({ ...l })) });
+
+  it("the same state changes nothing — qty compared as numbers (the database's '2.00' is 2)", () => {
+    expect(typedBillingNoteChanges(before, copy())).toEqual(none);
+    const stored = copy();
+    stored.lines[0].qty = Number("2.00");
+    expect(typedBillingNoteChanges(before, stored)).toEqual(none);
+  });
+
+  it("each of the six customer fields on its own is a change of the customer", () => {
+    for (const field of ["companyId", "customerId", "buyerName", "buyerAddress", "buyerTaxId", "buyerBranch"] as const) {
+      expect(typedBillingNoteChanges(before, { ...copy(), [field]: "อื่น" })).toEqual({ ...none, customer: true });
+    }
+  });
+
+  it("the date, the credit, the ผู้ขาย, the price mode, the bill discount and the note — each on its own", () => {
+    expect(typedBillingNoteChanges(before, { ...copy(), issueDate: "2026-12-09" })).toEqual({ ...none, issueDate: true });
+    expect(typedBillingNoteChanges(before, { ...copy(), creditDays: 45 })).toEqual({ ...none, creditDays: true });
+    expect(typedBillingNoteChanges(before, { ...copy(), salespersonId: "sp2" })).toEqual({ ...none, salesperson: true });
+    expect(typedBillingNoteChanges(before, { ...copy(), salespersonId: "" })).toEqual({ ...none, salesperson: true });
+    expect(typedBillingNoteChanges(before, { ...copy(), priceMode: "inclusive" })).toEqual({ ...none, priceMode: true });
+    expect(typedBillingNoteChanges(before, { ...copy(), discountSatang: 100 })).toEqual({ ...none, discount: true });
+    expect(typedBillingNoteChanges(before, { ...copy(), note: "" })).toEqual({ ...none, note: true });
+  });
+
+  it("the lines: a longer or shorter list, and any field of any line", () => {
+    expect(typedBillingNoteChanges(before, { ...copy(), lines: [before.lines[0]] })).toEqual({ ...none, lines: true });
+    expect(typedBillingNoteChanges(before, { ...copy(), lines: [...before.lines, { ...before.lines[0] }] })).toEqual({ ...none, lines: true });
+    for (const patch of [
+      { lineType: "goods" }, { productId: "p2" }, { name: "ติดตั้งใหม่" }, { qty: 3 }, { unit: "ชิ้น" }, { unitPriceSatang: 50100 }, { discountSatang: 1 },
+    ]) {
+      const after = copy();
+      after.lines[1] = { ...after.lines[1], ...patch };
+      expect(typedBillingNoteChanges(before, after)).toEqual({ ...none, lines: true });
+    }
+  });
+
+  it("the ORDER of the lines counts — it is the order they print in", () => {
+    expect(typedBillingNoteChanges(before, { ...copy(), lines: [before.lines[1], before.lines[0]] })).toEqual({ ...none, lines: true });
+  });
+
+  it("billingEditChanged says whether any one of them changed", () => {
+    expect(billingEditChanged(none)).toBe(false);
+    for (const key of Object.keys(none) as (keyof TypedBillingNoteChanges)[]) expect(billingEditChanged({ ...none, [key]: true })).toBe(true);
+  });
+});
+
+describe("billingStatusOf — a note of typed items is a statement (แจ้งยอด)", () => {
+  it("kind items → statement, whatever its invoices say (it has none)", () => {
+    expect(billingStatusOf({ status: "issued", kind: "items" }, [])).toBe("statement");
+  });
+
+  it("cancelled still wins", () => {
+    expect(billingStatusOf({ status: "void", kind: "items" }, [])).toBe("cancelled");
+  });
+
+  it("kind invoices, or no kind (every caller before), is derived from the invoices as ever", () => {
+    expect(billingStatusOf({ status: "issued", kind: "invoices" }, [{ totalSatang: 100, paidSatang: 0, billedSatang: 100 }])).toBe("open");
+    expect(billingStatusOf({ status: "issued" }, [{ totalSatang: 100, paidSatang: 100, billedSatang: 100 }])).toBe("paid");
+    expect(billingStatusOf({ status: "issued" }, [])).toBe("open");
+  });
+
+  it("แจ้งยอด has its label and its violet badge", () => {
+    expect(BILLING_STATUS_LABELS.statement).toBe("แจ้งยอด");
+    expect(BILLING_STATUS_STYLES.statement).toBe("bg-violet-50 text-violet-700");
   });
 });

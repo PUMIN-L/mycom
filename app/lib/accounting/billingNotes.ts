@@ -6,9 +6,9 @@ import { ApiError } from "../apiHelpers";
 import { bangkokDateString, formatDisplayDate } from "../dateFormat";
 import { allocateDocNo } from "./numbering";
 import { writeAudit } from "./audit";
-import { getSellerProfile } from "./settings";
-import { formatSatang, mulDivRound } from "./money";
-import { getAccDocument, likeEscape, type AccDocument } from "./documents";
+import { getSellerProfile, getVatRate } from "./settings";
+import { computeTotals, formatSatang, mulDivRound, type DocTotals } from "./money";
+import { columnsOf, getAccDocument, likeEscape, replaceLines, type AccDocument } from "./documents";
 import { recomputePaidSatang, syncSaleReceiptRef } from "./paymentLedger";
 import {
   BILLING_LIMITS,
@@ -22,13 +22,17 @@ import {
   cleanBillingNoteText,
   firstBillingProblem,
   spreadBillingPayment,
+  typedBillingInputOf,
+  typedBillingNoteChanges,
   type BilledInvoice,
   type BillingNoteEditState,
   type BillingNoteInput,
+  type BillingNoteKind,
   type BillingStatus,
+  type TypedBillingState,
 } from "./billingRules";
-import { dueDateOf } from "./invoiceRules";
-import type { BillingInvoicePaper, PaperLineIn } from "./billingPaperTotals";
+import { dueDateOf, invoiceProblems, type InvoiceInput } from "./invoiceRules";
+import type { BillingInvoicePaper, PaperInvoiceIn, PaperLineIn } from "./billingPaperTotals";
 import { firstPaymentProblem, methodLabel, paymentProblems, receiptTitle, serviceBaseSatang, type PaymentInput } from "./paymentRules";
 import { assertBankAccountUsable, insertPaymentTx, insertReceiptTx, listPaymentsWhere, vatOnLivePayments, type AccPayment } from "./payments";
 
@@ -47,6 +51,15 @@ import { assertBankAccountUsable, insertPaymentTx, insertReceiptTx, listPayments
 // the billing note first too, so they queue behind each other. Editing a note
 // (`updateBillingNote`) follows the same order: the note, its items and live
 // payments, then the new invoice set.
+//
+// A BN can also be made of TYPED ITEMS, with no invoice (owner, 2026-12-08:
+// "ใบวางบิลสร้างใหม่เองได้โดยที่ไม่ต้องมีใบแจ้งหนี้ค้างชำระ"): its items are its own
+// `acc_document_lines`, typed as an invoice's are, and its money columns are the server's own
+// `computeTotals`. It is a statement only (แจ้งยอด) — no receivable, no sale, and no payment can
+// be recorded against it; money is received on an invoice issued for it. The kind is never
+// stored: a note with lines of its own is "items", one with `acc_billing_items` is "invoices".
+// `createTypedBillingNote` / `updateTypedBillingNote` are its writers (the same lock order: the
+// note first, then its lines); `updateBillingNote` refuses one.
 
 interface Actor {
   userId: string;
@@ -319,6 +332,9 @@ export async function updateBillingNote(id: string, input: BillingNoteInput, act
     if (!bn || bn.docType !== "BN") throw new ApiError(404, "ไม่พบใบวางบิลนี้");
     if (bn.status === "void") throw new ApiError(409, "ใบวางบิลนี้ถูกยกเลิกแล้ว — แก้ไขไม่ได้");
     if (expectedUpdatedAt && str(bn.updatedAt) !== expectedUpdatedAt) throw new ApiError(409, "ใบวางบิลนี้ถูกแก้ไขไปแล้ว — กรุณาเปิดหน้านี้ใหม่");
+    // A note of typed items has lines of its own: this form (invoices) must never give it billing items.
+    const [own] = await run(conn, "SELECT COUNT(*) AS n FROM acc_document_lines WHERE documentId = ? FOR UPDATE", [id]);
+    if (num(own?.n) > 0) throw new ApiError(409, "ใบวางบิลนี้เป็นแบบพิมพ์รายการเอง — แก้รายการได้ที่หน้าแก้ไขของใบนี้");
     // Locking reads: what the decision below rests on must be what is committed NOW, not a snapshot.
     const items = await run(conn, "SELECT invoiceId, amountSatang FROM acc_billing_items WHERE billingNoteId = ? ORDER BY sortOrder ASC FOR UPDATE", [id]);
     const [live] = await run(conn, "SELECT COUNT(*) AS n FROM acc_payments WHERE billingNoteId = ? AND voidedAt IS NULL FOR UPDATE", [id]);
@@ -423,6 +439,184 @@ export async function updateBillingNote(id: string, input: BillingNoteInput, act
   return (await getAccDocument(id))!;
 }
 
+// ── A note of typed items — no invoice ───────────────────────────────────────
+
+/**
+ * What a note of typed items is made of, checked: the invoice's own rules for its header and
+ * items (the same words), what a note does not carry forced off, the totals the SERVER works out
+ * (never the browser's) at the accounting settings' VAT rate, and a total above 0 baht.
+ */
+async function typedBillingPlan(raw: InvoiceInput): Promise<{ input: InvoiceInput; vatRate: number; totals: DocTotals }> {
+  const input = typedBillingInputOf(raw);
+  const vatRate = await getVatRate();
+  const problem = invoiceProblems(input, vatRate).first;
+  if (problem) throw new ApiError(400, problem);
+  const totals = computeTotals({ lines: input.lines, discountSatang: input.discountSatang, depositSatang: 0, priceMode: input.priceMode, vatRate });
+  if (totals.totalSatang <= 0) throw new ApiError(400, "ยอดรวมต้องมากกว่า 0 บาท");
+  return { input, vatRate, totals };
+}
+
+/**
+ * Makes a billing note of typed items (owner, 2026-12-08): its number, its items as the lines of
+ * the note, the server's own totals — in ONE transaction. It bills no invoice (no
+ * `acc_billing_items`), is no receivable and no sale, and money cannot be received against it.
+ * A ผู้ขาย chosen must exist — checked before the number is taken, so none is spent.
+ */
+export async function createTypedBillingNote(rawInput: InvoiceInput, actor: Actor): Promise<AccDocument> {
+  const { input, vatRate, totals } = await typedBillingPlan(rawInput);
+  // It prints our company as it is now — and keeps pointing at that version.
+  const { versionId } = await getSellerProfile();
+  if (!versionId) throw new ApiError(409, "ยังไม่ได้ตั้งข้อมูลบริษัทสำหรับพิมพ์บนเอกสาร — ไปที่ ตั้งค่าบัญชี ก่อน");
+  const id = await withTransaction(async (conn) => {
+    let salespersonName = "";
+    if (input.salespersonId) {
+      const [sp] = await run(conn, "SELECT id, name FROM salespeople WHERE id = ? LIMIT 1", [input.salespersonId]);
+      if (!sp) throw new ApiError(400, "ไม่พบเซลล์ที่เลือก — อาจถูกลบไปแล้ว กรุณาเลือกผู้ขายใหม่");
+      salespersonName = str(sp.name).trim();
+    }
+    const docNo = await allocateDocNo(conn, "BN", input.issueDate);
+    const docId = crypto.randomUUID();
+    const now = new Date().toISOString();
+    const row: Record<string, unknown> = {
+      id: docId,
+      docType: "BN",
+      docNo,
+      status: "issued",
+      source: "internal",
+      // The header columns as an invoice's are worked out — the due date is the server's own sum of the credit.
+      ...columnsOf(input, totals, vatRate),
+      sellerVersionId: versionId,
+      issuedAt: now,
+      issuedBy: actor.username,
+      createdAt: now,
+      createdBy: actor.username,
+      updatedAt: now,
+    };
+    const keys = Object.keys(row);
+    await conn.query(`INSERT INTO acc_documents (${keys.join(", ")}) VALUES (${keys.map(() => "?").join(", ")})`, Object.values(row));
+    await replaceLines(conn, docId, input.lines);
+    await writeAudit(conn, {
+      ...actor,
+      action: "doc.issue",
+      documentId: docId,
+      docNo,
+      detail: `ออกใบวางบิล (พิมพ์รายการเอง) · ${input.buyerName} · ${input.lines.length} รายการ · ${formatSatang(totals.totalSatang)} บาท · เครดิต ${input.creditDays} วัน · ครบกำหนด ${formatDisplayDate(dueDateOf(input.issueDate, input.creditDays) ?? "")}${salespersonName ? ` · ผู้ขาย ${salespersonName}` : ""}`,
+    });
+    return docId;
+  });
+  return (await getAccDocument(id))!;
+}
+
+/**
+ * Edits a billing note of typed items (owner, 2026-12-08: everything — the customer, the
+ * items, the date, the credit, the ผู้ขาย, the text — there is no money against it to protect).
+ * The number never changes. In ONE transaction, the note locked first, then its own lines;
+ * `expectedUpdatedAt` (what the page opened) turns an edit over someone else's newer one into a 409.
+ * Nothing changed writes nothing and leaves no line in the history; otherwise ONE UPDATE with
+ * the server's own totals, the items rewritten only when they changed, and ONE history line.
+ * A note that bills invoices (no lines of its own) is refused — it has its own form.
+ */
+export async function updateTypedBillingNote(id: string, rawInput: InvoiceInput, actor: Actor, expectedUpdatedAt?: string): Promise<AccDocument> {
+  const { input, vatRate, totals } = await typedBillingPlan(rawInput);
+  await withTransaction(async (conn) => {
+    const [bn] = await run(
+      conn,
+      `SELECT id, docType, status, docNo, issueDate, creditDays, companyId, customerId, salespersonId, buyerName, buyerAddress, buyerTaxId, buyerBranch,
+              priceMode, discountSatang, totalSatang, note, updatedAt
+         FROM acc_documents WHERE id = ? FOR UPDATE`,
+      [id]
+    );
+    if (!bn || bn.docType !== "BN") throw new ApiError(404, "ไม่พบใบวางบิลนี้");
+    if (bn.status === "void") throw new ApiError(409, "ใบวางบิลนี้ถูกยกเลิกแล้ว — แก้ไขไม่ได้");
+    if (expectedUpdatedAt && str(bn.updatedAt) !== expectedUpdatedAt) throw new ApiError(409, "ใบวางบิลนี้ถูกแก้ไขไปแล้ว — กรุณาเปิดหน้านี้ใหม่");
+    // A locking read: what the decision below rests on must be what is committed NOW, not a snapshot.
+    const stored = await run(
+      conn,
+      "SELECT lineType, productId, name, qty, unit, unitPriceSatang, discountSatang FROM acc_document_lines WHERE documentId = ? ORDER BY sortOrder ASC FOR UPDATE",
+      [id]
+    );
+    if (stored.length === 0) throw new ApiError(409, "ใบวางบิลนี้วางบิลจากใบแจ้งหนี้ — แก้ได้ที่ฟอร์มใบวางบิลจากใบแจ้งหนี้");
+
+    const before: TypedBillingState = {
+      companyId: str(bn.companyId),
+      customerId: str(bn.customerId),
+      buyerName: str(bn.buyerName),
+      buyerAddress: str(bn.buyerAddress),
+      buyerTaxId: str(bn.buyerTaxId),
+      buyerBranch: str(bn.buyerBranch),
+      issueDate: str(bn.issueDate),
+      creditDays: num(bn.creditDays),
+      salespersonId: str(bn.salespersonId),
+      priceMode: bn.priceMode === "inclusive" ? "inclusive" : "exclusive",
+      discountSatang: num(bn.discountSatang),
+      note: str(bn.note),
+      lines: stored.map((l) => ({
+        lineType: str(l.lineType),
+        productId: str(l.productId),
+        name: str(l.name),
+        qty: num(l.qty),
+        unit: str(l.unit),
+        unitPriceSatang: num(l.unitPriceSatang),
+        discountSatang: num(l.discountSatang),
+      })),
+    };
+    const after: TypedBillingState = {
+      companyId: input.companyId,
+      customerId: input.customerId,
+      buyerName: input.buyerName,
+      buyerAddress: input.buyerAddress,
+      buyerTaxId: input.buyerTaxId,
+      buyerBranch: input.buyerBranch,
+      issueDate: input.issueDate,
+      creditDays: input.creditDays,
+      salespersonId: input.salespersonId,
+      priceMode: input.priceMode,
+      discountSatang: input.discountSatang,
+      note: input.note,
+      lines: input.lines.map((l) => ({
+        lineType: l.lineType,
+        productId: l.productId,
+        name: l.name,
+        qty: l.qty,
+        unit: l.unit,
+        unitPriceSatang: l.unitPriceSatang,
+        discountSatang: l.discountSatang,
+      })),
+    };
+    const changes = typedBillingNoteChanges(before, after);
+    if (!billingEditChanged(changes)) return;
+
+    // ผู้ขาย: a new one must be there; an unchanged one is never checked (an old note may point at a deleted salesperson).
+    const peopleNames = new Map<string, string>();
+    if (changes.salesperson) {
+      const wanted = [before.salespersonId, after.salespersonId].filter(Boolean);
+      if (wanted.length > 0) {
+        for (const sp of await run(conn, `SELECT id, name FROM salespeople WHERE id IN (${marks(wanted.length)})`, wanted)) peopleNames.set(String(sp.id), str(sp.name).trim());
+      }
+      if (after.salespersonId && !peopleNames.has(after.salespersonId)) throw new ApiError(400, "ไม่พบเซลล์ที่เลือก — อาจถูกลบไปแล้ว กรุณาเลือกผู้ขายใหม่");
+    }
+
+    const parts: string[] = [];
+    if (changes.issueDate) parts.push(`วันที่ ${formatDisplayDate(before.issueDate)} → ${formatDisplayDate(after.issueDate)}`);
+    if (changes.creditDays) parts.push(`เครดิต ${before.creditDays} → ${after.creditDays} วัน`);
+    if (changes.salesperson) parts.push(`ผู้ขาย ${peopleNames.get(before.salespersonId) || "–"} → ${peopleNames.get(after.salespersonId) || "–"}`);
+    if (changes.customer) parts.push(before.buyerName !== after.buyerName ? `ลูกค้า ${before.buyerName} → ${after.buyerName}` : `แก้ข้อมูลลูกค้า ${before.buyerName}`);
+    if (changes.lines || changes.priceMode || changes.discount) parts.push("แก้รายการ");
+    if (totals.totalSatang !== num(bn.totalSatang)) parts.push(`ยอด ${formatSatang(num(bn.totalSatang))} → ${formatSatang(totals.totalSatang)} บาท`);
+    if (changes.note) parts.push("แก้หมายเหตุ");
+
+    // The header columns as an invoice's are worked out (totals included — the server's own); the
+    // number (`docNo`) and the company's version are never in this list.
+    const row: Record<string, unknown> = { ...columnsOf(input, totals, vatRate), updatedAt: new Date().toISOString() };
+    const keys = Object.keys(row);
+    await conn.query(`UPDATE acc_documents SET ${keys.map((k) => `${k} = ?`).join(", ")} WHERE id = ?`, [...Object.values(row), id]);
+    // The items only when they changed (their order counts).
+    if (changes.lines) await replaceLines(conn, id, input.lines);
+    await writeAudit(conn, { ...actor, action: "doc.update", documentId: id, docNo: strOrNull(bn.docNo), detail: ["แก้ไขใบวางบิล", ...parts].join(" · ") });
+  });
+  return (await getAccDocument(id))!;
+}
+
 export const BILLING_VOID_REASON_MAX = BILLING_LIMITS.voidReason;
 
 /**
@@ -480,9 +674,13 @@ export interface BillingNoteRow {
   dueDate: string | null;
   buyerName: string;
   totalSatang: number;
-  /** What its invoices still owe now. */
+  /** What its invoices still owe now (a note of typed items owes nothing — it is a statement). */
   outstandingSatang: number;
   invoiceCount: number;
+  /** "items": typed items of its own, no invoice. "invoices": bills a customer's open invoices. */
+  kind: BillingNoteKind;
+  /** How many items of its own it has (0 for a note of invoices). */
+  lineCount: number;
 }
 
 /** Billed invoices of `noteIds`, with how they stand now — read in one go. */
@@ -529,20 +727,31 @@ export async function listBillingNotes(opts: { from?: string; to?: string; q?: s
     `SELECT id, docNo, status, issueDate, dueDate, buyerName, totalSatang FROM acc_documents WHERE ${where.join(" AND ")} ORDER BY issueDate DESC, docNo DESC LIMIT 1000`,
     params
   );
-  const items = await itemsOf(rows.map((r) => String(r.id)));
+  const ids = rows.map((r) => String(r.id));
+  const items = await itemsOf(ids);
+  // Which notes have items of their own (typed, no invoice) — ONE read for the whole list.
+  const own = new Map<string, number>();
+  if (ids.length > 0) {
+    const counts = await run(null, `SELECT documentId, COUNT(*) AS n FROM acc_document_lines WHERE documentId IN (${marks(ids.length)}) GROUP BY documentId`, ids);
+    for (const c of counts) own.set(String(c.documentId), num(c.n));
+  }
   return rows.map((r) => {
     const its = items.get(String(r.id)) ?? [];
+    const lineCount = own.get(String(r.id)) ?? 0;
+    const kind: BillingNoteKind = lineCount > 0 ? "items" : "invoices";
     return {
       id: String(r.id),
       docNo: strOrNull(r.docNo),
       status: str(r.status),
-      billingStatus: billingStatusOf({ status: str(r.status) }, its),
+      billingStatus: billingStatusOf({ status: str(r.status), kind }, its),
       issueDate: str(r.issueDate),
       dueDate: strOrNull(r.dueDate),
       buyerName: str(r.buyerName),
       totalSatang: num(r.totalSatang),
       outstandingSatang: its.reduce((s, i) => s + (i.status === "issued" ? Math.max(0, i.totalSatang - i.paidSatang) : 0), 0),
       invoiceCount: its.length,
+      kind,
+      lineCount,
     };
   });
 }
@@ -565,6 +774,10 @@ export interface BillingNoteInvoice extends BillingNoteInvoiceCore {
 
 export interface BillingNoteDetail {
   note: AccDocument;
+  /** "items": a note of typed items (its own lines, no invoice, a statement). "invoices": bills invoices. */
+  kind: BillingNoteKind;
+  /** A note of typed items as ONE paper "invoice" of its own items and figures; null for a note of invoices. */
+  own: PaperInvoiceIn | null;
   /** The salesperson on the note — ผู้ขาย on the paper; "" when none (or one since deleted). */
   salespersonName: string;
   billingStatus: BillingStatus;
@@ -664,9 +877,58 @@ async function paperOf(invoiceIds: string[]): Promise<Map<string, BillingInvoice
   return out;
 }
 
+/**
+ * A note of typed items as the page needs it: ONE paper "invoice" of its own items and
+ * figures, a statement (nothing owed, nothing received, no invoices, no payments — none of
+ * those are read), the ผู้ขาย's name and the customer's usual withholding.
+ */
+async function typedBillingNoteDetail(note: AccDocument): Promise<BillingNoteDetail> {
+  const own: PaperInvoiceIn = {
+    id: note.id,
+    docNo: null,
+    issueDate: note.issueDate,
+    priceMode: note.priceMode,
+    vatRate: note.vatRate,
+    discountSatang: note.discountSatang,
+    depositSatang: note.depositSatang,
+    vatBaseSatang: note.vatBaseSatang,
+    vatSatang: note.vatSatang,
+    totalSatang: note.totalSatang,
+    creditedSatang: 0,
+    // A statement: it bills what it comes to.
+    billedSatang: note.totalSatang,
+    lines: note.lines.map((l) => ({ lineType: l.lineType, name: l.name, qty: l.qty, unit: l.unit, unitPriceSatang: l.unitPriceSatang, discountSatang: l.discountSatang })),
+    // The services' share of the base — what the withholding is worked on.
+    serviceBaseSatang: serviceBaseSatang({ vatBaseSatang: note.vatBaseSatang, lines: note.lines }),
+  };
+  let salespersonName = "";
+  if (note.salespersonId) {
+    const [sp] = await run(null, "SELECT name FROM salespeople WHERE id = ? LIMIT 1", [note.salespersonId]);
+    salespersonName = str(sp?.name).trim();
+  }
+  let defaultWhtPercent = 0;
+  if (note.companyId) {
+    const [company] = await run(null, "SELECT whtPercent FROM companies WHERE id = ? LIMIT 1", [note.companyId]);
+    defaultWhtPercent = num(company?.whtPercent);
+  }
+  return {
+    note,
+    kind: "items",
+    own,
+    salespersonName,
+    billingStatus: billingStatusOf({ status: note.status, kind: "items" }, []),
+    invoices: [],
+    outstandingSatang: 0,
+    receivedSatang: 0,
+    payments: [],
+    defaultWhtPercent,
+  };
+}
+
 export async function billingNoteDetail(id: string): Promise<BillingNoteDetail | null> {
   const note = await getAccDocument(id);
   if (!note || note.docType !== "BN") return null;
+  if (note.lines.length > 0) return typedBillingNoteDetail(note);
   const core = await billedInvoices(null, id);
   const papers = await paperOf(core.map((i) => i.id));
   // An invoice the second read did not find (deleted in between) keeps what the first knew, without items.
@@ -697,6 +959,8 @@ export async function billingNoteDetail(id: string): Promise<BillingNoteDetail |
   }
   return {
     note,
+    kind: "invoices",
+    own: null,
     salespersonName,
     billingStatus: billingStatusOf(note, invoices),
     invoices,
@@ -724,6 +988,8 @@ export interface RecordedBillingPayment {
 export async function recordBillingPayment(noteId: string, input: PaymentInput, actor: Actor): Promise<RecordedBillingPayment> {
   const detail = await billingNoteDetail(noteId);
   if (!detail) throw new ApiError(404, "ไม่พบใบวางบิลนี้");
+  // A note of typed items is a statement: no money is received against it (it is received on an invoice issued for it).
+  if (detail.kind === "items") throw new ApiError(409, "ใบวางบิลแบบพิมพ์รายการเองรับชำระไม่ได้ — ออกใบแจ้งหนี้แล้วรับชำระที่ใบแจ้งหนี้");
   if (detail.note.status !== "issued") throw new ApiError(409, "ใบวางบิลนี้ถูกยกเลิกแล้ว — รับชำระไม่ได้");
   const problem = firstPaymentProblem(paymentProblems(input, { outstandingSatang: detail.outstandingSatang, today: bangkokDateString(new Date()) }));
   if (problem) throw new ApiError(400, problem);

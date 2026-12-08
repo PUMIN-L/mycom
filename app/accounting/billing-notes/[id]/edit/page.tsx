@@ -5,6 +5,8 @@ import { useParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import AccountingFrame from "../../../AccountingFrame";
 import BillingNoteForm, { type BillingNoteEditView } from "../../BillingNoteForm";
+import TypedBillingEditor from "../../TypedBillingEditor";
+import type { EditorDocument } from "../../../invoices/InvoiceEditor";
 import Spinner from "../../../../components/Spinner";
 import { errorMessageOf } from "../../../../lib/apiErrorMessage";
 
@@ -22,12 +24,15 @@ type State =
   | { status: "loading" }
   | { status: "error"; message: string }
   | { status: "void" }
-  | { status: "ok"; note: BillingNoteEditView; locked: boolean };
+  | { status: "ok"; note: BillingNoteEditView; locked: boolean }
+  | { status: "typed"; doc: EditorDocument };
 
 /**
  * Edits one billing note (owner, 2026-12-08: "แก้ได้ทุกอย่างจนกว่าจะรับเงิน"): reads
  * it, then hands the shared form what it says. A note money was received against
  * is `locked` — only its ผู้ขาย and หมายเหตุ may change; a cancelled one cannot be edited.
+ * A note of typed items (the answer's kind "items") opens in the invoice's editor, billing mode,
+ * on its own items — everything is open, as no money can be received against it.
  */
 function EditBillingNote({ id, onTitle }: { id: string; onTitle: (title: string) => void }) {
   const [state, setState] = useState<State>({ status: "loading" });
@@ -49,6 +54,7 @@ function EditBillingNote({ id, onTitle }: { id: string; onTitle: (title: string)
         }
         const body = (await res.json()) as {
           note?: Record<string, unknown>;
+          kind?: string;
           invoices?: { id: string }[];
           payments?: { voidedAt?: string | null }[];
         } | null;
@@ -62,6 +68,10 @@ function EditBillingNote({ id, onTitle }: { id: string; onTitle: (title: string)
         onTitle(`แก้ไขใบวางบิล ${docNo ?? ""}`.trim());
         if (n.status === "void") {
           setState({ status: "void" });
+          return;
+        }
+        if (body.kind === "items") {
+          setState({ status: "typed", doc: n as unknown as EditorDocument });
           return;
         }
         setState({
@@ -118,6 +128,7 @@ function EditBillingNote({ id, onTitle }: { id: string; onTitle: (title: string)
       </div>
     );
   }
+  if (state.status === "typed") return <TypedBillingEditor mode="edit" note={state.doc} />;
   // The form reads useSearchParams (for a new note), which needs a Suspense boundary.
   return (
     <Suspense>

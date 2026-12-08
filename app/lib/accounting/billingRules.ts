@@ -7,9 +7,12 @@
 // invoice (each invoice owes less), all under ONE receipt — two when goods and
 // services are mixed, since the services' receipt is the tax invoice and the
 // goods' is not.
+//
+// A note may instead be of TYPED ITEMS, with no invoice (owner, 2026-12-08) — a statement
+// only (แจ้งยอด): see `typedBillingInputOf` and `typedBillingNoteChanges` below.
 import { daysBetweenDateStrings, isValidDateString } from "../dateFormat";
-import { dueDateOf } from "./invoiceRules";
-import { allocateProportionally } from "./money";
+import { dueDateOf, type InvoiceInput } from "./invoiceRules";
+import { allocateProportionally, type PriceMode } from "./money";
 import { receiptVatSatang, suggestedWhtSatang } from "./paymentRules";
 
 export interface BillingNoteInput {
@@ -146,7 +149,102 @@ export function billingNoteEditChanges(before: BillingNoteEditState, after: Bill
  */
 export const billingEditBlockedByPayment = (c: BillingNoteEditChanges): boolean => c.customer || c.invoices || c.issueDate || c.creditDays;
 
-export const billingEditChanged = (c: BillingNoteEditChanges): boolean => Object.values(c).some(Boolean);
+export const billingEditChanged = (c: BillingNoteEditChanges | TypedBillingNoteChanges): boolean => Object.values(c).some(Boolean);
+
+// ── A note of typed items (owner, 2026-12-08: "ใบวางบิลสร้างใหม่เองได้โดยที่ไม่ต้องมีใบแจ้งหนี้ค้างชำระ") ──
+//
+// A statement only (แจ้งยอด): its items are typed as an invoice's, but it is no
+// receivable and no sale, and carries nothing an invoice carries beyond its money.
+
+/** "invoices": lists a customer's open invoices (acc_billing_items). "items": its own typed lines (acc_document_lines). */
+export type BillingNoteKind = "invoices" | "items";
+
+/**
+ * The invoice input with everything a note of typed items does not carry forced
+ * off — no tax-invoice tick, customer PO no., project name, PO link or deposit,
+ * and on each line no machine, serials, warranty or PO line. A copy: the input is not changed.
+ */
+export function typedBillingInputOf(input: InvoiceInput): InvoiceInput {
+  return {
+    ...input,
+    isTaxInvoice: false,
+    customerPoNo: "",
+    projectName: "",
+    salesOrderId: "",
+    depositSatang: 0,
+    lines: input.lines.map((l) => ({ ...l, isMachine: false, serials: "", warrantyMonths: null, sourceLineId: "" })),
+  };
+}
+
+/** A note of typed items as the editor sees it — before and after an edit. */
+export interface TypedBillingState {
+  companyId: string;
+  customerId: string;
+  buyerName: string;
+  buyerAddress: string;
+  buyerTaxId: string;
+  buyerBranch: string;
+  issueDate: string;
+  creditDays: number;
+  /** "" for none. */
+  salespersonId: string;
+  priceMode: PriceMode;
+  discountSatang: number;
+  note: string;
+  /** In the order they print. */
+  lines: {
+    lineType: string;
+    productId: string;
+    name: string;
+    qty: number;
+    unit: string;
+    unitPriceSatang: number;
+    discountSatang: number;
+  }[];
+}
+
+export type TypedBillingNoteChanges = {
+  customer: boolean;
+  issueDate: boolean;
+  creditDays: boolean;
+  salesperson: boolean;
+  priceMode: boolean;
+  discount: boolean;
+  lines: boolean;
+  note: boolean;
+};
+
+/**
+ * What an edit of a note of typed items changes. Any of the six customer fields
+ * is a change of the customer; the lines differ when the lists do — a field of
+ * any line (qty compared as a number: the database's "2.00" is 2), or their ORDER.
+ */
+export function typedBillingNoteChanges(before: TypedBillingState, after: TypedBillingState): TypedBillingNoteChanges {
+  const lineSame = (a: TypedBillingState["lines"][number], b: TypedBillingState["lines"][number]) =>
+    a.lineType === b.lineType &&
+    a.productId === b.productId &&
+    a.name === b.name &&
+    Number(a.qty) === Number(b.qty) &&
+    a.unit === b.unit &&
+    a.unitPriceSatang === b.unitPriceSatang &&
+    a.discountSatang === b.discountSatang;
+  return {
+    customer:
+      before.companyId !== after.companyId ||
+      before.customerId !== after.customerId ||
+      before.buyerName !== after.buyerName ||
+      before.buyerAddress !== after.buyerAddress ||
+      before.buyerTaxId !== after.buyerTaxId ||
+      before.buyerBranch !== after.buyerBranch,
+    issueDate: before.issueDate !== after.issueDate,
+    creditDays: before.creditDays !== after.creditDays,
+    salesperson: before.salespersonId !== after.salespersonId,
+    priceMode: before.priceMode !== after.priceMode,
+    discount: before.discountSatang !== after.discountSatang,
+    lines: before.lines.length !== after.lines.length || before.lines.some((l, i) => !lineSame(l, after.lines[i])),
+    note: before.note !== after.note,
+  };
+}
 
 /**
  * The credit a new note starts with: the MOST COMMON credit among the invoices
@@ -256,13 +354,14 @@ export function suggestedBillingWhtSatang(invoices: readonly BilledInvoice[], am
 
 // ── Where a billing note stands ─────────────────────────────────────────────
 
-export type BillingStatus = "open" | "partial" | "paid" | "cancelled";
+export type BillingStatus = "open" | "partial" | "paid" | "cancelled" | "statement";
 
 export const BILLING_STATUS_LABELS: Record<BillingStatus, string> = {
   open: "รอชำระ",
   partial: "ชำระบางส่วน",
   paid: "ชำระครบ",
   cancelled: "ยกเลิก",
+  statement: "แจ้งยอด",
 };
 
 export const BILLING_STATUS_STYLES: Record<BillingStatus, string> = {
@@ -270,14 +369,20 @@ export const BILLING_STATUS_STYLES: Record<BillingStatus, string> = {
   partial: "bg-sky-50 text-sky-700",
   paid: "bg-green-50 text-green-700",
   cancelled: "bg-gray-100 text-gray-500",
+  statement: "bg-violet-50 text-violet-700",
 };
 
 /**
  * From its invoices as they are now — paid on the billing note or directly:
- * every one settled → ชำระครบ; something received → บางส่วน.
+ * every one settled → ชำระครบ; something received → บางส่วน. A note of typed
+ * items has no invoices and nothing to pay: แจ้งยอด (a cancelled one is still ยกเลิก).
  */
-export function billingStatusOf(note: { status: string }, invoices: readonly { totalSatang: number; paidSatang: number; billedSatang: number }[]): BillingStatus {
+export function billingStatusOf(
+  note: { status: string; kind?: BillingNoteKind },
+  invoices: readonly { totalSatang: number; paidSatang: number; billedSatang: number }[]
+): BillingStatus {
   if (note.status === "void") return "cancelled";
+  if (note.kind === "items") return "statement";
   if (invoices.length > 0 && invoices.every((i) => i.paidSatang >= i.totalSatang)) return "paid";
   // Anything received since it was billed (what it owed then, less what it owes now).
   return invoices.some((i) => i.billedSatang - Math.max(0, i.totalSatang - i.paidSatang) > 0) ? "partial" : "open";

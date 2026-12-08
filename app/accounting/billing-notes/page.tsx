@@ -23,6 +23,8 @@ interface Row {
   totalSatang: number;
   outstandingSatang: number;
   invoiceCount: number;
+  /** "items": typed items of its own, no invoice. Absent (an older answer) or "invoices": bills invoices. */
+  kind?: "invoices" | "items";
 }
 
 export default function BillingNoteListPage() {
@@ -154,7 +156,7 @@ function BillingNoteList() {
                   </td>
                   <td className="py-3 px-4">
                     {r.buyerName}
-                    <span className="text-xs text-gray-500"> · {r.invoiceCount} ใบ</span>
+                    <span className="text-xs text-gray-500"> · {r.kind === "items" ? "พิมพ์รายการเอง" : `${r.invoiceCount} ใบ`}</span>
                   </td>
                   <td className="py-3 px-4 whitespace-nowrap">{r.dueDate ? formatDisplayDate(r.dueDate) : "—"}</td>
                   <td className="py-3 px-4 text-right">{formatSatang(r.totalSatang)}</td>

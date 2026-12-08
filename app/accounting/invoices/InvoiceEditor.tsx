@@ -37,7 +37,9 @@ import {
   type OrderForDelivery,
 } from "../../lib/accounting/orderRules";
 import { deliveryDepositSatang } from "../../lib/accounting/depositRules";
+import { typedBillingInputOf } from "../../lib/accounting/billingRules";
 import type { SellerProfile } from "../../lib/accounting/types";
+import SalespersonPicker from "../SalespersonPicker";
 import type { AccountingLookups, LookupCompany } from "../useAccountingLookups";
 import InvoicePaper from "./InvoicePaper";
 
@@ -371,8 +373,12 @@ export default function InvoiceEditor({
   /**
    * "external": recording an invoice issued elsewhere — its own number, where the paper is kept, saved as issued at once.
    * "order": a customer PO received — not a sale, no tax invoice, saved as is (no draft, no issue).
+   * "billing": a ใบวางบิล of typed items, no invoice (owner, 2026-12-08) — a statement only. The items are typed as an
+   * invoice's, but nothing an invoice carries beyond its money is asked (no tax-invoice tick, machine, PO no., project,
+   * deposit, preview, draft); วันที่วางบิล, เครดิต and ผู้ขาย are asked as on the billing-note form, and ONE button makes the
+   * note (POST /api/accounting/billing-notes, kind "items") — or, opened on one, saves it (PUT).
    */
-  mode?: "internal" | "external" | "order";
+  mode?: "internal" | "external" | "order" | "billing";
   /** Where outside papers were kept lately (external mode). */
   noteSuggestions?: string[];
   /** A delivery invoice: the customer PO it sends from — what is left of each line bounds it. */
@@ -382,6 +388,7 @@ export default function InvoiceEditor({
 }) {
   const external = mode === "external";
   const ordering = mode === "order";
+  const billing = mode === "billing";
   const [opened] = useState<Draft>(() => draftOf(initial, defaultCreditDays, ordering ? null : order, seed, vatRate));
   // Opened from a seed, the form already holds work worth warning about before leaving.
   const [blankSnapshot] = useState(() => JSON.stringify(draftOf(initial, defaultCreditDays, ordering ? null : order, null, vatRate)));
@@ -403,7 +410,9 @@ export default function InvoiceEditor({
     return () => window.removeEventListener("beforeunload", handler);
   }, [dirty]);
 
-  const input = useMemo(() => inputOf(draft), [draft]);
+  // A billing note carries nothing an invoice does beyond its money: what it does not carry is forced off HERE, so the
+  // problems, the totals and what is sent all come from the same input (an inherited machine tick can never raise a problem).
+  const input = useMemo(() => (billing ? typedBillingInputOf(inputOf(draft)) : inputOf(draft)), [draft, billing]);
   const computedTotals = useMemo(
     () =>
       computeTotals({
@@ -521,7 +530,8 @@ export default function InvoiceEditor({
       name: !line.name || (previous && line.name === previous.title) ? product?.title ?? line.name : line.name,
       lineType: "goods",
       unit: line.unit || "เครื่อง",
-      isMachine: productId ? true : line.isMachine,
+      // A product is a machine to register — except on a billing note, which registers none.
+      isMachine: billing ? false : productId ? true : line.isMachine,
     });
   };
 
@@ -643,6 +653,42 @@ export default function InvoiceEditor({
     return null;
   };
 
+  /**
+   * Billing mode: makes the note (POST) — or, when this editor is open on one (or has just made one), saves it (PUT with the
+   * page's updatedAt, so a note changed since is refused). Nothing is sent until it is complete; the server works out the
+   * totals again and refuses what the browser's rules missed.
+   */
+  const onBillingClick = async () => {
+    if (busy) return;
+    setAttempted(true);
+    if (problems.first) {
+      setTimeout(() => document.querySelector<HTMLElement>("[aria-invalid='true']")?.focus(), 0);
+      return;
+    }
+    if (totals.totalSatang <= 0) return showError("ยอดรวมต้องมากกว่า 0 บาท");
+    const failed = current ? "บันทึกการแก้ไขไม่สำเร็จ" : "ออกใบวางบิลไม่สำเร็จ";
+    setBusy("save");
+    try {
+      const res = await fetch(current ? `/api/accounting/billing-notes/${encodeURIComponent(current.id)}` : "/api/accounting/billing-notes", {
+        method: current ? "PUT" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(current ? { ...input, kind: "items", expectedUpdatedAt: current.updatedAt } : { ...input, kind: "items" }),
+      });
+      if (!res.ok) {
+        showError(await errorMessageOf(res, failed));
+        return;
+      }
+      const doc: EditorDocument = await res.json();
+      setCurrent(doc);
+      setSavedSnapshot(JSON.stringify(draft)); // nothing left unsaved — leave without the browser's warning
+      onSaved(doc);
+    } catch {
+      showError(`${failed} ตรวจสอบการเชื่อมต่อแล้วลองใหม่`);
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const lineTotal = (i: number) => {
     const l = forTotals(input.lines)[i];
     return lineGrossSatang(l) - l.discountSatang;
@@ -661,6 +707,11 @@ export default function InvoiceEditor({
         </p>
       )}
 
+      {billing && (
+        <p className="rounded-xl border border-violet-200 bg-violet-50 px-4 py-3 text-sm text-violet-900" data-testid="billing-banner">
+          ใบวางบิลแบบพิมพ์รายการเอง — แจ้งยอดให้ลูกค้าเท่านั้น ยังไม่เป็นลูกหนี้และยังไม่นับเป็นยอดขาย (รับเงินผ่านใบแจ้งหนี้)
+        </p>
+      )}
       {ordering && (
         <p className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900" data-testid="order-banner">
           PO ลูกค้ายังไม่นับเป็นยอดขาย — จะเป็นยอดขายเมื่อส่งของและออกใบแจ้งหนี้ (ส่งทีละส่วนได้) ระหว่างนี้แสดงในส่วน «ยอดรอส่งของ» บน dashboard
@@ -758,18 +809,18 @@ export default function InvoiceEditor({
           </div>
         </div>
         <div>
-          <label htmlFor="inv-buyerAddress" className={LABEL}>ที่อยู่ลูกค้าที่พิมพ์ในเอกสาร{draft.isTaxInvoice && <span className="text-red-500"> *</span>}</label>
+          <label htmlFor="inv-buyerAddress" className={LABEL}>ที่อยู่ลูกค้าที่พิมพ์ในเอกสาร{!billing && draft.isTaxInvoice && <span className="text-red-500"> *</span>}</label>
           <textarea id="inv-buyerAddress" rows={2} className={`${inputClass()} resize-none`} maxLength={INVOICE_LIMITS.buyerAddress}
             value={draft.buyerAddress} onChange={(e) => set({ buyerAddress: e.target.value })} />
         </div>
       </section>
 
       <section className="bg-white rounded-2xl border border-gray-200 p-5 space-y-4" aria-labelledby="inv-doc">
-        <h2 id="inv-doc" className="text-base font-bold text-gray-900">{ordering ? "PO ของลูกค้า" : "เอกสาร"}</h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <h2 id="inv-doc" className="text-base font-bold text-gray-900">{ordering ? "PO ของลูกค้า" : billing ? "ใบวางบิล" : "เอกสาร"}</h2>
+        <div className={`grid grid-cols-1 sm:grid-cols-2 gap-4 ${billing ? "lg:grid-cols-3" : "lg:grid-cols-4"}`}>
           <div>
             <label htmlFor="inv-issueDate" className={LABEL}>
-              {external ? "วันที่ตามเอกสารจริง" : ordering ? "วันที่ของ PO" : "วันที่ออกเอกสาร"} <span className="text-red-500">*</span>
+              {external ? "วันที่ตามเอกสารจริง" : ordering ? "วันที่ของ PO" : billing ? "วันที่วางบิล" : "วันที่ออกเอกสาร"} <span className="text-red-500">*</span>
             </label>
             <DatePicker
               id="inv-issueDate"
@@ -786,25 +837,38 @@ export default function InvoiceEditor({
             <Problem id="inv-creditDays-error">{shown.fields.creditDays}</Problem>
             {!ordering && dueDate && <p className="mt-1 text-xs text-gray-500">ครบกำหนด {formatDisplayDate(dueDate)}</p>}
           </div>
-          <div>
-            <label htmlFor="inv-customerPoNo" className={LABEL}>เลขที่ PO ลูกค้า{ordering && <span className="text-red-500"> *</span>}</label>
-            <input id="inv-customerPoNo" className={inputClass(!!shown.fields.customerPoNo)} maxLength={INVOICE_LIMITS.customerPoNo}
-              aria-invalid={!!shown.fields.customerPoNo || undefined} readOnly={!ordering && !!draft.salesOrderId}
-              value={draft.customerPoNo} onChange={(e) => set({ customerPoNo: e.target.value })} />
-            <Problem id="inv-customerPoNo-error">{shown.fields.customerPoNo}</Problem>
-          </div>
-          <div>
-            <label htmlFor="inv-salespersonId" className={LABEL}>เซลล์</label>
-            <SearchableDropdown id="inv-salespersonId" value={draft.salespersonId} onChange={(salespersonId) => set({ salespersonId })}
-              placeholder="— ไม่ระบุ —" options={[{ value: "", label: "— ไม่ระบุ —" }, ...lookups.salespeople.map((s) => ({ value: s.id, label: s.name }))]}
-              searchable={lookups.salespeople.length > 8} buttonClassName="h-[42px] rounded-xl !border-gray-200" />
-          </div>
+          {!billing && (
+            <div>
+              <label htmlFor="inv-customerPoNo" className={LABEL}>เลขที่ PO ลูกค้า{ordering && <span className="text-red-500"> *</span>}</label>
+              <input id="inv-customerPoNo" className={inputClass(!!shown.fields.customerPoNo)} maxLength={INVOICE_LIMITS.customerPoNo}
+                aria-invalid={!!shown.fields.customerPoNo || undefined} readOnly={!ordering && !!draft.salesOrderId}
+                value={draft.customerPoNo} onChange={(e) => set({ customerPoNo: e.target.value })} />
+              <Problem id="inv-customerPoNo-error">{shown.fields.customerPoNo}</Problem>
+            </div>
+          )}
+          {billing ? (
+            <div>
+              <label htmlFor="inv-salespersonId" className={LABEL}>ผู้ขาย</label>
+              <SalespersonPicker id="inv-salespersonId" value={draft.salespersonId} onChange={(salespersonId) => set({ salespersonId })}
+                people={lookups.salespeople} loading={lookups.status === "loading"} buttonClassName="h-[42px] rounded-xl !border-gray-200" />
+              <p className="mt-1 text-xs text-gray-500">พิมพ์ชื่อที่ยังไม่มีเพื่อเพิ่มเซลล์ใหม่</p>
+            </div>
+          ) : (
+            <div>
+              <label htmlFor="inv-salespersonId" className={LABEL}>เซลล์</label>
+              <SearchableDropdown id="inv-salespersonId" value={draft.salespersonId} onChange={(salespersonId) => set({ salespersonId })}
+                placeholder="— ไม่ระบุ —" options={[{ value: "", label: "— ไม่ระบุ —" }, ...lookups.salespeople.map((s) => ({ value: s.id, label: s.name }))]}
+                searchable={lookups.salespeople.length > 8} buttonClassName="h-[42px] rounded-xl !border-gray-200" />
+            </div>
+          )}
         </div>
-        <div>
-          <label htmlFor="inv-projectName" className={LABEL}>ชื่อโปรเจค / งาน (แสดงใต้ชื่อลูกค้าในรายการ)</label>
-          <input id="inv-projectName" className={inputClass()} maxLength={INVOICE_LIMITS.projectName}
-            value={draft.projectName} onChange={(e) => set({ projectName: e.target.value })} />
-        </div>
+        {!billing && (
+          <div>
+            <label htmlFor="inv-projectName" className={LABEL}>ชื่อโปรเจค / งาน (แสดงใต้ชื่อลูกค้าในรายการ)</label>
+            <input id="inv-projectName" className={inputClass()} maxLength={INVOICE_LIMITS.projectName}
+              value={draft.projectName} onChange={(e) => set({ projectName: e.target.value })} />
+          </div>
+        )}
         {ordering && (
           <div className="grid grid-cols-1 md:grid-cols-[14rem_1fr] gap-4">
             <div>
@@ -921,7 +985,7 @@ export default function InvoiceEditor({
                     <p className="px-3 py-2 text-right font-semibold tabular-nums" data-testid="line-total">{formatSatang(lineTotal(i))}</p>
                   </div>
                 </div>
-                {line.lineType === "goods" && (
+                {line.lineType === "goods" && !billing && (
                   <div className="space-y-3">
                     <label className="inline-flex items-center gap-2 text-sm text-gray-700">
                       <input type="checkbox" checked={line.isMachine} onChange={(e) => setLine(line.key, { isMachine: e.target.checked })} className="h-4 w-4" />
@@ -966,7 +1030,7 @@ export default function InvoiceEditor({
             <textarea id="inv-note" rows={3} className={`${inputClass()} resize-none`} maxLength={INVOICE_LIMITS.note}
               value={draft.note} onChange={(e) => set({ note: e.target.value })} />
           </div>
-          {!ordering && (
+          {!ordering && !billing && (
             <label className="flex items-start gap-2 text-sm text-gray-700">
               <input type="checkbox" className="h-4 w-4 mt-0.5" checked={draft.isTaxInvoice}
                 onChange={(e) => set({ isTaxInvoice: e.target.checked, taxInvoiceAuto: false })} />
@@ -1031,7 +1095,7 @@ export default function InvoiceEditor({
       </section>
 
       <div className="flex flex-wrap items-center gap-3">
-        {!ordering && (
+        {!ordering && !billing && (
           <button type="button" onClick={() => setShowPreview((v) => !v)} className="px-4 py-2.5 rounded-xl border border-gray-300 font-semibold text-gray-700 hover:bg-gray-50">
             {showPreview ? "ซ่อนตัวอย่างเอกสาร" : "ดูตัวอย่างเอกสาร"}
           </button>
@@ -1042,7 +1106,13 @@ export default function InvoiceEditor({
           </button>
         )}
         <div className="ml-auto flex flex-wrap gap-3">
-          {ordering ? (
+          {billing ? (
+            <button type="button" onClick={() => void onBillingClick()} disabled={!!busy}
+              className="px-5 py-2.5 rounded-xl bg-green-600 text-white font-semibold hover:bg-green-700 disabled:opacity-60 flex items-center gap-2">
+              {busy === "save" && <Spinner className="h-4 w-4 text-white" />}
+              {current ? "บันทึกการแก้ไข" : "ออกใบวางบิล"}
+            </button>
+          ) : ordering ? (
             <button type="button" onClick={() => void onSaveClick()} disabled={!!busy}
               className="px-5 py-2.5 rounded-xl bg-green-600 text-white font-semibold hover:bg-green-700 disabled:opacity-60 flex items-center gap-2">
               {busy === "save" && <Spinner className="h-4 w-4 text-white" />}
@@ -1071,7 +1141,7 @@ export default function InvoiceEditor({
         </div>
       </div>
 
-      {showPreview && !ordering && (
+      {showPreview && !ordering && !billing && (
         <InvoicePaper
           draft
           copyLabel={null}

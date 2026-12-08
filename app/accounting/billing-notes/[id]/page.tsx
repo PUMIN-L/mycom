@@ -15,13 +15,14 @@ import { formatDisplayDate } from "../../../lib/dateFormat";
 import { formatSatang } from "../../../lib/accounting/money";
 import { methodLabel, receiptTitle } from "../../../lib/accounting/paymentRules";
 import { billingFileBase } from "../../../lib/accounting/billingFileName";
-import type { BillingInvoicePaper } from "../../../lib/accounting/billingPaperTotals";
+import type { BillingInvoicePaper, PaperInvoiceIn } from "../../../lib/accounting/billingPaperTotals";
 import {
   BILLING_LIMITS,
   BILLING_STATUS_LABELS,
   BILLING_STATUS_STYLES,
   suggestedBillingWhtSatang,
   type BilledInvoice,
+  type BillingNoteKind,
   type BillingStatus,
 } from "../../../lib/accounting/billingRules";
 import type { SellerProfile } from "../../../lib/accounting/types";
@@ -72,6 +73,10 @@ interface Loaded {
   };
   /** ผู้ขาย on the paper — "" when the note has none. */
   salespersonName: string;
+  /** "items": a note of typed items — a statement (แจ้งยอด), no invoices, nothing to pay. Absent (an older answer): "invoices". */
+  kind?: BillingNoteKind;
+  /** A note of typed items as ONE paper "invoice" of its own items and figures. */
+  own?: PaperInvoiceIn | null;
   billingStatus: BillingStatus;
   invoices: InvoiceView[];
   outstandingSatang: number;
@@ -202,6 +207,8 @@ function BillingNote({ id, onTitle }: { id: string; onTitle: (title: string) => 
 
   const n = state.note;
   const cancelled = n.status === "void";
+  // A note of typed items is a statement: its paper is its own items, and nothing is received against it.
+  const typed = state.kind === "items" && Boolean(state.own);
   const owing = state.invoices.filter((i) => i.status === "issued" && i.outstandingSatang > 0);
   const live = state.payments.filter((p) => !p.voidedAt);
   const groups = groupsOf(state.payments);
@@ -244,75 +251,89 @@ function BillingNote({ id, onTitle }: { id: string; onTitle: (title: string) => 
         <BillingNotePaper
           ref={paperRef}
           doc={{ ...n, salespersonName: state.salespersonName ?? "" }}
-          invoices={state.invoices.map((i) => ({ ...i.paper, id: i.id, docNo: i.docNo, issueDate: i.issueDate, billedSatang: i.billedSatang, serviceBaseSatang: i.serviceBaseSatang }))}
+          invoices={
+            typed
+              ? [state.own!]
+              : state.invoices.map((i) => ({ ...i.paper, id: i.id, docNo: i.docNo, issueDate: i.issueDate, billedSatang: i.billedSatang, serviceBaseSatang: i.serviceBaseSatang }))
+          }
           seller={state.seller ?? { name: "", address: "", taxId: "", branchCode: "", phone: "", email: "" }}
           whtPercent={state.defaultWhtPercent}
         />
 
-        <section className="bg-white rounded-2xl border border-gray-200 p-5" aria-labelledby="billing-now">
-          <h2 id="billing-now" className="font-bold text-gray-900 mb-2">ใบแจ้งหนี้ในใบวางบิล ตอนนี้</h2>
-          <ul className="divide-y divide-gray-100 text-sm" data-testid="billing-invoices">
-            {state.invoices.map((i) => (
-              <li key={i.id} className="py-2 flex flex-wrap items-center justify-between gap-2 tabular-nums">
-                <Link href={`/accounting/invoices/${i.id}`} className="font-semibold text-sky-700 hover:text-sky-800">{i.docNo}</Link>
-                <span className="text-gray-500">วางบิล {formatSatang(i.billedSatang)}</span>
-                <span className={i.outstandingSatang > 0 ? "font-semibold text-orange-600" : "text-green-700 font-semibold"}>
-                  {i.status !== "issued" ? "ยกเลิกแล้ว" : i.outstandingSatang > 0 ? `ค้าง ${formatSatang(i.outstandingSatang)}` : "ชำระครบ"}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </section>
+        {typed && (
+          <p data-testid="billing-statement-note" className="rounded-xl border border-violet-200 bg-violet-50 px-4 py-3 text-sm text-violet-900">
+            ใบวางบิลแบบพิมพ์รายการเอง — แจ้งยอดให้ลูกค้าเท่านั้น ยังไม่เป็นลูกหนี้และยังไม่นับเป็นยอดขาย · รับชำระที่ใบนี้ไม่ได้ (รับผ่านใบแจ้งหนี้)
+          </p>
+        )}
 
-        <section className="bg-white rounded-2xl border border-gray-200 p-5" aria-labelledby="billing-payments">
-          <h2 id="billing-payments" className="font-bold text-gray-900 mb-2">การรับชำระตามใบวางบิล</h2>
-          {groups.length === 0 ? (
-            <p className="text-sm text-gray-500">ยังไม่มีการรับชำระ</p>
-          ) : (
-            <ul className="divide-y divide-gray-100 text-sm" data-testid="billing-payment-groups">
-              {groups.map((g) => {
-                const voided = Boolean(g.first.voidedAt);
-                const merged: PaymentView = { ...g.first, amountSatang: g.amountSatang, whtSatang: g.whtSatang };
-                return (
-                  <li key={g.key} className="py-2.5 space-y-0.5">
-                    <div className="flex items-baseline justify-between gap-2 tabular-nums">
-                      <span className={voided ? "text-gray-400" : "text-gray-700"}>
-                        {formatDisplayDate(g.first.paidDate)} · {methodLabel(g.first.method)} · {g.rows.length} ใบแจ้งหนี้
-                      </span>
-                      <span className={`font-semibold ${voided ? "line-through text-gray-400" : "text-gray-900"}`}>{formatSatang(g.amountSatang)}</span>
-                    </div>
-                    <div className="flex flex-wrap gap-x-3">
-                      {g.receipts.map((r) => (
-                        <Link key={r.id} href={`/accounting/receipts/${r.id}`} className="font-semibold text-sky-700 hover:text-sky-800 tabular-nums">ใบเสร็จ {r.docNo}</Link>
-                      ))}
-                      {g.receipts.length === 0 && g.first.externalReceiptNo && <span>ใบเสร็จจากที่อื่น {g.first.externalReceiptNo}</span>}
-                    </div>
-                    {g.whtSatang > 0 && (
-                      <div className="tabular-nums text-gray-600">
-                        หัก ณ ที่จ่าย {formatSatang(g.whtSatang)}
-                        {!voided && (g.first.cert50Received ? " · 50 ทวิ ได้รับแล้ว" : " · ยังไม่ได้รับ 50 ทวิ")}
-                      </div>
-                    )}
-                    {voided ? (
-                      <div className="text-red-600">ยกเลิกแล้ว: {g.first.voidReason}</div>
-                    ) : (
-                      <div className="flex gap-3 pt-1">
-                        {g.whtSatang > 0 && (
-                          <button type="button" onClick={() => setCert50(merged)} className="text-xs font-semibold text-sky-700 hover:text-sky-800">
-                            {g.first.cert50Received ? "แก้ 50 ทวิ" : "ได้รับ 50 ทวิ แล้ว"}
-                          </button>
-                        )}
-                        <button type="button" onClick={() => setVoiding(merged)} className="text-xs font-semibold text-red-600 hover:text-red-700">
-                          ยกเลิกรายการ (ทุกใบแจ้งหนี้)
-                        </button>
-                      </div>
-                    )}
-                  </li>
-                );
-              })}
+        {!typed && (
+          <section className="bg-white rounded-2xl border border-gray-200 p-5" aria-labelledby="billing-now">
+            <h2 id="billing-now" className="font-bold text-gray-900 mb-2">ใบแจ้งหนี้ในใบวางบิล ตอนนี้</h2>
+            <ul className="divide-y divide-gray-100 text-sm" data-testid="billing-invoices">
+              {state.invoices.map((i) => (
+                <li key={i.id} className="py-2 flex flex-wrap items-center justify-between gap-2 tabular-nums">
+                  <Link href={`/accounting/invoices/${i.id}`} className="font-semibold text-sky-700 hover:text-sky-800">{i.docNo}</Link>
+                  <span className="text-gray-500">วางบิล {formatSatang(i.billedSatang)}</span>
+                  <span className={i.outstandingSatang > 0 ? "font-semibold text-orange-600" : "text-green-700 font-semibold"}>
+                    {i.status !== "issued" ? "ยกเลิกแล้ว" : i.outstandingSatang > 0 ? `ค้าง ${formatSatang(i.outstandingSatang)}` : "ชำระครบ"}
+                  </span>
+                </li>
+              ))}
             </ul>
-          )}
-        </section>
+          </section>
+        )}
+
+        {!typed && (
+          <section className="bg-white rounded-2xl border border-gray-200 p-5" aria-labelledby="billing-payments">
+            <h2 id="billing-payments" className="font-bold text-gray-900 mb-2">การรับชำระตามใบวางบิล</h2>
+            {groups.length === 0 ? (
+              <p className="text-sm text-gray-500">ยังไม่มีการรับชำระ</p>
+            ) : (
+              <ul className="divide-y divide-gray-100 text-sm" data-testid="billing-payment-groups">
+                {groups.map((g) => {
+                  const voided = Boolean(g.first.voidedAt);
+                  const merged: PaymentView = { ...g.first, amountSatang: g.amountSatang, whtSatang: g.whtSatang };
+                  return (
+                    <li key={g.key} className="py-2.5 space-y-0.5">
+                      <div className="flex items-baseline justify-between gap-2 tabular-nums">
+                        <span className={voided ? "text-gray-400" : "text-gray-700"}>
+                          {formatDisplayDate(g.first.paidDate)} · {methodLabel(g.first.method)} · {g.rows.length} ใบแจ้งหนี้
+                        </span>
+                        <span className={`font-semibold ${voided ? "line-through text-gray-400" : "text-gray-900"}`}>{formatSatang(g.amountSatang)}</span>
+                      </div>
+                      <div className="flex flex-wrap gap-x-3">
+                        {g.receipts.map((r) => (
+                          <Link key={r.id} href={`/accounting/receipts/${r.id}`} className="font-semibold text-sky-700 hover:text-sky-800 tabular-nums">ใบเสร็จ {r.docNo}</Link>
+                        ))}
+                        {g.receipts.length === 0 && g.first.externalReceiptNo && <span>ใบเสร็จจากที่อื่น {g.first.externalReceiptNo}</span>}
+                      </div>
+                      {g.whtSatang > 0 && (
+                        <div className="tabular-nums text-gray-600">
+                          หัก ณ ที่จ่าย {formatSatang(g.whtSatang)}
+                          {!voided && (g.first.cert50Received ? " · 50 ทวิ ได้รับแล้ว" : " · ยังไม่ได้รับ 50 ทวิ")}
+                        </div>
+                      )}
+                      {voided ? (
+                        <div className="text-red-600">ยกเลิกแล้ว: {g.first.voidReason}</div>
+                      ) : (
+                        <div className="flex gap-3 pt-1">
+                          {g.whtSatang > 0 && (
+                            <button type="button" onClick={() => setCert50(merged)} className="text-xs font-semibold text-sky-700 hover:text-sky-800">
+                              {g.first.cert50Received ? "แก้ 50 ทวิ" : "ได้รับ 50 ทวิ แล้ว"}
+                            </button>
+                          )}
+                          <button type="button" onClick={() => setVoiding(merged)} className="text-xs font-semibold text-red-600 hover:text-red-700">
+                            ยกเลิกรายการ (ทุกใบแจ้งหนี้)
+                          </button>
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+        )}
       </div>
 
       <aside className="space-y-4 xl:sticky xl:top-6" aria-label="การทำรายการกับใบวางบิล">
@@ -324,12 +345,16 @@ function BillingNote({ id, onTitle }: { id: string; onTitle: (title: string) => 
           <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm tabular-nums">
             <dt className="text-gray-500">ยอดวางบิล</dt>
             <dd className="text-right">{formatSatang(n.totalSatang)}</dd>
-            <dt className="text-gray-500">รับชำระแล้ว</dt>
-            <dd className="text-right">{formatSatang(state.receivedSatang)}</dd>
-            <dt className="text-gray-500">ยังค้าง</dt>
-            <dd className="text-right font-semibold" data-testid="billing-outstanding">{formatSatang(state.outstandingSatang)}</dd>
+            {!typed && (
+              <>
+                <dt className="text-gray-500">รับชำระแล้ว</dt>
+                <dd className="text-right">{formatSatang(state.receivedSatang)}</dd>
+                <dt className="text-gray-500">ยังค้าง</dt>
+                <dd className="text-right font-semibold" data-testid="billing-outstanding">{formatSatang(state.outstandingSatang)}</dd>
+              </>
+            )}
           </dl>
-          {!cancelled && state.outstandingSatang > 0 && (
+          {!typed && !cancelled && state.outstandingSatang > 0 && (
             <button type="button" onClick={() => setDialog("pay")} className="w-full px-3 py-2.5 rounded-xl bg-green-600 text-white font-semibold hover:bg-green-700">
               รับชำระตามใบวางบิล
             </button>
@@ -380,7 +405,7 @@ function BillingNote({ id, onTitle }: { id: string; onTitle: (title: string) => 
         />
       )}
       {editingNote && <EditNoteDialog id={n.id} saved={n.note} onCancel={() => setEditingNote(false)} onDone={() => { setEditingNote(false); again(); }} />}
-      {dialog === "void" && <VoidBillingDialog id={n.id} docNo={n.docNo} onCancel={() => setDialog(null)} onDone={() => { setDialog(null); again(); }} />}
+      {dialog === "void" && <VoidBillingDialog id={n.id} docNo={n.docNo} typed={typed} onCancel={() => setDialog(null)} onDone={() => { setDialog(null); again(); }} />}
       {dialog === "delete" && (
         <DocumentDeleteDialog
           docType="BN"
@@ -455,7 +480,7 @@ function EditNoteDialog({ id, saved, onCancel, onDone }: { id: string; saved: st
 }
 
 /** Cancels the billing note — with a reason (not a tax document: no password). */
-function VoidBillingDialog({ id, docNo, onCancel, onDone }: { id: string; docNo: string | null; onCancel: () => void; onDone: () => void }) {
+function VoidBillingDialog({ id, docNo, typed = false, onCancel, onDone }: { id: string; docNo: string | null; typed?: boolean; onCancel: () => void; onDone: () => void }) {
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -493,7 +518,9 @@ function VoidBillingDialog({ id, docNo, onCancel, onDone }: { id: string; docNo:
       <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={() => !busy && onCancel()}></div>
       <div ref={ref} role="dialog" aria-modal="true" aria-label="ยกเลิกใบวางบิลนี้?" className="relative bg-white rounded-2xl shadow-2xl p-6 w-full max-w-md space-y-3">
         <h2 className="text-lg font-bold text-gray-900">ยกเลิกใบวางบิลนี้?</h2>
-        <p className="text-sm text-gray-700">ใบวางบิล {docNo} จะถูกทำเครื่องหมายยกเลิก (เลขที่ยังอยู่ในทะเบียน) — ใบแจ้งหนี้ในใบนี้ยังค้างชำระตามเดิม</p>
+        <p className="text-sm text-gray-700">
+          ใบวางบิล {docNo} จะถูกทำเครื่องหมายยกเลิก (เลขที่ยังอยู่ในทะเบียน){typed ? "" : " — ใบแจ้งหนี้ในใบนี้ยังค้างชำระตามเดิม"}
+        </p>
         <div>
           <label htmlFor="billing-void-reason" className="block text-sm font-semibold text-gray-700 mb-1">เหตุผล <span className="text-red-500">*</span></label>
           <input id="billing-void-reason" className="w-full border border-gray-200 rounded-xl px-3 py-2 outline-none focus:ring-2 focus:ring-sky-500"

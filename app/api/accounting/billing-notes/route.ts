@@ -2,8 +2,9 @@ import { NextRequest } from "next/server";
 import { withRoute, ApiError } from "../../../lib/apiHelpers";
 import { isValidDateString } from "../../../lib/dateFormat";
 import { noStoreJson, requireAccountingUser } from "../../../lib/accounting/guard";
-import { createBillingNote, listBillingNotes } from "../../../lib/accounting/billingNotes";
+import { createBillingNote, createTypedBillingNote, listBillingNotes } from "../../../lib/accounting/billingNotes";
 import { cleanBillingNoteInput } from "../../../lib/accounting/billingRules";
+import { cleanInvoiceInput } from "../../../lib/accounting/invoiceRules";
 
 // GET /api/accounting/billing-notes[?from=YYYY-MM-DD&to=YYYY-MM-DD&q=…] —
 // billing notes, newest first, each with how its invoices stand now; `to` exclusive.
@@ -19,7 +20,15 @@ export const GET = withRoute("โหลดรายการใบวางบ�
 // POST /api/accounting/billing-notes — { companyId | buyerName, invoiceIds,
 // issueDate, creditDays, note }: a billing note for one customer's open invoices,
 // numbered at once; the due date is the issue date + creditDays.
+// With kind "items" (owner, 2026-12-08) the body is an INVOICE's — the customer, the
+// date, the credit, salespersonId, priceMode, discountSatang, note and `lines` — and the
+// note is made of those typed items alone, with no invoice: a statement (แจ้งยอด). What a
+// note does not carry (tax-invoice tick, PO no., project, deposit, machines) is dropped
+// by the store, and the totals are the server's own. Any other kind is a note of invoices.
 export const POST = withRoute("ออกใบวางบิลไม่สำเร็จ", async (request: NextRequest) => {
   const { actor } = await requireAccountingUser();
-  return noStoreJson(await createBillingNote(cleanBillingNoteInput(await request.json()), actor), { status: 201 });
+  // A body that is not JSON reads as an empty one: the store refuses it (no customer, nothing picked).
+  const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+  if (body?.kind === "items") return noStoreJson(await createTypedBillingNote(cleanInvoiceInput(body), actor), { status: 201 });
+  return noStoreJson(await createBillingNote(cleanBillingNoteInput(body), actor), { status: 201 });
 });

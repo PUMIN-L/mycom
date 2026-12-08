@@ -1883,7 +1883,8 @@ see "The old /billing is removed" below). Files:
   [`api/accounting/billing-notes/`](./app/api/accounting/billing-notes/); pages
   under [`app/accounting/billing-notes/`](./app/accounting/billing-notes/) (tab
   "ใบวางบิล"; "ออกใบวางบิล" per customer on the receivables page).
-  - **A BN lists one customer's open invoices** (`acc_billing_items`: each
+  - **A BN lists one customer's open invoices** — by default; it may also be of
+    typed items, see the next bullet — (`acc_billing_items`: each
     invoice and what it owed when billed — read under its lock), numbered at
     once (BN + month + running number), pointing at our company's version, the
     customer as on the latest of them (the tax ID and branch come from the
@@ -1908,6 +1909,66 @@ see "The old /billing is removed" below). Files:
     (paid on it or directly): รอชำระ / ชำระบางส่วน / ชำระครบ / ยกเลิก. An
     invoice may be billed again (a lost note); an invoice on an OPEN note
     cannot be deleted.
+  - **A BN of typed items** (owner, 2026-12-08: "ใบวางบิลสร้างใหม่เองได้โดยที่ไม่ต้องมีใบแจ้งหนี้ค้างชำระ"
+    — no schema change). A BN made of items typed as an invoice's are, with no
+    invoice: a **statement only** (แจ้งยอด) — no receivable, no sale (it has no
+    `salesRecordId`, no payment can be recorded against it: `recordBillingPayment`
+    answers 409 "…รับชำระไม่ได้ — ออกใบแจ้งหนี้แล้วรับชำระที่ใบแจ้งหนี้"; money is
+    received on an invoice issued for it). **The kind is never stored**: a BN with
+    lines of its own (`acc_document_lines`) is kind `"items"`, one with
+    `acc_billing_items` is `"invoices"` — `billingNoteDetail` answers `kind` (and
+    `own`, the note as ONE `PaperInvoiceIn`: its lines and figures, the services'
+    share for the withholding — `null` for a note of invoices), `listBillingNotes`
+    adds `kind` + `lineCount` to each row with ONE extra `GROUP BY` read. Its
+    status is `statement` ("แจ้งยอด", violet; a cancelled one is still ยกเลิก —
+    `billingStatusOf({status, kind})`); an answer or caller without a kind is a
+    note of invoices as before.
+    **Writers** (`createTypedBillingNote`, `updateTypedBillingNote`;
+    `POST /api/accounting/billing-notes` and `PUT …/[id]` dispatch on
+    `body.kind === "items"` and read the body as an INVOICE's, `cleanInvoiceInput`):
+    the invoice's own `invoiceProblems` (the same Thai words), then what a note does
+    not carry is **forced off** by the pure `typedBillingInputOf` — no tax-invoice
+    tick, customer PO no., project name, PO link, deposit, and per line no machine,
+    serials, warranty, PO line — the totals are the SERVER's `computeTotals` at the
+    accounting settings' VAT rate (a total of 0 or less is 400 "ยอดรวมต้องมากกว่า 0
+    บาท"), and the header columns are the invoice's own `columnsOf` (the due date is
+    issue date + credit, worked out here). The ผู้ขาย, when one is chosen, is looked
+    up before the number is taken (400 if it is gone; none = "" — no lookup). It is
+    numbered at once (BN series), points at our company's version (409 if not set
+    up) and leaves ONE audit line ("ออกใบวางบิล (พิมพ์รายการเอง) · …"). **Editing it**
+    is everything, any time (no money to protect): the note locked first, then its
+    own lines (`FOR UPDATE`; none = a note of invoices → 409), `expectedUpdatedAt`
+    → 409 when stale, cancelled → 409. `typedBillingNoteChanges` says what changed
+    (the six customer fields, date, credit, ผู้ขาย, price mode, bill discount, the
+    lines — every field, qty compared as a number, ORDER counted — and the note):
+    nothing changed writes nothing and leaves no audit line; otherwise ONE UPDATE
+    (the server's totals again, **the number and the company's version never**),
+    the lines rewritten only when they changed, ONE audit line saying what changed
+    (and the total before → after). The invoices kind's `updateBillingNote` refuses
+    a note that has lines of its own (a locking `COUNT(*)` right after the note's
+    lock — it could never be given billing items).
+    **The UI**: `/accounting/billing-notes/new` has a two-button switch (not a
+    select; `aria-pressed`) — "จากใบแจ้งหนี้ค้างชำระ" (the form as ever, opened for
+    `?companyId=` / `?buyerName=`) and "พิมพ์รายการเอง" (`?kind=items`: the
+    [`InvoiceEditor`](./app/accounting/invoices/InvoiceEditor.tsx) in its
+    **`mode="billing"`**, wrapped by
+    [`TypedBillingEditor.tsx`](./app/accounting/billing-notes/TypedBillingEditor.tsx)
+    with the accounting settings and lookups). Billing mode asks for the customer,
+    วันที่วางบิล, เครดิต (the due date under it), ผู้ขาย
+    ([`SalespersonPicker`](./app/accounting/SalespersonPicker.tsx), may add a
+    salesperson), the items (goods/service, catalog product, name, qty, unit, price,
+    line discount, bill discount, price with or without VAT), หมายเหตุ — and has NO
+    tax-invoice tick, machine/serials/warranty, PO no., project, deposit, preview,
+    draft or delete; the editor's `input` itself is the forced-off one, so what is
+    checked, totalled and sent agree. ONE button: "ออกใบวางบิล" (POST), or
+    "บันทึกการแก้ไข" (PUT with the page's `updatedAt`) once it holds a saved note; then
+    the note's page opens. The edit page (`[id]/edit`) opens it with the note's own
+    items when the detail answer says `kind: "items"`. The note's page shows its own
+    items as ONE paper group (no per-invoice heading), a "แจ้งยอด" note instead of
+    the invoices/payments sections, only ยอดวางบิล in the aside (no รับชำระแล้ว / ยังค้าง
+    / pay button), and keeps print, แก้ไข, แก้หมายเหตุ, ยกเลิก and ลบ; the list says
+    "พิมพ์รายการเอง" where an invoice note says "N ใบ". Per-line withholding and
+    VAT-exempt choices are NOT here (a later step).
   - **The paper** ([`BillingNotePaper.tsx`](./app/accounting/billing-notes/BillingNotePaper.tsx),
     the owner's FlowAccount sample, 2026-12-07; no FlowAccount branding):
     our name followed by our branch, tax IDs without dashes, DD/MM/YYYY dates
