@@ -283,9 +283,10 @@ function Sheet({
       )}
 
       {kind === "duplicate" && !measuring && (
-        // The สำเนา's mark: a small purple triangle in the bottom-left corner (BILLING_SHEET.copyCorner).
+        // The สำเนา's mark: a small purple triangle in the bottom-right corner (BILLING_SHEET.copyCorner),
+        // its right angle in the corner.
         <svg data-testid="billing-copy-corner" aria-hidden="true" className="bn-copy-corner" viewBox="0 0 100 100" preserveAspectRatio="none">
-          <polygon points="0,0 0,100 100,100" fill={BILLING_PURPLE} />
+          <polygon points="100,0 100,100 0,100" fill={BILLING_PURPLE} />
         </svg>
       )}
 

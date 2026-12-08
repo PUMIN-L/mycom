@@ -122,7 +122,7 @@ export const BILLING_PAPER_CSS = `
 .billing-paper .bn-note { margin-top: 17.5px; }
 .billing-paper .bn-sign { position: absolute; top: ${BILLING_SHEET.signTopPx}px; left: ${BILLING_SHEET.sideMarginMm}mm; right: ${BILLING_SHEET.sideMarginMm}mm; display: flex; justify-content: space-between; }
 .billing-paper .bn-pageno { position: absolute; top: ${BILLING_SHEET.pageNumberTopPx}px; left: ${BILLING_SHEET.sideMarginMm}mm; }
-.billing-paper .bn-copy-corner { position: absolute; left: ${BILLING_SHEET.copyCorner.insetMm}mm; top: ${A4_HEIGHT_MM - BILLING_SHEET.copyCorner.insetMm - BILLING_SHEET.copyCorner.sizeMm}mm; width: ${BILLING_SHEET.copyCorner.sizeMm}mm; height: ${BILLING_SHEET.copyCorner.sizeMm}mm; }
+.billing-paper .bn-copy-corner { position: absolute; right: ${BILLING_SHEET.copyCorner.insetMm}mm; top: ${A4_HEIGHT_MM - BILLING_SHEET.copyCorner.insetMm - BILLING_SHEET.copyCorner.sizeMm}mm; width: ${BILLING_SHEET.copyCorner.sizeMm}mm; height: ${BILLING_SHEET.copyCorner.sizeMm}mm; }
 .billing-paper .bn-sig-pair { display: flex; gap: 13.33px; margin-top: 75.3px; }
 .billing-paper .bn-sig-box { width: 126.67px; }
 .billing-paper .bn-sig-line { border-top: 1px solid ${BILLING_LINE}; }

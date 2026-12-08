@@ -1943,12 +1943,14 @@ see "The old /billing is removed" below). Files:
     text-size/grey utility on any element but the stamp). **No top-right corner** —
     neither FlowAccount's purple triangle nor a number. **The copy's corner (owner,
     2026-12-08)**: every sheet of the สำเนา — never the ต้นฉบับ — has a small purple
-    right-angled triangle in its BOTTOM-LEFT corner (`BILLING_SHEET.copyCorner`: 6 mm
-    a side, the right angle 4 mm in from the paper's left and bottom edges, inside
-    what a printer prints; the whole of it ends at 10 mm, 2.7 mm before "หน้าที่ n/N"
-    at the 12.7 mm margin — 8 mm a side came within 0.7 mm and read as touching it).
-    An inline `<svg>` in `BILLING_PURPLE`, absolutely placed, so it takes no room and
-    moves nothing; not drawn in the measurer. **The heading**: seller (our logo BESIDE our name, as before) and
+    right-angled triangle in its BOTTOM-RIGHT corner (`BILLING_SHEET.copyCorner`: 6 mm
+    a side, the right angle 4 mm in from the paper's right and bottom edges, inside
+    what a printer prints; the whole of it 2.7 mm outside the 12.7 mm margin, where
+    the totals' figures and our signatures end, and below everything on the sheet).
+    It went live at the bottom LEFT first (1b8d27c, beside "หน้าที่ n/N"); the owner
+    moved it to the right the same day. An inline `<svg>` in `BILLING_PURPLE`,
+    absolutely placed (`right`, from the 210 mm sheet's edge), so it takes no room
+    and moves nothing; not drawn in the measurer. **The heading**: seller (our logo BESIDE our name, as before) and
     customer on the left, the title block 79.7 mm wide on the right (its edge 7.3 mm
     inside the margin) with rules above and below its five rows; no rule under the
     heading. **Round 3 (2026-12-08)**: the seller block (logo, name, address, tax ID,

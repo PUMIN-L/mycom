@@ -501,8 +501,9 @@ describe("on screen the paper grows to its column (bigger letters); printed, not
   });
 });
 
-// ── The owner, 2026-12-08: "เพิ่มมุมล่างซ้ายของสำเนาเล็กน้อยเป็นสามเหลี่ยมสีม่วงของใบสำเนา" ──
-describe("the copy's corner: a small purple triangle at the bottom left of every สำเนา sheet", () => {
+// ── The owner, 2026-12-08: "เพิ่มมุมล่างซ้ายของสำเนาเล็กน้อยเป็นสามเหลี่ยมสีม่วงของใบสำเนา",
+//    then, once it was live: "เปลี่ยนสามเหลี่ยมมาเป็นมุมขวาล่าง" ──
+describe("the copy's corner: a small purple triangle at the bottom RIGHT of every สำเนา sheet", () => {
   const corners = (el: ParentNode) => el.querySelectorAll('[data-testid="billing-copy-corner"]');
   const rule = (selector: string): string => {
     const esc = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -536,35 +537,31 @@ describe("the copy's corner: a small purple triangle at the bottom left of every
     expect(svg.getAttribute("aria-hidden")).toBe("true");
     expect(svg.getAttribute("viewBox")).toBe("0 0 100 100");
     const poly = svg.querySelector("polygon")!;
-    // (0,0) top left, (0,100) the corner — bottom left, (100,100) bottom right.
-    expect(poly.getAttribute("points")).toBe("0,0 0,100 100,100");
+    // (100,0) top right, (100,100) the corner — bottom right, (0,100) bottom left.
+    expect(poly.getAttribute("points")).toBe("100,0 100,100 0,100");
     expect(poly.getAttribute("fill")).toBe(BILLING_PURPLE);
   });
 
-  it("6 mm a side, 4 mm in from the paper's left and bottom edges (a printer prints it whole), inside the sheet, clear of 'หน้าที่ n/N'", () => {
+  it("6 mm a side, 4 mm in from the paper's RIGHT and bottom edges (a printer prints it whole), inside the sheet, nothing near it", () => {
     const { insetMm, sizeMm } = BILLING_SHEET.copyCorner;
     expect(insetMm).toBe(4);
     expect(sizeMm).toBe(6);
     const r = rule(".billing-paper .bn-copy-corner");
     expect(r).toMatch(/position:\s*absolute/);
-    expect(r).toMatch(new RegExp(`left:\\s*${insetMm}mm`));
+    // From the sheet's right edge — the sheet is the paper's full 210 mm width, so that is the paper's edge.
+    expect(rule(".billing-paper .bn-sheet")).toMatch(/(?:^|[;\s])width:\s*210mm/);
+    expect(r).toMatch(new RegExp(`(?:^|[;\\s])right:\\s*${insetMm}mm`));
+    expect(r).not.toMatch(/(?:^|[;\s])left:/);
     const top = 297 - insetMm - sizeMm; // A4 is 297 mm; the sheet starts at the paper's top
     expect(r).toMatch(new RegExp(`top:\\s*${top}mm`));
     expect(r).toMatch(new RegExp(`width:\\s*${sizeMm}mm`));
     expect(r).toMatch(new RegExp(`height:\\s*${sizeMm}mm`));
     expect(top + sizeMm).toBeLessThanOrEqual(BILLING_SHEET.heightMm); // inside the sheet, which clips
-    // The page number's line: from its top, one line of 15 px × 1.165, starting at the 12.7 mm margin.
-    const mm = (px: number) => (px * 25.4) / 96;
-    const lineTop = mm(BILLING_SHEET.pageNumberTopPx);
-    const lineBottom = lineTop + mm(15 * 1.165);
-    // The triangle's slanted side: x = inset + (y − top). Over the page number's line it stays left of the margin, with room.
-    const reach = (y: number) => insetMm + Math.max(0, Math.min(sizeMm, y - top));
-    expect(reach(lineBottom)).toBeLessThan(BILLING_SHEET.sideMarginMm - 0.5);
-    expect(reach(lineTop)).toBeLessThan(BILLING_SHEET.sideMarginMm - 3);
-    // Not crowding it either: the whole triangle ends a clear 2.5 mm before the margin
-    // (8 mm a side ended 0.7 mm from "หน้าที่" — it read as touching the text).
+    // Clear of the right margin, where the totals' figures and our signature block end:
+    // the whole triangle sits a clear 2.5 mm outside it (210 − 12.7 = 197.3 mm; it starts at 200).
     expect(insetMm + sizeMm).toBeLessThanOrEqual(BILLING_SHEET.sideMarginMm - 2.5);
     // And below everything the rows and the signatures may reach.
+    const mm = (px: number) => (px * 25.4) / 96;
     expect(top).toBeGreaterThan(mm(BILLING_SHEET.bodyBottomPx));
   });
 });

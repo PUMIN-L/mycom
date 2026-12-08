@@ -46,11 +46,12 @@ export const BILLING_SHEET = {
   pageNumberTopPx: 1089.8,
   /**
    * The สำเนา's mark (owner, 2026-12-08): a small purple right-angled triangle in
-   * the bottom-left corner of every sheet of the copy. Its right angle sits
-   * `insetMm` in from the paper's left and bottom edges — inside what a printer
-   * prints (FlowAccount's own corner sits 4–6 mm in) — and the whole of it ends
-   * at 10 mm, a clear 2.7 mm before "หน้าที่ n/N" (from the 12.7 mm margin; at
-   * 8 mm a side its tip came within 0.7 mm and read as touching the text).
+   * the BOTTOM-RIGHT corner of every sheet of the copy (it went live at the bottom
+   * left first; the owner moved it). Its right angle sits `insetMm` in from the
+   * paper's right and bottom edges — inside what a printer prints (FlowAccount's
+   * own corner sits 4–6 mm in) — and the whole of it stays 2.7 mm outside the
+   * 12.7 mm margin, where the totals' figures and our signatures end, and below
+   * everything on the sheet. Nothing else is in that corner.
    */
   copyCorner: { insetMm: 4, sizeMm: 6 },
 } as const;
