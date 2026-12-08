@@ -26,6 +26,13 @@ export const BILLING_LINE = "#d5d5d5";
  * attribution is public/fonts/cs-chatthai/CREDITS.txt). Used by this paper only.
  * Nothing on the paper is bold, so only the regular face is ever loaded; the
  * bold one is declared for the red stamp of a cancelled note alone.
+ * The files are TRUETYPE (.ttf), converted from the published .otf (owner,
+ * 2026-12-08: our PDF's text looked thinner and greyer than FlowAccount's).
+ * Chrome's print-to-PDF turns a font with CFF outlines (the .otf) into Type3
+ * glyphs — drawn shapes, which PDF viewers paint softer and greyer than text —
+ * while a TrueType font goes in as a real font (CIDFontType2, as FlowAccount's
+ * PDF has it), painted crisp and dark. Same letters, widths and Thai mark
+ * placement (a test pins them); keep a TrueType file if the font ever changes.
  *
  * Two copies, one root: the shared stylesheet makes the print root
  * `position: absolute` at the top of the page, so two roots would print on top
@@ -66,8 +73,8 @@ export const BILLING_LINE = "#d5d5d5";
  * changes).
  */
 export const BILLING_PAPER_CSS = `
-@font-face { font-family: "CS ChatThai"; src: url("/fonts/cs-chatthai/CSChatThai.otf") format("opentype"); font-weight: 400; font-style: normal; font-display: swap; }
-@font-face { font-family: "CS ChatThai"; src: url("/fonts/cs-chatthai/CSChatThai-Bold.otf") format("opentype"); font-weight: 700; font-style: normal; font-display: swap; }
+@font-face { font-family: "CS ChatThai"; src: url("/fonts/cs-chatthai/CSChatThai.ttf") format("truetype"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "CS ChatThai"; src: url("/fonts/cs-chatthai/CSChatThai-Bold.ttf") format("truetype"); font-weight: 700; font-style: normal; font-display: swap; }
 .billing-paper { font-family: "CS ChatThai", var(--font-thai, system-ui), system-ui, sans-serif; font-size: 15px; line-height: 1.165; font-weight: 400; color: #000000; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 .billing-paper .bn-sheet { position: relative; width: 210mm; height: ${BILLING_SHEET.heightMm}mm; box-sizing: border-box; padding: ${BILLING_SHEET.sideMarginMm}mm ${BILLING_SHEET.sideMarginMm}mm 0; overflow: hidden; background: #ffffff; box-shadow: 0 0 0 1px #e5e7eb, 0 1px 3px rgba(0, 0, 0, 0.12); }
 .billing-paper .bn-sheet-flow { height: auto; min-height: ${BILLING_SHEET.heightMm}mm; overflow: visible; }

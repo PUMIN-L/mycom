@@ -1916,7 +1916,13 @@ see "The old /billing is removed" below). Files:
     sample's own) and the rule colour another (`BILLING_LINE` = #d5d5d5), the font
     is **CS ChatThai** (© Chanok Samiti, BoonUni, CC BY 4.0 — files and credit in
     [`public/fonts/cs-chatthai/`](./public/fonts/cs-chatthai/), used by this paper
-    only), all in [`billingPaperStyle.ts`](./app/accounting/billing-notes/billingPaperStyle.ts),
+    only; **TrueType `.ttf` files, converted from the published `.otf`** (owner,
+    2026-12-08: the PDF's text looked thinner and greyer than FlowAccount's) —
+    Chrome's print-to-PDF turns a CFF-outline font into Type3 glyphs, which PDF
+    viewers paint softer than text, but embeds a TrueType font as a real font
+    (CIDFontType2, as FlowAccount's PDF has it), crisp and dark; same letters,
+    widths and Thai mark tables, pinned by a test; the credit says the files were
+    converted, as CC BY 4.0 asks), all in [`billingPaperStyle.ts`](./app/accounting/billing-notes/billingPaperStyle.ts),
     every selector scoped to `.billing-paper` / `.bn-` so the other papers print
     as before. **The text, rules and signatures are the sample's, MEASURED off its
     PDF (owner, 2026-12-07, round 2)**: ONE regular weight — **nothing on the paper

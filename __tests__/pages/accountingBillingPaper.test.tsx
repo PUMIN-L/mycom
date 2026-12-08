@@ -16,6 +16,7 @@ import { render, within, cleanup } from "@testing-library/react";
 import { describe, it, expect, afterEach } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
+import { createHash } from "node:crypto";
 import BillingNotePaper from "@/app/accounting/billing-notes/BillingNotePaper";
 import { BILLING_LINE, BILLING_PAPER_CSS, BILLING_PURPLE } from "@/app/accounting/billing-notes/billingPaperStyle";
 import { PAPER_PRINT_CSS } from "@/app/accounting/paperPrint";
@@ -625,10 +626,50 @@ describe("a cancelled note", () => {
   });
 });
 
+/** The sfnt header of a font file: its outline kind, table tags, and what decides the layout (em, glyph count, line metrics, advance widths). */
+function readFont(file: string) {
+  const b = fs.readFileSync(file);
+  const tables: Record<string, number> = {};
+  for (let i = 0; i < b.readUInt16BE(4); i++) tables[b.toString("latin1", 12 + 16 * i, 16 + 16 * i)] = b.readUInt32BE(12 + 16 * i + 8);
+  const widths: number[] = [];
+  for (let i = 0; i < b.readUInt16BE(tables.hhea + 34); i++) widths.push(b.readUInt16BE(tables.hmtx + 4 * i));
+  return {
+    version: b.readUInt32BE(0),
+    tags: Object.keys(tables),
+    unitsPerEm: b.readUInt16BE(tables.head + 18),
+    glyphs: b.readUInt16BE(tables.maxp + 4),
+    ascender: b.readInt16BE(tables.hhea + 4),
+    descender: b.readInt16BE(tables.hhea + 6),
+    widths: createHash("sha256").update(widths.join(",")).digest("hex").slice(0, 16),
+  };
+}
+
 describe("the font — CS ChatThai, this paper only", () => {
-  it("regular 400 and bold 700 from /fonts/cs-chatthai/, shown at once then swapped in (font-display: swap)", () => {
-    expect(BILLING_PAPER_CSS).toMatch(/@font-face\s*\{[^}]*font-family:\s*"CS ChatThai"[^}]*src:\s*url\("\/fonts\/cs-chatthai\/CSChatThai\.otf"\)[^}]*font-weight:\s*400[^}]*font-display:\s*swap/);
-    expect(BILLING_PAPER_CSS).toMatch(/@font-face\s*\{[^}]*font-family:\s*"CS ChatThai"[^}]*src:\s*url\("\/fonts\/cs-chatthai\/CSChatThai-Bold\.otf"\)[^}]*font-weight:\s*700[^}]*font-display:\s*swap/);
+  it("regular 400 and bold 700 from /fonts/cs-chatthai/ as TrueType files, shown at once then swapped in (font-display: swap)", () => {
+    expect(BILLING_PAPER_CSS).toMatch(/@font-face\s*\{[^}]*font-family:\s*"CS ChatThai"[^}]*src:\s*url\("\/fonts\/cs-chatthai\/CSChatThai\.ttf"\)\s*format\("truetype"\)[^}]*font-weight:\s*400[^}]*font-display:\s*swap/);
+    expect(BILLING_PAPER_CSS).toMatch(/@font-face\s*\{[^}]*font-family:\s*"CS ChatThai"[^}]*src:\s*url\("\/fonts\/cs-chatthai\/CSChatThai-Bold\.ttf"\)\s*format\("truetype"\)[^}]*font-weight:\s*700[^}]*font-display:\s*swap/);
+    expect(BILLING_PAPER_CSS).not.toMatch(/\.otf|format\("opentype"\)/);
+  });
+
+  // The owner (2026-12-08): our PDF's text looked thinner and greyer than FlowAccount's on screen. The shapes were the same;
+  // Chrome's print-to-PDF turns a font with CFF (PostScript) outlines — the published .otf — into Type3 glyphs (drawn
+  // shapes), which PDF viewers draw softer than a real font. With TrueType outlines Chrome embeds the font itself
+  // (CIDFontType2, as FlowAccount's PDF has it), drawn crisp and dark. The files are the published ones, converted.
+  it.each([
+    ["CSChatThai.ttf", "299e73e064174c4c"],
+    ["CSChatThai-Bold.ttf", "a1ef50d62952c6f3"],
+  ])("%s has TrueType outlines (no CFF), the Thai mark tables, and the published font's em, glyphs, line metrics and widths — so nothing on the paper moves", (file, widths) => {
+    const font = readFont(path.join(process.cwd(), "public", "fonts", "cs-chatthai", file));
+    expect(font.version).toBe(0x00010000);
+    expect(font.tags).toEqual(expect.arrayContaining(["glyf", "loca", "GSUB", "GPOS", "GDEF", "cmap", "hmtx", "OS/2", "name"]));
+    expect(font.tags).not.toContain("CFF ");
+    // As measured off the CSChatThai 2.0 package's .otf (the widths: a hash of every advance width, in order).
+    expect(font).toMatchObject({ unitsPerEm: 1000, glyphs: 199, ascender: 857, descender: -438, widths });
+  });
+
+  it("only the TrueType files are served — the .otf copies are gone", () => {
+    const files = fs.readdirSync(path.join(process.cwd(), "public", "fonts", "cs-chatthai")).sort();
+    expect(files).toEqual(["CREDITS.txt", "CSChatThai-Bold.ttf", "CSChatThai.ttf"]);
   });
 
   it("is used by the billing paper only — through its own class, never a selector that reaches the other papers or the page", () => {
@@ -645,10 +686,16 @@ describe("the font — CS ChatThai, this paper only", () => {
 
   it("the files are in the project with the attribution the licence (CC BY 4.0) asks for", () => {
     const dir = path.join(process.cwd(), "public", "fonts", "cs-chatthai");
-    expect(fs.statSync(path.join(dir, "CSChatThai.otf")).size).toBeGreaterThan(10_000);
-    expect(fs.statSync(path.join(dir, "CSChatThai-Bold.otf")).size).toBeGreaterThan(10_000);
+    expect(fs.statSync(path.join(dir, "CSChatThai.ttf")).size).toBeGreaterThan(10_000);
+    expect(fs.statSync(path.join(dir, "CSChatThai-Bold.ttf")).size).toBeGreaterThan(10_000);
     const credits = fs.readFileSync(path.join(dir, "CREDITS.txt"), "utf8");
     for (const needle of ["CS ChatThai", "Chanok Samiti", "BoonUni", "CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/"]) expect(credits).toContain(needle);
+    // CC BY 4.0 asks that a change be indicated: the files are converted to TrueType outlines, and the credit says so.
+    expect(credits).toMatch(/CSChatThai\.ttf/);
+    expect(credits).toMatch(/CSChatThai-Bold\.ttf/);
+    expect(credits).toMatch(/converted/i);
+    expect(credits).toMatch(/TrueType/);
+    expect(credits).not.toMatch(/files are unmodified copies/);
   });
 });
 
