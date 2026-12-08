@@ -59,5 +59,25 @@ goes round this loop** before the next one starts.
    has asked for the whole job to run to the end, report each step and carry
    on, with every check still made.
 
+### Who does what — Opus thinks and checks, Sonnet writes (กฎเหล็ก)
+
+The owner's IRON rule (2026-12-08: "opus คิด วางแผน และตรวจเช็ค แล้ว ให้ sonnet
+ทำ … ต้องทำแบบนี้ตลอดเป็นกฎเหล็ก") — always, for every step of every task:
+
+- **Opus** (the main session) does the thinking: loop steps 1–2 (the summary,
+  reading the code and docs), the detailed plan, and every check — steps 5–8:
+  it reads the WHOLE diff itself, runs `tsc`, the lint and the full suite
+  itself, commits, and reports.
+- **Sonnet** (a subagent: the Agent tool with `model: "sonnet"`) does the
+  writing: steps 3–4 — the tests first, seen failing, then the code. Every
+  fix the review finds goes back to Sonnet as well.
+- Sonnet starts with none of the conversation, so its brief must stand on
+  its own: this file's rules, the exact files to touch, the decisions the
+  owner made, the tests to write, how to run them (vitest from PowerShell),
+  and "do not commit, do not push".
+- Never let the two change the same files at the same time, and never run the
+  lint-compare script while the test suite runs (it puts temporary copies of
+  old files beside the real ones).
+
 A push is never part of a step: `main` is the live site (Vercel deploys it),
 so pushing waits until the owner says to push.
