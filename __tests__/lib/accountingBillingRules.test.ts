@@ -31,6 +31,7 @@ import {
   spreadBillingPayment,
   suggestedBillingWhtSatang,
   typedBillingInputOf,
+  typedBillingLockedChange,
   typedBillingNoteChanges,
   typedBillingProblems,
   type BilledInvoice,
@@ -582,5 +583,53 @@ describe("billingStatusOf — a note of typed items is a statement (แจ้ง
   it("แจ้งยอด has its label and its violet badge", () => {
     expect(BILLING_STATUS_LABELS.statement).toBe("แจ้งยอด");
     expect(BILLING_STATUS_STYLES.statement).toBe("bg-violet-50 text-violet-700");
+  });
+});
+
+// ── A note of typed items that has an invoice made from it (owner, 2026-12-08) ──
+describe("billingStatusOf — a note of typed items WITH its invoice follows the invoice's money", () => {
+  const inv = (totalSatang: number, paidSatang: number) => ({ totalSatang, paidSatang, billedSatang: totalSatang });
+
+  it("no invoice (or only a draft, which the caller leaves out): still แจ้งยอด", () => {
+    expect(billingStatusOf({ status: "issued", kind: "items" }, [])).toBe("statement");
+  });
+
+  it("its issued invoice unpaid → open (รอชำระ)", () => {
+    expect(billingStatusOf({ status: "issued", kind: "items" }, [inv(267500, 0)])).toBe("open");
+  });
+
+  it("part of it paid → partial (ชำระบางส่วน)", () => {
+    expect(billingStatusOf({ status: "issued", kind: "items" }, [inv(267500, 100000)])).toBe("partial");
+  });
+
+  it("all of it paid → paid (ชำระครบ)", () => {
+    expect(billingStatusOf({ status: "issued", kind: "items" }, [inv(267500, 267500)])).toBe("paid");
+  });
+
+  it("a cancelled note is ยกเลิก first, whatever its invoice says", () => {
+    expect(billingStatusOf({ status: "void", kind: "items" }, [inv(267500, 267500)])).toBe("cancelled");
+    expect(billingStatusOf({ status: "void", kind: "items" }, [])).toBe("cancelled");
+  });
+});
+
+describe("typedBillingLockedChange — once an invoice is made from the note only the ผู้ขาย and the หมายเหตุ may change", () => {
+  const none: TypedBillingNoteChanges = { customer: false, issueDate: false, creditDays: false, salesperson: false, priceMode: false, discount: false, lines: false, note: false };
+
+  it("nothing changed, or only the ผู้ขาย and/or the หมายเหตุ: not a locked change", () => {
+    expect(typedBillingLockedChange(none)).toBe(false);
+    expect(typedBillingLockedChange({ ...none, salesperson: true })).toBe(false);
+    expect(typedBillingLockedChange({ ...none, note: true })).toBe(false);
+    expect(typedBillingLockedChange({ ...none, salesperson: true, note: true })).toBe(false);
+  });
+
+  it("every other part on its own is a locked change — customer, date, credit, price mode, bill discount, items", () => {
+    for (const key of ["customer", "issueDate", "creditDays", "priceMode", "discount", "lines"] as const) {
+      expect(typedBillingLockedChange({ ...none, [key]: true })).toBe(true);
+    }
+  });
+
+  it("a locked part changed together with the ผู้ขาย or the หมายเหตุ is still a locked change", () => {
+    expect(typedBillingLockedChange({ ...none, lines: true, note: true })).toBe(true);
+    expect(typedBillingLockedChange({ ...none, issueDate: true, salesperson: true })).toBe(true);
   });
 });

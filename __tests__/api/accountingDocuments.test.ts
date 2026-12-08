@@ -31,6 +31,7 @@ vi.mock("@/app/lib/accounting/documents", () => ({
   billingNotesOf: vi.fn(async () => []),
 }));
 import * as docs from "@/app/lib/accounting/documents";
+vi.mock("@/app/lib/accounting/payments", () => ({ receiptDetail: vi.fn(async () => ({ payment: {}, invoice: {} })) }));
 vi.mock("@/app/lib/accounting/creditNotes", () => ({ creditContext: vi.fn(async () => null) }));
 import { creditContext } from "@/app/lib/accounting/creditNotes";
 vi.mock("@/app/lib/accounting/settings", () => ({
@@ -207,5 +208,87 @@ describe("outside documents", () => {
     vi.mocked(getTwoFactorUser).mockResolvedValue({ ...user, totpEnabled: false });
     expect((await recordExternal(req("/api/accounting/documents/external", { method: "POST", body: {} }))).status).toBe(403);
     expect(docs.recordExternalInvoice).not.toHaveBeenCalled();
+  });
+});
+
+// ── An invoice made from a ใบวางบิล of typed items (owner, 2026-12-08) ─────────────────────────────────
+describe("POST /api/accounting/documents — billingNoteId", () => {
+  const BODY = {
+    issueDate: "2026-12-08", creditDays: 30, companyId: "co1", customerId: "c1", salespersonId: "", buyerName: "บริษัท เอ จำกัด", buyerAddress: "", buyerTaxId: "", buyerBranch: "",
+    priceMode: "exclusive", discountSatang: 0, isTaxInvoice: true, customerPoNo: "", projectName: "", note: "",
+    lines: [{ lineType: "goods", productId: "", name: "เครื่องชั่ง", qty: 1, unit: "เครื่อง", unitPriceSatang: 100000, discountSatang: 0, isMachine: false, serials: "", warrantyMonths: null }],
+  };
+  const post = (extra: Record<string, unknown>) => create(req("/api/accounting/documents", { method: "POST", body: { ...BODY, ...extra } }));
+
+  it("passes the billing note's id as the third argument — the invoice is made from it", async () => {
+    const res = await post({ billingNoteId: "bn-1" });
+    expect(res.status).toBe(201);
+    expect(vi.mocked(docs.createInvoiceDraft)).toHaveBeenCalledTimes(1);
+    const [input, actor, opts] = vi.mocked(docs.createInvoiceDraft).mock.calls[0];
+    expect(input).toMatchObject({ buyerName: "บริษัท เอ จำกัด" });
+    expect(actor).toMatchObject({ username: "admin" });
+    expect(opts).toEqual({ billingNoteId: "bn-1" });
+  });
+
+  it("the id is trimmed and cut to 36 characters (an id's length)", async () => {
+    await post({ billingNoteId: `  ${"a".repeat(50)}  ` });
+    expect(vi.mocked(docs.createInvoiceDraft).mock.calls[0][2]).toEqual({ billingNoteId: "a".repeat(36) });
+  });
+
+  it("without one — missing, empty, blank, or not a string (a number, an object, null) — it is a plain invoice draft: no third argument", async () => {
+    await post({});
+    await post({ billingNoteId: "" });
+    await post({ billingNoteId: "   " });
+    await post({ billingNoteId: 123 });
+    await post({ billingNoteId: { id: "bn1" } });
+    await post({ billingNoteId: null });
+    await post({ billingNoteId: ["bn1"] });
+    const all = vi.mocked(docs.createInvoiceDraft).mock.calls;
+    expect(all).toHaveLength(7);
+    for (const call of all) expect(call[2]).toBeUndefined();
+  });
+
+  it("the id is not part of the invoice the rules read", async () => {
+    await post({ billingNoteId: "bn-1" });
+    expect(vi.mocked(docs.createInvoiceDraft).mock.calls[0][0]).not.toHaveProperty("billingNoteId");
+  });
+});
+
+describe("GET /api/accounting/documents/[id] — fromBillingNote", () => {
+  const BN = { id: "bn1", docType: "BN", docNo: "BN2026120001", status: "issued", issueDate: "2026-12-08" };
+  const answer = async (inv: Record<string, unknown>) => {
+    vi.mocked(docs.getAccDocument).mockImplementation(async (id: string) => (id === "bn1" ? BN : id === inv.id ? inv : null) as never);
+    vi.mocked(docs.deletionImpact).mockResolvedValue(impact(String(inv.status)) as never);
+    return (await getOne(req(`/api/accounting/documents/${inv.id}`), ctx(String(inv.id)))).json();
+  };
+
+  it("an invoice made from a billing note says which — for a draft too", async () => {
+    expect((await answer({ id: "inv1", docType: "INV", status: "draft", relatedDocId: "bn1", sellerVersionId: null })).fromBillingNote).toEqual({ id: "bn1", docNo: "BN2026120001" });
+    expect((await answer({ id: "inv2", docType: "INV", status: "issued", relatedDocId: "bn1", sellerVersionId: "v0" })).fromBillingNote).toEqual({ id: "bn1", docNo: "BN2026120001" });
+  });
+
+  it("an invoice with no link says nothing — and the billing note is not even read", async () => {
+    const body = await answer({ id: "inv3", docType: "INV", status: "issued", relatedDocId: null, sellerVersionId: "v0" });
+    expect(body.fromBillingNote).toBeUndefined();
+    expect(docs.getAccDocument).not.toHaveBeenCalledWith("bn1");
+  });
+
+  it("a link that is not to a billing note says nothing", async () => {
+    vi.mocked(docs.getAccDocument).mockImplementation(async (id: string) => (id === "x1" ? { id: "x1", docType: "INV", status: "issued", relatedDocId: "other1", sellerVersionId: "v0" } : { id: "other1", docType: "SO" }) as never);
+    vi.mocked(docs.deletionImpact).mockResolvedValue(impact("issued") as never);
+    const body = await (await getOne(req("/api/accounting/documents/x1"), ctx("x1"))).json();
+    expect(body.fromBillingNote).toBeUndefined();
+  });
+
+  it("a link to a document that is gone says nothing", async () => {
+    vi.mocked(docs.getAccDocument).mockImplementation(async (id: string) => (id === "x2" ? { id: "x2", docType: "INV", status: "issued", relatedDocId: "gone", sellerVersionId: "v0" } : null) as never);
+    vi.mocked(docs.deletionImpact).mockResolvedValue(impact("issued") as never);
+    const body = await (await getOne(req("/api/accounting/documents/x2"), ctx("x2"))).json();
+    expect(body.fromBillingNote).toBeUndefined();
+  });
+
+  it("only an invoice carries it: a receipt of a billing note (its relatedDocId is the note too) does not", async () => {
+    const body = await answer({ id: "re1", docType: "RE", status: "issued", relatedDocId: "bn1", sellerVersionId: "v0" });
+    expect(body.fromBillingNote).toBeUndefined();
   });
 });

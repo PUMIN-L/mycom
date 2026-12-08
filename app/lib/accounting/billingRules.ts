@@ -291,6 +291,14 @@ export type TypedBillingNoteChanges = {
 };
 
 /**
+ * Once an invoice has been made from a note of typed items (owner, 2026-12-08), the invoice was made
+ * from what the note says — only the ผู้ขาย and the หมายเหตุ may still change. True when an edit
+ * changes anything OTHER than those two (a part added to `TypedBillingNoteChanges` later is locked by default).
+ */
+export const typedBillingLockedChange = (c: TypedBillingNoteChanges): boolean =>
+  Object.entries(c).some(([part, changed]) => changed && part !== "salesperson" && part !== "note");
+
+/**
  * What an edit of a note of typed items changes. Any of the six customer fields
  * is a change of the customer; the lines differ when the lists do — a field of
  * any line (qty and the withholding rate compared as numbers: the database's "2.00" is 2), or their ORDER.
@@ -452,14 +460,17 @@ export const BILLING_STATUS_STYLES: Record<BillingStatus, string> = {
 /**
  * From its invoices as they are now — paid on the billing note or directly:
  * every one settled → ชำระครบ; something received → บางส่วน. A note of typed
- * items has no invoices and nothing to pay: แจ้งยอด (a cancelled one is still ยกเลิก).
+ * items with no invoice has nothing to pay: แจ้งยอด (a cancelled one is still ยกเลิก). Once
+ * an invoice has been issued from it (owner, 2026-12-08: money is received through that
+ * invoice) the caller gives that invoice here and the note follows its money, exactly as a
+ * note of invoices does.
  */
 export function billingStatusOf(
   note: { status: string; kind?: BillingNoteKind },
   invoices: readonly { totalSatang: number; paidSatang: number; billedSatang: number }[]
 ): BillingStatus {
   if (note.status === "void") return "cancelled";
-  if (note.kind === "items") return "statement";
+  if (note.kind === "items" && invoices.length === 0) return "statement";
   if (invoices.length > 0 && invoices.every((i) => i.paidSatang >= i.totalSatang)) return "paid";
   // Anything received since it was billed (what it owed then, less what it owes now).
   return invoices.some((i) => i.billedSatang - Math.max(0, i.totalSatang - i.paidSatang) > 0) ? "partial" : "open";

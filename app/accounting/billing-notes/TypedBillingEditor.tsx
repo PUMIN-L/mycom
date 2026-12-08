@@ -12,8 +12,10 @@ import { useAccountingSettings } from "../useAccountingSettings";
  * billing mode, with the accounting settings (the VAT rate, the usual credit, whether our company is
  * set up) and the lists it picks from. New: opens blank and ONE button makes the note. Edit: opens on
  * the note's own items, and saves with the page's updatedAt. Either way it opens the note afterwards.
+ * `lockedBy` (edit): the invoice made from the note (its number; null while a draft) — then only the ผู้ขาย and the
+ * หมายเหตุ are open (the editor's `billingLocked`).
  */
-export default function TypedBillingEditor(props: { mode: "new" } | { mode: "edit"; note: EditorDocument }) {
+export default function TypedBillingEditor(props: { mode: "new" } | { mode: "edit"; note: EditorDocument; lockedBy?: { invoiceNo: string | null } | null }) {
   const router = useRouter();
   const lookups = useAccountingLookups();
   const { state, retry } = useAccountingSettings();
@@ -56,6 +58,7 @@ export default function TypedBillingEditor(props: { mode: "new" } | { mode: "edi
       <InvoiceEditor
         mode="billing"
         initial={note}
+        billingLocked={props.mode === "edit" ? props.lockedBy ?? null : null}
         vatRate={settings.vatRate}
         defaultCreditDays={settings.creditDays}
         seller={settings.sellerVersionId ? settings.seller : null}

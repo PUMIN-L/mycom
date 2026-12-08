@@ -17,12 +17,17 @@ beforeEach(() => vi.clearAllMocks());
 const ROW = { id: "d3", docType: "INV", docNo: "INV2026110003", status: "issued", source: "internal", isTaxInvoice: 1, issueDate: "2026-11-20", dueDate: "2026-12-20", buyerName: "บริษัท เจเจบี จำกัด", projectName: "", customerPoNo: "123456", totalSatang: 2140000, paidSatang: 0, creditedSatang: 0, relatedDocId: null };
 
 describe("listAccDocuments — on a billing note", () => {
-  it("asks, per row, for an issued billing note carrying it", async () => {
+  it("asks, per row, for an issued billing note carrying it — or one an invoice was made from", async () => {
     vi.mocked(query).mockResolvedValueOnce([[]] as never);
     await listAccDocuments({ type: "INV" });
     const sql = String(vi.mocked(query).mock.calls[0][0]).replace(/\s+/g, " ");
+    // A note of invoices carries it (acc_billing_items) …
     expect(sql).toContain(
-      "EXISTS (SELECT 1 FROM acc_billing_items bi JOIN acc_documents bn ON bn.id = bi.billingNoteId WHERE bi.invoiceId = d.id AND bn.status = 'issued') AS onBillingNote"
+      "EXISTS (SELECT 1 FROM acc_billing_items bi JOIN acc_documents bn ON bn.id = bi.billingNoteId WHERE bi.invoiceId = d.id AND bn.status = 'issued')"
+    );
+    // … and so does an invoice made from an issued note of typed items (relatedDocId) — INV rows only, never a receipt.
+    expect(sql).toContain(
+      "OR (d.docType = 'INV' AND EXISTS (SELECT 1 FROM acc_documents bn WHERE bn.id = d.relatedDocId AND bn.docType = 'BN' AND bn.status = 'issued'))) AS onBillingNote"
     );
   });
 

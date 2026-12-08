@@ -26,6 +26,8 @@ export const GET = withRoute("โหลดเอกสารไม่สำเ�
   const credit = doc.docType === "INV" && doc.status !== "draft" ? await creditContext(id, doc) : null;
   // A credit note: the invoice it is set against.
   const creditOf = doc.docType === "CN" && doc.relatedDocId ? await getAccDocument(doc.relatedDocId) : null;
+  // An invoice made from a billing note of typed items (a draft too): which note — the page links back to it.
+  const madeFrom = doc.docType === "INV" && doc.relatedDocId ? await getAccDocument(doc.relatedDocId) : null;
   return noStoreJson({
     document: doc,
     seller,
@@ -34,6 +36,7 @@ export const GET = withRoute("โหลดเอกสารไม่สำเ�
     ...(billingNotes.length > 0 ? { billingNotes } : {}),
     ...(credit ? { credit: { creditNotes: credit.creditNotes, refundDueSatang: credit.refundDueSatang } } : {}),
     ...(creditOf ? { creditOf: { id: creditOf.id, docNo: creditOf.docNo, issueDate: creditOf.issueDate, isTaxInvoice: creditOf.isTaxInvoice } } : {}),
+    ...(madeFrom?.docType === "BN" ? { fromBillingNote: { id: madeFrom.id, docNo: madeFrom.docNo } } : {}),
   });
 });
 

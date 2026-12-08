@@ -1513,6 +1513,323 @@ describe("a note of typed items", () => {
     });
   });
 
+  // ── An invoice made from the note (owner, 2026-12-08) ───────────────────────────────────────────────────
+  // Money is received through an invoice made from the note (`acc_documents.relatedDocId` = the note). While one stands
+  // (draft or issued, never a voided one) only the ผู้ขาย and the หมายเหตุ may change, the note cannot be cancelled, and
+  // its status follows the issued invoice's money.
+  describe("with an invoice made from it", () => {
+    const MADE = /FROM acc_documents\s+WHERE relatedDocId = \? AND docType = 'INV' AND status <> 'void'/;
+    const madeRow = (o: Record<string, unknown> = {}) => ({ id: "inv1", docNo: "INV2026120005", status: "issued", totalSatang: 267500, creditedSatang: 0, paidSatang: 0, ...o });
+    const ITEMS_: InvoiceInput["lines"] = [
+      { lineType: "goods", productId: "p1", name: "เครื่องชั่ง", qty: 2, unit: "เครื่อง", unitPriceSatang: 100000, discountSatang: 0, isMachine: false, serials: "", warrantyMonths: null },
+      { lineType: "service", productId: "", name: "ติดตั้ง", qty: 1, unit: "งาน", unitPriceSatang: 50000, discountSatang: 0, isMachine: false, serials: "", warrantyMonths: null },
+    ];
+    const SAME: InvoiceInput = {
+      issueDate: "2026-12-08", creditDays: 30, companyId: "co1", customerId: "c1", salespersonId: "sp1", buyerName: "บริษัท เอ จำกัด",
+      buyerAddress: "1 ถนนงามวงศ์วาน", buyerTaxId: "0107537000114", buyerBranch: "00000", priceMode: "exclusive", discountSatang: 0,
+      isTaxInvoice: false, customerPoNo: "", projectName: "", note: "นัดรับเช็ค", salesOrderId: "", depositSatang: 0, lines: ITEMS_,
+    };
+    const NOTE_ROW_ = {
+      id: "bn1", docType: "BN", status: "issued", docNo: "BN2026120001", issueDate: "2026-12-08", creditDays: 30, companyId: "co1", customerId: "c1", salespersonId: "sp1",
+      buyerName: "บริษัท เอ จำกัด", buyerAddress: "1 ถนนงามวงศ์วาน", buyerTaxId: "0107537000114", buyerBranch: "00000", priceMode: "exclusive", discountSatang: 0,
+      totalSatang: 267500, note: "นัดรับเช็ค", updatedAt: "2026-12-08T03:00:00.000Z",
+    };
+    const STORED_ = [
+      { lineType: "goods", productId: "p1", name: "เครื่องชั่ง", qty: "2.00", unit: "เครื่อง", unitPriceSatang: 100000, discountSatang: 0, whtPercent: "0.00" },
+      { lineType: "service", productId: null, name: "ติดตั้ง", qty: "1.00", unit: "งาน", unitPriceSatang: 50000, discountSatang: 0, whtPercent: "0.00" },
+    ];
+    const PEOPLE_ = [{ id: "sp1", name: "Pumin Lomwong" }, { id: "sp9", name: "สมหญิง ขายเก่ง" }];
+    const editDb = (made: Record<string, unknown> | null) => {
+      conn.query.mockImplementation(router([
+        [/FROM acc_documents WHERE id = \? FOR UPDATE/, () => [NOTE_ROW_]],
+        [/FROM acc_document_lines WHERE documentId = \? ORDER BY sortOrder ASC FOR UPDATE/, () => STORED_],
+        [MADE, () => (made ? [made] : [])],
+        [/FROM salespeople WHERE id IN/, (p) => PEOPLE_.filter((x) => p.includes(x.id))],
+      ]));
+      vi.mocked(getAccDocument).mockResolvedValue({ ...BN, id: "bn1", lines: [{}] } as never);
+    };
+    const wrote = () => statements().some((s) => /^(UPDATE|DELETE|INSERT)/.test(s));
+    const updates = () => conn.query.mock.calls.filter(([sql]) => String(sql).startsWith("UPDATE acc_documents SET")) as [string, unknown[]][];
+    const auditDetail = () => String(vi.mocked(writeAudit).mock.calls[0][1].detail);
+
+    describe("updateTypedBillingNote", () => {
+      it("after the note's lock and its lines, the invoice made from it is read UNDER A LOCK (a plain read would see an old snapshot) — only when something changed", async () => {
+        editDb(madeRow());
+        await updateTypedBillingNote("bn1", { ...SAME, note: "ใหม่" }, actor);
+        const order = statements();
+        expect(order[0]).toMatch(/FROM acc_documents WHERE id = \? FOR UPDATE$/);
+        expect(order[1]).toMatch(/FROM acc_document_lines WHERE documentId = \? ORDER BY sortOrder ASC FOR UPDATE$/);
+        expect(order[2]).toMatch(MADE);
+        expect(order[2]).toMatch(/LIMIT 1 FOR UPDATE$/);
+        expect(conn.query.mock.calls[2][1]).toEqual(["bn1"]);
+      });
+
+      it("nothing changed: the invoice is not even read, nothing is written, no line in the history", async () => {
+        editDb(madeRow());
+        await updateTypedBillingNote("bn1", SAME, actor);
+        expect(statements().some((s) => s.includes("relatedDocId"))).toBe(false);
+        expect(wrote()).toBe(false);
+        expect(writeAudit).not.toHaveBeenCalled();
+      });
+
+      it("only the ผู้ขาย and the หมายเหตุ changed: ONE update of just those two columns (and updatedAt) — no totals, no other column, the items never rewritten", async () => {
+        editDb(madeRow());
+        await updateTypedBillingNote("bn1", { ...SAME, salespersonId: "sp9", note: "เลื่อนนัด" }, actor);
+        expect(updates()).toHaveLength(1);
+        const [sql, values] = updates()[0];
+        expect(sql).toBe("UPDATE acc_documents SET salespersonId = ?, note = ?, updatedAt = ? WHERE id = ?");
+        expect([values[0], values[1], values[3]]).toEqual(["sp9", "เลื่อนนัด", "bn1"]);
+        expect(values[2]).toEqual(expect.any(String));
+        expect(statements().some((s) => s.includes("acc_document_lines") && /^(DELETE|INSERT)/.test(s))).toBe(false);
+        expect(allocateDocNo).not.toHaveBeenCalled();
+      });
+
+      it("ONE history line with the same words as before and NO 'ยอด' part", async () => {
+        editDb(madeRow());
+        await updateTypedBillingNote("bn1", { ...SAME, salespersonId: "sp9", note: "เลื่อนนัด" }, actor);
+        expect(writeAudit).toHaveBeenCalledTimes(1);
+        expect(writeAudit).toHaveBeenCalledWith(conn, expect.objectContaining({ ...actor, action: "doc.update", documentId: "bn1", docNo: "BN2026120001" }));
+        expect(auditDetail()).toBe("แก้ไขใบวางบิล · ผู้ขาย Pumin Lomwong → สมหญิง ขายเก่ง · แก้หมายเหตุ");
+        expect(auditDetail()).not.toContain("ยอด");
+      });
+
+      it("the ผู้ขาย alone, or the หมายเหตุ alone, writes only its own column", async () => {
+        editDb(madeRow());
+        await updateTypedBillingNote("bn1", { ...SAME, salespersonId: "" }, actor);
+        expect(updates()[0][0]).toBe("UPDATE acc_documents SET salespersonId = ?, updatedAt = ? WHERE id = ?");
+        expect(updates()[0][1][0]).toBeNull();
+        expect(auditDetail()).toBe("แก้ไขใบวางบิล · ผู้ขาย Pumin Lomwong → –");
+        vi.mocked(writeAudit).mockClear();
+        conn.query.mockClear();
+        editDb(madeRow({ status: "draft", docNo: null }));
+        await updateTypedBillingNote("bn1", { ...SAME, note: "" }, actor);
+        expect(updates()[0][0]).toBe("UPDATE acc_documents SET note = ?, updatedAt = ? WHERE id = ?");
+        expect(auditDetail()).toBe("แก้ไขใบวางบิล · แก้หมายเหตุ");
+      });
+
+      it("a ผู้ขาย that is not there is still a 400 — nothing written", async () => {
+        editDb(madeRow());
+        await expect(updateTypedBillingNote("bn1", { ...SAME, salespersonId: "gone" }, actor)).rejects.toMatchObject({
+          status: 400, message: "ไม่พบเซลล์ที่เลือก — อาจถูกลบไปแล้ว กรุณาเลือกผู้ขายใหม่",
+        });
+        expect(wrote()).toBe(false);
+      });
+
+      it("anything else changed — the customer, the date, the credit, the price mode, the bill discount, the items — is a 409 with the invoice's number: nothing written, no history", async () => {
+        const locked: Record<string, InvoiceInput> = {
+          customer: { ...SAME, buyerAddress: "99 ถนนใหม่" },
+          date: { ...SAME, issueDate: "2026-12-10" },
+          credit: { ...SAME, creditDays: 45 },
+          priceMode: { ...SAME, priceMode: "inclusive" },
+          discount: { ...SAME, discountSatang: 10000 },
+          items: { ...SAME, lines: [ITEMS_[0], { ...ITEMS_[1], qty: 2 }] },
+          rate: { ...SAME, lines: [ITEMS_[0], { ...ITEMS_[1], whtPercent: 3 }] },
+        };
+        for (const [what, input] of Object.entries(locked)) {
+          editDb(madeRow());
+          await expect(updateTypedBillingNote("bn1", input, actor), what).rejects.toMatchObject({
+            status: 409, message: "ใบวางบิลนี้มีใบแจ้งหนี้ INV2026120005 แล้ว — แก้ได้เฉพาะผู้ขายและหมายเหตุ",
+          });
+        }
+        expect(wrote()).toBe(false);
+        expect(writeAudit).not.toHaveBeenCalled();
+      });
+
+      it("a locked part together with the หมายเหตุ is still refused whole; a draft invoice has no number yet — '(ร่าง)'", async () => {
+        editDb(madeRow({ status: "draft", docNo: null }));
+        await expect(updateTypedBillingNote("bn1", { ...SAME, creditDays: 60, note: "ใหม่" }, actor)).rejects.toMatchObject({
+          status: 409, message: "ใบวางบิลนี้มีใบแจ้งหนี้ (ร่าง) แล้ว — แก้ได้เฉพาะผู้ขายและหมายเหตุ",
+        });
+        expect(wrote()).toBe(false);
+      });
+
+      it("WITHOUT an invoice made from it: everything is open and written as ever — the items, the totals, the history's 'ยอด'", async () => {
+        editDb(null);
+        await updateTypedBillingNote("bn1", { ...SAME, lines: [ITEMS_[0], { ...ITEMS_[1], qty: 2 }], note: "ใหม่" }, actor);
+        expect(updates()).toHaveLength(1);
+        expect(updates()[0][0]).toContain("totalSatang = ?");
+        expect(conn.query).toHaveBeenCalledWith("DELETE FROM acc_document_lines WHERE documentId = ?", ["bn1"]);
+        // 2 × 1,000.00 + 2 × 500.00 = 3,000.00 + VAT 7 % = 3,210.00
+        expect(auditDetail()).toBe("แก้ไขใบวางบิล · แก้รายการ · ยอด 2,675.00 → 3,210.00 บาท · แก้หมายเหตุ");
+      });
+    });
+
+    describe("voidBillingNote", () => {
+      const noteDb = (made: Record<string, unknown> | null, live = 0) =>
+        conn.query.mockImplementation(router([
+          [/SELECT docType, status, docNo FROM acc_documents WHERE id = \? FOR UPDATE/, () => [{ docType: "BN", status: "issued", docNo: "BN2026120001" }]],
+          [/COUNT\(\*\) AS n FROM acc_payments WHERE billingNoteId = \?/, () => [{ n: live }]],
+          [MADE, () => (made ? [made] : [])],
+        ]));
+
+      it("is refused while an invoice made from it stands — 409 with its number; a draft says '(ร่าง)' — nothing written", async () => {
+        noteDb(madeRow());
+        await expect(voidBillingNote("bn1", "ผิด", actor)).rejects.toMatchObject({
+          status: 409, message: "ใบวางบิลนี้มีใบแจ้งหนี้ INV2026120005 — ยกเลิกหรือลบใบแจ้งหนี้นั้นก่อน",
+        });
+        noteDb(madeRow({ status: "draft", docNo: null }));
+        await expect(voidBillingNote("bn1", "ผิด", actor)).rejects.toMatchObject({
+          status: 409, message: "ใบวางบิลนี้มีใบแจ้งหนี้ (ร่าง) — ยกเลิกหรือลบใบแจ้งหนี้นั้นก่อน",
+        });
+        expect(wrote()).toBe(false);
+        expect(writeAudit).not.toHaveBeenCalled();
+      });
+
+      it("reads it under a lock, after the note's lock and the payments check", async () => {
+        noteDb(madeRow());
+        await expect(voidBillingNote("bn1", "ผิด", actor)).rejects.toMatchObject({ status: 409 });
+        const order = statements();
+        expect(order[0]).toMatch(/FROM acc_documents WHERE id = \? FOR UPDATE$/);
+        expect(order[1]).toMatch(/COUNT\(\*\) AS n FROM acc_payments WHERE billingNoteId = \?/);
+        expect(order[2]).toMatch(MADE);
+        expect(order[2]).toMatch(/LIMIT 1 FOR UPDATE$/);
+      });
+
+      it("money received against the note is still the first reason", async () => {
+        noteDb(madeRow(), 1);
+        await expect(voidBillingNote("bn1", "ผิด", actor)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("มีการรับชำระแล้ว") });
+      });
+
+      it("with no invoice made from it (or only a voided one — the read leaves void out), it is cancelled as before", async () => {
+        noteDb(null);
+        vi.mocked(getAccDocument).mockResolvedValue({ ...BN, status: "void" } as never);
+        await voidBillingNote("bn1", "ลูกค้าขอวางบิลใหม่", actor);
+        expect(statements().some((s) => s.startsWith("UPDATE acc_documents SET status = 'void'"))).toBe(true);
+      });
+    });
+
+    describe("reading it", () => {
+      const DOC_LINES = [
+        { id: "l1", sortOrder: 0, lineType: "goods", productId: "p1", name: "เครื่องชั่ง", qty: 2, unit: "เครื่อง", unitPriceSatang: 100000, discountSatang: 0, amountSatang: 200000, isMachine: false, serials: "", warrantyMonths: null, deliveredQty: 0, sourceLineId: "" },
+      ];
+      const TYPED_NOTE = {
+        ...BN, id: "bn1", docNo: "BN2026120001", issueDate: "2026-12-08", dueDate: "2027-01-07", creditDays: 30, salespersonId: "sp1", priceMode: "exclusive", vatRate: 7,
+        discountSatang: 0, depositSatang: 0, vatBaseSatang: 250000, vatSatang: 17500, totalSatang: 267500, lines: DOC_LINES,
+      };
+      const readDb = (made: Record<string, unknown> | null, note: Record<string, unknown> = TYPED_NOTE) => {
+        vi.mocked(getAccDocument).mockResolvedValue(note as never);
+        vi.mocked(query).mockImplementation(router([
+          [/SELECT name FROM salespeople WHERE id = \?/, () => [{ name: "Pumin Lomwong" }]],
+          [/SELECT whtPercent FROM companies/, () => [{ whtPercent: "3.00" }]],
+          [MADE, () => (made ? [made] : [])],
+        ]) as never);
+      };
+
+      it("billingNoteDetail with no invoice made from it: madeInvoice is null and it is a statement (แจ้งยอด)", async () => {
+        readDb(null);
+        const detail = (await billingNoteDetail("bn1"))!;
+        expect(detail.madeInvoice).toBeNull();
+        expect(detail.billingStatus).toBe("statement");
+        expect(detail.outstandingSatang).toBe(0);
+      });
+
+      it("the invoice is read with a plain (unlocked) read, newest first, by relatedDocId = the note — never from acc_billing_items", async () => {
+        readDb(madeRow());
+        await billingNoteDetail("bn1");
+        const call = vi.mocked(query).mock.calls.find(([sql]) => MADE.test(String(sql)))!;
+        expect(String(call[0])).not.toContain("FOR UPDATE");
+        expect(String(call[0])).toMatch(/ORDER BY createdAt DESC LIMIT 1$/);
+        expect(call[1]).toEqual(["bn1"]);
+        expect(vi.mocked(query).mock.calls.some(([sql]) => String(sql).includes("acc_billing_items"))).toBe(false);
+      });
+
+      it("a DRAFT invoice: madeInvoice is there (no number, nothing owed yet) — the note is still แจ้งยอด", async () => {
+        readDb(madeRow({ status: "draft", docNo: null }));
+        const detail = (await billingNoteDetail("bn1"))!;
+        expect(detail.madeInvoice).toEqual({ id: "inv1", docNo: null, status: "draft", totalSatang: 267500, paidSatang: 0, outstandingSatang: 0 });
+        expect(detail.billingStatus).toBe("statement");
+      });
+
+      it("an ISSUED invoice unpaid → รอชำระ (open), owing all of it", async () => {
+        readDb(madeRow());
+        const detail = (await billingNoteDetail("bn1"))!;
+        expect(detail.madeInvoice).toEqual({ id: "inv1", docNo: "INV2026120005", status: "issued", totalSatang: 267500, paidSatang: 0, outstandingSatang: 267500 });
+        expect(detail.billingStatus).toBe("open");
+      });
+
+      it("part paid → ชำระบางส่วน (partial); all paid → ชำระครบ (paid)", async () => {
+        readDb(madeRow({ paidSatang: 100000 }));
+        let detail = (await billingNoteDetail("bn1"))!;
+        expect([detail.billingStatus, detail.madeInvoice!.outstandingSatang]).toEqual(["partial", 167500]);
+        readDb(madeRow({ paidSatang: 267500 }));
+        detail = (await billingNoteDetail("bn1"))!;
+        expect([detail.billingStatus, detail.madeInvoice!.outstandingSatang]).toEqual(["paid", 0]);
+      });
+
+      it("its total is NET of its credit notes — what it comes to now", async () => {
+        readDb(madeRow({ creditedSatang: 67500 }));
+        const detail = (await billingNoteDetail("bn1"))!;
+        expect(detail.madeInvoice).toMatchObject({ totalSatang: 200000, outstandingSatang: 200000 });
+        readDb(madeRow({ creditedSatang: 67500, paidSatang: 200000 }));
+        expect((await billingNoteDetail("bn1"))!.billingStatus).toBe("paid");
+      });
+
+      it("a cancelled note stays ยกเลิก; the note still owes and has received nothing itself (money goes through the invoice)", async () => {
+        readDb(madeRow({ paidSatang: 267500 }), { ...TYPED_NOTE, status: "void" });
+        const detail = (await billingNoteDetail("bn1"))!;
+        expect(detail.billingStatus).toBe("cancelled");
+        expect([detail.invoices, detail.outstandingSatang, detail.receivedSatang, detail.payments]).toEqual([[], 0, 0, []]);
+      });
+
+      it("a note of invoices: madeInvoice is null and the invoice read is not even made", async () => {
+        vi.mocked(getAccDocument).mockResolvedValue({ ...BN, lines: [] } as never);
+        vi.mocked(query).mockImplementation(router([
+          [/SELECT invoiceId, amountSatang FROM acc_billing_items WHERE billingNoteId = \?/, () => [{ invoiceId: "A", amountSatang: 107000 }]],
+          [/SELECT id, docNo, status, issueDate, dueDate, isTaxInvoice, totalSatang, vatSatang, vatBaseSatang, paidSatang, creditedSatang, creditedVatSatang\s+FROM acc_documents WHERE id IN/, () => [INV_ROWS[0]]],
+        ]) as never);
+        const detail = (await billingNoteDetail("bn1"))!;
+        expect(detail.madeInvoice).toBeNull();
+        expect(vi.mocked(query).mock.calls.some(([sql]) => MADE.test(String(sql)))).toBe(false);
+      });
+
+      it("listBillingNotes: a typed note's status and outstanding follow its ISSUED invoice — ONE extra read for the typed notes of the page", async () => {
+        const TYPED_ROW = (id: string, docNo: string) => ({ ...BN, id, docNo, totalSatang: 267500 });
+        vi.mocked(query).mockImplementation(router([
+          [/FROM acc_documents WHERE docType = 'BN'/, () => [BN, TYPED_ROW("bn2", "BN2026120001"), TYPED_ROW("bn3", "BN2026120002"), TYPED_ROW("bn4", "BN2026120003"), TYPED_ROW("bn5", "BN2026120004")]],
+          [/FROM acc_billing_items bi JOIN acc_documents i/, () => [{ billingNoteId: "bn1", invoiceId: "A", amountSatang: 107000, totalSatang: 107000, paidSatang: 0, status: "issued" }]],
+          [/COUNT\(\*\) AS n FROM acc_document_lines WHERE documentId IN/, () => [{ documentId: "bn2", n: 2 }, { documentId: "bn3", n: 2 }, { documentId: "bn4", n: 1 }, { documentId: "bn5", n: 1 }]],
+          [/FROM acc_documents WHERE docType = 'INV' AND status = 'issued' AND relatedDocId IN/, () => [
+            { relatedDocId: "bn2", totalSatang: 267500, paidSatang: 0 },
+            { relatedDocId: "bn3", totalSatang: 267500, paidSatang: 100000 },
+            { relatedDocId: "bn4", totalSatang: 267500, paidSatang: 267500 },
+          ]],
+        ]) as never);
+        const rows = await listBillingNotes({});
+        const byId = Object.fromEntries(rows.map((r) => [r.id, r]));
+        expect(byId.bn1).toMatchObject({ kind: "invoices", billingStatus: "open", outstandingSatang: 107000, invoiceCount: 1 });
+        expect(byId.bn2).toMatchObject({ kind: "items", billingStatus: "open", outstandingSatang: 267500, invoiceCount: 0 });
+        expect(byId.bn3).toMatchObject({ kind: "items", billingStatus: "partial", outstandingSatang: 167500 });
+        expect(byId.bn4).toMatchObject({ kind: "items", billingStatus: "paid", outstandingSatang: 0 });
+        // No issued invoice (none made, or only a draft): a statement, owing nothing.
+        expect(byId.bn5).toMatchObject({ kind: "items", billingStatus: "statement", outstandingSatang: 0 });
+        const reads = vi.mocked(query).mock.calls.filter(([sql]) => String(sql).includes("relatedDocId IN"));
+        expect(reads).toHaveLength(1);
+        expect(String(reads[0][0])).toContain("totalSatang - creditedSatang AS totalSatang");
+        // Only the typed notes of the page — the note of invoices is not asked about.
+        expect(reads[0][1]).toEqual(["bn2", "bn3", "bn4", "bn5"]);
+      });
+
+      it("listBillingNotes: a cancelled typed note is ยกเลิก whatever its invoice is", async () => {
+        vi.mocked(query).mockImplementation(router([
+          [/FROM acc_documents WHERE docType = 'BN'/, () => [{ ...BN, id: "bn2", status: "void" }]],
+          [/COUNT\(\*\) AS n FROM acc_document_lines WHERE documentId IN/, () => [{ documentId: "bn2", n: 1 }]],
+          [/relatedDocId IN/, () => [{ relatedDocId: "bn2", totalSatang: 267500, paidSatang: 267500 }]],
+        ]) as never);
+        const [row] = await listBillingNotes({});
+        expect(row.billingStatus).toBe("cancelled");
+      });
+
+      it("listBillingNotes: with no typed note on the page the extra read is not made", async () => {
+        vi.mocked(query).mockImplementation(router([
+          [/FROM acc_documents WHERE docType = 'BN'/, () => [BN]],
+          [/FROM acc_billing_items bi JOIN acc_documents i/, () => [{ billingNoteId: "bn1", invoiceId: "A", amountSatang: 107000, totalSatang: 107000, paidSatang: 0, status: "issued" }]],
+        ]) as never);
+        await listBillingNotes({});
+        expect(vi.mocked(query).mock.calls.some(([sql]) => String(sql).includes("relatedDocId IN"))).toBe(false);
+      });
+    });
+  });
+
   describe("no money can be received against it", () => {
     it("recordBillingPayment: 409 'รับชำระไม่ได้ — ออกใบแจ้งหนี้แล้วรับชำระที่ใบแจ้งหนี้' before anything is checked or written", async () => {
       vi.mocked(getAccDocument).mockResolvedValue({ ...BN, lines: [{ lineType: "goods", name: "x", qty: 1, unit: "", unitPriceSatang: 100, discountSatang: 0, amountSatang: 100 }] } as never);

@@ -77,6 +77,11 @@ interface Loaded {
   kind?: BillingNoteKind;
   /** A note of typed items as ONE paper "invoice" of its own items and figures. */
   own?: PaperInvoiceIn | null;
+  /**
+   * A note of typed items: the invoice made from it (draft or issued; never a voided one) — null / absent (an older answer):
+   * none yet. What it still owes is nothing while it is a draft.
+   */
+  madeInvoice?: { id: string; docNo: string | null; status: string; outstandingSatang: number } | null;
   billingStatus: BillingStatus;
   invoices: InvoiceView[];
   outstandingSatang: number;
@@ -209,6 +214,8 @@ function BillingNote({ id, onTitle }: { id: string; onTitle: (title: string) => 
   const cancelled = n.status === "void";
   // A note of typed items is a statement: its paper is its own items, and nothing is received against it.
   const typed = state.kind === "items" && Boolean(state.own);
+  // An invoice made from it stands on what the note says: the note cannot be cancelled while it does (delete: the server decides).
+  const made = typed ? state.madeInvoice ?? null : null;
   const owing = state.invoices.filter((i) => i.status === "issued" && i.outstandingSatang > 0);
   const live = state.payments.filter((p) => !p.voidedAt);
   const groups = groupsOf(state.payments);
@@ -264,6 +271,20 @@ function BillingNote({ id, onTitle }: { id: string; onTitle: (title: string) => 
           <p data-testid="billing-statement-note" className="rounded-xl border border-violet-200 bg-violet-50 px-4 py-3 text-sm text-violet-900">
             ใบวางบิลแบบพิมพ์รายการเอง — แจ้งยอดให้ลูกค้าเท่านั้น ยังไม่เป็นลูกหนี้และยังไม่นับเป็นยอดขาย · รับชำระที่ใบนี้ไม่ได้ (รับผ่านใบแจ้งหนี้)
           </p>
+        )}
+
+        {made && (
+          <section data-testid="made-invoice" className="bg-white rounded-2xl border border-gray-200 p-5" aria-labelledby="billing-made-invoice">
+            <h2 id="billing-made-invoice" className="font-bold text-gray-900 mb-2">ใบแจ้งหนี้จากใบวางบิลนี้</h2>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-sm tabular-nums">
+              <Link href={`/accounting/invoices/${encodeURIComponent(made.id)}`} className="font-semibold text-sky-700 hover:text-sky-800">
+                {made.docNo ?? "ร่างใบแจ้งหนี้"} →
+              </Link>
+              <span className={made.status !== "issued" ? "text-gray-500" : made.outstandingSatang > 0 ? "font-semibold text-orange-600" : "text-green-700 font-semibold"}>
+                {made.status !== "issued" ? "ร่าง" : made.outstandingSatang > 0 ? `ค้าง ${formatSatang(made.outstandingSatang)}` : "ชำระครบ"}
+              </span>
+            </div>
+          </section>
         )}
 
         {!typed && (
@@ -354,6 +375,12 @@ function BillingNote({ id, onTitle }: { id: string; onTitle: (title: string) => 
               </>
             )}
           </dl>
+          {typed && !cancelled && !made && (
+            <Link href={`/accounting/invoices/new?fromBilling=${encodeURIComponent(n.id)}`} data-testid="make-invoice"
+              className="block w-full px-3 py-2.5 rounded-xl bg-green-600 text-white font-semibold hover:bg-green-700 text-center">
+              สร้างใบแจ้งหนี้จากใบวางบิลนี้
+            </Link>
+          )}
           {!typed && !cancelled && state.outstandingSatang > 0 && (
             <button type="button" onClick={() => setDialog("pay")} className="w-full px-3 py-2.5 rounded-xl bg-green-600 text-white font-semibold hover:bg-green-700">
               รับชำระตามใบวางบิล
@@ -373,7 +400,7 @@ function BillingNote({ id, onTitle }: { id: string; onTitle: (title: string) => 
             </button>
           )}
         </div>
-        {!cancelled && live.length === 0 && (
+        {!cancelled && live.length === 0 && !made && (
           <button type="button" onClick={() => setDialog("void")} className="w-full px-4 py-2.5 rounded-xl border border-amber-300 text-amber-800 font-semibold hover:bg-amber-50">
             ยกเลิกใบวางบิล
           </button>

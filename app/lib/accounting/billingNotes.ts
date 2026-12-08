@@ -23,6 +23,7 @@ import {
   firstBillingProblem,
   spreadBillingPayment,
   typedBillingInputOf,
+  typedBillingLockedChange,
   typedBillingNoteChanges,
   typedBillingProblems,
   type BilledInvoice,
@@ -61,6 +62,11 @@ import { assertBankAccountUsable, insertPaymentTx, insertReceiptTx, listPayments
 // stored: a note with lines of its own is "items", one with `acc_billing_items` is "invoices".
 // `createTypedBillingNote` / `updateTypedBillingNote` are its writers (the same lock order: the
 // note first, then its lines); `updateBillingNote` refuses one.
+//
+// Money is received through an INVOICE made from the note (documents.ts `createInvoiceDraft`, which sets that
+// invoice's `relatedDocId` to the note, under the note's lock). While a non-void one stands (`madeInvoiceOf`)
+// the note keeps what the invoice was made from — only its ผู้ขาย and หมายเหตุ may change — and cannot be
+// cancelled; its status follows the issued invoice's money. Lock order: the note first, then its lines, then the invoice.
 
 interface Actor {
   userId: string;
@@ -442,6 +448,41 @@ export async function updateBillingNote(id: string, input: BillingNoteInput, act
 
 // ── A note of typed items — no invoice ───────────────────────────────────────
 
+/** The invoice made from a note of typed items, as the pages and the rules see it. */
+export interface MadeInvoice {
+  id: string;
+  /** null while it is a draft. */
+  docNo: string | null;
+  status: "draft" | "issued";
+  /** What it comes to now — its credit notes taken off. */
+  totalSatang: number;
+  paidSatang: number;
+  /** What it still owes — nothing while it is a draft. */
+  outstandingSatang: number;
+}
+
+/**
+ * The invoice made from a note (`relatedDocId` = the note): the newest that is not voided, draft or issued — a voided one
+ * does not count, after it another may be made. `conn` reads it under a lock (the note's lock is held by the caller);
+ * without one it is a plain read for the pages.
+ */
+async function madeInvoiceOf(conn: Exec, noteId: string): Promise<MadeInvoice | null> {
+  const [r] = await run(
+    conn,
+    `SELECT id, docNo, status, totalSatang, creditedSatang, paidSatang FROM acc_documents WHERE relatedDocId = ? AND docType = 'INV' AND status <> 'void' ORDER BY createdAt DESC LIMIT 1${conn ? " FOR UPDATE" : ""}`,
+    [noteId]
+  );
+  if (!r) return null;
+  const issued = r.status === "issued";
+  const total = num(r.totalSatang) - num(r.creditedSatang);
+  const paid = num(r.paidSatang);
+  return { id: String(r.id), docNo: strOrNull(r.docNo), status: issued ? "issued" : "draft", totalSatang: total, paidSatang: paid, outstandingSatang: issued ? Math.max(0, total - paid) : 0 };
+}
+
+/** The note's status from its made invoice: nothing owed until the invoice is issued, then the invoice's own money. */
+const typedStatusOf = (status: string, made: Pick<MadeInvoice, "status" | "totalSatang" | "paidSatang"> | null): BillingStatus =>
+  billingStatusOf({ status, kind: "items" }, made?.status === "issued" ? [{ totalSatang: made.totalSatang, paidSatang: made.paidSatang, billedSatang: made.totalSatang }] : []);
+
 /**
  * What a note of typed items is made of, checked: the invoice's own rules for its header and
  * items (the same words) and each line's withholding rate, what a note does not carry forced off,
@@ -517,6 +558,8 @@ export async function createTypedBillingNote(rawInput: InvoiceInput, actor: Acto
  * Nothing changed writes nothing and leaves no line in the history; otherwise ONE UPDATE with
  * the server's own totals, the items rewritten only when they changed, and ONE history line.
  * A note that bills invoices (no lines of its own) is refused — it has its own form.
+ * Once an invoice is made from it (draft or issued, read under the lock) only the ผู้ขาย and the หมายเหตุ may change
+ * (409 otherwise) — and then ONLY those two columns are written, never the items or the totals.
  */
 export async function updateTypedBillingNote(id: string, rawInput: InvoiceInput, actor: Actor, expectedUpdatedAt?: string): Promise<AccDocument> {
   const { input, vatRate, totals } = await typedBillingPlan(rawInput);
@@ -591,6 +634,12 @@ export async function updateTypedBillingNote(id: string, rawInput: InvoiceInput,
     const changes = typedBillingNoteChanges(before, after);
     if (!billingEditChanged(changes)) return;
 
+    // An invoice made from the note: a locking read (the note's lock is held) — it decides what may still change.
+    const made = await madeInvoiceOf(conn, id);
+    if (made && typedBillingLockedChange(changes)) {
+      throw new ApiError(409, `ใบวางบิลนี้มีใบแจ้งหนี้ ${made.docNo ?? "(ร่าง)"} แล้ว — แก้ได้เฉพาะผู้ขายและหมายเหตุ`);
+    }
+
     // ผู้ขาย: a new one must be there; an unchanged one is never checked (an old note may point at a deleted salesperson).
     const peopleNames = new Map<string, string>();
     if (changes.salesperson) {
@@ -607,16 +656,21 @@ export async function updateTypedBillingNote(id: string, rawInput: InvoiceInput,
     if (changes.salesperson) parts.push(`ผู้ขาย ${peopleNames.get(before.salespersonId) || "–"} → ${peopleNames.get(after.salespersonId) || "–"}`);
     if (changes.customer) parts.push(before.buyerName !== after.buyerName ? `ลูกค้า ${before.buyerName} → ${after.buyerName}` : `แก้ข้อมูลลูกค้า ${before.buyerName}`);
     if (changes.lines || changes.priceMode || changes.discount) parts.push("แก้รายการ");
-    if (totals.totalSatang !== num(bn.totalSatang)) parts.push(`ยอด ${formatSatang(num(bn.totalSatang))} → ${formatSatang(totals.totalSatang)} บาท`);
+    // With an invoice made, the totals are never rewritten — no ยอด part.
+    if (!made && totals.totalSatang !== num(bn.totalSatang)) parts.push(`ยอด ${formatSatang(num(bn.totalSatang))} → ${formatSatang(totals.totalSatang)} บาท`);
     if (changes.note) parts.push("แก้หมายเหตุ");
 
     // The header columns as an invoice's are worked out (totals included — the server's own); the
-    // number (`docNo`) and the company's version are never in this list.
-    const row: Record<string, unknown> = { ...columnsOf(input, totals, vatRate), updatedAt: new Date().toISOString() };
+    // number (`docNo`) and the company's version are never in this list. With an invoice made from the note
+    // ONLY the ผู้ขาย and the หมายเหตุ are written (nothing else can have changed — refused above).
+    const now = new Date().toISOString();
+    const row: Record<string, unknown> = made
+      ? { ...(changes.salesperson ? { salespersonId: strOrNull(after.salespersonId) } : {}), ...(changes.note ? { note: input.note } : {}), updatedAt: now }
+      : { ...columnsOf(input, totals, vatRate), updatedAt: now };
     const keys = Object.keys(row);
     await conn.query(`UPDATE acc_documents SET ${keys.map((k) => `${k} = ?`).join(", ")} WHERE id = ?`, [...Object.values(row), id]);
-    // The items only when they changed (their order counts).
-    if (changes.lines) await replaceLines(conn, id, input.lines);
+    // The items only when they changed (their order counts) — never once an invoice is made from them.
+    if (!made && changes.lines) await replaceLines(conn, id, input.lines);
     await writeAudit(conn, { ...actor, action: "doc.update", documentId: id, docNo: strOrNull(bn.docNo), detail: ["แก้ไขใบวางบิล", ...parts].join(" · ") });
   });
   return (await getAccDocument(id))!;
@@ -650,7 +704,10 @@ export async function updateBillingNoteText(id: string, noteText: string, actor:
   return (await getAccDocument(id))!;
 }
 
-/** Cancels a billing note — with a reason; refused once money was received against it (void that first). */
+/**
+ * Cancels a billing note — with a reason; refused once money was received against it (void that first), and while an
+ * invoice made from it stands (cancel or delete the invoice first).
+ */
 export async function voidBillingNote(id: string, reasonText: string, actor: Actor): Promise<AccDocument> {
   const reason = String(reasonText ?? "").trim();
   if (!reason) throw new ApiError(400, "กรุณาบอกเหตุผลที่ยกเลิก");
@@ -661,6 +718,9 @@ export async function voidBillingNote(id: string, reasonText: string, actor: Act
     if (bn.status === "void") throw new ApiError(409, "ใบวางบิลนี้ถูกยกเลิกไปแล้ว");
     const [live] = await run(conn, "SELECT COUNT(*) AS n FROM acc_payments WHERE billingNoteId = ? AND voidedAt IS NULL FOR UPDATE", [id]);
     if (num(live?.n) > 0) throw new ApiError(409, "ใบวางบิลนี้มีการรับชำระแล้ว — ยกเลิกรายการรับชำระก่อนจึงจะยกเลิกได้");
+    // An invoice made from it (only a note of typed items can have one) stands on what this note says: it goes first.
+    const made = await madeInvoiceOf(conn, id);
+    if (made) throw new ApiError(409, `ใบวางบิลนี้มีใบแจ้งหนี้ ${made.docNo ?? "(ร่าง)"} — ยกเลิกหรือลบใบแจ้งหนี้นั้นก่อน`);
     const now = new Date().toISOString();
     await conn.query("UPDATE acc_documents SET status = 'void', voidReason = ?, voidedAt = ?, voidedBy = ?, updatedAt = ? WHERE id = ?", [reason, now, actor.username, now, id]);
     await writeAudit(conn, { ...actor, action: "doc.void", documentId: id, docNo: strOrNull(bn.docNo), detail: `ยกเลิกใบวางบิล · เหตุผล: ${reason}` });
@@ -679,7 +739,7 @@ export interface BillingNoteRow {
   dueDate: string | null;
   buyerName: string;
   totalSatang: number;
-  /** What its invoices still owe now (a note of typed items owes nothing — it is a statement). */
+  /** What its invoices still owe now (a note of typed items: what its issued invoice owes — nothing while it is a statement). */
   outstandingSatang: number;
   invoiceCount: number;
   /** "items": typed items of its own, no invoice. "invoices": bills a customer's open invoices. */
@@ -740,20 +800,33 @@ export async function listBillingNotes(opts: { from?: string; to?: string; q?: s
     const counts = await run(null, `SELECT documentId, COUNT(*) AS n FROM acc_document_lines WHERE documentId IN (${marks(ids.length)}) GROUP BY documentId`, ids);
     for (const c of counts) own.set(String(c.documentId), num(c.n));
   }
+  // The typed notes of the page: the invoice each had made, when it is ISSUED (a draft owes nothing yet) — ONE read for all of them.
+  const typedIds = ids.filter((id) => (own.get(id) ?? 0) > 0);
+  const issuedOf = new Map<string, { totalSatang: number; paidSatang: number }>();
+  if (typedIds.length > 0) {
+    const made = await run(
+      null,
+      `SELECT relatedDocId, totalSatang - creditedSatang AS totalSatang, paidSatang FROM acc_documents WHERE docType = 'INV' AND status = 'issued' AND relatedDocId IN (${marks(typedIds.length)})`,
+      typedIds
+    );
+    for (const m of made) issuedOf.set(String(m.relatedDocId), { totalSatang: num(m.totalSatang), paidSatang: num(m.paidSatang) });
+  }
   return rows.map((r) => {
     const its = items.get(String(r.id)) ?? [];
     const lineCount = own.get(String(r.id)) ?? 0;
     const kind: BillingNoteKind = lineCount > 0 ? "items" : "invoices";
+    const issued = kind === "items" ? issuedOf.get(String(r.id)) : undefined;
     return {
       id: String(r.id),
       docNo: strOrNull(r.docNo),
       status: str(r.status),
-      billingStatus: billingStatusOf({ status: str(r.status), kind }, its),
+      billingStatus: kind === "items" ? typedStatusOf(str(r.status), issued ? { status: "issued", ...issued } : null) : billingStatusOf({ status: str(r.status), kind }, its),
       issueDate: str(r.issueDate),
       dueDate: strOrNull(r.dueDate),
       buyerName: str(r.buyerName),
       totalSatang: num(r.totalSatang),
-      outstandingSatang: its.reduce((s, i) => s + (i.status === "issued" ? Math.max(0, i.totalSatang - i.paidSatang) : 0), 0),
+      // A note of typed items owes what its issued invoice still owes (nothing before that).
+      outstandingSatang: issued ? Math.max(0, issued.totalSatang - issued.paidSatang) : its.reduce((s, i) => s + (i.status === "issued" ? Math.max(0, i.totalSatang - i.paidSatang) : 0), 0),
       invoiceCount: its.length,
       kind,
       lineCount,
@@ -786,6 +859,8 @@ export interface BillingNoteDetail {
   /** The salesperson on the note — ผู้ขาย on the paper; "" when none (or one since deleted). */
   salespersonName: string;
   billingStatus: BillingStatus;
+  /** A note of typed items: the invoice made from it (draft or issued; never a voided one); null when none — and always for a note of invoices. */
+  madeInvoice: MadeInvoice | null;
   invoices: BillingNoteInvoice[];
   /** What its invoices still owe now — the most a payment against it may be. */
   outstandingSatang: number;
@@ -884,8 +959,9 @@ async function paperOf(invoiceIds: string[]): Promise<Map<string, BillingInvoice
 
 /**
  * A note of typed items as the page needs it: ONE paper "invoice" of its own items and
- * figures, a statement (nothing owed, nothing received, no invoices, no payments — none of
- * those are read), the ผู้ขาย's name and the customer's usual withholding.
+ * figures, nothing received against it and no invoices/payments of its own (none of those are
+ * read), the invoice made from it (`madeInvoice`) — whose money its status follows: a statement
+ * until that invoice is issued — the ผู้ขาย's name and the customer's usual withholding.
  */
 async function typedBillingNoteDetail(note: AccDocument): Promise<BillingNoteDetail> {
   const own: PaperInvoiceIn = {
@@ -918,12 +994,14 @@ async function typedBillingNoteDetail(note: AccDocument): Promise<BillingNoteDet
     const [company] = await run(null, "SELECT whtPercent FROM companies WHERE id = ? LIMIT 1", [note.companyId]);
     defaultWhtPercent = num(company?.whtPercent);
   }
+  const madeInvoice = await madeInvoiceOf(null, note.id);
   return {
     note,
     kind: "items",
     own,
     salespersonName,
-    billingStatus: billingStatusOf({ status: note.status, kind: "items" }, []),
+    billingStatus: typedStatusOf(note.status, madeInvoice),
+    madeInvoice,
     invoices: [],
     outstandingSatang: 0,
     receivedSatang: 0,
@@ -970,6 +1048,7 @@ export async function billingNoteDetail(id: string): Promise<BillingNoteDetail |
     own: null,
     salespersonName,
     billingStatus: billingStatusOf(note, invoices),
+    madeInvoice: null,
     invoices,
     outstandingSatang: note.status === "issued" ? billedOutstandingSatang(invoices.filter((i) => i.status === "issued")) : 0,
     receivedSatang: payments.filter((p) => !p.voidedAt).reduce((s, p) => s + p.amountSatang, 0),

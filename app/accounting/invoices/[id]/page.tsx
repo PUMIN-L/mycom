@@ -49,6 +49,8 @@ interface Loaded {
   impact: DeletionImpactView;
   /** The billing notes it is on (step 7). */
   billingNotes?: { id: string; docNo: string | null; issueDate: string }[];
+  /** The ใบวางบิล of typed items it was made from (its relatedDocId) — absent when it was not. */
+  fromBillingNote?: { id: string; docNo: string | null };
   /** Its credit notes, and money due back to the customer (step 8). */
   credit?: { creditNotes: { id: string; docNo: string | null; status: string; issueDate: string; totalSatang: number }[]; refundDueSatang: number };
 }
@@ -129,7 +131,7 @@ function InvoiceDocument({ id, onTitle }: { id: string; onTitle: (title: string)
     );
   }
 
-  const { document: doc, seller, impact, billingNotes = [], credit } = state;
+  const { document: doc, seller, impact, billingNotes = [], credit, fromBillingNote } = state;
   const { settings: accSettings } = settings.state;
   const label = doc.docNo ?? "ร่างใบแจ้งหนี้";
   const deleteDialog = deleting && (
@@ -147,6 +149,7 @@ function InvoiceDocument({ id, onTitle }: { id: string; onTitle: (title: string)
       <>
         <DraftInvoice
           doc={doc}
+          fromBillingNote={fromBillingNote}
           settings={accSettings}
           lookups={lookups}
           onIssued={() => {
@@ -166,6 +169,7 @@ function InvoiceDocument({ id, onTitle }: { id: string; onTitle: (title: string)
         doc={doc}
         seller={seller}
         billingNotes={billingNotes}
+        fromBillingNote={fromBillingNote}
         credit={credit ?? { creditNotes: [], refundDueSatang: 0 }}
         bankAccounts={accSettings.bankAccounts}
         onDelete={() => setDeleting(true)}
@@ -289,12 +293,14 @@ function BillingDateField({ doc, onSaved }: { doc: LoadedDocument; onSaved: () =
 /** A draft in the editor — a delivery's with its customer PO, so each line stays within what is left of it. */
 function DraftInvoice({
   doc,
+  fromBillingNote,
   settings,
   lookups,
   onIssued,
   onDeleteDraft,
 }: {
   doc: LoadedDocument;
+  fromBillingNote?: { id: string; docNo: string | null };
   settings: AccountingSettings;
   lookups: ReturnType<typeof useAccountingLookups>;
   onIssued: () => void;
@@ -310,6 +316,11 @@ function DraftInvoice({
   }
   return (
     <div className="space-y-4">
+      {fromBillingNote && (
+        <div className="bg-white rounded-2xl border border-gray-200 px-5 py-3 text-sm">
+          <FromBillingNoteLink note={fromBillingNote} />
+        </div>
+      )}
       {order.status === "error" && (
         <p role="alert" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
           โหลด PO ลูกค้าของใบนี้ไม่สำเร็จ — ระบบจะตรวจจำนวนที่ส่งอีกครั้งตอนออกเอกสาร ({order.message})
@@ -333,10 +344,20 @@ function DraftInvoice({
   );
 }
 
+/** "สร้างจากใบวางบิล BN… →" — an invoice made from a ใบวางบิล of typed items links back to it. */
+function FromBillingNoteLink({ note }: { note: { id: string; docNo: string | null } }) {
+  return (
+    <Link href={`/accounting/billing-notes/${encodeURIComponent(note.id)}`} data-testid="invoice-from-billing" className="font-semibold text-sky-700 hover:text-sky-800 tabular-nums">
+      {`สร้างจากใบวางบิล ${note.docNo ?? ""} →`}
+    </Link>
+  );
+}
+
 function IssuedView({
   doc,
   seller,
   billingNotes,
+  fromBillingNote,
   credit,
   bankAccounts,
   onDelete,
@@ -345,6 +366,7 @@ function IssuedView({
   doc: LoadedDocument;
   seller: SellerProfile | null;
   billingNotes: { id: string; docNo: string | null; issueDate: string }[];
+  fromBillingNote?: { id: string; docNo: string | null };
   credit: { creditNotes: { id: string; docNo: string | null; status: string; issueDate: string; totalSatang: number }[]; refundDueSatang: number };
   bankAccounts: BankAccount[];
   onDelete: () => void;
@@ -587,6 +609,12 @@ function IssuedView({
                 {b.docNo} ({formatDisplayDate(b.issueDate)}) →
               </Link>
             ))}
+          </div>
+        )}
+
+        {fromBillingNote && (
+          <div className="bg-white rounded-2xl border border-gray-200 p-5 text-sm">
+            <FromBillingNoteLink note={fromBillingNote} />
           </div>
         )}
 

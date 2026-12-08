@@ -126,7 +126,10 @@ export interface AccListRow {
   relatedDocNo: string | null;
   /** "INV" — or "SO" for a deposit's receipt. */
   relatedDocType: string | null;
-  /** An invoice: an ISSUED billing note carries it (the list's ออกใบวางบิลแล้ว — the rule billingNotesOf reads). */
+  /**
+   * An invoice: an ISSUED billing note carries it (the list's ออกใบวางบิลแล้ว — the rule billingNotesOf reads) —
+   * by listing it, or, for an invoice made from a billing note of typed items, by being made from it.
+   */
   onBillingNote: boolean;
   /** Its items' names, in their order, each once — what the document is for, at a glance (the owner, 2026-11-26). */
   lineNames: string[];
@@ -292,7 +295,7 @@ export async function listAccDocuments(opts: { type: AccDocType; from?: string; 
             relatedDocId,
             (SELECT COALESCE(rel.docNo, CONCAT('PO ', rel.customerPoNo)) FROM acc_documents rel WHERE rel.id = d.relatedDocId) AS relatedDocNo,
             (SELECT rel.docType FROM acc_documents rel WHERE rel.id = d.relatedDocId) AS relatedDocType,
-            EXISTS (SELECT 1 FROM acc_billing_items bi JOIN acc_documents bn ON bn.id = bi.billingNoteId WHERE bi.invoiceId = d.id AND bn.status = 'issued') AS onBillingNote
+            (EXISTS (SELECT 1 FROM acc_billing_items bi JOIN acc_documents bn ON bn.id = bi.billingNoteId WHERE bi.invoiceId = d.id AND bn.status = 'issued') OR (d.docType = 'INV' AND EXISTS (SELECT 1 FROM acc_documents bn WHERE bn.id = d.relatedDocId AND bn.docType = 'BN' AND bn.status = 'issued'))) AS onBillingNote
        FROM acc_documents d WHERE ${where.join(" AND ")}
       ORDER BY issueDate DESC, docNo DESC, createdAt DESC LIMIT ${LIST_LIMIT}`,
     params
@@ -462,9 +465,34 @@ export async function replaceLines(conn: PoolConnection, documentId: string, lin
   );
 }
 
-export async function createInvoiceDraft(input: InvoiceInput, actor: Actor): Promise<AccDocument> {
-  const { columns, lines } = await draftColumns(input, null);
+/**
+ * A new invoice draft. With `opts.billingNoteId` (owner, 2026-12-08: money is received through an invoice made from a
+ * billing note of typed items) it is MADE FROM that note: `relatedDocId` is the note's id — set here and never again
+ * (`columnsOf` has none, so saving over the draft cannot touch it). Such an invoice never delivers from a customer PO
+ * (no PO link, no deposit). In the transaction, FIRST (the lock order: the note before anything else of it): the note
+ * locked (not there / not a note 404, cancelled 409), its own lines counted under a lock (none = a note of invoices,
+ * 409) and the invoice already made from it looked for (a non-void one — draft or issued — is a 409 naming it; a voided
+ * one does not count). At most one invoice per note stands, because every maker queues on the note's lock.
+ */
+export async function createInvoiceDraft(input: InvoiceInput, actor: Actor, opts?: { billingNoteId?: string }): Promise<AccDocument> {
+  const billingNoteId = opts?.billingNoteId || "";
+  const { columns, lines } = await draftColumns(billingNoteId ? { ...input, salesOrderId: "", depositSatang: 0 } : input, null);
   const id = await withTransaction(async (conn) => {
+    let fromNoteNo = "";
+    if (billingNoteId) {
+      const [bn] = await run(conn, "SELECT id, docType, status, docNo FROM acc_documents WHERE id = ? FOR UPDATE", [billingNoteId]);
+      if (!bn || bn.docType !== "BN") throw new ApiError(404, "ไม่พบใบวางบิลนี้");
+      if (bn.status === "void") throw new ApiError(409, "ใบวางบิลนี้ถูกยกเลิกแล้ว — สร้างใบแจ้งหนี้จากใบนี้ไม่ได้");
+      const [own] = await run(conn, "SELECT COUNT(*) AS n FROM acc_document_lines WHERE documentId = ? FOR UPDATE", [billingNoteId]);
+      if (num(own?.n) === 0) throw new ApiError(409, "สร้างใบแจ้งหนี้ได้เฉพาะใบวางบิลแบบพิมพ์รายการเอง");
+      const [made] = await run(
+        conn,
+        "SELECT id, docNo, status FROM acc_documents WHERE relatedDocId = ? AND docType = 'INV' AND status <> 'void' LIMIT 1 FOR UPDATE",
+        [billingNoteId]
+      );
+      if (made) throw new ApiError(409, `ใบวางบิลนี้มีใบแจ้งหนี้แล้ว (${strOrNull(made.docNo) ?? "ร่าง"}) — เปิดใบแจ้งหนี้นั้นแทน`);
+      fromNoteNo = str(bn.docNo);
+    }
     const docId = crypto.randomUUID();
     const now = new Date().toISOString();
     const row: Record<string, unknown> = {
@@ -473,6 +501,8 @@ export async function createInvoiceDraft(input: InvoiceInput, actor: Actor): Pro
       status: "draft",
       source: "internal",
       ...columns,
+      // The note it was made from — written here only, never by a save over the draft.
+      ...(billingNoteId ? { relatedDocId: billingNoteId } : {}),
       createdAt: now,
       createdBy: actor.username,
       updatedAt: now,
@@ -480,7 +510,12 @@ export async function createInvoiceDraft(input: InvoiceInput, actor: Actor): Pro
     const keys = Object.keys(row);
     await conn.query(`INSERT INTO acc_documents (${keys.join(", ")}) VALUES (${keys.map(() => "?").join(", ")})`, Object.values(row));
     await replaceLines(conn, docId, lines);
-    await writeAudit(conn, { ...actor, action: "doc.create", documentId: docId, detail: `ร่างใบแจ้งหนี้ · ${input.buyerName} · ${formatSatang(columns.totalSatang)} บาท` });
+    await writeAudit(conn, {
+      ...actor,
+      action: "doc.create",
+      documentId: docId,
+      detail: `ร่างใบแจ้งหนี้${billingNoteId ? ` · จากใบวางบิล ${fromNoteNo}` : ""} · ${input.buyerName} · ${formatSatang(columns.totalSatang)} บาท`,
+    });
     return docId;
   });
   return (await getAccDocument(id))!;
@@ -770,6 +805,12 @@ async function impactOf(
   const [dependents] = await run(conn, `SELECT COUNT(*) AS n FROM acc_documents WHERE relatedDocId = ? OR salesOrderId = ?${current}`, [doc.id, doc.id]);
   const livePayments = num(payments?.n);
   const dependentDocs = num(dependents?.n);
+  // A billing note of typed items: the invoices made from it (any status — a voided one still points at it), each of them
+  // one of the documents counted above.
+  const invoicesMade =
+    doc.docType === "BN"
+      ? num((await run(conn, `SELECT COUNT(*) AS n FROM acc_documents WHERE relatedDocId = ? AND docType = 'INV'${current}`, [doc.id]))[0]?.n)
+      : 0;
   // An invoice on an open billing note: the note printed it — it goes first.
   const billedOn =
     doc.docType === "INV" && doc.status !== "draft"
@@ -786,9 +827,11 @@ async function impactOf(
     blockedReason =
       livePayments > 0
         ? "ใบวางบิลนี้มีการรับชำระแล้ว — ยกเลิกรายการรับชำระก่อนจึงจะลบได้"
-        : dependentDocs > 0
-          ? "มีใบเสร็จตามใบวางบิลนี้ (ที่ยกเลิกแล้ว) — ลบใบเสร็จนั้นก่อน"
-          : null;
+        : invoicesMade > 0
+          ? "มีใบแจ้งหนี้ที่สร้างจากใบวางบิลนี้ — ลบใบแจ้งหนี้นั้นก่อน"
+          : dependentDocs - invoicesMade > 0
+            ? "มีใบเสร็จตามใบวางบิลนี้ (ที่ยกเลิกแล้ว) — ลบใบเสร็จนั้นก่อน"
+            : null;
   } else if (doc.docType === "SO") {
     // A PO's dependents: the invoices delivered from it, and its deposits' receipts.
     const deliveries = dependentDocs > 0 ? num((await run(conn, `SELECT COUNT(*) AS n FROM acc_documents WHERE salesOrderId = ?${current}`, [doc.id]))[0]?.n) : 0;

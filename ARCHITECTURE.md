@@ -1989,6 +1989,41 @@ see "The old /billing is removed" below). Files:
     line); editing the rate of a line is a change of the
     lines (an audit line, `typedBillingNoteChanges`). VAT-exempt choices are NOT
     offered (none was asked for).
+    **An invoice made from it** (owner, 2026-12-08: money is received through an
+    invoice made from the note; **no schema change** — it uses the existing
+    `acc_documents.relatedDocId`, INV → BN). The note's page offers "สร้างใบแจ้งหนี้จาก
+    ใบวางบิลนี้" (`/accounting/invoices/new?fromBilling=<id>`; a note of typed items,
+    not cancelled, with no invoice yet); the new-invoice page reads the note
+    (`invoiceSeedFromBillingNote`, [`invoiceFromBilling.ts`](./app/accounting/billing-notes/invoiceFromBilling.ts))
+    and opens the editor seeded with its customer, ผู้ขาย, price mode, bill discount,
+    credit, หมายเหตุ and items — **the per-line withholding does NOT carry into the
+    invoice** (an invoice has none: it is typed when the money is received), the
+    date is today's, and the tax-invoice tick follows the items as ever. `?fromOrder`
+    wins when both are given. The FIRST save (the POST) sends `billingNoteId`;
+    `createInvoiceDraft(input, actor, {billingNoteId})` then, in its transaction,
+    locks the note (**BN first**: 404 / 409 cancelled), its own lines (409
+    "สร้างใบแจ้งหนี้ได้เฉพาะใบวางบิลแบบพิมพ์รายการเอง" when it has none) and any invoice already made
+    from it, and sets `relatedDocId` — **only at creation, under that lock**; no update
+    ever writes it (`columnsOf` never has it), and a PO link / deposit are forced off.
+    **One non-void invoice (draft or issued) per note**: a second is 409 naming it
+    ("(INV…)" or "(ร่าง)"); a voided one does not count, another may be made.
+    **The lock**: while one stands (`madeInvoiceOf`, a locking read after the note's
+    lock), `updateTypedBillingNote` changes ONLY the ผู้ขาย and the หมายเหตุ
+    (`typedBillingLockedChange` → anything else is 409 "…มีใบแจ้งหนี้ … แล้ว —
+    แก้ได้เฉพาะผู้ขายและหมายเหตุ"), writing just those columns (never the items or
+    totals, ONE audit line), and `voidBillingNote` is 409 "…ยกเลิกหรือลบใบแจ้งหนี้
+    นั้นก่อน"; deleting the note is refused while ANY invoice (void included)
+    points at it (`impactOf`: payments, then the invoice, then receipts). The
+    note's **status follows the issued invoice's money** (net of its credit notes):
+    open / partial / paid — a draft, or none, is still แจ้งยอด; `billingNoteDetail`
+    answers `madeInvoice` ({id, docNo, status, totalSatang, paidSatang,
+    outstandingSatang} or null), `listBillingNotes` follows it with ONE extra read
+    for the page's typed notes. `listAccDocuments`' `onBillingNote` is also true for
+    an invoice made from an issued note. `GET /api/accounting/documents/[id]` answers
+    `fromBillingNote` ({id, docNo}) for an invoice linked to a BN; the invoice's page
+    links back ("สร้างจากใบวางบิล … →"). On the note's edit page the editor gets
+    `billingLocked`: a banner and every field but ผู้ขาย and หมายเหตุ in a
+    `<fieldset disabled>`.
   - **The paper** ([`BillingNotePaper.tsx`](./app/accounting/billing-notes/BillingNotePaper.tsx),
     the owner's FlowAccount sample, 2026-12-07; no FlowAccount branding):
     our name followed by our branch, tax IDs without dashes, DD/MM/YYYY dates

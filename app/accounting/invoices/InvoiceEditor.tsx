@@ -209,18 +209,26 @@ function draftOf(
   vatRate = 7
 ): Draft {
   if (!doc && seed) {
-    // A new document opened with what is known already (a quotation's lines and customer).
+    // A new document opened with what is known already (a quotation's lines and customer; a billing note's
+    // customer, ผู้ขาย, price mode, bill discount, credit and items). What a seed does not give stays as a blank one has it.
     const blank = draftOf(null, creditDays, null);
+    const lines = seed.lines && seed.lines.length > 0 ? seed.lines.map(lineDraftOf) : blank.lines;
     return {
       ...blank,
       companyId: seed.companyId ?? blank.companyId,
       customerId: seed.customerId ?? blank.customerId,
+      salespersonId: seed.salespersonId ?? blank.salespersonId,
       buyerName: seed.buyerName ?? blank.buyerName,
       buyerAddress: seed.buyerAddress ?? blank.buyerAddress,
       buyerTaxId: seed.buyerTaxId ?? blank.buyerTaxId,
       buyerBranch: seed.buyerBranch !== undefined ? branchDraftOf(seed.buyerBranch) : blank.buyerBranch,
+      priceMode: seed.priceMode ?? blank.priceMode,
+      discount: seed.discountSatang !== undefined ? moneyText(seed.discountSatang) : blank.discount,
+      creditDays: seed.creditDays !== undefined ? String(seed.creditDays) : blank.creditDays,
       note: seed.note ?? blank.note,
-      lines: seed.lines && seed.lines.length > 0 ? seed.lines.map(lineDraftOf) : blank.lines,
+      lines,
+      // The tax-invoice tick follows the items it is opened with (goods → ticked; services alone → not), until the admin ticks it himself.
+      isTaxInvoice: seed.lines && seed.lines.length > 0 ? defaultIsTaxInvoice(seed.lines) : blank.isTaxInvoice,
     };
   }
   if (!doc && order) {
@@ -385,6 +393,8 @@ export default function InvoiceEditor({
   noteSuggestions = [],
   order = null,
   seed = null,
+  fromBilling = null,
+  billingLocked = null,
 }: {
   initial: EditorDocument | null;
   vatRate: number;
@@ -408,12 +418,25 @@ export default function InvoiceEditor({
   noteSuggestions?: string[];
   /** A delivery invoice: the customer PO it sends from — what is left of each line bounds it. */
   order?: DeliveryOrder | null;
-  /** A NEW document opened with these fields already filled (a customer PO from a quotation). */
+  /** A NEW document opened with these fields already filled (a customer PO from a quotation; an invoice from a billing note). */
   seed?: Partial<InvoiceInput> | null;
+  /**
+   * A NEW invoice made from a ใบวางบิล of typed items: its id and number. A banner says where it came from, and the FIRST
+   * save (the POST that makes the draft) carries `billingNoteId` — the server links the draft to the note; a later save
+   * (a PUT) never does.
+   */
+  fromBilling?: { id: string; docNo: string | null } | null;
+  /**
+   * Billing mode, a note an invoice has been made from (draft or issued): everything it was made from is closed — only the
+   * ผู้ขาย and the หมายเหตุ stay open (the server refuses anything else). `invoiceNo` is the invoice's number, null while a draft.
+   */
+  billingLocked?: { invoiceNo: string | null } | null;
 }) {
   const external = mode === "external";
   const ordering = mode === "order";
   const billing = mode === "billing";
+  // A note an invoice was made from: all but the ผู้ขาย and the หมายเหตุ is closed (one `<fieldset disabled>` around each part).
+  const locked = billing && !!billingLocked;
   const [opened] = useState<Draft>(() => draftOf(initial, defaultCreditDays, ordering ? null : order, seed, vatRate));
   // Opened from a seed, the form already holds work worth warning about before leaving.
   const [blankSnapshot] = useState(() => JSON.stringify(draftOf(initial, defaultCreditDays, ordering ? null : order, null, vatRate)));
@@ -600,7 +623,8 @@ export default function InvoiceEditor({
     const res = await fetch(current ? `${base}/${encodeURIComponent(current.id)}` : base, {
       method: current ? "PUT" : "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(current ? { ...body, expectedUpdatedAt: current.updatedAt } : body),
+      // The first save of an invoice made from a billing note links it to the note; once it is saved (`current`), never again.
+      body: JSON.stringify(current ? { ...body, expectedUpdatedAt: current.updatedAt } : fromBilling ? { ...body, billingNoteId: fromBilling.id } : body),
     });
     if (!res.ok) {
       showError(await errorMessageOf(res, ordering ? "บันทึก PO ลูกค้าไม่สำเร็จ" : "บันทึกร่างไม่สำเร็จ"));
@@ -756,6 +780,16 @@ export default function InvoiceEditor({
           ใบวางบิลแบบพิมพ์รายการเอง — แจ้งยอดให้ลูกค้าเท่านั้น ยังไม่เป็นลูกหนี้และยังไม่นับเป็นยอดขาย (รับเงินผ่านใบแจ้งหนี้)
         </p>
       )}
+      {billing && billingLocked && (
+        <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900" data-testid="billing-locked-banner">
+          ใบวางบิลนี้มีใบแจ้งหนี้ {billingLocked.invoiceNo ?? "(ร่าง)"} แล้ว — แก้ได้เฉพาะผู้ขายและหมายเหตุ
+        </p>
+      )}
+      {!billing && fromBilling && (
+        <p className="rounded-xl border border-violet-200 bg-violet-50 px-4 py-3 text-sm text-violet-900" data-testid="from-billing-banner">
+          สร้างจากใบวางบิล {fromBilling.docNo ?? ""} — ตรวจรายการแล้วบันทึกร่างหรือออกใบแจ้งหนี้
+        </p>
+      )}
       {ordering && (
         <p className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900" data-testid="order-banner">
           PO ลูกค้ายังไม่นับเป็นยอดขาย — จะเป็นยอดขายเมื่อส่งของและออกใบแจ้งหนี้ (ส่งทีละส่วนได้) ระหว่างนี้แสดงในส่วน «ยอดรอส่งของ» บน dashboard
@@ -800,6 +834,7 @@ export default function InvoiceEditor({
 
       <section className="bg-white rounded-2xl border border-gray-200 p-5 space-y-4" aria-labelledby="inv-customer">
         <h2 id="inv-customer" className="text-base font-bold text-gray-900">ลูกค้า</h2>
+        <fieldset disabled={locked} className="space-y-4 min-w-0">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
             <label htmlFor="inv-companyId" className={LABEL}>บริษัทลูกค้า (เลือกแล้วเติมที่อยู่และเลขภาษีให้)</label>
@@ -857,11 +892,13 @@ export default function InvoiceEditor({
           <textarea id="inv-buyerAddress" rows={2} className={`${inputClass()} resize-none`} maxLength={INVOICE_LIMITS.buyerAddress}
             value={draft.buyerAddress} onChange={(e) => set({ buyerAddress: e.target.value })} />
         </div>
+        </fieldset>
       </section>
 
       <section className="bg-white rounded-2xl border border-gray-200 p-5 space-y-4" aria-labelledby="inv-doc">
         <h2 id="inv-doc" className="text-base font-bold text-gray-900">{ordering ? "PO ของลูกค้า" : billing ? "ใบวางบิล" : "เอกสาร"}</h2>
         <div className={`grid grid-cols-1 sm:grid-cols-2 gap-4 ${billing ? "lg:grid-cols-3" : "lg:grid-cols-4"}`}>
+          <fieldset disabled={locked} className="contents">
           <div>
             <label htmlFor="inv-issueDate" className={LABEL}>
               {external ? "วันที่ตามเอกสารจริง" : ordering ? "วันที่ของ PO" : billing ? "วันที่วางบิล" : "วันที่ออกเอกสาร"} <span className="text-red-500">*</span>
@@ -881,6 +918,7 @@ export default function InvoiceEditor({
             <Problem id="inv-creditDays-error">{shown.fields.creditDays}</Problem>
             {!ordering && dueDate && <p className="mt-1 text-xs text-gray-500">ครบกำหนด {formatDisplayDate(dueDate)}</p>}
           </div>
+          </fieldset>
           {!billing && (
             <div>
               <label htmlFor="inv-customerPoNo" className={LABEL}>เลขที่ PO ลูกค้า{ordering && <span className="text-red-500"> *</span>}</label>
@@ -939,7 +977,7 @@ export default function InvoiceEditor({
       <section className="bg-white rounded-2xl border border-gray-200 p-5 space-y-4" aria-labelledby="inv-lines">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 id="inv-lines" className="text-base font-bold text-gray-900">รายการสินค้า / บริการ</h2>
-          <div className="w-56">
+          <fieldset disabled={locked} className="w-56 min-w-0">
             <SearchableDropdown
               id="inv-priceMode"
               value={draft.priceMode}
@@ -951,10 +989,11 @@ export default function InvoiceEditor({
               searchable={false}
               buttonClassName="h-[38px] rounded-xl !border-gray-200"
             />
-          </div>
+          </fieldset>
         </div>
         <Problem id="inv-lines-error">{shown.fields.lines}</Problem>
 
+        <fieldset disabled={locked} className="space-y-4 min-w-0">
         <ol className="space-y-3">
           {draft.lines.map((line, i) => {
             const p = shown.lines[i] ?? {};
@@ -1079,6 +1118,7 @@ export default function InvoiceEditor({
           className="px-4 py-2 rounded-xl border border-sky-200 text-sky-700 font-semibold hover:bg-sky-50 disabled:opacity-50">
           + เพิ่มรายการ
         </button>
+        </fieldset>
       </section>
 
       <section className="bg-white rounded-2xl border border-gray-200 p-5 grid grid-cols-1 lg:grid-cols-[1fr_22rem] gap-6" aria-labelledby="inv-totals">
@@ -1109,8 +1149,10 @@ export default function InvoiceEditor({
             <dd className="text-right">{formatSatang(totals.subtotalSatang)}</dd>
             <dt className="text-gray-600 self-center"><label htmlFor="inv-discount">ส่วนลดท้ายบิล (บาท)</label></dt>
             <dd>
-              <input id="inv-discount" inputMode="decimal" className={`${inputClass(!!shown.fields.discountSatang)} text-right w-36 ml-auto block py-1`}
-                aria-invalid={!!shown.fields.discountSatang || undefined} value={draft.discount} onChange={(e) => set({ discount: e.target.value, discountTouched: true })} />
+              <fieldset disabled={locked} className="contents">
+                <input id="inv-discount" inputMode="decimal" className={`${inputClass(!!shown.fields.discountSatang)} text-right w-36 ml-auto block py-1`}
+                  aria-invalid={!!shown.fields.discountSatang || undefined} value={draft.discount} onChange={(e) => set({ discount: e.target.value, discountTouched: true })} />
+              </fieldset>
             </dd>
             {shown.fields.discountSatang && <dd className="col-span-2 text-sm text-red-600 text-right">{shown.fields.discountSatang}</dd>}
             {!ordering && order && draft.salesOrderId && (order.depositLeftSatang > 0 || draft.deposit.trim() !== "") && (

@@ -1045,3 +1045,230 @@ describe("deleting a credit note", () => {
     await expect(deleteAccDocument("inv1", actor, { passwordChecked: true })).rejects.toMatchObject({ status: 409, message: expect.stringContaining("ใบลดหนี้") });
   });
 });
+
+// ── An invoice made from a ใบวางบิล of typed items (owner, 2026-12-08) ────────────────────────────────────
+// `relatedDocId` = the note's id, set ONLY when the draft is made, under the note's own lock (the lock order:
+// the note first). One non-void invoice per note; a voided one does not count.
+describe("createInvoiceDraft — made from a billing note (opts.billingNoteId)", () => {
+  const BN_ROW = { id: "bn1", docType: "BN", status: "issued", docNo: "BN2026120001" };
+  const BN_LOCK = /SELECT id, docType, status, docNo FROM acc_documents WHERE id = \? FOR UPDATE/;
+  const bnDb = (o: { bn?: Record<string, unknown> | null; lines?: number; existing?: Record<string, unknown> | null } = {}) => {
+    vi.mocked(query).mockImplementation(router([
+      [/FROM acc_documents WHERE id/, () => [DOC_ROW]],
+      [/FROM acc_document_lines/, () => [LINE_ROW]],
+    ]) as never);
+    conn.query.mockImplementation(router([
+      [BN_LOCK, () => (o.bn === null ? [] : [{ ...BN_ROW, ...o.bn }])],
+      [/SELECT COUNT\(\*\) AS n FROM acc_document_lines WHERE documentId = \? FOR UPDATE/, () => [{ n: o.lines ?? 2 }]],
+      [/FROM acc_documents WHERE relatedDocId = \? AND docType = 'INV' AND status <> 'void' LIMIT 1 FOR UPDATE/, () => (o.existing ? [o.existing] : [])],
+    ]));
+  };
+  const wrote = () => statements().some((s) => /^(UPDATE|DELETE|INSERT)/.test(s));
+  const insertRow = () => {
+    const call = vi.mocked(conn.query).mock.calls.find(([sql]) => String(sql).startsWith("INSERT INTO acc_documents"))!;
+    const cols = String(call[0]).match(/\(([^)]+)\) VALUES/)![1].split(", ");
+    const values = call[1] as unknown[];
+    return { cols, at: (col: string) => values[cols.indexOf(col)] };
+  };
+  /** What the browser might send for a delivery: a PO, a deposit, a PO line. A note's invoice carries none of them. */
+  const GREEDY: InvoiceInput = { ...INPUT, salesOrderId: "so1", depositSatang: 50000, lines: [{ ...INPUT.lines[0], isMachine: false, serials: "", warrantyMonths: null, sourceLineId: "L1" }] };
+
+  it("locks the billing note FIRST in the transaction — before its own lines, the invoice made from it, and the INSERT", async () => {
+    bnDb();
+    await createInvoiceDraft(INPUT, actor, { billingNoteId: "bn1" });
+    const order = statements();
+    expect(order[0]).toMatch(BN_LOCK);
+    expect(vi.mocked(conn.query).mock.calls[0][1]).toEqual(["bn1"]);
+    expect(order[1]).toBe("SELECT COUNT(*) AS n FROM acc_document_lines WHERE documentId = ? FOR UPDATE");
+    expect(order[2]).toMatch(/WHERE relatedDocId = \? AND docType = 'INV' AND status <> 'void' LIMIT 1 FOR UPDATE$/);
+    expect(order.findIndex((s) => s.startsWith("INSERT INTO acc_documents"))).toBeGreaterThan(2);
+  });
+
+  it("writes relatedDocId = the billing note's id — and is still a draft with the server's own totals", async () => {
+    bnDb();
+    await createInvoiceDraft(INPUT, actor, { billingNoteId: "bn1" });
+    const row = insertRow();
+    expect(row.at("relatedDocId")).toBe("bn1");
+    expect([row.at("docType"), row.at("status"), row.at("totalSatang")]).toEqual(["INV", "draft", 6206000]);
+  });
+
+  it("the invoice never delivers from a PO: the PO link, the deposit and a PO line are forced off", async () => {
+    bnDb();
+    await createInvoiceDraft(GREEDY, actor, { billingNoteId: "bn1" });
+    const row = insertRow();
+    expect([row.at("salesOrderId"), row.at("depositSatang"), row.at("totalSatang")]).toEqual([null, 0, 6206000]);
+    const lineInsert = vi.mocked(conn.query).mock.calls.find(([sql]) => String(sql).startsWith("INSERT INTO acc_document_lines"))!;
+    const cols = String(lineInsert[0]).match(/\(([^)]+)\) VALUES/)![1].split(", ");
+    expect((lineInsert[1] as unknown[])[cols.indexOf("sourceLineId")]).toBeNull();
+  });
+
+  it("the audit line says where it came from: the note's number, the customer, the total", async () => {
+    bnDb();
+    await createInvoiceDraft(INPUT, actor, { billingNoteId: "bn1" });
+    expect(writeAudit).toHaveBeenCalledTimes(1);
+    expect(writeAudit).toHaveBeenCalledWith(conn, expect.objectContaining({ action: "doc.create", detail: "ร่างใบแจ้งหนี้ · จากใบวางบิล BN2026120001 · บริษัท เอ จำกัด · 62,060.00 บาท" }));
+  });
+
+  it("not a billing note (or not there): 404 — nothing written", async () => {
+    bnDb({ bn: { docType: "INV" } });
+    await expect(createInvoiceDraft(INPUT, actor, { billingNoteId: "bn1" })).rejects.toMatchObject({ status: 404, message: "ไม่พบใบวางบิลนี้" });
+    bnDb({ bn: null });
+    await expect(createInvoiceDraft(INPUT, actor, { billingNoteId: "zzz" })).rejects.toMatchObject({ status: 404, message: "ไม่พบใบวางบิลนี้" });
+    expect(wrote()).toBe(false);
+    expect(writeAudit).not.toHaveBeenCalled();
+  });
+
+  it("a cancelled billing note: 409 — nothing written", async () => {
+    bnDb({ bn: { status: "void" } });
+    await expect(createInvoiceDraft(INPUT, actor, { billingNoteId: "bn1" })).rejects.toMatchObject({
+      status: 409, message: "ใบวางบิลนี้ถูกยกเลิกแล้ว — สร้างใบแจ้งหนี้จากใบนี้ไม่ได้",
+    });
+    expect(wrote()).toBe(false);
+  });
+
+  it("a billing note of invoices (no lines of its own): 409 — only a note of typed items has an invoice made from it", async () => {
+    bnDb({ lines: 0 });
+    await expect(createInvoiceDraft(INPUT, actor, { billingNoteId: "bn1" })).rejects.toMatchObject({
+      status: 409, message: "สร้างใบแจ้งหนี้ได้เฉพาะใบวางบิลแบบพิมพ์รายการเอง",
+    });
+    expect(wrote()).toBe(false);
+  });
+
+  it("an invoice made from it already: 409 with its number — or 'ร่าง' for a draft — to open that one instead", async () => {
+    bnDb({ existing: { id: "inv9", docNo: "INV2026120003", status: "issued" } });
+    await expect(createInvoiceDraft(INPUT, actor, { billingNoteId: "bn1" })).rejects.toMatchObject({
+      status: 409, message: "ใบวางบิลนี้มีใบแจ้งหนี้แล้ว (INV2026120003) — เปิดใบแจ้งหนี้นั้นแทน",
+    });
+    bnDb({ existing: { id: "inv9", docNo: null, status: "draft" } });
+    await expect(createInvoiceDraft(INPUT, actor, { billingNoteId: "bn1" })).rejects.toMatchObject({
+      status: 409, message: "ใบวางบิลนี้มีใบแจ้งหนี้แล้ว (ร่าง) — เปิดใบแจ้งหนี้นั้นแทน",
+    });
+    expect(wrote()).toBe(false);
+  });
+
+  it("an invoice that was VOIDED does not count: the read leaves void out (status <> 'void'), so a new one can be made", async () => {
+    // Nothing live is found (the database skips the voided one) — the draft is made.
+    bnDb({ existing: null });
+    await createInvoiceDraft(INPUT, actor, { billingNoteId: "bn1" });
+    expect(statements().some((s) => s.includes("relatedDocId = ? AND docType = 'INV' AND status <> 'void'"))).toBe(true);
+    expect(insertRow().at("relatedDocId")).toBe("bn1");
+  });
+
+  it("a problem with the invoice itself is still a 400 before a transaction is opened", async () => {
+    await expect(createInvoiceDraft({ ...INPUT, buyerName: "" }, actor, { billingNoteId: "bn1" })).rejects.toMatchObject({ status: 400 });
+    expect(withTransaction).not.toHaveBeenCalled();
+  });
+
+  it("WITHOUT the option nothing changes: no billing note is read, and no relatedDocId is written", async () => {
+    vi.mocked(query).mockImplementation(router([
+      [/FROM acc_documents WHERE id/, () => [DOC_ROW]],
+      [/FROM acc_document_lines/, () => [LINE_ROW]],
+    ]) as never);
+    conn.query.mockResolvedValue([{}, []]);
+    await createInvoiceDraft(INPUT, actor);
+    expect(insertRow().cols).not.toContain("relatedDocId");
+    expect(statements().some((s) => s.includes("FOR UPDATE"))).toBe(false);
+    expect(writeAudit).toHaveBeenCalledWith(conn, expect.objectContaining({ detail: "ร่างใบแจ้งหนี้ · บริษัท เอ จำกัด · 62,060.00 บาท" }));
+  });
+
+  it("saving over the draft later never touches the link: the UPDATE has no relatedDocId", async () => {
+    vi.mocked(query).mockResolvedValue([[], []] as never);
+    conn.query.mockImplementation(router([[/FOR UPDATE/, () => [{ status: "draft", updatedAt: "t1" }]]]));
+    await updateInvoiceDraft("d1", INPUT, actor, "t1");
+    const update = statements().find((s) => s.startsWith("UPDATE acc_documents SET"))!;
+    expect(update).toBeDefined();
+    expect(update).not.toContain("relatedDocId");
+  });
+});
+
+describe("deleting a billing note that has an invoice made from it", () => {
+  const BN_ROW_FOR_DELETE = { id: "bn1", docType: "BN", status: "issued", docNo: "BN2026120001", salesRecordId: null, relatedDocId: null, salesOrderId: null, customerPoNo: "", buyerName: "บริษัท เอ", totalSatang: 267500 };
+  const INV_MESSAGE = "มีใบแจ้งหนี้ที่สร้างจากใบวางบิลนี้ — ลบใบแจ้งหนี้นั้นก่อน";
+  /** `invoices` = INVs (any status) pointing at the note; `dependents` = every document pointing at it (those INVs and receipts). */
+  const noteDb = (o: { live?: number; invoices?: number; dependents?: number }) =>
+    conn.query.mockImplementation(router([
+      [/SELECT docType, relatedDocId FROM acc_documents WHERE id = \?$/, () => [{ docType: "BN", relatedDocId: null }]],
+      [/SELECT id, docType, status, docNo, salesRecordId, relatedDocId, .*FROM acc_documents WHERE id = \? FOR UPDATE/, () => [BN_ROW_FOR_DELETE]],
+      [/COUNT\(\*\) AS n FROM acc_payments WHERE billingNoteId = \?/, () => [{ n: o.live ?? 0 }]],
+      [/WHERE relatedDocId = \? OR salesOrderId = \?/, () => [{ n: o.dependents ?? 0 }]],
+      [/WHERE relatedDocId = \? AND docType = 'INV'/, () => [{ n: o.invoices ?? 0 }]],
+      [/FROM acc_counters/, () => [{ lastNo: 1 }]],
+    ]));
+
+  it("is refused: the invoice made from it goes first — whatever its status, void included", async () => {
+    noteDb({ invoices: 1, dependents: 1 });
+    await expect(deleteAccDocument("bn1", actor, { passwordChecked: true })).rejects.toMatchObject({ status: 409, message: INV_MESSAGE });
+    expect(statements()).not.toContain("DELETE FROM acc_documents WHERE id = ?");
+  });
+
+  it("counts them with a LOCKING read inside the delete — and on any status, not only the live ones", async () => {
+    noteDb({ invoices: 1, dependents: 1 });
+    await expect(deleteAccDocument("bn1", actor, { passwordChecked: true })).rejects.toMatchObject({ status: 409 });
+    expect(statements()).toContain("SELECT COUNT(*) AS n FROM acc_documents WHERE relatedDocId = ? AND docType = 'INV' FOR UPDATE");
+  });
+
+  it("the order of the reasons: money received first, then the invoice, then the receipts left", async () => {
+    noteDb({ live: 1, invoices: 1, dependents: 2 });
+    await expect(deleteAccDocument("bn1", actor, { passwordChecked: true })).rejects.toMatchObject({ status: 409, message: expect.stringContaining("มีการรับชำระแล้ว") });
+    noteDb({ invoices: 1, dependents: 2 });
+    await expect(deleteAccDocument("bn1", actor, { passwordChecked: true })).rejects.toMatchObject({ status: 409, message: INV_MESSAGE });
+  });
+
+  it("a billing note with only a voided receipt keeps the old message — no invoice made from it", async () => {
+    noteDb({ invoices: 0, dependents: 1 });
+    await expect(deleteAccDocument("bn1", actor, { passwordChecked: true })).rejects.toMatchObject({
+      status: 409, message: "มีใบเสร็จตามใบวางบิลนี้ (ที่ยกเลิกแล้ว) — ลบใบเสร็จนั้นก่อน",
+    });
+  });
+
+  it("with nothing hanging off it, it is deleted as before", async () => {
+    noteDb({});
+    const result = await deleteAccDocument("bn1", actor, { passwordChecked: true });
+    expect(result.docNo).toBe("BN2026120001");
+    expect(statements()).toContain("DELETE FROM acc_documents WHERE id = ?");
+  });
+
+  it("the dialog's impact (before anything is deleted) says the same", async () => {
+    vi.mocked(query).mockImplementation(router([
+      [/SELECT id, docType, status, docNo, salesRecordId, relatedDocId, salesOrderId FROM acc_documents WHERE id = \?/, () => [BN_ROW_FOR_DELETE]],
+      [/COUNT\(\*\) AS n FROM acc_payments WHERE billingNoteId = \?/, () => [{ n: 0 }]],
+      [/WHERE relatedDocId = \? OR salesOrderId = \?/, () => [{ n: 1 }]],
+      [/WHERE relatedDocId = \? AND docType = 'INV'/, () => [{ n: 1 }]],
+      [/FROM acc_counters/, () => [{ lastNo: 1 }]],
+    ]) as never);
+    expect(await deletionImpact("bn1")).toMatchObject({ livePayments: 0, dependentDocs: 1, blockedReason: INV_MESSAGE });
+  });
+});
+
+describe("listAccDocuments — onBillingNote also counts an invoice made from an ISSUED billing note", () => {
+  const sqlOfList = async (type: "INV" | "RE" = "INV") => {
+    vi.mocked(query).mockResolvedValue([[], []] as never);
+    await listAccDocuments({ type });
+    return String(vi.mocked(query).mock.calls[0][0]);
+  };
+
+  it("the SQL ORs a second EXISTS into onBillingNote: the invoice's relatedDocId is a BN that is issued", async () => {
+    const sql = await sqlOfList();
+    // The old rule stays: listed in acc_billing_items of an issued note.
+    expect(sql).toContain("FROM acc_billing_items bi JOIN acc_documents bn ON bn.id = bi.billingNoteId WHERE bi.invoiceId = d.id AND bn.status = 'issued'");
+    // The new one.
+    expect(sql).toContain("EXISTS (SELECT 1 FROM acc_documents bn WHERE bn.id = d.relatedDocId AND bn.docType = 'BN' AND bn.status = 'issued')");
+    expect(sql).toMatch(/\) OR \(d\.docType = 'INV' AND EXISTS \(SELECT 1 FROM acc_documents bn WHERE bn\.id = d\.relatedDocId/);
+    expect(sql).toMatch(/\) AS onBillingNote/);
+  });
+
+  it("only an INVOICE can be on a billing note this way — a receipt's relatedDocId is a BN too, and must not mark it (d.docType = 'INV' guards the clause)", async () => {
+    const sql = await sqlOfList("RE");
+    const clause = sql.slice(sql.indexOf("OR (d.docType = 'INV'"), sql.indexOf("AS onBillingNote"));
+    expect(clause).toContain("d.docType = 'INV' AND EXISTS");
+  });
+
+  it("the row's onBillingNote is what the database answered (1 → true, 0 → false)", async () => {
+    vi.mocked(query).mockResolvedValue([[
+      { id: "i1", docType: "INV", docNo: "INV2026120001", status: "issued", totalSatang: 100, onBillingNote: 1 },
+      { id: "i2", docType: "INV", docNo: "INV2026120002", status: "issued", totalSatang: 100, onBillingNote: 0 },
+    ], []] as never);
+    const rows = await listAccDocuments({ type: "INV" });
+    expect(rows.map((r) => r.onBillingNote)).toEqual([true, false]);
+  });
+});

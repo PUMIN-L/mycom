@@ -22,9 +22,14 @@ export const GET = withRoute("โหลดรายการเอกสาร�
   return noStoreJson(await listAccDocuments({ type, from, to, q }));
 });
 
-// POST /api/accounting/documents — a new invoice DRAFT (no number until issued).
+// POST /api/accounting/documents — a new invoice DRAFT (no number until issued). With `billingNoteId` (a string:
+// trimmed, an id's length) the invoice is MADE FROM that ใบวางบิล of typed items (owner, 2026-12-08) — checked and
+// linked by the store under the note's lock; anything but a string is no billing note.
 export const POST = withRoute("บันทึกร่างเอกสารไม่สำเร็จ", async (request: NextRequest) => {
   const { actor } = await requireAccountingUser();
-  const input = cleanInvoiceInput(await request.json());
-  return noStoreJson(await createInvoiceDraft(input, actor), { status: 201 });
+  const body = await request.json();
+  const rawNoteId = (body as Record<string, unknown> | null)?.billingNoteId;
+  const billingNoteId = typeof rawNoteId === "string" ? rawNoteId.trim().slice(0, 36) : "";
+  const input = cleanInvoiceInput(body);
+  return noStoreJson(await createInvoiceDraft(input, actor, billingNoteId ? { billingNoteId } : undefined), { status: 201 });
 });
