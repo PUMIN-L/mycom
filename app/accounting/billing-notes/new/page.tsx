@@ -10,8 +10,9 @@ import Spinner from "../../../components/Spinner";
 import { errorMessageOf } from "../../../lib/apiErrorMessage";
 import { bangkokDateString, formatDisplayDate, formatSlashDate, toLocalDateString } from "../../../lib/dateFormat";
 import { formatSatang } from "../../../lib/accounting/money";
-import { BILLING_LIMITS, billingNoteProblems, defaultBillingCreditDays, firstBillingProblem } from "../../../lib/accounting/billingRules";
+import { BILLING_LIMITS, billingNoteProblems, defaultBillingCreditDays, defaultBillingSalespersonId, firstBillingProblem } from "../../../lib/accounting/billingRules";
 import { dueDateOf } from "../../../lib/accounting/invoiceRules";
+import SalespersonPicker from "../../SalespersonPicker";
 import { useAccountingLookups } from "../../useAccountingLookups";
 
 export default function NewBillingNotePage() {
@@ -32,6 +33,8 @@ interface OpenInvoiceView {
   dueDate: string | null;
   /** Its credit in days — the note's credit starts from the invoices picked. */
   creditDays: number;
+  /** Its salesperson ("" none) — the note's ผู้ขาย starts from the latest picked. */
+  salespersonId?: string;
   totalSatang: number;
   outstandingSatang: number;
   billedOn: { id: string; docNo: string | null }[];
@@ -60,6 +63,8 @@ function NewBillingNote() {
   const [issueDate, setIssueDate] = useState(bangkokDateString(new Date()));
   // null: follows the invoices picked; text once the admin has typed one.
   const [creditText, setCreditText] = useState<string | null>(null);
+  // null: follows the invoices picked (the latest one's salesperson); an id ("" none) once chosen.
+  const [salespersonChoice, setSalespersonChoice] = useState<string | null>(null);
   const [note, setNote] = useState("");
   const [attempted, setAttempted] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -101,7 +106,19 @@ function NewBillingNote() {
   const total = chosen.reduce((s, i) => s + i.outstandingSatang, 0);
   const creditShown = creditText ?? String(defaultBillingCreditDays(chosen));
   const creditDays = creditShown.trim() === "" ? 0 : Number.isInteger(Number(creditShown)) ? Number(creditShown) : -1;
-  const input = { companyId: customer.companyId, buyerName: customer.buyerName.trim(), invoiceIds: chosen.map((i) => i.id), issueDate, creditDays, note: note.trim() };
+  // The latest invoice's salesperson — none when the list was read and they are no longer in it.
+  const followed = defaultBillingSalespersonId(chosen);
+  const salespersonId =
+    salespersonChoice ?? (followed && lookups.salespeopleRead && !lookups.salespeople.some((p) => p.id === followed) ? "" : followed);
+  const input = {
+    companyId: customer.companyId,
+    buyerName: customer.buyerName.trim(),
+    invoiceIds: chosen.map((i) => i.id),
+    issueDate,
+    creditDays,
+    note: note.trim(),
+    salespersonId,
+  };
   const problems = billingNoteProblems(input);
   const dueDate = problems.creditDays ? null : dueDateOf(issueDate, creditDays);
   const shown = attempted ? problems : {};
@@ -229,6 +246,18 @@ function NewBillingNote() {
             value={creditShown} onChange={(e) => setCreditText(e.target.value)} />
           {shown.creditDays && <p className="mt-1 text-sm text-red-600">{shown.creditDays}</p>}
           {dueDate && <p data-testid="billing-due" className="mt-1 text-xs text-gray-500">ครบกำหนด {formatSlashDate(dueDate)}</p>}
+        </div>
+        <div>
+          <label htmlFor="billing-salespersonId" className={LABEL}>ผู้ขาย</label>
+          <SalespersonPicker
+            id="billing-salespersonId"
+            value={salespersonId}
+            onChange={setSalespersonChoice}
+            people={lookups.salespeople}
+            loading={lookups.status === "loading"}
+            buttonClassName="h-[42px] rounded-xl !border-gray-200"
+          />
+          <p className="mt-1 text-xs text-gray-500">ตั้งต้นจากเซลล์ในใบแจ้งหนี้ล่าสุด · พิมพ์ชื่อที่ยังไม่มีเพื่อเพิ่มเซลล์ใหม่</p>
         </div>
         <div className="md:col-span-2">
           <label htmlFor="billing-note" className={LABEL}>หมายเหตุ (พิมพ์ในใบวางบิล)</label>

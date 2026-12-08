@@ -21,6 +21,11 @@ export interface BillingNoteInput {
   /** เครดิต: whole days from the issue date to the due date (0–365). The due date is the server's own sum. */
   creditDays: number;
   note: string;
+  /**
+   * ผู้ขาย (owner, 2026-12-08: chosen on the form): a salesperson's id, "" for
+   * none. Not given (null / absent) = the latest invoice's, as notes were made before.
+   */
+  salespersonId?: string | null;
 }
 
 export const BILLING_LIMITS = { invoices: 100, note: 1000, voidReason: 300, creditDays: 365 } as const;
@@ -56,7 +61,18 @@ export function cleanBillingNoteInput(raw: unknown): BillingNoteInput {
     issueDate: text(b.issueDate, 10),
     creditDays: creditDaysOf(b.creditDays),
     note: cleanBillingNoteText(b.note),
+    salespersonId: b.salespersonId === undefined || b.salespersonId === null ? null : text(b.salespersonId, 64),
   };
+}
+
+/**
+ * The ผู้ขาย a new note starts with: the salesperson on the LATEST of the
+ * invoices picked (by date; the first of a tie, in the order given — the
+ * invoice the server takes the customer from). None picked, or none on it, is "".
+ */
+export function defaultBillingSalespersonId(invoices: readonly { issueDate: string; salespersonId?: string | null }[]): string {
+  const latest = [...invoices].sort((a, b) => String(b.issueDate).localeCompare(String(a.issueDate)))[0];
+  return latest?.salespersonId ? String(latest.salespersonId) : "";
 }
 
 export type BillingNoteProblems = Partial<Record<keyof BillingNoteInput, string>>;

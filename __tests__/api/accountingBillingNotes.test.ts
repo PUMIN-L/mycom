@@ -94,9 +94,17 @@ describe("/api/accounting/billing-notes", () => {
     );
     expect(res.status).toBe(201);
     expect(billing.createBillingNote).toHaveBeenCalledWith(
-      { companyId: "co1", buyerName: "", invoiceIds: ["A", "B"], issueDate: "2026-11-19", creditDays: 30, note: "นัดรับเช็ค" },
+      // No ผู้ขาย sent: null — the store takes the latest invoice's.
+      { companyId: "co1", buyerName: "", invoiceIds: ["A", "B"], issueDate: "2026-11-19", creditDays: 30, note: "นัดรับเช็ค", salespersonId: null },
       actor
     );
+  });
+
+  it("passes the ผู้ขาย chosen on the form — '' for none", async () => {
+    await create(req("/api/accounting/billing-notes", { method: "POST", body: { companyId: "co1", invoiceIds: ["A"], issueDate: "2026-11-19", creditDays: 30, note: "", salespersonId: " sp9 " } }));
+    expect(vi.mocked(billing.createBillingNote).mock.calls[0][0]).toMatchObject({ salespersonId: "sp9" });
+    await create(req("/api/accounting/billing-notes", { method: "POST", body: { companyId: "co1", invoiceIds: ["A"], issueDate: "2026-11-19", creditDays: 30, note: "", salespersonId: "" } }));
+    expect(vi.mocked(billing.createBillingNote).mock.calls[1][0]).toMatchObject({ salespersonId: "" });
   });
 
   it("takes the credit in days — the due date is not the browser's to send (the store works it out)", async () => {

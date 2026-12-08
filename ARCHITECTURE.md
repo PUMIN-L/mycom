@@ -1891,7 +1891,18 @@ see "The old /billing is removed" below). Files:
     days** (`creditDays`, 0–365; the form starts it from the invoices' own — the
     most common, the larger on a tie — `defaultBillingCreditDays`) and the due
     date it makes (`dueDate` = issue date + credit, stored when the note is
-    made; an old note may hold only the date — `billingCreditOf`). Not a
+    made; an old note may hold only the date — `billingCreditOf`). Its
+    **ผู้ขาย** (owner, 2026-12-08) is chosen on the form with
+    [`SalespersonPicker`](./app/accounting/SalespersonPicker.tsx): it starts as the
+    latest picked invoice's salesperson (`defaultBillingSalespersonId` — none when
+    the list was read and they are no longer in it; the list unread, it is still
+    sent and the field says "เซลล์ที่ตั้งไว้" — `useAccountingLookups().salespeopleRead`,
+    since its `status` ignores that list) and follows the ticks until chosen; "— ไม่ระบุ —"
+    is none; a name typed that is not in the list offers "+ เพิ่มเซลล์ใหม่ “…”",
+    which adds it to the salespeople (`POST /api/salespeople`) and picks it. The
+    server checks a chosen one exists, inside the transaction before the number
+    is spent (400 if deleted meanwhile); a request without `salespersonId` takes
+    the latest invoice's, as notes were made before. Not a
     tax document: cancelled with a reason (no password), but not once money
     came in against it. Its state is derived from its invoices as they are now
     (paid on it or directly): รอชำระ / ชำระบางส่วน / ชำระครบ / ยกเลิก. An

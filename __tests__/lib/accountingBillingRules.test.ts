@@ -18,6 +18,7 @@ import {
   cleanBillingNoteInput,
   cleanBillingNoteText,
   defaultBillingCreditDays,
+  defaultBillingSalespersonId,
   firstBillingProblem,
   spreadBillingPayment,
   suggestedBillingWhtSatang,
@@ -63,6 +64,29 @@ describe("cleanBillingNoteInput / billingNoteProblems", () => {
   it("the first problem is the one highest on the form", () => {
     const bad = { companyId: "co1", buyerName: "", invoiceIds: ["a"], issueDate: "2026-11-19", creditDays: 999, note: "x".repeat(BILLING_LIMITS.note + 1) };
     expect(firstBillingProblem(billingNoteProblems(bad))).toBe("เครดิตต้องอยู่ระหว่าง 0–365 วัน");
+  });
+});
+
+// ── The owner, 2026-12-08: "เพิ่มผู้ขายได้" — choose the note's ผู้ขาย (or add a new one) ──
+describe("the ผู้ขาย a note is made with", () => {
+  it("none sent follows the invoices (null); '' is no ผู้ขาย; an id is kept, trimmed", () => {
+    expect(cleanBillingNoteInput({}).salespersonId).toBeNull();
+    expect(cleanBillingNoteInput({ salespersonId: null }).salespersonId).toBeNull();
+    expect(cleanBillingNoteInput({ salespersonId: "" }).salespersonId).toBe("");
+    expect(cleanBillingNoteInput({ salespersonId: "  " }).salespersonId).toBe("");
+    expect(cleanBillingNoteInput({ salespersonId: " sp1 " }).salespersonId).toBe("sp1");
+    expect(cleanBillingNoteInput({ salespersonId: { id: "sp1" } }).salespersonId).toBe("");
+  });
+
+  it("defaultBillingSalespersonId: the latest invoice's (by date, the first of a tie, as the server picks the customer); none is ''", () => {
+    const a = { issueDate: "2026-11-01", salespersonId: "sp1" };
+    const b = { issueDate: "2026-11-05", salespersonId: "sp2" };
+    expect(defaultBillingSalespersonId([a, b])).toBe("sp2");
+    expect(defaultBillingSalespersonId([b, a])).toBe("sp2");
+    expect(defaultBillingSalespersonId([{ ...a, issueDate: b.issueDate }, b])).toBe("sp1");
+    expect(defaultBillingSalespersonId([])).toBe("");
+    expect(defaultBillingSalespersonId([{ issueDate: "2026-11-01", salespersonId: null }])).toBe("");
+    expect(defaultBillingSalespersonId([{ issueDate: "2026-11-01", salespersonId: undefined }])).toBe("");
   });
 });
 

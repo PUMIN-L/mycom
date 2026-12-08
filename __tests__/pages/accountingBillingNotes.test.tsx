@@ -30,8 +30,8 @@ import ReceiptDocumentPage from "@/app/accounting/receipts/[id]/page";
 const SELLER = { name: "บริษัท โปรฟิน แล็บ จำกัด", address: "93 นนทบุรี", taxId: "0107537000114", branchCode: "00000", phone: "", email: "" };
 const SETTINGS = { seller: SELLER, sellerVersionId: "v1", vatRate: 7, creditDays: 30, bankAccounts: [] };
 const OPEN = [
-  { id: "A", docNo: "INV2026110001", issueDate: "2026-11-01", dueDate: "2026-12-01", creditDays: 30, totalSatang: 107000, paidSatang: 0, outstandingSatang: 107000, billedOn: [] },
-  { id: "B", docNo: "INV2026110002", issueDate: "2026-11-05", dueDate: "2026-11-20", creditDays: 15, totalSatang: 53500, paidSatang: 0, outstandingSatang: 53500, billedOn: [{ id: "bn0", docNo: "BN2026100003" }] },
+  { id: "A", docNo: "INV2026110001", issueDate: "2026-11-01", dueDate: "2026-12-01", creditDays: 30, salespersonId: "sp1", totalSatang: 107000, paidSatang: 0, outstandingSatang: 107000, billedOn: [] },
+  { id: "B", docNo: "INV2026110002", issueDate: "2026-11-05", dueDate: "2026-11-20", creditDays: 15, salespersonId: "sp2", totalSatang: 53500, paidSatang: 0, outstandingSatang: 53500, billedOn: [{ id: "bn0", docNo: "BN2026100003" }] },
 ];
 /** A: goods 1,070.00 (the tax invoice already) · B: services 535.00 (500.00 before VAT). */
 const NOTE = {
@@ -54,6 +54,9 @@ const NOTE = {
   seller: SELLER,
   impact: { status: "issued", docNo: "BN2026110001", isLatestNumber: true, livePayments: 0, dependentDocs: 0, sale: null, machines: { total: 0, withHistory: 0 }, blockedReason: null },
 };
+
+/** The salespeople the form's ผู้ขาย picks from (A was sold by Pumin, B by สมหญิง). */
+const PEOPLE = [{ id: "sp1", name: "Pumin Lomwong" }, { id: "sp2", name: "สมหญิง ขายเก่ง" }];
 
 const json = (body: unknown, status = 200) => ({ ok: status < 400, status, json: async () => body });
 let override: ((path: string, init?: RequestInit) => unknown) | null;
@@ -82,7 +85,7 @@ beforeEach(() => {
       case "/api/accounting/documents/next-number": return json({ docNo: "RE2026110007" });
       case "/api/companies": return json([{ id: "co1", name: "บริษัท เอ จำกัด", taxId: "0107537000114", branchCode: "00000" }]);
       case "/api/customers": return json([]);
-      case "/api/salespeople": return json([]);
+      case "/api/salespeople": return json(PEOPLE);
       case "/api/products": return json([]);
       default: return json([]);
     }
@@ -134,6 +137,8 @@ describe("making a billing note", () => {
     // The credit starts from the invoices' own (30 and 15 days: a tie in count goes to the larger).
     expect(bodyOf("/api/accounting/billing-notes", "POST")).toEqual({
       companyId: "co1", buyerName: "", invoiceIds: ["A", "B"], issueDate: "2026-11-19", creditDays: 30, note: "นัดรับเช็ควันศุกร์",
+      // ผู้ขาย: the latest invoice's (B, sold by สมหญิง).
+      salespersonId: "sp2",
     });
   });
 
@@ -184,6 +189,100 @@ describe("making a billing note", () => {
     await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/accounting/billing-notes/bn1"));
     expect(bodyOf("/api/accounting/billing-notes", "POST")).toMatchObject({ creditDays: 60 });
     expect(bodyOf("/api/accounting/billing-notes", "POST")).not.toHaveProperty("dueDate");
+  });
+
+  // ── The owner, 2026-12-08: "เพิ่มผู้ขายได้" ──
+  describe("ผู้ขาย — chosen from the salespeople, or a new one added right there", () => {
+    const POSTED = (path: string, init?: RequestInit) =>
+      path === "/api/accounting/billing-notes" && init?.method === "POST" ? json({ id: "bn1" }, 201) : undefined;
+    const field = () => screen.getByLabelText("ผู้ขาย");
+    async function choose(label: string | RegExp) {
+      fireEvent.click(field());
+      const panel = document.querySelector("[data-dropdown-panel]") as HTMLElement;
+      fireEvent.click(within(panel).getByText(label));
+    }
+    async function typeInList(text: string) {
+      fireEvent.click(field());
+      fireEvent.change(within(document.querySelector("[data-dropdown-panel]") as HTMLElement).getByPlaceholderText("ค้นหา..."), { target: { value: text } });
+    }
+
+    it("starts as the latest ticked invoice's salesperson — following the ticks until one is chosen", async () => {
+      await loaded();
+      await waitFor(() => expect(field()).toHaveTextContent("สมหญิง ขายเก่ง"));
+      // Only A ticked: A's (Pumin).
+      fireEvent.click(screen.getByRole("checkbox", { name: "วางบิล INV2026110002" }));
+      expect(field()).toHaveTextContent("Pumin Lomwong");
+      // Chosen: it is the admin's now.
+      await choose("— ไม่ระบุ —");
+      expect(field()).toHaveTextContent("— ไม่ระบุ —");
+      fireEvent.click(screen.getByRole("checkbox", { name: "วางบิล INV2026110002" }));
+      expect(field()).toHaveTextContent("— ไม่ระบุ —");
+    });
+
+    it("sends the one chosen — '' for none", async () => {
+      override = POSTED;
+      await loaded();
+      await choose("Pumin Lomwong");
+      fireEvent.click(screen.getByRole("button", { name: "ออกใบวางบิล" }));
+      await waitFor(() => expect(calls("/api/accounting/billing-notes", "POST")).toHaveLength(1));
+      expect(bodyOf("/api/accounting/billing-notes", "POST")).toMatchObject({ salespersonId: "sp1" });
+    });
+
+    it("an invoice's salesperson no longer in the list (deleted) starts as none", async () => {
+      override = (path, init) =>
+        path === "/api/accounting/billing-notes/open-invoices" ? json(OPEN.map((o) => ({ ...o, salespersonId: "gone" }))) : POSTED(path, init);
+      await loaded();
+      await waitFor(() => expect(field()).toHaveTextContent("— ไม่ระบุ —"));
+      fireEvent.click(screen.getByRole("button", { name: "ออกใบวางบิล" }));
+      await waitFor(() => expect(calls("/api/accounting/billing-notes", "POST")).toHaveLength(1));
+      expect(bodyOf("/api/accounting/billing-notes", "POST")).toMatchObject({ salespersonId: "" });
+    });
+
+    it("a name not in the list: '+ เพิ่มเซลล์ใหม่ “…”' adds it to the salespeople and picks it", async () => {
+      override = (path, init) =>
+        path === "/api/salespeople" && init?.method === "POST" ? json({ id: "sp9", name: "คุณใหม่ ใจดี" }, 201) : POSTED(path, init);
+      await loaded();
+      await typeInList("  คุณใหม่ ใจดี ");
+      fireEvent.click(within(document.querySelector("[data-dropdown-panel]") as HTMLElement).getByText("+ เพิ่มเซลล์ใหม่ “คุณใหม่ ใจดี”"));
+      await waitFor(() => expect(field()).toHaveTextContent("คุณใหม่ ใจดี"));
+      expect(bodyOf("/api/salespeople", "POST")).toEqual({ name: "คุณใหม่ ใจดี" });
+      // It is in the list from now on.
+      fireEvent.click(field());
+      expect(within(document.querySelector("[data-dropdown-panel]") as HTMLElement).getByText("คุณใหม่ ใจดี")).toBeInTheDocument();
+      fireEvent.click(field());
+      fireEvent.click(screen.getByRole("button", { name: "ออกใบวางบิล" }));
+      await waitFor(() => expect(calls("/api/accounting/billing-notes", "POST")).toHaveLength(1));
+      expect(bodyOf("/api/accounting/billing-notes", "POST")).toMatchObject({ salespersonId: "sp9" });
+    });
+
+    it("the salespeople list not read: the invoice's salesperson is still sent — and the field says one is set, not 'none'", async () => {
+      override = (path, init) => (path === "/api/salespeople" && (init?.method ?? "GET") === "GET" ? json({ error: "x" }, 500) : POSTED(path, init));
+      await loaded();
+      await waitFor(() => expect(field()).toHaveTextContent("เซลล์ที่ตั้งไว้ (โหลดรายชื่อไม่ได้)"));
+      fireEvent.click(screen.getByRole("button", { name: "ออกใบวางบิล" }));
+      await waitFor(() => expect(calls("/api/accounting/billing-notes", "POST")).toHaveLength(1));
+      expect(bodyOf("/api/accounting/billing-notes", "POST")).toMatchObject({ salespersonId: "sp2" });
+    });
+
+    it("no add for a name already in the list (any case or spacing) — and none for an empty search", async () => {
+      await loaded();
+      await typeInList(" pumin  lomwong ");
+      expect(screen.queryByText(/\+ เพิ่มเซลล์ใหม่/)).not.toBeInTheDocument();
+      fireEvent.click(field());
+      fireEvent.click(field());
+      expect(screen.queryByText(/\+ เพิ่มเซลล์ใหม่/)).not.toBeInTheDocument();
+    });
+
+    it("says why when adding fails, and keeps the choice as it was", async () => {
+      override = (path, init) =>
+        path === "/api/salespeople" && init?.method === "POST" ? json({ error: "เพิ่มพนักงานขายไม่สำเร็จ" }, 500) : undefined;
+      await loaded();
+      await waitFor(() => expect(field()).toHaveTextContent("สมหญิง ขายเก่ง"));
+      await typeInList("คุณใหม่");
+      fireEvent.click(within(document.querySelector("[data-dropdown-panel]") as HTMLElement).getByText("+ เพิ่มเซลล์ใหม่ “คุณใหม่”"));
+      expect(await screen.findByText("เพิ่มพนักงานขายไม่สำเร็จ")).toBeInTheDocument();
+      expect(field()).toHaveTextContent("สมหญิง ขายเก่ง");
+    });
   });
 
   it("an empty credit is 0 days", async () => {

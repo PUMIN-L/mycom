@@ -102,6 +102,15 @@ describe("openInvoicesFor", () => {
     expect(String(vi.mocked(query).mock.calls[0][0])).toContain("creditDays");
   });
 
+  it("says each invoice's salesperson — what the form's ผู้ขาย starts from", async () => {
+    vi.mocked(query).mockImplementation(router([
+      [/FROM acc_documents\s+WHERE docType = 'INV' AND status = 'issued'/, () => [INV_ROWS[0], { ...INV_ROWS[1], salespersonId: null }]],
+    ]) as never);
+    const rows = await openInvoicesFor({ companyId: "co1", buyerName: "" });
+    expect(rows.map((r) => r.salespersonId)).toEqual(["sp1", ""]);
+    expect(String(vi.mocked(query).mock.calls[0][0])).toContain("salespersonId");
+  });
+
   it("finds a customer typed by hand by name, whatever its case and spaces", async () => {
     vi.mocked(query).mockImplementation(router([]) as never);
     await openInvoicesFor({ companyId: "", buyerName: "  ร้าน บี  " });
@@ -204,6 +213,46 @@ describe("createBillingNote", () => {
     vi.mocked(getAccDocument).mockResolvedValue(BN as never);
     await createBillingNote({ ...INPUT, companyId: "", buyerName: "ร้าน บี" }, actor);
     expect(allocateDocNo).toHaveBeenCalled();
+  });
+
+  describe("its ผู้ขาย (owner, 2026-12-08: chosen on the form, or a new one added there)", () => {
+    const withPeople = (rows = INV_ROWS) =>
+      conn.query.mockImplementation(router([
+        [/FROM acc_documents WHERE id IN \(\?, \?\) FOR UPDATE/, () => rows],
+        [/FROM salespeople WHERE id = \?/, (p) => (p[0] === "sp1" ? [{ id: "sp1", name: "Pumin Lomwong" }] : p[0] === "sp9" ? [{ id: "sp9", name: "สมหญิง ขายเก่ง" }] : [])],
+      ]));
+
+    it("the one chosen — looked up under the transaction — and its name in the history", async () => {
+      withPeople();
+      vi.mocked(getAccDocument).mockResolvedValue(BN as never);
+      await createBillingNote({ ...INPUT, salespersonId: "sp9" }, actor);
+      expect(inserts("acc_documents")[0]("salespersonId")).toBe("sp9");
+      expect(conn.query).toHaveBeenCalledWith(expect.stringContaining("FROM salespeople WHERE id = ?"), ["sp9"]);
+      expect(writeAudit).toHaveBeenCalledWith(conn, expect.objectContaining({ action: "doc.issue", detail: expect.stringContaining("ผู้ขาย สมหญิง ขายเก่ง") }));
+    });
+
+    it("'' is no ผู้ขาย — even when the invoices have one; nothing looked up", async () => {
+      withPeople();
+      vi.mocked(getAccDocument).mockResolvedValue(BN as never);
+      await createBillingNote({ ...INPUT, salespersonId: "" }, actor);
+      expect(inserts("acc_documents")[0]("salespersonId")).toBeNull();
+      expect(statements().some((s) => s.includes("FROM salespeople"))).toBe(false);
+      expect(writeAudit).toHaveBeenCalledWith(conn, expect.objectContaining({ detail: expect.not.stringContaining("ผู้ขาย") }));
+    });
+
+    it("none sent: the latest invoice's, as before — its name in the history too", async () => {
+      withPeople();
+      vi.mocked(getAccDocument).mockResolvedValue(BN as never);
+      await createBillingNote(INPUT, actor);
+      expect(inserts("acc_documents")[0]("salespersonId")).toBe("sp1");
+      expect(writeAudit).toHaveBeenCalledWith(conn, expect.objectContaining({ detail: expect.stringContaining("ผู้ขาย Pumin Lomwong") }));
+    });
+
+    it("refuses one that is not there (deleted meanwhile) — 400, no number spent", async () => {
+      withPeople();
+      await expect(createBillingNote({ ...INPUT, salespersonId: "gone" }, actor)).rejects.toMatchObject({ status: 400, message: expect.stringContaining("ไม่พบเซลล์") });
+      expect(allocateDocNo).not.toHaveBeenCalled();
+    });
   });
 
   it("refuses a problem, or our company not set up, before opening a transaction", async () => {

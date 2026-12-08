@@ -37,6 +37,8 @@ export interface AccountingLookups {
   companies: LookupCompany[];
   customers: LookupCustomer[];
   salespeople: LookupPerson[];
+  /** The salespeople list itself was read — `status` is "ok" without it (it follows companies and customers). */
+  salespeopleRead?: boolean;
   products: LookupProduct[];
 }
 
@@ -70,6 +72,7 @@ export function useAccountingLookups(): AccountingLookups {
             companyId: String(c.companyId ?? ""),
           })),
           salespeople: (Array.isArray(salespeople) ? salespeople : []).map((s: Record<string, unknown>) => ({ id: String(s.id), name: String(s.name ?? "") })),
+          salespeopleRead: sp.ok && Array.isArray(salespeople),
           products: products.map((p: Record<string, unknown>) => ({
             id: String(p.id),
             title: displayText(String(p.title_th || p.title_en || "")),

@@ -70,6 +70,8 @@ export interface OpenInvoice {
   outstandingSatang: number;
   /** Its credit in days — the form starts the note's credit from these. */
   creditDays: number;
+  /** Its salesperson ("" when none) — the form's ผู้ขาย starts from the latest invoice's. */
+  salespersonId: string;
   /** Open billing notes it is on already (it may be billed again — a lost one). */
   billedOn: { id: string; docNo: string | null }[];
 }
@@ -81,7 +83,7 @@ export async function openInvoicesFor(customer: { companyId: string; buyerName: 
   if (!byCompany && !name) return [];
   const rows = await run(
     null,
-    `SELECT id, docNo, issueDate, dueDate, creditDays, totalSatang, paidSatang, creditedSatang FROM acc_documents
+    `SELECT id, docNo, issueDate, dueDate, creditDays, salespersonId, totalSatang, paidSatang, creditedSatang FROM acc_documents
       WHERE docType = 'INV' AND status = 'issued' AND paidSatang + creditedSatang < totalSatang
         AND ${byCompany ? "companyId = ?" : "(companyId IS NULL OR companyId = '') AND LOWER(TRIM(buyerName)) = ?"}
       ORDER BY issueDate ASC, docNo ASC LIMIT 500`,
@@ -110,6 +112,7 @@ export async function openInvoicesFor(customer: { companyId: string; buyerName: 
     paidSatang: num(r.paidSatang),
     outstandingSatang: Math.max(0, num(r.totalSatang) - num(r.creditedSatang) - num(r.paidSatang)),
     creditDays: num(r.creditDays),
+    salespersonId: str(r.salespersonId),
     billedOn: billed.get(String(r.id)) ?? [],
   }));
 }
@@ -159,6 +162,16 @@ export async function createBillingNote(input: BillingNoteInput, actor: Actor): 
         buyerBranch = buyerBranch || str(company.branchCode).trim();
       }
     }
+    // ผู้ขาย: the one chosen on the form ("" none) — or, not given, the latest invoice's as before.
+    const chosen = input.salespersonId !== null && input.salespersonId !== undefined;
+    const salespersonId = chosen ? input.salespersonId! : str(latest.salespersonId);
+    let salespersonName = "";
+    if (salespersonId) {
+      const [sp] = await run(conn, "SELECT id, name FROM salespeople WHERE id = ? LIMIT 1", [salespersonId]);
+      // One chosen must be there; one copied from an invoice is kept as it was (its name then prints as none).
+      if (!sp && chosen) throw new ApiError(400, "ไม่พบเซลล์ที่เลือก — อาจถูกลบไปแล้ว กรุณาเลือกผู้ขายใหม่");
+      salespersonName = str(sp?.name).trim();
+    }
     const amounts = invoices.map((r) => num(r.totalSatang) - num(r.creditedSatang) - num(r.paidSatang));
     const total = amounts.reduce((s, a) => s + a, 0);
     const docNo = await allocateDocNo(conn, "BN", input.issueDate);
@@ -177,7 +190,7 @@ export async function createBillingNote(input: BillingNoteInput, actor: Actor): 
       creditDays: input.creditDays,
       companyId: strOrNull(latest.companyId),
       customerId: strOrNull(latest.customerId),
-      salespersonId: strOrNull(latest.salespersonId),
+      salespersonId: strOrNull(salespersonId),
       buyerName: str(latest.buyerName),
       buyerAddress: str(latest.buyerAddress),
       buyerTaxId,
@@ -205,7 +218,7 @@ export async function createBillingNote(input: BillingNoteInput, actor: Actor): 
       action: "doc.issue",
       documentId: docId,
       docNo,
-      detail: `ออกใบวางบิล · ${str(latest.buyerName)} · ${invoices.length} ใบแจ้งหนี้ · ${formatSatang(total)} บาท · เครดิต ${input.creditDays} วัน · ครบกำหนด ${formatDisplayDate(dueDateOf(input.issueDate, input.creditDays) ?? "")}`,
+      detail: `ออกใบวางบิล · ${str(latest.buyerName)} · ${invoices.length} ใบแจ้งหนี้ · ${formatSatang(total)} บาท · เครดิต ${input.creditDays} วัน · ครบกำหนด ${formatDisplayDate(dueDateOf(input.issueDate, input.creditDays) ?? "")}${salespersonName ? ` · ผู้ขาย ${salespersonName}` : ""}`,
     });
     return docId;
   });
