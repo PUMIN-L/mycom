@@ -13,7 +13,8 @@
 //   จำนวนเงินรวมทั้งสิ้น              Σ the invoices' totals  (= the three rows above, to the satang)
 //   หักลดหนี้                       Σ what their credit notes took off (only when there is one)
 //   หักรับชำระแล้ว                   what had been received before the note (only when there is some)
-//   หักภาษี ณ ที่จ่ายทั้งสิ้น           withholding on the BILLED share of the services
+//   หักภาษี ณ ที่จ่ายทั้งสิ้น           withholding on the BILLED share of the services — or, on a note of typed
+//                                   items (`lineWht`), each line's own rate on its share of the base
 //   ยอดจ่าย                         what the note asks for, less the withholding
 //
 // Nothing here is a new rule — each figure is the invoice's own (computeTotals:
@@ -21,7 +22,9 @@
 // inclusive deposit comes off WITH its VAT, as on InvoicePaper), and the
 // withholding is the payment dialog's suggestion (`suggestedWhtSatang`, half
 // up at the satang, invoice by invoice) — so what the paper says is what the
-// dialog would offer for paying the whole note.
+// dialog would offer for paying the whole note. A note of typed items (owner, 2026-12-08) has a
+// rate on EACH LINE instead: `lineWhtSatang` (billingRules.ts), the same function the editor shows.
+import { lineWhtSatang } from "./billingRules";
 import { lineAmountSatang } from "./money";
 import { suggestedWhtSatang } from "./paymentRules";
 
@@ -33,6 +36,8 @@ export interface PaperLineIn {
   unit: string;
   unitPriceSatang: number;
   discountSatang: number;
+  /** The line's own withholding rate (%) — only a note of typed items has one (see `PaperInvoiceIn.lineWht`); null / absent = none. */
+  whtPercent?: number | null;
 }
 
 /** What the paper prints of a billed invoice: its own figures (BEFORE any credit note) and its items. */
@@ -60,6 +65,12 @@ export interface PaperInvoiceIn extends BillingInvoicePaper {
   billedSatang: number;
   /** Its services before VAT, shrunk with its credit notes — the withholding base. */
   serviceBaseSatang: number;
+  /**
+   * True: each line carries its own withholding rate (a note of typed items) — the rows say it, the withholding
+   * is worked out from them, and the customer's usual rate is NOT used. Absent / false: as ever — the customer's
+   * rate on the services.
+   */
+  lineWht?: boolean;
 }
 
 export interface PaperRow {
@@ -72,7 +83,7 @@ export interface PaperRow {
   discountSatang: number;
   /** "7 %", or "-" for an invoice without VAT. */
   vatText: string;
-  /** "{rate} %" for a service when the customer withholds, else "ไม่หัก". */
+  /** "{rate} %" for a service when the customer withholds, else "ไม่หัก" — on a note of typed items, the line's own rate. */
   whtText: string;
   valueSatang: number;
 }
@@ -129,7 +140,10 @@ function subtotalOf(inv: PaperInvoiceIn): number {
   return (inv.priceMode === "inclusive" ? inv.totalSatang : inv.vatBaseSatang) + discount + depositShownSatang(inv);
 }
 
-/** `whtPercent` is the customer's usual rate (0 = none withheld). */
+/** A line's own rate as the paper says it: "3 %", "1.5 %", or ไม่หัก. */
+const lineWhtText = (whtPercent: number | null | undefined) => (Number(whtPercent) > 0 ? `${Number(whtPercent)} %` : "ไม่หัก");
+
+/** `whtPercent` is the customer's usual rate (0 = none withheld) — for the invoices without `lineWht`. */
 export function billingPaperFigures(invoices: readonly PaperInvoiceIn[], whtPercent: number): BillingPaperFigures {
   const rate = Number(whtPercent) > 0 ? Number(whtPercent) : 0;
   let number = 0;
@@ -146,7 +160,7 @@ export function billingPaperFigures(invoices: readonly PaperInvoiceIn[], whtPerc
       unitPriceSatang: l.unitPriceSatang,
       discountSatang: l.discountSatang,
       vatText: inv.vatRate > 0 ? `${inv.vatRate} %` : "-",
-      whtText: l.lineType === "service" && rate > 0 ? `${rate} %` : "ไม่หัก",
+      whtText: inv.lineWht ? lineWhtText(l.whtPercent) : l.lineType === "service" && rate > 0 ? `${rate} %` : "ไม่หัก",
       valueSatang: lineAmountSatang(l),
     })),
   }));
@@ -178,7 +192,9 @@ export function billingPaperFigures(invoices: readonly PaperInvoiceIn[], whtPerc
     const billed = Math.max(0, Math.min(inv.billedSatang, net));
     earlierSatang += net - billed;
     payableSatang += billed;
-    whtSatang += suggestedWhtSatang(billed, net, inv.serviceBaseSatang, rate);
+    whtSatang += inv.lineWht
+      ? lineWhtSatang(inv.lines.map((l) => ({ amountSatang: lineAmountSatang(l), whtPercent: Number(l.whtPercent) || 0 })), inv.vatBaseSatang, billed, net)
+      : suggestedWhtSatang(billed, net, inv.serviceBaseSatang, rate);
   }
   payableSatang -= whtSatang;
 

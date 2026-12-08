@@ -107,6 +107,99 @@ describe("withholding (หัก ณ ที่จ่าย)", () => {
   });
 });
 
+// ── A note of typed items: each line has its own rate (owner, 2026-12-08: "หักภาษี ณ ที่จ่าย — เลือก % ทีละรายการ") ──
+describe("withholding chosen line by line (an invoice with lineWht)", () => {
+  /** A line with a rate of its own — goods and services alike. */
+  const at = (line: PaperLineIn, whtPercent: number | null | undefined): PaperLineIn => ({ ...line, whtPercent });
+  /** A note of typed items as the page sends it: its lines carry their rates, and it says so. */
+  const own = (lines: PaperLineIn[], o: Parameters<typeof invoice>[2] = {}): PaperInvoiceIn => ({ ...invoice("1", lines, o), lineWht: true });
+
+  it("each row says its own rate — ไม่หัก, '3 %', '1.5 %' — whether it is goods or a service", () => {
+    const f = billingPaperFigures([own([at(goods("เครื่อง", 1, 200_000), 0), at(service("ติดตั้ง", 1, 100_000), 3), at(goods("อะไหล่", 1, 40_000), 1.5)])], 0);
+    expect(f.groups[0].rows.map((r) => r.whtText)).toEqual(["ไม่หัก", "3 %", "1.5 %"]);
+  });
+
+  it("the total is each line's rate on its share of the base — a GOODS line withheld too: 3 % of 1,000.00 + 1.5 % of 400.00 = 36.00", () => {
+    // 2,000.00 @0 + 1,000.00 @3 + 400.00 @1.5 = 3,400.00 + VAT 238.00 = 3,638.00
+    const f = billingPaperFigures([own([at(goods("เครื่อง", 1, 200_000), 0), at(service("ติดตั้ง", 1, 100_000), 3), at(goods("อะไหล่", 1, 40_000), 1.5)])], 0);
+    expect(f.whtSatang).toBe(3_000 + 600);
+    expect(amounts(f.rows)).toMatchObject({ grand: 363_800, wht: 3_600, payable: 360_200 });
+    expect(f.payableSatang).toBe(363_800 - 3_600);
+  });
+
+  it("the customer's usual rate is NOT used for it — whatever the argument, a service line chosen ไม่หัก is ไม่หัก", () => {
+    const lines = [at(service("ติดตั้ง", 1, 100_000), 0), at(goods("ปั๊ม", 1, 100_000), 5)];
+    for (const customerRate of [0, 3, 15]) {
+      const f = billingPaperFigures([own(lines)], customerRate);
+      expect(f.groups[0].rows.map((r) => r.whtText)).toEqual(["ไม่หัก", "5 %"]);
+      expect(f.whtSatang).toBe(5_000);
+    }
+  });
+
+  it("a line with no rate of its own (null, or absent) counts as ไม่หัก", () => {
+    const f = billingPaperFigures([own([at(service("ติดตั้ง", 1, 100_000), null), service("อื่น", 1, 100_000)])], 3);
+    expect(f.groups[0].rows.map((r) => r.whtText)).toEqual(["ไม่หัก", "ไม่หัก"]);
+    expect(f.whtSatang).toBe(0);
+  });
+
+  it("a bill discount shrinks each line's share of the base before the rate applies", () => {
+    // 1,000.00 @3 + 1,000.00 @5, bill discount 200.00 → base 1,800.00, VAT 126.00, total 1,926.00 → 27.00 + 45.00
+    const f = billingPaperFigures([own([at(goods("ก", 1, 100_000), 3), at(goods("ข", 1, 100_000), 5)], { discount: 20_000 })], 0);
+    expect(f.whtSatang).toBe(2_700 + 4_500);
+    expect(f.payableSatang).toBe(192_600 - 7_200);
+  });
+
+  it("prices that include VAT: the rate applies to the base with the VAT taken out", () => {
+    // 1,070.00 incl. 7 % → base 1,000.00 → 3 % = 30.00
+    const f = billingPaperFigures([own([at(goods("ปั๊ม", 1, 107_000), 3)], { priceMode: "inclusive" })], 0);
+    expect(f.whtSatang).toBe(3_000);
+    expect(f.payableSatang).toBe(107_000 - 3_000);
+  });
+
+  it("rates are worked out per RATE, half up — as the editor shows them: two lines @3 of 1.50 each → 0.09", () => {
+    const f = billingPaperFigures([own([at(service("ก", 1, 150), 3), at(service("ข", 1, 150), 3)], { vatRate: 0 })], 0);
+    expect(f.whtSatang).toBe(9);
+  });
+
+  it("the same lines WITHOUT lineWht are worked out as ever — the customer's rate on the services, goods ไม่หัก — whatever rates the lines carry", () => {
+    const lines = [at(service("ติดตั้ง", 1, 1_000_000), 0), at(goods("ปั๊ม", 1, 200_000), 5)];
+    const f = billingPaperFigures([invoice("1", lines)], 3);
+    expect(f.groups[0].rows.map((r) => r.whtText)).toEqual(["3 %", "ไม่หัก"]);
+    expect(f.whtSatang).toBe(30_000);
+    expect(billingPaperFigures([{ ...invoice("1", lines), lineWht: false }], 3).whtSatang).toBe(30_000);
+  });
+
+  it("in a note of invoices and a typed one together, each is worked out by its own rule", () => {
+    const typed = own([at(goods("ก", 1, 100_000), 5)]);
+    const bill = { ...invoice("2", [service("ข", 1, 100_000)]), id: "2" };
+    const f = billingPaperFigures([typed, bill], 3);
+    expect(f.groups[0].rows[0].whtText).toBe("5 %");
+    expect(f.groups[1].rows[0].whtText).toBe("3 %");
+    expect(f.whtSatang).toBe(5_000 + 3_000);
+  });
+
+  it("it reconciles: the last row is what was billed less the withholding; nothing negative (100 random notes)", () => {
+    let seed = 20261208;
+    const next = () => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const pick = (n: number) => Math.floor(next() * n);
+    for (let n = 0; n < 100; n++) {
+      const lines = Array.from({ length: 1 + pick(4) }, (_, j) => at((pick(2) ? goods : service)(`รายการ ${j}`, 1 + pick(5), 100 + pick(900_000)), [0, 1, 1.5, 2, 3, 5][pick(6)]));
+      const subtotal = lines.reduce((s, l) => s + lineAmountSatang(l), 0);
+      const inv = own(lines, { priceMode: pick(2) ? "inclusive" : "exclusive", vatRate: [0, 7][pick(2)], discount: pick(3) === 0 ? pick(Math.max(1, Math.floor(subtotal / 4))) : 0 });
+      const f = billingPaperFigures([inv], [0, 3][pick(2)]);
+      expect(f.payableSatang).toBe(inv.billedSatang - f.whtSatang);
+      expect(f.whtSatang).toBeGreaterThanOrEqual(0);
+      expect(f.whtSatang).toBeLessThanOrEqual(Math.round((inv.vatBaseSatang * 5) / 100) + lines.length);
+      expect(f.rows.every((row) => row.amountSatang >= 0)).toBe(true);
+    }
+  });
+});
+
 describe("discounts, deposit — the rows the invoice's own paper has, only when there is one", () => {
   it("a line's discount is in its value; the bill's discount and the deposit are rows, and the rows chain to the taxable value", () => {
     // 2 × 5,000.00 less 500.00 = 9,500.00 · 1 × 1,000.00 → 10,500.00 · bill discount 500.00 · deposit 2,000.00

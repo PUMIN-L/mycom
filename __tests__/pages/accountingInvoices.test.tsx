@@ -291,6 +291,31 @@ describe("a new invoice", () => {
     expect(calls("/api/accounting/documents", "POST")).toHaveLength(0);
   });
 
+  it("has no withholding field, and the box under the items has no withholding rows — and sends no whtPercent (that is for a billing note of typed items)", async () => {
+    override = (path, init) => {
+      if (path === "/api/companies") return json([{ id: "co1", name: "บริษัท เอ จำกัด", taxId: "0107537000114", branchCode: "00000", whtPercent: "3.00" }]);
+      if (path === "/api/accounting/documents" && init?.method === "POST") return json({ ...ISSUED_DOC, id: "new-1", status: "draft", docNo: null, updatedAt: "t0" }, 201);
+      return undefined;
+    };
+    await loaded();
+    await waitFor(() => expect(calls("/api/companies")).toHaveLength(1));
+    fireEvent.click(screen.getByLabelText(/บริษัทลูกค้า/));
+    fireEvent.click(await screen.findByRole("button", { name: /บริษัท เอ จำกัด/ }));
+    fireEvent.click(document.getElementById("inv-line-0-lineType")!);
+    fireEvent.click(within(document.querySelector("[data-dropdown-panel]") as HTMLElement).getByText("บริการ"));
+    fireEvent.change(screen.getByLabelText("ชื่อรายการที่ 1"), { target: { value: "งาน" } });
+    fireEvent.change(screen.getByLabelText("ราคา/หน่วย (บาท)"), { target: { value: "100" } });
+    expect(screen.queryByLabelText("หัก ณ ที่จ่าย")).not.toBeInTheDocument();
+    expect(document.getElementById("inv-line-0-wht")).toBeNull();
+    expect(screen.queryByText("หักภาษี ณ ที่จ่าย")).not.toBeInTheDocument();
+    expect(screen.queryByText("ยอดชำระ (หลังหัก ณ ที่จ่าย)")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "บันทึกร่าง" }));
+    await waitFor(() => expect(calls("/api/accounting/documents", "POST")).toHaveLength(1));
+    const posted = JSON.parse(String((calls("/api/accounting/documents", "POST")[0][1] as RequestInit).body));
+    expect(posted.lines[0]).toMatchObject({ lineType: "service", name: "งาน" });
+    expect(posted.lines[0]).not.toHaveProperty("whtPercent");
+  });
+
   it("saves, shows the number it will get, and issues on confirmation", async () => {
     override = (path, init) => {
       if (path === "/api/accounting/documents" && init?.method === "POST") {

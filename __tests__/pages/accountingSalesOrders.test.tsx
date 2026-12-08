@@ -205,6 +205,17 @@ describe("a new customer PO", () => {
     expect(screen.getByTestId("order-banner")).toHaveTextContent("ยังไม่นับเป็นยอดขาย");
   });
 
+  it("has no withholding field on its lines and sends no whtPercent — a line's own rate is for a billing note of typed items", async () => {
+    await fromQuotation();
+    expect(screen.queryByLabelText("หัก ณ ที่จ่าย")).not.toBeInTheDocument();
+    expect(screen.queryByText("ยอดชำระ (หลังหัก ณ ที่จ่าย)")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/เลขที่ PO ลูกค้า/), { target: { value: "PO-6611" } });
+    fireEvent.change(screen.getByLabelText(/เก็บ PO ตัวจริงไว้ที่/), { target: { value: "อีเมลลูกค้า 18 พ.ย." } });
+    fireEvent.click(screen.getByRole("button", { name: "บันทึก PO ลูกค้า" }));
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/accounting/sales-orders/so9"));
+    for (const line of bodyOf("/api/accounting/sales-orders", "POST").lines) expect(line).not.toHaveProperty("whtPercent");
+  });
+
   it("asks for the customer's PO number before sending anything, then records it and opens it", async () => {
     await fromQuotation();
     fireEvent.click(screen.getByRole("button", { name: "บันทึก PO ลูกค้า" }));

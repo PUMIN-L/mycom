@@ -153,6 +153,8 @@ function rowToLine(r: RowDataPacket): AccDocumentLine {
     warrantyMonths: r.warrantyMonths === null || r.warrantyMonths === undefined ? null : num(r.warrantyMonths),
     deliveredQty: num(r.deliveredQty),
     sourceLineId: str(r.sourceLineId),
+    // NULL stays null (an invoice's line has no rate of its own); the database gives "3.00" for a rate.
+    whtPercent: r.whtPercent === null || r.whtPercent === undefined ? null : num(r.whtPercent),
   };
 }
 
@@ -445,12 +447,14 @@ export async function replaceLines(conn: PoolConnection, documentId: string, lin
   if (lines.length === 0) return;
   const cols = [
     "id", "documentId", "sortOrder", "lineType", "productId", "name", "qty", "unit",
-    "unitPriceSatang", "discountSatang", "amountSatang", "isMachine", "serials", "warrantyMonths", "sourceLineId",
+    "unitPriceSatang", "discountSatang", "amountSatang", "isMachine", "serials", "warrantyMonths", "sourceLineId", "whtPercent",
   ];
   const values = lines.flatMap((l, i) => [
     crypto.randomUUID(), documentId, i, l.lineType, l.productId, l.name, l.qty, l.unit,
     l.unitPriceSatang, l.discountSatang, lineAmountSatang(l), l.isMachine ? 1 : 0,
     l.isMachine ? l.serials : "", l.isMachine ? l.warrantyMonths : null, l.sourceLineId || null,
+    // Only a billing note of typed items gives a line a rate of its own; every other line is NULL.
+    l.whtPercent ?? null,
   ]);
   await conn.query(
     `INSERT INTO acc_document_lines (${cols.join(", ")}) VALUES ${lines.map(() => `(${cols.map(() => "?").join(", ")})`).join(", ")}`,

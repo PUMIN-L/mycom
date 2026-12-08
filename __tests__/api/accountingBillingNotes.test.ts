@@ -141,6 +141,20 @@ describe("/api/accounting/billing-notes", () => {
     expect(input).not.toHaveProperty("totalSatang");
   });
 
+  it("kind 'items' reads each line's own withholding rate (owner, 2026-12-08): a number, a numeric text, none → 0, text that is no number stays NaN for the store to refuse", async () => {
+    const line = (extra: Record<string, unknown>) => ({ ...TYPED_BODY.lines[0], ...extra });
+    await create(req("/api/accounting/billing-notes", { method: "POST", body: { ...TYPED_BODY, lines: [line({ whtPercent: 3 }), line({ whtPercent: "1.5" }), line({}), line({ whtPercent: "" }), line({ whtPercent: "abc" }), line({ whtPercent: 101 })] } }));
+    const [input] = vi.mocked(billing.createTypedBillingNote).mock.calls[0];
+    expect(input.lines.map((l) => l.whtPercent)).toEqual([3, 1.5, 0, 0, NaN, 101]);
+    // What a note does not carry is still dropped, as ever.
+    expect(input.lines[0]).toMatchObject({ isMachine: false, serials: "", warrantyMonths: null, sourceLineId: "" });
+  });
+
+  it("a body of typed items with no rates at all gives every line a rate of 0 (ไม่หัก) — the older client's body still works", async () => {
+    await create(req("/api/accounting/billing-notes", { method: "POST", body: TYPED_BODY }));
+    expect(vi.mocked(billing.createTypedBillingNote).mock.calls[0][0].lines.map((l) => l.whtPercent)).toEqual([0]);
+  });
+
   it("any other kind — none, 'invoices', anything — is a note of invoices, as before", async () => {
     for (const kind of [undefined, "invoices", "ITEMS", 1]) {
       await create(req("/api/accounting/billing-notes", { method: "POST", body: { kind, companyId: "co1", invoiceIds: ["A"], issueDate: "2026-11-19", creditDays: 30, note: "" } }));
@@ -284,6 +298,16 @@ describe("/api/accounting/billing-notes/[id]", () => {
     expect(vi.mocked(billing.updateTypedBillingNote).mock.calls[1][3]).toBe("y".repeat(40));
     await editBillingNote(req("/api/accounting/billing-notes/bn2", { method: "PUT", body: { ...TYPED_BODY, expectedUpdatedAt: 12345 } }), ctx("bn2"));
     expect(vi.mocked(billing.updateTypedBillingNote).mock.calls[2][3]).toBeUndefined();
+  });
+
+  it("PUT with kind 'items' reads each line's own withholding rate the same way", async () => {
+    const line = (extra: Record<string, unknown>) => ({ ...TYPED_BODY.lines[0], ...extra });
+    await editBillingNote(
+      req("/api/accounting/billing-notes/bn2", { method: "PUT", body: { ...TYPED_BODY, lines: [line({ whtPercent: 5 }), line({ whtPercent: " 2 " }), line({}), line({ whtPercent: null }), line({ whtPercent: true })] } }),
+      ctx("bn2")
+    );
+    expect(vi.mocked(billing.updateTypedBillingNote).mock.calls[0][1].lines.map((l) => l.whtPercent)).toEqual([5, 2, 0, 0, NaN]);
+    expect(billing.updateBillingNote).not.toHaveBeenCalled();
   });
 
   it("PUT of typed items is behind the gate too, and lets the store's refusals through (a stale page 409, a problem 400, not a note 404)", async () => {

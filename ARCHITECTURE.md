@@ -1910,7 +1910,7 @@ see "The old /billing is removed" below). Files:
     invoice may be billed again (a lost note); an invoice on an OPEN note
     cannot be deleted.
   - **A BN of typed items** (owner, 2026-12-08: "ใบวางบิลสร้างใหม่เองได้โดยที่ไม่ต้องมีใบแจ้งหนี้ค้างชำระ"
-    — no schema change). A BN made of items typed as an invoice's are, with no
+    — no schema change at first; the per-line withholding below is schema v61). A BN made of items typed as an invoice's are, with no
     invoice: a **statement only** (แจ้งยอด) — no receivable, no sale (it has no
     `salesRecordId`, no payment can be recorded against it: `recordBillingPayment`
     answers 409 "…รับชำระไม่ได้ — ออกใบแจ้งหนี้แล้วรับชำระที่ใบแจ้งหนี้"; money is
@@ -1925,8 +1925,10 @@ see "The old /billing is removed" below). Files:
     note of invoices as before.
     **Writers** (`createTypedBillingNote`, `updateTypedBillingNote`;
     `POST /api/accounting/billing-notes` and `PUT …/[id]` dispatch on
-    `body.kind === "items"` and read the body as an INVOICE's, `cleanInvoiceInput`):
-    the invoice's own `invoiceProblems` (the same Thai words), then what a note does
+    `body.kind === "items"` and read the body as an INVOICE's, with the lines'
+    withholding rate on top: `cleanTypedBillingInput`):
+    the invoice's own `invoiceProblems` (the same Thai words — `typedBillingProblems`
+    adds the rate of each line), then what a note does
     not carry is **forced off** by the pure `typedBillingInputOf` — no tax-invoice
     tick, customer PO no., project name, PO link, deposit, and per line no machine,
     serials, warranty, PO line — the totals are the SERVER's `computeTotals` at the
@@ -1967,8 +1969,26 @@ see "The old /billing is removed" below). Files:
     items as ONE paper group (no per-invoice heading), a "แจ้งยอด" note instead of
     the invoices/payments sections, only ยอดวางบิล in the aside (no รับชำระแล้ว / ยังค้าง
     / pay button), and keeps print, แก้ไข, แก้หมายเหตุ, ยกเลิก and ลบ; the list says
-    "พิมพ์รายการเอง" where an invoice note says "N ใบ". Per-line withholding and
-    VAT-exempt choices are NOT here (a later step).
+    "พิมพ์รายการเอง" where an invoice note says "N ใบ".
+    **Withholding, per line** (owner, 2026-12-08: "หักภาษี ณ ที่จ่าย — เลือก %
+    ทีละรายการ"; **schema v61**: `acc_document_lines.whtPercent DECIMAL(5,2) DEFAULT
+    NULL`, `DocLineInput.whtPercent`, written by `replaceLines`, read by
+    `rowToLine`; null = none): in billing mode ONLY, each line has a
+    หัก ณ ที่จ่าย dropdown (`SearchableDropdown`, no search box) — ไม่หัก / 1% / 2% /
+    3% / 5% (`WHT_LINE_RATES`; a rate outside them, such as a customer's usual 1.5,
+    is shown in its place). The editor's rule (`withLineWht`, run by `set()`):
+    a **service** line takes the picked customer's usual rate and a **goods** line
+    ไม่หัก, until a rate is picked for that line (`whtTouched`); a note opened for
+    editing keeps every line's saved rate. Nothing else sends `whtPercent` (the
+    invoice, PO and external editors' requests are unchanged). The money is
+    `lineWhtSatang` (billingRules.ts): each line's share of the VAT base
+    (`allocateProportionally`, by the lines' amounts) added up PER RATE, then each
+    rate's share through `suggestedWhtSatang` — so the editor's "หักภาษี ณ ที่จ่าย"
+    and "ยอดชำระ (หลังหัก ณ ที่จ่าย)" rows, the paper and the server agree to the
+    satang. A rate must be 0–100 with at most two decimals (400 "หัก ณ ที่จ่ายไม่ถูกต้อง" under the
+    line); editing the rate of a line is a change of the
+    lines (an audit line, `typedBillingNoteChanges`). VAT-exempt choices are NOT
+    offered (none was asked for).
   - **The paper** ([`BillingNotePaper.tsx`](./app/accounting/billing-notes/BillingNotePaper.tsx),
     the owner's FlowAccount sample, 2026-12-07; no FlowAccount branding):
     our name followed by our branch, tax IDs without dashes, DD/MM/YYYY dates
@@ -1982,7 +2002,10 @@ see "The old /billing is removed" below). Files:
     prices; an inclusive deposit comes off with its VAT, as on InvoicePaper), the
     withholding is the payment dialog's `suggestedWhtSatang` on the BILLED share
     (half up, invoice by invoice), so the rows reconcile to the satang and
-    ยอดจ่าย is what the dialog offers. The billed amount is capped at what the
+    ยอดจ่าย is what the dialog offers. A note of **typed items** has no
+    customer rate: its `own` paper is `lineWht: true`, each row's หัก ณ ที่จ่าย
+    column says the line's own rate ("3 %", ไม่หัก) and the withholding is
+    `lineWhtSatang` over the lines. The billed amount is capped at what the
     invoice owes NOW (a credit note issued after billing cannot make a negative
     row). The detail route returns each invoice's `paper` (items + own figures,
     one read of `acc_documents`, one of `acc_document_lines`) and

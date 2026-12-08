@@ -2,8 +2,7 @@ import { NextRequest } from "next/server";
 import { withRoute, jsonError, ApiError } from "../../../../lib/apiHelpers";
 import { noStoreJson, requireAccountingUser } from "../../../../lib/accounting/guard";
 import { billingNoteDetail, updateBillingNote, updateBillingNoteText, updateTypedBillingNote } from "../../../../lib/accounting/billingNotes";
-import { cleanBillingNoteInput, cleanBillingNoteText } from "../../../../lib/accounting/billingRules";
-import { cleanInvoiceInput } from "../../../../lib/accounting/invoiceRules";
+import { cleanBillingNoteInput, cleanBillingNoteText, cleanTypedBillingInput } from "../../../../lib/accounting/billingRules";
 import { deletionImpact } from "../../../../lib/accounting/documents";
 import { getSellerProfile, getSellerVersion } from "../../../../lib/accounting/settings";
 
@@ -36,7 +35,7 @@ export const PUT = withRoute("แก้ไขใบวางบิลไม่�
   // A body that is not JSON reads as an empty one: the store refuses it (no invoice picked).
   const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
   const expected = typeof body?.expectedUpdatedAt === "string" ? body.expectedUpdatedAt.slice(0, 40) : undefined;
-  if (body?.kind === "items") return noStoreJson(await updateTypedBillingNote(id, cleanInvoiceInput(body), actor, expected));
+  if (body?.kind === "items") return noStoreJson(await updateTypedBillingNote(id, cleanTypedBillingInput(body), actor, expected));
   return noStoreJson(await updateBillingNote(id, cleanBillingNoteInput(body), actor, expected));
 });
 

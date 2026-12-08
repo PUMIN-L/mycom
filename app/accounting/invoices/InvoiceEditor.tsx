@@ -37,7 +37,7 @@ import {
   type OrderForDelivery,
 } from "../../lib/accounting/orderRules";
 import { deliveryDepositSatang } from "../../lib/accounting/depositRules";
-import { typedBillingInputOf } from "../../lib/accounting/billingRules";
+import { WHT_LINE_RATES, lineWhtSatang, typedBillingInputOf, typedBillingProblems } from "../../lib/accounting/billingRules";
 import type { SellerProfile } from "../../lib/accounting/types";
 import SalespersonPicker from "../SalespersonPicker";
 import type { AccountingLookups, LookupCompany } from "../useAccountingLookups";
@@ -103,6 +103,13 @@ interface LineDraft {
   sourceLineId: string;
   /** A delivery line's discount follows its quantity until the admin types one. */
   discountTouched: boolean;
+  /**
+   * Billing mode only (owner, 2026-12-08): the line's withholding rate in %, as text — "0" is ไม่หัก. It follows the
+   * rule (a service the customer's usual rate, goods ไม่หัก) until the admin picks one for the line (`whtTouched`);
+   * a note opened for editing keeps every line's stored rate.
+   */
+  wht: string;
+  whtTouched: boolean;
 }
 
 interface Draft {
@@ -159,9 +166,20 @@ const emptyLine = (): LineDraft => ({
   warrantyMonths: "",
   sourceLineId: "",
   discountTouched: false,
+  wht: "0",
+  whtTouched: false,
 });
 
 const qtyString = (qty: number) => String(Math.round(qty * 100) / 100);
+/** What a line's หัก ณ ที่จ่าย offers: ไม่หัก, 1%, 2%, 3%, 5% — and the line's own rate when it is none of them (a customer's usual 1.5), in its place. */
+function whtOptions(current: string): { value: string; label: string }[] {
+  const rates: number[] = [...WHT_LINE_RATES];
+  const own = Number(current);
+  if (Number.isFinite(own) && own > 0 && !rates.includes(own)) rates.push(own);
+  return rates.sort((a, b) => a - b).map((r) => ({ value: String(r), label: r === 0 ? "ไม่หัก" : `${r}%` }));
+}
+/** A rate as the draft holds it — no rate (null, absent) is "0", ไม่หัก; the database's "3.00" is "3". */
+const whtString = (rate: number | string | null | undefined) => String(Number(rate) > 0 ? Number(rate) : 0);
 
 function lineDraftOf(l: DocLineInput): LineDraft {
   return {
@@ -178,6 +196,8 @@ function lineDraftOf(l: DocLineInput): LineDraft {
     warrantyMonths: l.warrantyMonths === null ? "" : String(l.warrantyMonths),
     sourceLineId: l.sourceLineId ?? "",
     discountTouched: false,
+    wht: whtString(l.whtPercent),
+    whtTouched: false,
   };
 }
 
@@ -273,8 +293,9 @@ function draftOf(
     customerPoNo: doc.customerPoNo,
     projectName: doc.projectName,
     note: doc.note,
-    // A saved draft keeps the discounts it was saved with — nothing moves on its own.
-    lines: doc.lines.map((l) => ({ ...lineDraftOf(l), discountTouched: true })),
+    // A saved draft keeps the discounts it was saved with — and a saved note of typed items the withholding rate of
+    // every line — nothing moves on its own.
+    lines: doc.lines.map((l) => ({ ...lineDraftOf(l), discountTouched: true, whtTouched: true })),
     docNo: "",
     externalNote: "",
     vatOverride: "",
@@ -287,8 +308,11 @@ function draftOf(
   };
 }
 
-/** The draft as the API takes it. Text that is not a number is sent as an impossible one (−1 / NaN) so the rules name it. */
-function inputOf(d: Draft): InvoiceInput {
+/**
+ * The draft as the API takes it. Text that is not a number is sent as an impossible one (−1 / NaN) so the rules name it.
+ * `billing`: a note of typed items — each line also carries its withholding rate; no other kind of document sends one.
+ */
+function inputOf(d: Draft, billing = false): InvoiceInput {
   const money = (text: string, emptyIs: number) => (text.trim() === "" ? emptyIs : parseBahtToSatang(text) ?? -1);
   return {
     issueDate: d.issueDate,
@@ -318,6 +342,7 @@ function inputOf(d: Draft): InvoiceInput {
       serials: l.lineType === "goods" && l.isMachine ? l.serials : "",
       warrantyMonths: l.lineType === "goods" && l.isMachine && l.warrantyMonths.trim() !== "" ? Number(l.warrantyMonths) : null,
       sourceLineId: d.salesOrderId ? l.sourceLineId : "",
+      ...(billing ? { whtPercent: l.wht.trim() === "" ? 0 : Number(l.wht) } : {}),
     })),
     salesOrderId: d.salesOrderId,
     depositSatang: d.salesOrderId ? money(d.deposit, 0) : 0,
@@ -412,7 +437,7 @@ export default function InvoiceEditor({
 
   // A billing note carries nothing an invoice does beyond its money: what it does not carry is forced off HERE, so the
   // problems, the totals and what is sent all come from the same input (an inherited machine tick can never raise a problem).
-  const input = useMemo(() => (billing ? typedBillingInputOf(inputOf(draft)) : inputOf(draft)), [draft, billing]);
+  const input = useMemo(() => (billing ? typedBillingInputOf(inputOf(draft, true)) : inputOf(draft)), [draft, billing]);
   const computedTotals = useMemo(
     () =>
       computeTotals({
@@ -438,6 +463,13 @@ export default function InvoiceEditor({
     external && externalFields.vatSatangOverride !== null && externalFields.vatSatangOverride >= 0
       ? withVatOverride(computedTotals, externalFields.vatSatangOverride, input.priceMode)
       : computedTotals;
+  // Billing mode: what is withheld, from each line's own rate — the SAME function the paper totals with, billed = net = the total.
+  const billingWht = useMemo(() => {
+    if (!billing) return 0;
+    const safe = forTotals(input.lines);
+    const lines = safe.map((l, i) => ({ amountSatang: lineGrossSatang(l) - l.discountSatang, whtPercent: input.lines[i].whtPercent ?? 0 }));
+    return lineWhtSatang(lines, totals.vatBaseSatang, Math.max(0, totals.totalSatang), Math.max(0, totals.totalSatang));
+  }, [billing, input.lines, totals.vatBaseSatang, totals.totalSatang]);
   // A branch typed as something that is not one would otherwise be dropped
   // without a word on its way to the API (inputOf sends ""), so it is a
   // problem of its own, said under the field.
@@ -446,7 +478,7 @@ export default function InvoiceEditor({
     [input, draft.expectedDeliveryDate, draft.storageNote]
   );
   const problems = useMemo(() => {
-    const p: ReturnType<typeof orderProblems> = ordering ? orderProblems(orderInput, vatRate) : invoiceProblems(input, vatRate);
+    const p: ReturnType<typeof orderProblems> = ordering ? orderProblems(orderInput, vatRate) : billing ? typedBillingProblems(input, vatRate) : invoiceProblems(input, vatRate);
     // A delivery never sends more of a PO line than is left on it.
     if (order && input.salesOrderId) {
       const over = overDeliveryProblems(order, input.lines);
@@ -466,7 +498,7 @@ export default function InvoiceEditor({
       return { ...p, fields: { ...p.fields, buyerBranch: branch }, first: p.first ?? branch };
     }
     return p;
-  }, [input, orderInput, ordering, order, vatRate, draft.buyerBranch]);
+  }, [input, orderInput, ordering, billing, order, vatRate, draft.buyerBranch]);
   const firstExternal = Object.values(externalIssues).find(Boolean) ?? null;
   const shown = attempted ? problems : { fields: {}, lines: {}, first: null };
   const shownExternal = attempted ? externalIssues : {};
@@ -493,16 +525,28 @@ export default function InvoiceEditor({
     return { ...next, lines, discount, deposit };
   };
 
+  /**
+   * Billing mode: each line's withholding follows the rule — a SERVICE the customer's usual rate (the picked company's; none
+   * for one typed by hand), GOODS ไม่หัก — until a rate is picked for that line. A line's type, the customer, a new line: all
+   * re-apply it to the lines not picked by hand. Every other mode is left alone.
+   */
+  const withLineWht = (next: Draft): Draft => {
+    if (!billing) return next;
+    const usual = Number(lookups.companies.find((c) => c.id === next.companyId)?.whtPercent);
+    const customerRate = Number.isFinite(usual) && usual > 0 ? usual : 0;
+    return { ...next, lines: next.lines.map((l) => (l.whtTouched ? l : { ...l, wht: whtString(l.lineType === "service" ? customerRate : 0) })) };
+  };
+
   const set = (patch: Partial<Draft>) => {
     setDraft((d) => {
-      const next = withDeliveryDiscounts({ ...d, ...patch });
+      const next = withLineWht(withDeliveryDiscounts({ ...d, ...patch }));
       if (next.taxInvoiceAuto) next.isTaxInvoice = defaultIsTaxInvoice(next.lines);
       return next;
     });
     setError(null);
   };
   const setLine = (key: string, patch: Partial<LineDraft>) =>
-    set({ lines: draft.lines.map((l) => (l.key === key ? { ...l, ...patch, ...("discount" in patch ? { discountTouched: true } : {}) } : l)) });
+    set({ lines: draft.lines.map((l) => (l.key === key ? { ...l, ...patch, ...("discount" in patch ? { discountTouched: true } : {}), ...("wht" in patch ? { whtTouched: true } : {}) } : l)) });
 
   const contacts = lookups.customers.filter((c) => c.companyId === draft.companyId);
   const pickCompany = (id: string) => {
@@ -955,7 +999,7 @@ export default function InvoiceEditor({
                     aria-invalid={!!p.name || undefined} value={line.name} onChange={(e) => setLine(line.key, { name: e.target.value })} />
                   <Problem id={id("name-error")}>{p.name}</Problem>
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                <div className={`grid grid-cols-2 gap-3 ${billing ? "sm:grid-cols-6" : "sm:grid-cols-5"}`}>
                   <div>
                     <label htmlFor={id("qty")} className="block text-xs font-semibold text-gray-600 mb-1">{line.sourceLineId ? "จำนวนที่ส่งรอบนี้" : "จำนวน"}</label>
                     <input id={id("qty")} inputMode="decimal" className={inputClass(!!p.qty)} aria-invalid={!!p.qty || undefined}
@@ -980,6 +1024,20 @@ export default function InvoiceEditor({
                       aria-invalid={!!p.discountSatang || undefined} value={line.discount} onChange={(e) => setLine(line.key, { discount: e.target.value })} />
                     <Problem id={id("discount-error")}>{p.discountSatang}</Problem>
                   </div>
+                  {billing && (
+                    <div>
+                      <label htmlFor={id("wht")} className="block text-xs font-semibold text-gray-600 mb-1">หัก ณ ที่จ่าย</label>
+                      <SearchableDropdown
+                        id={id("wht")}
+                        value={line.wht}
+                        onChange={(v) => setLine(line.key, { wht: v })}
+                        options={whtOptions(line.wht)}
+                        searchable={false}
+                        buttonClassName="h-[42px] rounded-xl !border-gray-200"
+                      />
+                      <Problem id={id("wht-error")}>{p.whtPercent}</Problem>
+                    </div>
+                  )}
                   <div>
                     <p className="block text-xs font-semibold text-gray-600 mb-1">จำนวนเงิน</p>
                     <p className="px-3 py-2 text-right font-semibold tabular-nums" data-testid="line-total">{formatSatang(lineTotal(i))}</p>
@@ -1090,6 +1148,14 @@ export default function InvoiceEditor({
             )}
             <dt className="font-bold text-gray-900 border-t border-gray-200 pt-2">ยอดรวมสุทธิ</dt>
             <dd className="font-bold text-gray-900 text-right border-t border-gray-200 pt-2">{formatSatang(totals.totalSatang)}</dd>
+            {billing && (
+              <>
+                <dt className="text-gray-600 pt-1">หักภาษี ณ ที่จ่าย</dt>
+                <dd className="text-right pt-1" data-testid="billing-wht">{formatSatang(billingWht)}</dd>
+                <dt className="font-bold text-gray-900">ยอดชำระ (หลังหัก ณ ที่จ่าย)</dt>
+                <dd className="font-bold text-gray-900 text-right" data-testid="billing-payable">{formatSatang(totals.totalSatang - billingWht)}</dd>
+              </>
+            )}
           </dl>
         </div>
       </section>

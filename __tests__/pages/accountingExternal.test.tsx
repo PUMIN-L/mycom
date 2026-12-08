@@ -93,6 +93,18 @@ describe("recording an outside invoice", () => {
     expect(calls("/api/accounting/documents/external", "POST")).toHaveLength(0);
   });
 
+  it("has no withholding field and sends no whtPercent — a line's own rate is for a billing note of typed items", async () => {
+    override = (path, init) => (path === "/api/accounting/documents/external" && init?.method === "POST" ? json(EXTERNAL_DOC, 201) : undefined);
+    await loaded();
+    fillValid();
+    expect(screen.queryByLabelText("หัก ณ ที่จ่าย")).toBeNull();
+    expect(screen.queryByText("ยอดชำระ (หลังหัก ณ ที่จ่าย)")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "บันทึกเอกสาร" }));
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/accounting/invoices/x1"));
+    const body = JSON.parse(String((calls("/api/accounting/documents/external", "POST")[0][1] as RequestInit).body));
+    expect(body.lines[0]).not.toHaveProperty("whtPercent");
+  });
+
   it("records it with the VAT as printed, and opens it", async () => {
     override = (path, init) => (path === "/api/accounting/documents/external" && init?.method === "POST" ? json(EXTERNAL_DOC, 201) : undefined);
     await loaded();

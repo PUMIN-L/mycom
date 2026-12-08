@@ -13,7 +13,7 @@ import { repairTruncatedRichText } from "./sanitizeHtml";
 // did not lower the 33 already written to `settings`, so the next change to
 // reuse 33 was skipped entirely and its tables were never created in
 // production. Reverting a migration means moving FORWARD to a new number.
-const SCHEMA_VERSION = 60;
+const SCHEMA_VERSION = 61;
 
 type DbPool = ReturnType<typeof mysql.createPool>;
 
@@ -1928,6 +1928,21 @@ async function bootstrapSchemaOnce(): Promise<void> {
       }
     }
 
+    // ── v61: a line's own withholding rate (the owner, 2026-12-08) ─────────
+    // A billing note of typed items has each line's หัก ณ ที่จ่าย chosen one by
+    // one (0 / 1 / 2 / 3 / 5, or a customer's own rate). NULL = no rate of its
+    // own — every invoice and PO line, whose withholding is worked out on the
+    // services at the customer's usual rate when money is received.
+    for (const statement of [
+      "ALTER TABLE acc_document_lines ADD COLUMN IF NOT EXISTS whtPercent DECIMAL(5,2) DEFAULT NULL",
+    ]) {
+      try {
+        await connection.query(statement);
+      } catch (error) {
+        if (!isBenignSchemaError(error)) throw error;
+      }
+    }
+
     // ── Seed default admin user ────────────────────────────────────────────
     // Credentials come from the environment, never from source. If
     // ADMIN_PASSWORD is unset we skip the seed instead of creating a weak
@@ -2508,6 +2523,7 @@ async function createAccountingTables(connection: mysql.PoolConnection): Promise
         warrantyMonths SMALLINT DEFAULT NULL,
         deliveredQty DECIMAL(12,2) NOT NULL DEFAULT 0,
         sourceLineId VARCHAR(36) DEFAULT NULL,
+        whtPercent DECIMAL(5,2) DEFAULT NULL,
         INDEX idx_adl_doc (documentId)
       )
     `);

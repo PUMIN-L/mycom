@@ -11,7 +11,7 @@
 // A note may instead be of TYPED ITEMS, with no invoice (owner, 2026-12-08) — a statement
 // only (แจ้งยอด): see `typedBillingInputOf` and `typedBillingNoteChanges` below.
 import { daysBetweenDateStrings, isValidDateString } from "../dateFormat";
-import { dueDateOf, type InvoiceInput } from "./invoiceRules";
+import { INVOICE_LIMITS, cleanInvoiceInput, dueDateOf, invoiceProblems, type InvoiceInput, type InvoiceProblems } from "./invoiceRules";
 import { allocateProportionally, type PriceMode } from "./money";
 import { receiptVatSatang, suggestedWhtSatang } from "./paymentRules";
 
@@ -163,6 +163,8 @@ export type BillingNoteKind = "invoices" | "items";
  * The invoice input with everything a note of typed items does not carry forced
  * off — no tax-invoice tick, customer PO no., project name, PO link or deposit,
  * and on each line no machine, serials, warranty or PO line. A copy: the input is not changed.
+ * Every line has a withholding rate of its own (owner, 2026-12-08): none given is 0 (ไม่หัก); a
+ * NaN stays, for `typedBillingProblems` to name.
  */
 export function typedBillingInputOf(input: InvoiceInput): InvoiceInput {
   return {
@@ -172,8 +174,80 @@ export function typedBillingInputOf(input: InvoiceInput): InvoiceInput {
     projectName: "",
     salesOrderId: "",
     depositSatang: 0,
-    lines: input.lines.map((l) => ({ ...l, isMachine: false, serials: "", warrantyMonths: null, sourceLineId: "" })),
+    lines: input.lines.map((l) => ({ ...l, isMachine: false, serials: "", warrantyMonths: null, sourceLineId: "", whtPercent: l.whtPercent ?? 0 })),
   };
+}
+
+// ── The withholding of each line (owner, 2026-12-08: "หักภาษี ณ ที่จ่าย — เลือก % ทีละรายการ") ──
+//
+// On a note of typed items EACH LINE has its own rate, chosen from ไม่หัก / 1 % / 2 % / 3 % / 5 % (a
+// customer's own usual rate, such as 1.5, is offered too). A note of invoices is unchanged: its lines come
+// from the invoices and keep the rule of the payment dialog (the customer's rate on the services).
+
+/** The rates the editor offers on every line — 0 is ไม่หัก. */
+export const WHT_LINE_RATES = [0, 1, 2, 3, 5] as const;
+
+/** A line's rate as the body gave it: none (missing, empty, null) is 0; a number or numeric text as it is; anything else NaN, so the rules name it. */
+const whtPercentOf = (v: unknown): number => {
+  if (v === undefined || v === null || (typeof v === "string" && v.trim() === "")) return 0;
+  if (typeof v !== "number" && typeof v !== "string") return NaN;
+  return Number(v);
+};
+
+/**
+ * A note of typed items as the routes read the body: the invoice's own cleaning, what a note does not
+ * carry forced off, and each line's withholding rate read from its own raw line. An invoice's cleaning
+ * (`cleanInvoiceInput`) gives its lines no rate.
+ */
+export function cleanTypedBillingInput(raw: unknown): InvoiceInput {
+  const body = (raw ?? {}) as Record<string, unknown>;
+  const rawLines: unknown[] = Array.isArray(body.lines) ? body.lines.slice(0, INVOICE_LIMITS.lines + 1) : [];
+  const typed = typedBillingInputOf(cleanInvoiceInput(raw));
+  return {
+    ...typed,
+    lines: typed.lines.map((l, i) => {
+      const rawLine = rawLines[i];
+      return { ...l, whtPercent: whtPercentOf(rawLine && typeof rawLine === "object" ? (rawLine as Record<string, unknown>).whtPercent : undefined) };
+    }),
+  };
+}
+
+/** A rate the server accepts: a number from 0 to 100 with at most two decimals. */
+const isWhtRate = (rate: number): boolean => Number.isFinite(rate) && rate >= 0 && rate <= 100 && Math.abs(Math.round(rate * 100) - rate * 100) < 1e-6;
+
+/** What is wrong with a note of typed items: the invoice's own rules, and each line's withholding rate (said under the line). */
+export function typedBillingProblems(input: InvoiceInput, vatRate: number): InvoiceProblems {
+  const p = invoiceProblems(input, vatRate);
+  input.lines.forEach((line, i) => {
+    if (!isWhtRate(line.whtPercent ?? 0)) p.lines[i] = { ...p.lines[i], whtPercent: "หัก ณ ที่จ่ายไม่ถูกต้อง" };
+  });
+  const first = Object.values(p.fields).find(Boolean) ?? Object.values(p.lines).flatMap((l) => Object.values(l)).find(Boolean) ?? null;
+  return { ...p, first };
+}
+
+/**
+ * The withholding of a note whose lines each have a rate: every line's share of the VAT base (as
+ * `serviceBaseSatang` shares it — by the lines' amounts), added up PER RATE, then each rate's share
+ * withheld as the payment dialog suggests (`suggestedWhtSatang`: the billed share of what is owed, half
+ * up at the satang). With billed = net — the editor's case — it is round(base × rate ÷ 100) for each
+ * rate. A rate that is not a positive number withholds nothing.
+ */
+export function lineWhtSatang(
+  lines: readonly { amountSatang: number; whtPercent: number }[],
+  vatBaseSatang: number,
+  billedSatang: number,
+  netSatang: number
+): number {
+  if (lines.length === 0 || !(vatBaseSatang > 0)) return 0;
+  const shares = allocateProportionally(lines.map((l) => l.amountSatang), vatBaseSatang);
+  const baseOfRate = new Map<number, number>();
+  lines.forEach((l, i) => {
+    const rate = Number(l.whtPercent);
+    if (rate > 0) baseOfRate.set(rate, (baseOfRate.get(rate) ?? 0) + shares[i]);
+  });
+  let total = 0;
+  for (const [rate, base] of baseOfRate) total += suggestedWhtSatang(billedSatang, netSatang, base, rate);
+  return total;
 }
 
 /** A note of typed items as the editor sees it — before and after an edit. */
@@ -200,6 +274,8 @@ export interface TypedBillingState {
     unit: string;
     unitPriceSatang: number;
     discountSatang: number;
+    /** The line's own withholding rate (0 = ไม่หัก). */
+    whtPercent: number;
   }[];
 }
 
@@ -217,7 +293,7 @@ export type TypedBillingNoteChanges = {
 /**
  * What an edit of a note of typed items changes. Any of the six customer fields
  * is a change of the customer; the lines differ when the lists do — a field of
- * any line (qty compared as a number: the database's "2.00" is 2), or their ORDER.
+ * any line (qty and the withholding rate compared as numbers: the database's "2.00" is 2), or their ORDER.
  */
 export function typedBillingNoteChanges(before: TypedBillingState, after: TypedBillingState): TypedBillingNoteChanges {
   const lineSame = (a: TypedBillingState["lines"][number], b: TypedBillingState["lines"][number]) =>
@@ -227,7 +303,8 @@ export function typedBillingNoteChanges(before: TypedBillingState, after: TypedB
     Number(a.qty) === Number(b.qty) &&
     a.unit === b.unit &&
     a.unitPriceSatang === b.unitPriceSatang &&
-    a.discountSatang === b.discountSatang;
+    a.discountSatang === b.discountSatang &&
+    (Number(a.whtPercent) || 0) === (Number(b.whtPercent) || 0);
   return {
     customer:
       before.companyId !== after.companyId ||

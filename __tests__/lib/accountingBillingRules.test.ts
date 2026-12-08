@@ -13,6 +13,7 @@ import {
   BILLING_LIMITS,
   BILLING_STATUS_LABELS,
   BILLING_STATUS_STYLES,
+  WHT_LINE_RATES,
   billingCreditOf,
   billingEditBlockedByPayment,
   billingEditChanged,
@@ -22,20 +23,23 @@ import {
   billingStatusOf,
   cleanBillingNoteInput,
   cleanBillingNoteText,
+  cleanTypedBillingInput,
   defaultBillingCreditDays,
   defaultBillingSalespersonId,
   firstBillingProblem,
+  lineWhtSatang,
   spreadBillingPayment,
   suggestedBillingWhtSatang,
   typedBillingInputOf,
   typedBillingNoteChanges,
+  typedBillingProblems,
   type BilledInvoice,
   type BillingNoteEditChanges,
   type BillingNoteEditState,
   type TypedBillingNoteChanges,
   type TypedBillingState,
 } from "@/app/lib/accounting/billingRules";
-import type { InvoiceInput } from "@/app/lib/accounting/invoiceRules";
+import { cleanInvoiceInput, type InvoiceInput } from "@/app/lib/accounting/invoiceRules";
 
 describe("cleanBillingNoteInput / billingNoteProblems", () => {
   it("takes each invoice once, in the order given", () => {
@@ -316,6 +320,191 @@ describe("typedBillingInputOf — what a note of typed items does not carry is f
     expect(typed.isTaxInvoice).toBe(true);
     expect(typed.lines[0].isMachine).toBe(true);
   });
+
+  it("every line's withholding rate becomes a number — none given is 0 (ไม่หัก), one given is kept as it is, NaN stays for the rules to name", () => {
+    const withRates = { ...typed, lines: [{ ...typed.lines[0], whtPercent: 3 }, { ...typed.lines[1], whtPercent: null }, { ...typed.lines[1], whtPercent: 1.5 }, { ...typed.lines[1], whtPercent: NaN }, typed.lines[1]] };
+    expect(typedBillingInputOf(withRates).lines.map((l) => l.whtPercent)).toEqual([3, 0, 1.5, NaN, 0]);
+    // The copy only — what it was given is not touched.
+    expect(typed.lines[1]).not.toHaveProperty("whtPercent");
+  });
+});
+
+// ── Withholding, chosen line by line (owner, 2026-12-08: "หักภาษี ณ ที่จ่าย — เลือก % ทีละรายการ") ──
+describe("WHT_LINE_RATES — what the editor offers", () => {
+  it("ไม่หัก, 1 %, 2 %, 3 %, 5 % — no VAT-exempt choice", () => {
+    expect([...WHT_LINE_RATES]).toEqual([0, 1, 2, 3, 5]);
+  });
+});
+
+describe("cleanTypedBillingInput — a note of typed items as the route reads the body", () => {
+  const body = (lines: unknown[]) => ({
+    kind: "items", issueDate: "2026-12-08", creditDays: "30", companyId: "co1", customerId: "c1", salespersonId: "sp1", buyerName: " บริษัท เอ จำกัด ", buyerAddress: "1 ถนนงามวงศ์วาน",
+    buyerTaxId: "0107537000114", buyerBranch: "00000", priceMode: "exclusive", discountSatang: "0", isTaxInvoice: true, customerPoNo: "PO-1", projectName: "โครงการ", note: " นัดรับเช็ค ",
+    salesOrderId: "so1", depositSatang: 5000, lines,
+  });
+  const line = (extra: Record<string, unknown> = {}) => ({ lineType: "goods", productId: "p1", name: "เครื่องชั่ง", qty: "2", unit: "เครื่อง", unitPriceSatang: "100000", discountSatang: 0, isMachine: true, serials: "SN-1", ...extra });
+
+  it("each line's rate is read from its own raw line — a number, a numeric text, or none (missing, empty text, null → 0)", () => {
+    const out = cleanTypedBillingInput(body([line({ whtPercent: 3 }), line({ whtPercent: "1.5" }), line(), line({ whtPercent: "" }), line({ whtPercent: null }), line({ whtPercent: "  5 " })]));
+    expect(out.lines.map((l) => l.whtPercent)).toEqual([3, 1.5, 0, 0, 0, 5]);
+  });
+
+  it("text that is not a number, and anything that is not a number or text, stays NaN — so the rules name it, never a silent 0 or 1", () => {
+    const out = cleanTypedBillingInput(body([line({ whtPercent: "abc" }), line({ whtPercent: true }), line({ whtPercent: {} }), line({ whtPercent: [3] }), line({ whtPercent: "3 %" })]));
+    expect(out.lines.every((l) => Number.isNaN(l.whtPercent))).toBe(true);
+  });
+
+  it("an out-of-range rate is kept as sent (−1, 101) for the rules to refuse — it is not clamped", () => {
+    expect(cleanTypedBillingInput(body([line({ whtPercent: -1 }), line({ whtPercent: 101 }), line({ whtPercent: Infinity })])).lines.map((l) => l.whtPercent)).toEqual([-1, 101, Infinity]);
+  });
+
+  it("everything else is typedBillingInputOf(cleanInvoiceInput(body)) — the invoice's cleaning, then what a note does not carry forced off", () => {
+    const raw = body([line({ whtPercent: 3 }), line({ lineType: "service", whtPercent: 5 })]);
+    const expected = typedBillingInputOf(cleanInvoiceInput(raw));
+    const out = cleanTypedBillingInput(raw);
+    expect(out).toEqual({ ...expected, lines: expected.lines.map((l, i) => ({ ...l, whtPercent: [3, 5][i] })) });
+    expect([out.isTaxInvoice, out.customerPoNo, out.projectName, out.salesOrderId, out.depositSatang]).toEqual([false, "", "", "", 0]);
+    expect(out.lines.map((l) => [l.isMachine, l.serials, l.warrantyMonths, l.sourceLineId])).toEqual([[false, "", null, ""], [false, "", null, ""]]);
+  });
+
+  it("an invoice's own cleaning is unchanged: its lines get NO whtPercent", () => {
+    for (const l of cleanInvoiceInput(body([line({ whtPercent: 3 })])).lines) expect(l).not.toHaveProperty("whtPercent");
+  });
+
+  it("a body that is not an object, or has no lines, gives no lines (the rules then say so)", () => {
+    expect(cleanTypedBillingInput(null).lines).toEqual([]);
+    expect(cleanTypedBillingInput({ lines: "x" }).lines).toEqual([]);
+    expect(cleanTypedBillingInput(undefined).lines).toEqual([]);
+  });
+
+  it("a hole or junk in the lines list is a line with no rate (0), as the invoice's cleaning makes it a blank line", () => {
+    const out = cleanTypedBillingInput(body([null, "x", line({ whtPercent: 3 })]));
+    expect(out.lines.map((l) => l.whtPercent)).toEqual([0, 0, 3]);
+  });
+});
+
+describe("typedBillingProblems — the invoice's own rules, and each line's withholding rate", () => {
+  const VALID: InvoiceInput = {
+    issueDate: "2026-12-08", creditDays: 30, companyId: "co1", customerId: "", salespersonId: "", buyerName: "บริษัท เอ จำกัด",
+    buyerAddress: "", buyerTaxId: "", buyerBranch: "", priceMode: "exclusive", discountSatang: 0, isTaxInvoice: false, customerPoNo: "", projectName: "", note: "",
+    lines: [{ lineType: "service", productId: "", name: "ติดตั้ง", qty: 1, unit: "งาน", unitPriceSatang: 50000, discountSatang: 0, isMachine: false, serials: "", warrantyMonths: null, whtPercent: 3 }],
+  };
+  const withRate = (whtPercent: number | null | undefined, extra: Record<string, unknown> = {}): InvoiceInput => ({ ...VALID, lines: [{ ...VALID.lines[0], whtPercent, ...extra }] });
+  const WRONG = "หัก ณ ที่จ่ายไม่ถูกต้อง";
+
+  it("a note that is fine has no problem", () => {
+    expect(typedBillingProblems(VALID, 7)).toEqual({ fields: {}, lines: {}, first: null });
+  });
+
+  it("0, 1, 1.5, 2, 3, 5, 7.25 and 100 are accepted — any rate from 0 to 100 with at most 2 decimals (a customer's own usual rate may be offered)", () => {
+    for (const rate of [0, 1, 1.5, 2, 3, 5, 7.25, 100]) expect(typedBillingProblems(withRate(rate), 7).first).toBeNull();
+  });
+
+  it("no rate at all (absent or null) is none withheld — not a problem", () => {
+    expect(typedBillingProblems(withRate(undefined), 7).first).toBeNull();
+    expect(typedBillingProblems(withRate(null), 7).first).toBeNull();
+  });
+
+  it("−1, 101, 1.234, NaN and Infinity are refused with the Thai text, under the line's whtPercent", () => {
+    for (const rate of [-1, 101, 1.234, 0.001, NaN, Infinity]) {
+      const p = typedBillingProblems(withRate(rate), 7);
+      expect(p.lines[0]).toEqual({ whtPercent: WRONG });
+      expect(p.first).toBe(WRONG);
+      expect(p.fields).toEqual({});
+    }
+  });
+
+  it("names the line that is wrong — the others have none", () => {
+    const input = { ...VALID, lines: [{ ...VALID.lines[0] }, { ...VALID.lines[0], whtPercent: 150 }, { ...VALID.lines[0] }] };
+    expect(Object.keys(typedBillingProblems(input, 7).lines)).toEqual(["1"]);
+  });
+
+  it("the invoice's own problems still come, in its own words — a header problem is the first, then the lines in order", () => {
+    expect(typedBillingProblems({ ...withRate(3), buyerName: "" }, 7).first).toBe("กรุณาเลือกหรือกรอกชื่อลูกค้า");
+    const both = typedBillingProblems(withRate(150, { name: "" }), 7);
+    expect(both.lines[0]).toEqual({ name: "กรุณากรอกชื่อรายการ", whtPercent: WRONG });
+    expect(both.first).toBe("กรุณากรอกชื่อรายการ");
+    expect(typedBillingProblems({ ...withRate(150), buyerName: "" }, 7).first).toBe("กรุณาเลือกหรือกรอกชื่อลูกค้า");
+  });
+});
+
+describe("lineWhtSatang — the withholding of a note whose lines each have their own rate", () => {
+  /** A line as the money sees it: its amount (qty × price less its discount) in satang, and its rate. */
+  const ln = (amountSatang: number, whtPercent: number) => ({ amountSatang, whtPercent });
+
+  it("mixed rates: each rate's share of the VAT base, times the rate — goods or service alike", () => {
+    // 1,000.00 @3 + 500.00 @0 + 200.00 @5 + 300.00 @3 = 2,000.00 (+ VAT 140.00 = 2,140.00): 3 % of 1,300.00 = 39.00, 5 % of 200.00 = 10.00
+    expect(lineWhtSatang([ln(100000, 3), ln(50000, 0), ln(20000, 5), ln(30000, 3)], 200000, 214000, 214000)).toBe(4900);
+  });
+
+  it("with billed = net = the total it is round(base × rate / 100) per rate", () => {
+    // 3 % of 1,000.00 and 1 % of 1,000.00 and 2 % of 1,000.00 — on a base of 3,000.00
+    expect(lineWhtSatang([ln(100000, 3), ln(100000, 1), ln(100000, 2)], 300000, 321000, 321000)).toBe(3000 + 1000 + 2000);
+  });
+
+  it("a bill discount shrinks the base — each line's share of it, not its full amount", () => {
+    // 1,000.00 @3 and 1,000.00 @5, bill discount 200.00 → base 1,800.00 → shares 900.00 each: 27.00 + 45.00
+    expect(lineWhtSatang([ln(100000, 3), ln(100000, 5)], 180000, 192600, 192600)).toBe(2700 + 4500);
+  });
+
+  it("prices that include VAT: the base is the VAT-free base, not the amount typed", () => {
+    // 1,070.00 incl. 7 % → base 1,000.00 → 3 % = 30.00 (not 32.10)
+    expect(lineWhtSatang([ln(107000, 3)], 100000, 107000, 107000)).toBe(3000);
+  });
+
+  it("rounds half up once per RATE (the lines of one rate add up first)", () => {
+    // 1.50 @3 and 1.50 @3, no VAT: 3 % of 3.00 = 0.09 — not 0.05 + 0.05 (each line rounded) = 0.10
+    expect(lineWhtSatang([ln(150, 3), ln(150, 3)], 300, 300, 300)).toBe(9);
+    // two different rates: 3 % of 1.50 = 0.045 → 0.05, 5 % of 1.50 = 0.075 → 0.08 (each half up) → 0.13
+    expect(lineWhtSatang([ln(150, 3), ln(150, 5)], 300, 300, 300)).toBe(5 + 8);
+    // 1 % of 0.50 = 0.005 → 0.01 (half up)
+    expect(lineWhtSatang([ln(50, 1)], 50, 50, 50)).toBe(1);
+  });
+
+  it("all ไม่หัก (0 %), or no lines: nothing", () => {
+    expect(lineWhtSatang([ln(100000, 0), ln(50000, 0)], 150000, 160500, 160500)).toBe(0);
+    expect(lineWhtSatang([], 0, 0, 0)).toBe(0);
+  });
+
+  it("a rate that is not a positive number (typed junk, NaN, negative) withholds nothing — the line counts as ไม่หัก", () => {
+    expect(lineWhtSatang([ln(100000, NaN), ln(100000, -5), ln(100000, 3)], 300000, 321000, 321000)).toBe(3000);
+  });
+
+  it("a base of nothing, or less, withholds nothing", () => {
+    expect(lineWhtSatang([ln(100000, 3)], 0, 107000, 107000)).toBe(0);
+    expect(lineWhtSatang([ln(100000, 3)], -5000, 107000, 107000)).toBe(0);
+  });
+
+  it("billed below the net scales it — the paid share of what is owed", () => {
+    // base 1,000.00 @3 = 30.00 in full; half of it billed (535.00 of 1,070.00) → 15.00
+    expect(lineWhtSatang([ln(100000, 3)], 100000, 53500, 107000)).toBe(1500);
+  });
+
+  it("the shares of the base add up to it (a base that does not divide evenly loses nothing)", () => {
+    // A base of 1,000.01 over three equal lines, all @5: the shares are 333.34 + 333.34 + 333.33 (largest remainder),
+    // which add up to the base, so the whole is 5 % of 1,000.01 = 50.0005 → 50.00
+    expect(lineWhtSatang([ln(33334, 5), ln(33334, 5), ln(33334, 5)], 100001, 107001, 107001)).toBe(5000);
+  });
+});
+
+describe("a rate change alone is a change of the note's lines", () => {
+  const base = {
+    companyId: "co1", customerId: "c1", buyerName: "บริษัท เอ จำกัด", buyerAddress: "1", buyerTaxId: "0107537000114", buyerBranch: "00000",
+    issueDate: "2026-12-08", creditDays: 30, salespersonId: "sp1", priceMode: "exclusive" as const, discountSatang: 0, note: "",
+    lines: [{ lineType: "goods", productId: "", name: "ก", qty: 1, unit: "ชิ้น", unitPriceSatang: 100, discountSatang: 0, whtPercent: 0 }],
+  };
+  const none = { customer: false, issueDate: false, creditDays: false, salesperson: false, priceMode: false, discount: false, lines: false, note: false };
+
+  it("0 → 3 is 'lines' and nothing else", () => {
+    expect(typedBillingNoteChanges(base, { ...base, lines: [{ ...base.lines[0], whtPercent: 3 }] })).toEqual({ ...none, lines: true });
+  });
+
+  it("compared as numbers — the database's '3.00' (read as 3) is the 3 the form sends, and 1.5 is 1.5", () => {
+    const stored = { ...base, lines: [{ ...base.lines[0], whtPercent: Number("3.00") }] };
+    expect(typedBillingNoteChanges(stored, { ...base, lines: [{ ...base.lines[0], whtPercent: 3 }] })).toEqual(none);
+    expect(typedBillingNoteChanges({ ...base, lines: [{ ...base.lines[0], whtPercent: 1.5 }] }, { ...base, lines: [{ ...base.lines[0], whtPercent: 1.5 }] })).toEqual(none);
+    expect(typedBillingNoteChanges({ ...base, lines: [{ ...base.lines[0], whtPercent: 1.5 }] }, { ...base, lines: [{ ...base.lines[0], whtPercent: 1.51 }] })).toEqual({ ...none, lines: true });
+  });
 });
 
 describe("typedBillingNoteChanges — what an edit of a note of typed items changes", () => {
@@ -323,8 +512,8 @@ describe("typedBillingNoteChanges — what an edit of a note of typed items chan
     companyId: "co1", customerId: "c1", buyerName: "บริษัท เอ จำกัด", buyerAddress: "1 ถนนงามวงศ์วาน", buyerTaxId: "0107537000114", buyerBranch: "00000",
     issueDate: "2026-12-08", creditDays: 30, salespersonId: "sp1", priceMode: "exclusive", discountSatang: 0, note: "นัดรับเช็ค",
     lines: [
-      { lineType: "goods", productId: "p1", name: "เครื่องชั่ง", qty: 2, unit: "เครื่อง", unitPriceSatang: 100000, discountSatang: 0 },
-      { lineType: "service", productId: "", name: "ติดตั้ง", qty: 1, unit: "งาน", unitPriceSatang: 50000, discountSatang: 0 },
+      { lineType: "goods", productId: "p1", name: "เครื่องชั่ง", qty: 2, unit: "เครื่อง", unitPriceSatang: 100000, discountSatang: 0, whtPercent: 0 },
+      { lineType: "service", productId: "", name: "ติดตั้ง", qty: 1, unit: "งาน", unitPriceSatang: 50000, discountSatang: 0, whtPercent: 3 },
     ],
   };
   const none: TypedBillingNoteChanges = { customer: false, issueDate: false, creditDays: false, salesperson: false, priceMode: false, discount: false, lines: false, note: false };
@@ -357,7 +546,7 @@ describe("typedBillingNoteChanges — what an edit of a note of typed items chan
     expect(typedBillingNoteChanges(before, { ...copy(), lines: [before.lines[0]] })).toEqual({ ...none, lines: true });
     expect(typedBillingNoteChanges(before, { ...copy(), lines: [...before.lines, { ...before.lines[0] }] })).toEqual({ ...none, lines: true });
     for (const patch of [
-      { lineType: "goods" }, { productId: "p2" }, { name: "ติดตั้งใหม่" }, { qty: 3 }, { unit: "ชิ้น" }, { unitPriceSatang: 50100 }, { discountSatang: 1 },
+      { lineType: "goods" }, { productId: "p2" }, { name: "ติดตั้งใหม่" }, { qty: 3 }, { unit: "ชิ้น" }, { unitPriceSatang: 50100 }, { discountSatang: 1 }, { whtPercent: 5 },
     ]) {
       const after = copy();
       after.lines[1] = { ...after.lines[1], ...patch };

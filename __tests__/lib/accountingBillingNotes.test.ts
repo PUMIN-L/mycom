@@ -1124,6 +1124,39 @@ describe("a note of typed items", () => {
       expect(withTransaction).not.toHaveBeenCalled();
     });
 
+    describe("each line's withholding rate (owner, 2026-12-08: หัก ณ ที่จ่าย — เลือก % ทีละรายการ)", () => {
+      it("is written with the line — whatever the line is, goods or a service; a line sent none is 0 (ไม่หัก), never NULL (NULL is a line with no rate of its own: an invoice's)", async () => {
+        peopleDb();
+        vi.mocked(getAccDocument).mockResolvedValue({ ...BN, lines: [{}] } as never);
+        await createTypedBillingNote({ ...TYPED, lines: [{ ...ITEMS[0], whtPercent: 3 }, ITEMS[1]] }, actor);
+        expect(lineRows().map((l) => [l.name, l.whtPercent])).toEqual([["เครื่องชั่ง", 3], ["ติดตั้ง", 0]]);
+        expect(String(conn.query.mock.calls.find(([sql]) => String(sql).startsWith("INSERT INTO acc_document_lines"))![0])).toContain("whtPercent");
+      });
+
+      it("a rate with decimals, and any rate from 0 to 100, is written as it is", async () => {
+        peopleDb();
+        vi.mocked(getAccDocument).mockResolvedValue({ ...BN, lines: [{}] } as never);
+        await createTypedBillingNote({ ...TYPED, lines: [{ ...ITEMS[0], whtPercent: 1.5 }, { ...ITEMS[1], whtPercent: 100 }] }, actor);
+        expect(lineRows().map((l) => l.whtPercent)).toEqual([1.5, 100]);
+      });
+
+      it("does not change the totals — the VAT and the total are the same, the withholding is only on the paper", async () => {
+        peopleDb();
+        vi.mocked(getAccDocument).mockResolvedValue({ ...BN, lines: [{}] } as never);
+        await createTypedBillingNote({ ...TYPED, lines: [{ ...ITEMS[0], whtPercent: 5 }, { ...ITEMS[1], whtPercent: 3 }] }, actor);
+        const [note] = inserts("acc_documents");
+        expect([note("vatBaseSatang"), note("vatSatang"), note("totalSatang")]).toEqual([250000, 17500, 267500]);
+      });
+
+      it("a rate that is wrong — below 0, above 100, with 3 decimals, not a number — is a 400 in the line's words, before a transaction is opened", async () => {
+        for (const whtPercent of [-1, 101, 1.234, NaN, Infinity]) {
+          await expect(createTypedBillingNote({ ...TYPED, lines: [ITEMS[0], { ...ITEMS[1], whtPercent }] }, actor)).rejects.toMatchObject({ status: 400, message: "หัก ณ ที่จ่ายไม่ถูกต้อง" });
+        }
+        expect(withTransaction).not.toHaveBeenCalled();
+        expect(allocateDocNo).not.toHaveBeenCalled();
+      });
+    });
+
     it("our company not set up: 409, before a transaction is opened", async () => {
       vi.mocked(getSellerProfile).mockResolvedValueOnce({ seller: {} as never, versionId: null });
       await expect(createTypedBillingNote(TYPED, actor)).rejects.toMatchObject({
@@ -1140,10 +1173,10 @@ describe("a note of typed items", () => {
       buyerName: "บริษัท เอ จำกัด", buyerAddress: "1 ถนนงามวงศ์วาน", buyerTaxId: "0107537000114", buyerBranch: "00000", priceMode: "exclusive", discountSatang: 0,
       totalSatang: 267500, note: "นัดรับเช็ค", updatedAt: "2026-12-08T03:00:00.000Z",
     };
-    // As the database gives them back: qty as text, no product as null.
+    // As the database gives them back: qty as text, no product as null, the rate as text ("0.00").
     const STORED = [
-      { lineType: "goods", productId: "p1", name: "เครื่องชั่ง", qty: "2.00", unit: "เครื่อง", unitPriceSatang: 100000, discountSatang: 0 },
-      { lineType: "service", productId: null, name: "ติดตั้ง", qty: "1.00", unit: "งาน", unitPriceSatang: 50000, discountSatang: 0 },
+      { lineType: "goods", productId: "p1", name: "เครื่องชั่ง", qty: "2.00", unit: "เครื่อง", unitPriceSatang: 100000, discountSatang: 0, whtPercent: "0.00" },
+      { lineType: "service", productId: null, name: "ติดตั้ง", qty: "1.00", unit: "งาน", unitPriceSatang: 50000, discountSatang: 0, whtPercent: "0.00" },
     ];
     const editDb = (o: { note?: Record<string, unknown>; lines?: unknown[] } = {}) => {
       conn.query.mockImplementation(router([
@@ -1167,7 +1200,7 @@ describe("a note of typed items", () => {
       editDb();
       await updateTypedBillingNote("bn1", TYPED, actor);
       expect(statements()[0]).toMatch(/FROM acc_documents WHERE id = \? FOR UPDATE$/);
-      expect(statements()[1]).toBe("SELECT lineType, productId, name, qty, unit, unitPriceSatang, discountSatang FROM acc_document_lines WHERE documentId = ? ORDER BY sortOrder ASC FOR UPDATE");
+      expect(statements()[1]).toBe("SELECT lineType, productId, name, qty, unit, unitPriceSatang, discountSatang, whtPercent FROM acc_document_lines WHERE documentId = ? ORDER BY sortOrder ASC FOR UPDATE");
       expect(conn.query.mock.calls[1][1]).toEqual(["bn1"]);
     });
 
@@ -1220,6 +1253,47 @@ describe("a note of typed items", () => {
       // 3,500.00 + 245.00 VAT.
       expect(updateOf()!.get("totalSatang")).toBe(374500);
       expect(auditDetail()).toBe("แก้ไขใบวางบิล · แก้รายการ · ยอด 2,675.00 → 3,745.00 บาท");
+    });
+
+    describe("each line's withholding rate", () => {
+      it("a rate changed ALONE is a change of the items: the items are rewritten whole with the new rate, the row is updated, ONE history line says 'แก้รายการ' — the total unchanged, so no 'ยอด' part", async () => {
+        editDb();
+        await updateTypedBillingNote("bn1", { ...TYPED, lines: [ITEMS[0], { ...ITEMS[1], whtPercent: 3 }] }, actor);
+        expect(updateOf()).not.toBeNull();
+        expect(conn.query).toHaveBeenCalledWith("DELETE FROM acc_document_lines WHERE documentId = ?", ["bn1"]);
+        expect(lineRows().map((l) => [l.name, l.whtPercent])).toEqual([["เครื่องชั่ง", 0], ["ติดตั้ง", 3]]);
+        expect(updateOf()!.get("totalSatang")).toBe(267500);
+        expect(writeAudit).toHaveBeenCalledTimes(1);
+        expect(auditDetail()).toBe("แก้ไขใบวางบิล · แก้รายการ");
+      });
+
+      it("the same rates again — stored as text '3.00', sent as 3; a stored NULL (a note made before) against 0 — are not a change: nothing written, no line in the history", async () => {
+        editDb({ lines: [{ ...STORED[0], whtPercent: null }, { ...STORED[1], whtPercent: "3.00" }] });
+        await updateTypedBillingNote("bn1", { ...TYPED, lines: [ITEMS[0], { ...ITEMS[1], whtPercent: 3 }] }, actor);
+        expect(wrote()).toBe(false);
+        expect(writeAudit).not.toHaveBeenCalled();
+      });
+
+      it("a rate with decimals compares as a number: 1.5 stored as '1.50' is 1.5", async () => {
+        editDb({ lines: [STORED[0], { ...STORED[1], whtPercent: "1.50" }] });
+        await updateTypedBillingNote("bn1", { ...TYPED, lines: [ITEMS[0], { ...ITEMS[1], whtPercent: 1.5 }] }, actor);
+        expect(wrote()).toBe(false);
+      });
+
+      it("the rate removed (3 → none) is a change too", async () => {
+        editDb({ lines: [STORED[0], { ...STORED[1], whtPercent: "3.00" }] });
+        await updateTypedBillingNote("bn1", TYPED, actor);
+        expect(lineRows().map((l) => l.whtPercent)).toEqual([0, 0]);
+        expect(auditDetail()).toBe("แก้ไขใบวางบิล · แก้รายการ");
+      });
+
+      it("a rate that is wrong: 400 in the line's words, before a transaction is opened — nothing locked, nothing written", async () => {
+        for (const whtPercent of [-1, 100.5, 2.555, NaN]) {
+          await expect(updateTypedBillingNote("bn1", { ...TYPED, lines: [{ ...ITEMS[0], whtPercent }, ITEMS[1]] }, actor)).rejects.toMatchObject({ status: 400, message: "หัก ณ ที่จ่ายไม่ถูกต้อง" });
+        }
+        expect(withTransaction).not.toHaveBeenCalled();
+        expect(conn.query).not.toHaveBeenCalled();
+      });
     });
 
     it("only the price mode, or only the bill discount, changed: the row says so (totals), the items are not rewritten", async () => {
@@ -1371,13 +1445,24 @@ describe("a note of typed items", () => {
       expect(detail.own).toEqual({
         id: "bn1", docNo: null, issueDate: "2026-12-08", priceMode: "exclusive", vatRate: 7, discountSatang: 0, depositSatang: 0, vatBaseSatang: 250000, vatSatang: 17500,
         totalSatang: 267500, creditedSatang: 0, billedSatang: 267500,
+        // Each line carries its own rate (none stored = 0, ไม่หัก), and the paper is told to use them.
+        lineWht: true,
         lines: [
-          { lineType: "goods", name: "เครื่องชั่ง", qty: 2, unit: "เครื่อง", unitPriceSatang: 100000, discountSatang: 0 },
-          { lineType: "service", name: "ติดตั้ง", qty: 1, unit: "งาน", unitPriceSatang: 50000, discountSatang: 0 },
+          { lineType: "goods", name: "เครื่องชั่ง", qty: 2, unit: "เครื่อง", unitPriceSatang: 100000, discountSatang: 0, whtPercent: 0 },
+          { lineType: "service", name: "ติดตั้ง", qty: 1, unit: "งาน", unitPriceSatang: 50000, discountSatang: 0, whtPercent: 0 },
         ],
         // The services' share of the 2,500.00 base — what the withholding is worked on.
         serviceBaseSatang: 50000,
       });
+    });
+
+    it("billingNoteDetail: each line's own withholding rate goes to the paper (NULL — a note made before — as 0), goods or service", async () => {
+      readDb({ ...TYPED_NOTE, lines: [{ ...DOC_LINES[0], whtPercent: 3 }, { ...DOC_LINES[1], whtPercent: null }] });
+      const detail = (await billingNoteDetail("bn1"))!;
+      expect(detail.own!.lineWht).toBe(true);
+      expect(detail.own!.lines.map((l) => l.whtPercent)).toEqual([3, 0]);
+      // The customer's usual rate is still answered (the invoices kind and an older paper use it) — the typed paper does not.
+      expect(detail.defaultWhtPercent).toBe(3);
     });
 
     it("keeps the salesperson's name and the customer's usual withholding, and reads no invoice, billing item or payment", async () => {

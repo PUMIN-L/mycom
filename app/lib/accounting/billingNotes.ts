@@ -24,6 +24,7 @@ import {
   spreadBillingPayment,
   typedBillingInputOf,
   typedBillingNoteChanges,
+  typedBillingProblems,
   type BilledInvoice,
   type BillingNoteEditState,
   type BillingNoteInput,
@@ -31,7 +32,7 @@ import {
   type BillingStatus,
   type TypedBillingState,
 } from "./billingRules";
-import { dueDateOf, invoiceProblems, type InvoiceInput } from "./invoiceRules";
+import { dueDateOf, type InvoiceInput } from "./invoiceRules";
 import type { BillingInvoicePaper, PaperInvoiceIn, PaperLineIn } from "./billingPaperTotals";
 import { firstPaymentProblem, methodLabel, paymentProblems, receiptTitle, serviceBaseSatang, type PaymentInput } from "./paymentRules";
 import { assertBankAccountUsable, insertPaymentTx, insertReceiptTx, listPaymentsWhere, vatOnLivePayments, type AccPayment } from "./payments";
@@ -443,13 +444,14 @@ export async function updateBillingNote(id: string, input: BillingNoteInput, act
 
 /**
  * What a note of typed items is made of, checked: the invoice's own rules for its header and
- * items (the same words), what a note does not carry forced off, the totals the SERVER works out
- * (never the browser's) at the accounting settings' VAT rate, and a total above 0 baht.
+ * items (the same words) and each line's withholding rate, what a note does not carry forced off,
+ * the totals the SERVER works out (never the browser's) at the accounting settings' VAT rate, and
+ * a total above 0 baht.
  */
 async function typedBillingPlan(raw: InvoiceInput): Promise<{ input: InvoiceInput; vatRate: number; totals: DocTotals }> {
   const input = typedBillingInputOf(raw);
   const vatRate = await getVatRate();
-  const problem = invoiceProblems(input, vatRate).first;
+  const problem = typedBillingProblems(input, vatRate).first;
   if (problem) throw new ApiError(400, problem);
   const totals = computeTotals({ lines: input.lines, discountSatang: input.discountSatang, depositSatang: 0, priceMode: input.priceMode, vatRate });
   if (totals.totalSatang <= 0) throw new ApiError(400, "ยอดรวมต้องมากกว่า 0 บาท");
@@ -532,7 +534,7 @@ export async function updateTypedBillingNote(id: string, rawInput: InvoiceInput,
     // A locking read: what the decision below rests on must be what is committed NOW, not a snapshot.
     const stored = await run(
       conn,
-      "SELECT lineType, productId, name, qty, unit, unitPriceSatang, discountSatang FROM acc_document_lines WHERE documentId = ? ORDER BY sortOrder ASC FOR UPDATE",
+      "SELECT lineType, productId, name, qty, unit, unitPriceSatang, discountSatang, whtPercent FROM acc_document_lines WHERE documentId = ? ORDER BY sortOrder ASC FOR UPDATE",
       [id]
     );
     if (stored.length === 0) throw new ApiError(409, "ใบวางบิลนี้วางบิลจากใบแจ้งหนี้ — แก้ได้ที่ฟอร์มใบวางบิลจากใบแจ้งหนี้");
@@ -558,6 +560,8 @@ export async function updateTypedBillingNote(id: string, rawInput: InvoiceInput,
         unit: str(l.unit),
         unitPriceSatang: num(l.unitPriceSatang),
         discountSatang: num(l.discountSatang),
+        // NULL (a note made before the rates existed) is 0, ไม่หัก; the database gives "3.00" for a rate.
+        whtPercent: num(l.whtPercent),
       })),
     };
     const after: TypedBillingState = {
@@ -581,6 +585,7 @@ export async function updateTypedBillingNote(id: string, rawInput: InvoiceInput,
         unit: l.unit,
         unitPriceSatang: l.unitPriceSatang,
         discountSatang: l.discountSatang,
+        whtPercent: l.whtPercent ?? 0,
       })),
     };
     const changes = typedBillingNoteChanges(before, after);
@@ -897,8 +902,10 @@ async function typedBillingNoteDetail(note: AccDocument): Promise<BillingNoteDet
     creditedSatang: 0,
     // A statement: it bills what it comes to.
     billedSatang: note.totalSatang,
-    lines: note.lines.map((l) => ({ lineType: l.lineType, name: l.name, qty: l.qty, unit: l.unit, unitPriceSatang: l.unitPriceSatang, discountSatang: l.discountSatang })),
-    // The services' share of the base — what the withholding is worked on.
+    // Each line has its own withholding rate (none stored — a note made before — is 0, ไม่หัก), and the paper is told so.
+    lines: note.lines.map((l) => ({ lineType: l.lineType, name: l.name, qty: l.qty, unit: l.unit, unitPriceSatang: l.unitPriceSatang, discountSatang: l.discountSatang, whtPercent: l.whtPercent ?? 0 })),
+    lineWht: true,
+    // The services' share of the base — what the withholding is worked on, on a paper without line rates.
     serviceBaseSatang: serviceBaseSatang({ vatBaseSatang: note.vatBaseSatang, lines: note.lines }),
   };
   let salespersonName = "";

@@ -111,6 +111,11 @@ const choose = (id: string, label: string | RegExp) => {
   fireEvent.click(document.getElementById(id)!);
   fireEvent.click(within(document.querySelector("[data-dropdown-panel]") as HTMLElement).getByText(label));
 };
+/**
+ * The ยอดรวมสุทธิ figure of the editor's totals box — scoped to its row: the ยอดชำระ under it says the same while nothing is withheld
+ * (the box always carries the withholding rows in this mode, as the paper always prints them).
+ */
+const grandTotal = () => within(screen.getByTestId("invoice-totals")).getByText("ยอดรวมสุทธิ").nextElementSibling;
 const BANNER = "ใบวางบิลแบบพิมพ์รายการเอง — แจ้งยอดให้ลูกค้าเท่านั้น ยังไม่เป็นลูกหนี้และยังไม่นับเป็นยอดขาย (รับเงินผ่านใบแจ้งหนี้)";
 
 // ── The new page: which kind of note ──────────────────────────────────────────
@@ -231,10 +236,10 @@ describe("making a note of typed items", () => {
     const totals = within(screen.getByTestId("invoice-totals"));
     // 2,000.00 − 100.00 = 1,900.00; VAT 7 % = 133.00; 2,033.00
     expect(screen.getByTestId("line-total")).toHaveTextContent("1,900.00");
-    expect(totals.getByText("2,033.00")).toBeInTheDocument();
+    expect(grandTotal()).toHaveTextContent("2,033.00");
     fireEvent.change(screen.getByLabelText("ส่วนลดท้ายบิล (บาท)"), { target: { value: "300" } });
     // 1,600.00 + 112.00
-    expect(totals.getByText("1,712.00")).toBeInTheDocument();
+    expect(grandTotal()).toHaveTextContent("1,712.00");
     choose("inv-priceMode", "ราคารวม VAT แล้ว");
     // 1,600.00 with VAT in it.
     expect(totals.getAllByText("1,600.00").length).toBeGreaterThan(0);
@@ -274,7 +279,8 @@ describe("making a note of typed items", () => {
       discountSatang: 0, isTaxInvoice: false, customerPoNo: "", projectName: "", salesOrderId: "", depositSatang: 0, note: "นัดรับเช็ควันศุกร์",
     });
     expect(sent.lines).toEqual([
-      { lineType: "goods", productId: "", name: "เครื่องชั่ง", qty: 2, unit: "เครื่อง", unitPriceSatang: 100000, discountSatang: 0, isMachine: false, serials: "", warrantyMonths: null, sourceLineId: "" },
+      // Each line carries its own withholding rate (owner, 2026-12-08) — ไม่หัก (0) until one is chosen.
+      { lineType: "goods", productId: "", name: "เครื่องชั่ง", qty: 2, unit: "เครื่อง", unitPriceSatang: 100000, discountSatang: 0, isMachine: false, serials: "", warrantyMonths: null, sourceLineId: "", whtPercent: 0 },
     ]);
     // It is made once: no invoice, no draft, no other kind of request.
     expect(calls(NOTES, "POST")).toHaveLength(1);
@@ -410,7 +416,7 @@ describe("editing a note of typed items", () => {
     expect(screen.getByLabelText(/วันที่วางบิล/)).toHaveValue("2026-12-08");
     expect(screen.getByLabelText("เครดิต (วัน)")).toHaveValue("30");
     expect(screen.getByLabelText("หมายเหตุ (พิมพ์ในเอกสาร)")).toHaveValue("นัดรับเช็ควันศุกร์");
-    expect(within(screen.getByTestId("invoice-totals")).getByText("2,675.00")).toBeInTheDocument();
+    expect(grandTotal()).toHaveTextContent("2,675.00");
   });
 
   it("the number is said not to change; ONE button, 'บันทึกการแก้ไข' — not 'ออกใบวางบิล'", async () => {
@@ -523,6 +529,297 @@ describe("editing a note of typed items", () => {
   });
 });
 
+// ── Withholding, chosen line by line (owner, 2026-12-08: "หักภาษี ณ ที่จ่าย — เลือก % ทีละรายการ") ──
+describe("each line's withholding in the editor (billing mode)", () => {
+  /** Customers with a usual rate: 3 %, 1.5 % (not one of the five), none. */
+  const CUSTOMERS = [
+    ...COMPANIES,
+    { id: "co3", name: "บริษัท ซี จำกัด", taxId: "0105551132071", branchCode: "00000", whtPercent: "3.00" },
+    { id: "co4", name: "บริษัท ดี จำกัด", taxId: "0105551132072", branchCode: "00000", whtPercent: "1.50" },
+    { id: "co5", name: "บริษัท อี จำกัด", taxId: "0105551132073", branchCode: "00000", whtPercent: null },
+  ];
+  const WHT = "หัก ณ ที่จ่าย";
+  /** What line i's หัก ณ ที่จ่าย button says. */
+  const whtOf = (i: number) => document.getElementById(`inv-line-${i}-wht`)?.textContent;
+  /** The choices line i offers: opens the list, reads it, closes it. */
+  const choicesOf = (i: number) => {
+    fireEvent.click(document.getElementById(`inv-line-${i}-wht`)!);
+    const panel = document.querySelector("[data-dropdown-panel]") as HTMLElement;
+    const choices = Array.from(panel.querySelectorAll("button")).map((b) => b.textContent);
+    const searchBox = panel.querySelector("input");
+    fireEvent.click(document.getElementById(`inv-line-${i}-wht`)!);
+    return { choices, searchBox };
+  };
+  const totalsRow = (label: string) => within(screen.getByTestId("invoice-totals")).getByText(label).nextElementSibling;
+
+  describe("making a note", () => {
+    beforeEach(() => {
+      search = new URLSearchParams("kind=items");
+      override = (path) => (path === "/api/companies" ? json(CUSTOMERS) : undefined);
+    });
+    async function loaded() {
+      render(<NewBillingNotePage />);
+      await screen.findByTestId("billing-banner");
+      // The customers the field picks from have come.
+      await waitFor(() => expect(document.getElementById("inv-companyId")).not.toHaveTextContent("กำลังโหลดรายชื่อ"));
+    }
+    function fillIn() {
+      fireEvent.change(screen.getByLabelText(/ชื่อลูกค้าที่พิมพ์ในเอกสาร/), { target: { value: "บริษัท เอ จำกัด" } });
+      fireEvent.change(screen.getByLabelText("ชื่อรายการที่ 1"), { target: { value: "เครื่องชั่ง" } });
+      fireEvent.change(screen.getByLabelText("จำนวน"), { target: { value: "2" } });
+      fireEvent.change(screen.getByLabelText("ราคา/หน่วย (บาท)"), { target: { value: "1,000" } });
+    }
+    const issue = () => fireEvent.click(screen.getByRole("button", { name: "ออกใบวางบิล" }));
+
+    it("every item asks หัก ณ ที่จ่าย — a dropdown, never a native select — ไม่หัก to start, offering ไม่หัก, 1%, 2%, 3%, 5% and nothing else (no VAT-exempt choice, no search box)", async () => {
+      await loaded();
+      const field = screen.getByLabelText(WHT);
+      expect(field.tagName).toBe("BUTTON");
+      expect(field).toHaveAttribute("id", "inv-line-0-wht");
+      expect(field).toHaveTextContent("ไม่หัก");
+      expect(document.querySelector("main select")).toBeNull();
+      const { choices, searchBox } = choicesOf(0);
+      expect(choices).toEqual(["ไม่หัก", "1%", "2%", "3%", "5%"]);
+      expect(searchBox).toBeNull();
+    });
+
+    it("each item has its own — a second item adds a second dropdown, the first one left as it was", async () => {
+      await loaded();
+      choose("inv-line-0-wht", "3%");
+      fireEvent.click(screen.getByRole("button", { name: "+ เพิ่มรายการ" }));
+      expect(screen.getAllByLabelText(WHT)).toHaveLength(2);
+      expect(whtOf(0)).toBe("3%");
+      expect(whtOf(1)).toBe("ไม่หัก");
+    });
+
+    it("goods start ไม่หัก; a SERVICE starts at the customer's usual rate — the rule follows the customer picked and the type chosen, until a rate is picked by hand", async () => {
+      await loaded();
+      choose("inv-line-0-lineType", "บริการ");
+      // A customer typed by hand has no usual rate.
+      expect(whtOf(0)).toBe("ไม่หัก");
+      choose("inv-companyId", /บริษัท ซี จำกัด/);
+      expect(whtOf(0)).toBe("3%");
+      // Goods are never withheld by default.
+      choose("inv-line-0-lineType", "สินค้า");
+      expect(whtOf(0)).toBe("ไม่หัก");
+      choose("inv-line-0-lineType", "บริการ");
+      expect(whtOf(0)).toBe("3%");
+      // A customer with no rate, then none picked at all.
+      choose("inv-companyId", /บริษัท อี จำกัด/);
+      expect(whtOf(0)).toBe("ไม่หัก");
+      choose("inv-companyId", /บริษัท ซี จำกัด/);
+      expect(whtOf(0)).toBe("3%");
+      choose("inv-companyId", "— ไม่เลือก (พิมพ์เอง) —");
+      expect(whtOf(0)).toBe("ไม่หัก");
+    });
+
+    it("a customer's usual rate that is not one of the five (1.5 %) is what a service starts at — and is offered among the choices, in its place", async () => {
+      await loaded();
+      choose("inv-companyId", /บริษัท ดี จำกัด/);
+      choose("inv-line-0-lineType", "บริการ");
+      expect(whtOf(0)).toBe("1.5%");
+      expect(choicesOf(0).choices).toEqual(["ไม่หัก", "1%", "1.5%", "2%", "3%", "5%"]);
+      // A goods line of the same note offers the five only.
+      fireEvent.click(screen.getByRole("button", { name: "+ เพิ่มรายการ" }));
+      expect(choicesOf(1).choices).toEqual(["ไม่หัก", "1%", "2%", "3%", "5%"]);
+    });
+
+    it("a rate picked by hand stays — whatever happens to the item's type or the customer later; even ไม่หัก picked by hand is a pick", async () => {
+      await loaded();
+      choose("inv-companyId", /บริษัท ซี จำกัด/);
+      choose("inv-line-0-lineType", "บริการ");
+      expect(whtOf(0)).toBe("3%");
+      choose("inv-line-0-wht", "5%");
+      expect(whtOf(0)).toBe("5%");
+      choose("inv-line-0-lineType", "สินค้า");
+      expect(whtOf(0)).toBe("5%");
+      choose("inv-companyId", /บริษัท อี จำกัด/);
+      expect(whtOf(0)).toBe("5%");
+      // ไม่หัก chosen on purpose on a service of a customer who withholds 3 %.
+      fireEvent.click(screen.getByRole("button", { name: "+ เพิ่มรายการ" }));
+      choose("inv-companyId", /บริษัท ซี จำกัด/);
+      choose("inv-line-1-lineType", "บริการ");
+      expect(whtOf(1)).toBe("3%");
+      choose("inv-line-1-wht", "ไม่หัก");
+      choose("inv-companyId", /บริษัท ดี จำกัด/);
+      expect(whtOf(1)).toBe("ไม่หัก");
+      // …and the first one, picked by hand too, is still as picked.
+      expect(whtOf(0)).toBe("5%");
+    });
+
+    it("an item added later follows the rule too — a service takes the customer's rate, and the other items are not moved", async () => {
+      await loaded();
+      choose("inv-companyId", /บริษัท ซี จำกัด/);
+      fireEvent.click(screen.getByRole("button", { name: "+ เพิ่มรายการ" }));
+      expect(whtOf(1)).toBe("ไม่หัก");
+      choose("inv-line-1-lineType", "บริการ");
+      expect(whtOf(1)).toBe("3%");
+      expect(whtOf(0)).toBe("ไม่หัก");
+    });
+
+    it("the totals box says what is withheld and what is to be paid, under ยอดรวมสุทธิ — nothing withheld: 0.00, and the amount to pay is the total", async () => {
+      await loaded();
+      fillIn();
+      const totals = within(screen.getByTestId("invoice-totals"));
+      const labels = Array.from(screen.getByTestId("invoice-totals").querySelectorAll("dt")).map((t) => t.textContent);
+      expect(labels.slice(-3)).toEqual(["ยอดรวมสุทธิ", "หักภาษี ณ ที่จ่าย", "ยอดชำระ (หลังหัก ณ ที่จ่าย)"]);
+      expect(totals.getByText("หักภาษี ณ ที่จ่าย")).toBeInTheDocument();
+      // 2 × 1,000.00 + 7 % = 2,140.00
+      expect(totalsRow("หักภาษี ณ ที่จ่าย")).toHaveTextContent("0.00");
+      expect(totalsRow("ยอดชำระ (หลังหัก ณ ที่จ่าย)")).toHaveTextContent("2,140.00");
+    });
+
+    it("a rate chosen is taken off the item's share of the base — goods too — and the figures follow every change: 3 % of 2,000.00 = 60.00", async () => {
+      await loaded();
+      fillIn();
+      choose("inv-line-0-wht", "3%");
+      expect(totalsRow("หักภาษี ณ ที่จ่าย")).toHaveTextContent("60.00");
+      expect(totalsRow("ยอดชำระ (หลังหัก ณ ที่จ่าย)")).toHaveTextContent("2,080.00");
+      expect(totalsRow("ยอดรวมสุทธิ")).toHaveTextContent("2,140.00");
+      choose("inv-line-0-wht", "ไม่หัก");
+      expect(totalsRow("หักภาษี ณ ที่จ่าย")).toHaveTextContent("0.00");
+    });
+
+    it("several items with their own rates: 3 % of 2,000.00 + 5 % of 500.00 = 85.00 — and a bill discount shrinks each item's share of the base first", async () => {
+      await loaded();
+      fillIn();
+      choose("inv-line-0-wht", "3%");
+      fireEvent.click(screen.getByRole("button", { name: "+ เพิ่มรายการ" }));
+      fireEvent.change(screen.getByLabelText("ชื่อรายการที่ 2"), { target: { value: "ติดตั้ง" } });
+      fireEvent.change(screen.getAllByLabelText("ราคา/หน่วย (บาท)")[1], { target: { value: "500" } });
+      choose("inv-line-1-lineType", "บริการ");
+      choose("inv-line-1-wht", "5%");
+      // 2,500.00 + 175.00 = 2,675.00; 60.00 + 25.00 = 85.00
+      expect(totalsRow("ยอดรวมสุทธิ")).toHaveTextContent("2,675.00");
+      expect(totalsRow("หักภาษี ณ ที่จ่าย")).toHaveTextContent("85.00");
+      expect(totalsRow("ยอดชำระ (หลังหัก ณ ที่จ่าย)")).toHaveTextContent("2,590.00");
+      // Bill discount 300.00 → base 2,200.00, shared 1,760.00 / 440.00: 52.80 + 22.00 = 74.80; total 2,354.00
+      fireEvent.change(screen.getByLabelText("ส่วนลดท้ายบิล (บาท)"), { target: { value: "300" } });
+      expect(totalsRow("ยอดรวมสุทธิ")).toHaveTextContent("2,354.00");
+      expect(totalsRow("หักภาษี ณ ที่จ่าย")).toHaveTextContent("74.80");
+      expect(totalsRow("ยอดชำระ (หลังหัก ณ ที่จ่าย)")).toHaveTextContent("2,279.20");
+    });
+
+    it("prices that include VAT: the rate is on the base with the VAT taken out — 3 % of 1,869.16 = 56.07", async () => {
+      await loaded();
+      fillIn();
+      choose("inv-priceMode", "ราคารวม VAT แล้ว");
+      choose("inv-line-0-wht", "3%");
+      expect(totalsRow("ยอดรวมสุทธิ")).toHaveTextContent("2,000.00");
+      expect(totalsRow("หักภาษี ณ ที่จ่าย")).toHaveTextContent("56.07");
+      expect(totalsRow("ยอดชำระ (หลังหัก ณ ที่จ่าย)")).toHaveTextContent("1,943.93");
+    });
+
+    it("the request carries each item's rate as a number — what the rule gave, and what was picked", async () => {
+      await loaded();
+      choose("inv-companyId", /บริษัท ซี จำกัด/);
+      fireEvent.change(screen.getByLabelText("ชื่อรายการที่ 1"), { target: { value: "ติดตั้ง" } });
+      fireEvent.change(screen.getByLabelText("ราคา/หน่วย (บาท)"), { target: { value: "500" } });
+      choose("inv-line-0-lineType", "บริการ");
+      fireEvent.click(screen.getByRole("button", { name: "+ เพิ่มรายการ" }));
+      fireEvent.change(screen.getByLabelText("ชื่อรายการที่ 2"), { target: { value: "เครื่องชั่ง" } });
+      fireEvent.change(screen.getAllByLabelText("ราคา/หน่วย (บาท)")[1], { target: { value: "1000" } });
+      choose("inv-line-1-wht", "5%");
+      issue();
+      await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/accounting/billing-notes/bn2"));
+      const sent = bodyOf(NOTES, "POST");
+      expect(sent.lines.map((l: { name: string; lineType: string; whtPercent: unknown }) => [l.name, l.lineType, l.whtPercent])).toEqual([
+        ["ติดตั้ง", "service", 3],
+        ["เครื่องชั่ง", "goods", 5],
+      ]);
+    });
+
+    it("a rate such as 1.5 goes as 1.5", async () => {
+      await loaded();
+      choose("inv-companyId", /บริษัท ดี จำกัด/);
+      fireEvent.change(screen.getByLabelText("ชื่อรายการที่ 1"), { target: { value: "ติดตั้ง" } });
+      fireEvent.change(screen.getByLabelText("ราคา/หน่วย (บาท)"), { target: { value: "500" } });
+      choose("inv-line-0-lineType", "บริการ");
+      issue();
+      await waitFor(() => expect(router.replace).toHaveBeenCalled());
+      expect(bodyOf(NOTES, "POST").lines[0].whtPercent).toBe(1.5);
+    });
+  });
+
+  describe("editing a note", () => {
+    beforeEach(() => {
+      params = { id: "bn2" };
+    });
+    /** The note as stored: the goods withheld at 3 % (chosen so), the service at none — against the customer's own 3 %. */
+    const withRates = (rates: (number | null | undefined)[]) => ({
+      ...DETAIL,
+      note: { ...NOTE, lines: NOTE.lines.map((l, i) => ({ ...l, whtPercent: rates[i] })) },
+    });
+    const open = async (rates: (number | null | undefined)[]) => {
+      override = (path, init) => {
+        if (path === "/api/companies") return json([{ ...COMPANIES[0], whtPercent: "3.00" }]);
+        if (path === NOTE_PATH && (init?.method ?? "GET") === "GET") return json(withRates(rates));
+        return undefined;
+      };
+      render(<EditBillingNotePage />);
+      await screen.findByTestId("billing-banner");
+      await waitFor(() => expect(screen.getByLabelText("ผู้ขาย")).toHaveTextContent("สมหญิง ขายเก่ง"));
+    };
+    const SAVE = "บันทึกการแก้ไข";
+
+    it("opens with every item's stored rate, as picked — nothing moves on its own: the customer's 3 % does not turn the service's ไม่หัก into 3 %, nor the goods' 3 % into ไม่หัก", async () => {
+      await open([3, 0]);
+      expect(whtOf(0)).toBe("3%");
+      expect(whtOf(1)).toBe("ไม่หัก");
+      // …and still so after the type of the service is changed back and forth.
+      choose("inv-line-1-lineType", "สินค้า");
+      choose("inv-line-1-lineType", "บริการ");
+      expect(whtOf(1)).toBe("ไม่หัก");
+      expect(whtOf(0)).toBe("3%");
+    });
+
+    it("a rate with decimals opens as it is (1.5%, offered among the choices); a note made before (no rate stored — null, or none) opens ไม่หัก", async () => {
+      await open([1.5, null]);
+      expect(whtOf(0)).toBe("1.5%");
+      expect(choicesOf(0).choices).toEqual(["ไม่หัก", "1%", "1.5%", "2%", "3%", "5%"]);
+      expect(whtOf(1)).toBe("ไม่หัก");
+    });
+
+    it("the totals box starts from the stored rates: 3 % of the goods' 2,000.00 = 60.00 withheld, 2,615.00 to pay", async () => {
+      await open([3, 0]);
+      expect(totalsRow("หักภาษี ณ ที่จ่าย")).toHaveTextContent("60.00");
+      expect(totalsRow("ยอดชำระ (หลังหัก ณ ที่จ่าย)")).toHaveTextContent("2,615.00");
+    });
+
+    it("saves with PUT carrying each item's rate — as stored when untouched, as picked when changed", async () => {
+      await open([3, 0]);
+      fireEvent.click(screen.getByRole("button", { name: SAVE }));
+      await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/accounting/billing-notes/bn2"));
+      expect(bodyOf(NOTE_PATH, "PUT").lines.map((l: { whtPercent: unknown }) => l.whtPercent)).toEqual([3, 0]);
+    });
+
+    it("a rate changed alone is sent", async () => {
+      await open([3, 0]);
+      choose("inv-line-1-wht", "5%");
+      fireEvent.click(screen.getByRole("button", { name: SAVE }));
+      await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/accounting/billing-notes/bn2"));
+      expect(bodyOf(NOTE_PATH, "PUT").lines.map((l: { whtPercent: unknown }) => l.whtPercent)).toEqual([3, 5]);
+    });
+
+    it("an item added while editing follows the rule (a service takes the customer's rate); the stored ones do not move", async () => {
+      await open([3, 0]);
+      fireEvent.click(screen.getByRole("button", { name: "+ เพิ่มรายการ" }));
+      expect(whtOf(2)).toBe("ไม่หัก");
+      choose("inv-line-2-lineType", "บริการ");
+      expect(whtOf(2)).toBe("3%");
+      expect([whtOf(0), whtOf(1)]).toEqual(["3%", "ไม่หัก"]);
+    });
+  });
+
+  describe("the other editors have none of it", () => {
+    it("a note of invoices' form has no withholding field", async () => {
+      render(<NewBillingNotePage />);
+      await screen.findByText("เลือกลูกค้าก่อน");
+      expect(screen.queryByLabelText(WHT)).not.toBeInTheDocument();
+    });
+  });
+});
+
 // ── One note ──────────────────────────────────────────────────────────────────
 describe("one note of typed items", () => {
   beforeEach(() => {
@@ -549,6 +846,21 @@ describe("one note of typed items", () => {
     expect(paper.getByText("นัดรับเช็ควันศุกร์")).toBeInTheDocument();
     // The paper's own number is the note's.
     expect(paper.getAllByText("BN2026120001").length).toBeGreaterThan(0);
+  });
+
+  it("a note whose items carry their own rates (lineWht) prints each item's own — goods too — and the total is worked out from them; the customer's usual 3 % is not used", async () => {
+    override = (path) =>
+      path === NOTE_PATH
+        ? json({ ...DETAIL, own: { ...DETAIL.own, lineWht: true, lines: [{ ...DETAIL.own.lines[0], whtPercent: 3 }, { ...DETAIL.own.lines[1], whtPercent: 0 }] } })
+        : undefined;
+    await loaded();
+    const paper = within(screen.getByTestId("billing-copy-original"));
+    // The goods are withheld at 3 % (60.00 of the 2,000.00); the service, chosen ไม่หัก, is not — whatever the customer's usual rate.
+    expect(paper.getByText("เครื่องชั่ง AND GR-200").closest("tr")!.textContent).toContain("3 %");
+    expect(paper.getByText("ติดตั้ง").closest("tr")!.textContent).toContain("ไม่หัก");
+    expect(paper.getByText("ติดตั้ง").closest("tr")!.textContent).not.toContain("3 %");
+    const row = (label: string) => paper.getByText(label).closest("[data-row]")!.querySelector("[data-amount]")!.textContent;
+    expect([row("จำนวนเงินรวมทั้งสิ้น"), row("หักภาษี ณ ที่จ่ายทั้งสิ้น"), row("ยอดจ่าย")]).toEqual(["2,675.00", "60.00", "2,615.00"]);
   });
 
   it("says what it is — a statement, not receivable, not a sale, no money through it — instead of the invoices and payments sections", async () => {

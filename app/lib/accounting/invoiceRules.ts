@@ -23,6 +23,12 @@ export interface DocLineInput {
   warrantyMonths: number | null;
   /** A delivery invoice's line: the customer-PO line it delivers ("" / absent: not from a PO). */
   sourceLineId?: string;
+  /**
+   * The withholding rate (หัก ณ ที่จ่าย, %) chosen for THIS line — only a billing note of typed items has one
+   * (owner, 2026-12-08). Absent / null: no rate of its own (every invoice and PO line: their withholding is
+   * worked out on the services at the customer's usual rate, when money is received).
+   */
+  whtPercent?: number | null;
 }
 
 export interface InvoiceInput {

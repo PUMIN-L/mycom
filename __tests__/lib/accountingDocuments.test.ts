@@ -52,6 +52,7 @@ import {
   issueInvoice,
   listAccDocuments,
   recordExternalInvoice,
+  replaceLines,
   updateExternalReference,
   peekNextDocNo,
   saleInputFromInvoice,
@@ -127,6 +128,54 @@ describe("createInvoiceDraft", () => {
   it("refuses a draft with a problem, in Thai, before opening a transaction", async () => {
     await expect(createInvoiceDraft({ ...INPUT, buyerName: "" }, actor)).rejects.toMatchObject({ status: 400, message: "กรุณาเลือกหรือกรอกชื่อลูกค้า" });
     expect(withTransaction).not.toHaveBeenCalled();
+  });
+
+  describe("a line's own withholding rate (v61 — only a billing note of typed items has one)", () => {
+    const lineInsert = () => {
+      const call = vi.mocked(conn.query).mock.calls.find(([sql]) => String(sql).startsWith("INSERT INTO acc_document_lines"))!;
+      const cols = String(call[0]).match(/\(([^)]+)\) VALUES/)![1].split(", ");
+      const values = call[1] as unknown[];
+      return { cols, at: (col: string) => values[cols.indexOf(col)] };
+    };
+
+    it("an invoice's lines are written with whtPercent NULL — no rate of its own (the customer's rate is worked out on the services, as ever)", async () => {
+      vi.mocked(query).mockImplementation(router([
+        [/FROM acc_documents WHERE id/, () => [DOC_ROW]],
+        [/FROM acc_document_lines/, () => [LINE_ROW]],
+      ]) as never);
+      conn.query.mockResolvedValue([{}, []]);
+      await createInvoiceDraft(INPUT, actor);
+      const insert = lineInsert();
+      expect(insert.cols).toContain("whtPercent");
+      expect(insert.at("whtPercent")).toBeNull();
+    });
+
+    it("a line that carries a rate writes it (the billing note of typed items' lines)", async () => {
+      vi.mocked(query).mockImplementation(router([
+        [/FROM acc_documents WHERE id/, () => [DOC_ROW]],
+        [/FROM acc_document_lines/, () => [LINE_ROW]],
+      ]) as never);
+      conn.query.mockResolvedValue([{}, []]);
+      // The invoice's own cleaning never gives a line a rate, but the writer is shared (a billing note of typed items uses it).
+      await replaceLines(conn as never, "d1", [{ ...INPUT.lines[0], isMachine: false, whtPercent: 3 }, { ...INPUT.lines[0], isMachine: false, whtPercent: 0 }, { ...INPUT.lines[0], isMachine: false }]);
+      const insert = lineInsert();
+      const perLine = insert.cols.length;
+      const values = vi.mocked(conn.query).mock.calls.find(([sql]) => String(sql).startsWith("INSERT INTO acc_document_lines"))![1] as unknown[];
+      const at = insert.cols.indexOf("whtPercent");
+      expect([values[at], values[perLine + at], values[2 * perLine + at]]).toEqual([3, 0, null]);
+    });
+
+    it("reads it back: the database's '3.00' is 3, 0 stays 0, and NULL (an invoice's line) stays null — not 0", async () => {
+      for (const [stored, expected] of [["3.00", 3], ["0.00", 0], ["1.50", 1.5], [null, null], [undefined, null]] as const) {
+        vi.mocked(query).mockImplementation(router([
+          [/FROM acc_documents WHERE id/, () => [DOC_ROW]],
+          [/FROM acc_document_lines/, () => [{ ...LINE_ROW, whtPercent: stored }]],
+        ]) as never);
+        conn.query.mockResolvedValue([{}, []]);
+        const doc = await createInvoiceDraft(INPUT, actor);
+        expect(doc.lines[0].whtPercent).toBe(expected);
+      }
+    });
   });
 });
 
