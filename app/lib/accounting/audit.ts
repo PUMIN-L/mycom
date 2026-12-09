@@ -36,7 +36,9 @@ export type AuditAction =
   /** …and that mark undone, with the reason. */
   | "commission.payout.void"
   /** A delivery's costs edited on the commission screen — before → after (§8h). */
-  | "commission.cost";
+  | "commission.cost"
+  /** The owner's one-time clean-up: the old hand-typed /dashboard sales deleted (lib/manualSalesPurge.ts). */
+  | "sales.purge";
 
 export const AUDIT_DETAIL_MAX = 1000;
 

@@ -40,6 +40,7 @@ import SalesTable from "./SalesTable";
 import SaleFormShell from "./SaleFormShell";
 import { isAccountingEnabled } from "../lib/accounting/flags";
 import BacklogSection from "./BacklogSection";
+import ManualSalesCleanup from "./ManualSalesCleanup";
 import OrdersChartSection from "./OrdersChartSection";
 import { saleFormProblems, saleFormSnapshot } from "./saleFormHelpers";
 import { filterSalesRecords, salesExportFileName, type SalesFocus } from "./salesFilters";
@@ -1689,6 +1690,19 @@ export default function DashboardPage() {
             loadError ? <LoadFailed /> : <div className="text-center text-gray-400 py-8 text-sm">ยังไม่มีข้อมูล</div>
           )}
         </div>
+
+        {/* ── The old hand-typed sales: the owner's one-time clean-up (§8f) ──
+            Drawn only while there are some (and the server lets this admin see
+            them — 2FA on); its delete refreshes the figures and the list below. */}
+        {isAccountingEnabled() && (
+          <ManualSalesCleanup
+            showToast={showToast}
+            onPurged={() => {
+              void fetchDashboard();
+              void fetchRecords();
+            }}
+          />
+        )}
 
         {/* ── Sales Records Table ──────────────────────────────────────────── */}
         <SalesTable

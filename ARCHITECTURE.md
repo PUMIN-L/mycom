@@ -1590,6 +1590,48 @@ the product forms that link suppliers said ผู้ผลิต.
   - **A credit note's sale** (docType CN, or a negative total) has no แก้ไข in the
     table and no แก้ไขยอดขาย in the view window; the view window says "มาจาก …"
     with a link.
+- **Old hand-typed sales — the owner's clean-up tool** (2026-12-09: "ลบยอดขายเก่าที่เคยกรอกเองบน
+  Dashboard ทั้งหมด"; typed before the accounting module, no payment data; from now
+  on ยอดขาย = issued invoices only). **Nothing runs by itself** — no migration, no
+  start-up job: the delete cannot be undone and runs on the live database, so it is
+  a screen the owner presses and confirms by typing.
+  - **What counts as hand-typed**: a `sales_records` row that no
+    `acc_documents.salesRecordId` points at AND whose `dealId IS NULL` (a `dealId` is
+    set only by the accounting module — the sale belongs to a customer PO and to
+    commission, never touched). A credit note's negative sale is linked, so never in.
+  - **What goes** (per sale, by hand, in this order): `sales_record_items`,
+    `sale_cost_items`, then the sale. **What stays**: the customers' machines
+    (`customer_equipments` — warranty and service history; only unlinked,
+    `salesRecordId = ''`, never deleted), the accounting module, /expenses,
+    commission. Figures of the old months drop (chart, reports, the /expenses
+    "ต้นทุนขาย" part) — said in the window's warnings.
+  - **Server**: [`lib/manualSalesPurge.ts`](./app/lib/manualSalesPurge.ts) —
+    `listManualSales()` (one read with `dealId IS NULL AND NOT EXISTS (acc_documents…)`,
+    machines per sale by a grouped count in batches of 500; money summed in satang)
+    and `purgeManualSales(ids, actor)`: ONE `withTransaction`, per batch of ≤ 500
+    ids it locks the sales rows (`FOR UPDATE`), then RE-CHECKS inside the
+    transaction (dealId still NULL; a plain read of `acc_documents`, NO lock on it —
+    the accounting module locks the document first); an id that no longer
+    qualifies, or is gone, is `skipped`, never deleted, and the last `DELETE` still
+    carries `dealId IS NULL`. One audit row, last (`sales.purge`, no document):
+    count, total, days, machines kept — none when nothing was deleted.
+  - **Route** `GET/POST /api/accounting/manual-sales`
+    ([`route.ts`](./app/api/accounting/manual-sales/route.ts)): both behind
+    `requireAccountingUser()` — module on, admin AND two-factor (a bulk delete must
+    not hang on a password alone). POST `{ ids, confirmText }`: 400 unless `ids` is a
+    non-empty list of unique strings (≤ 5,000) and `confirmText` is exactly
+    `ลบ {n} รายการ`.
+  - **Screen**: [`ManualSalesCleanup.tsx`](./app/dashboard/ManualSalesCleanup.tsx),
+    mounted just above the sales table while `isAccountingEnabled()`. Nothing is drawn
+    for 0 sales, nor for a 401 / 403 / 404 / failure (a side section never takes the
+    dashboard down). Otherwise an amber bar and a window (Esc / ✕ / ยกเลิก close it,
+    none of them while it sends) with the summary, the table of every row, four
+    warnings in a red box, and the typed confirmation that enables the red button (a
+    stray space around the text is forgiven — `typed.trim()` — and the canonical
+    `ลบ {n} รายการ` is what is sent, so the server's exact check still holds; product
+    names go through `displayText`, a catalog title may carry HTML).
+    It POSTs exactly the ids it listed; success → toast (+ "ข้าม n" when some were
+    skipped), the page's figures and records list refresh, the bar reads again.
 - **ยอดขาย and รายรับ are different figures** (the two bar charts, one
   `RevenueByPeriod` row each): `revenue` = ยอดขาย = the invoices issued, by issue
   date (`sales_records.totalAmount` by `saleDate`, unchanged — the overview cards,
