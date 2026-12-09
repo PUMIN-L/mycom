@@ -6,6 +6,7 @@ import { sanitizePlainText } from "./sanitizeHtml";
 import { bangkokDateString, bangkokParts, isValidDateString } from "./dateFormat";
 import { MAX_MONEY_AMOUNT, toSatang } from "./moneyAmount";
 import { periodDateRange, periodLabel as periodLabelOf, shiftPeriod, type PeriodType } from "./dashboardPeriod";
+import { paymentExVatSatang } from "./accounting/receivedRules";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 import type { SalesRecord, SaleAccountingDoc, CostItem, CustomerEquipment } from "./types";
@@ -62,7 +63,14 @@ export interface DashboardOverview {
 
 export interface RevenueByPeriod {
   period: string; // e.g. "2026-01", "2026-Q1", "2026"
+  /** ยอดขาย: the invoices issued in the period, by their issue date (sales_records.totalAmount). */
   revenue: number;
+  /**
+   * รายรับ: money actually COLLECTED in the period, by the day it was paid —
+   * live acc_payments before VAT, with what the customer withheld counted as
+   * received, deposits in and refunds out (baht; see `paymentExVatSatang`).
+   */
+  received: number;
   deals: number;
   cost: number;
   expense: number;
@@ -1216,10 +1224,69 @@ function advanceRevenuePeriod(granularity: RevenuePeriodGranularity, d: Date): v
   else d.setMonth(d.getMonth() + 3);
 }
 
+/**
+ * The bucket a payment paid on `paidDate` falls in — the same key
+ * `revenuePeriodKey` makes for that day. `paidDate` is a 'YYYY-MM-DD' string, so
+ * the key comes from the text itself (no Date, no timezone): a payment on the
+ * last day of a month is that month's whatever the server's clock says. Null for
+ * anything that is not such a date.
+ */
+function paidDatePeriodKey(granularity: RevenuePeriodGranularity, paidDate: string): string | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(paidDate);
+  if (!m) return null;
+  if (granularity === "day") return paidDate;
+  if (granularity === "month") return `${m[1]}-${m[2]}`;
+  return `${m[1]}-Q${Math.floor((Number(m[2]) - 1) / 3) + 1}`;
+}
+
+/** A nullable BIGINT column as a number — NULL stays null (it means "not recorded", which 0 does not). */
+const nullableSatang = (v: unknown): number | null => (v === null || v === undefined ? null : Number(v));
+
+/**
+ * Money collected per period, in satang before VAT: every LIVE payment paid in
+ * `[dateFromRaw, dateToRaw)` — a part payment on its own day, a deposit on the
+ * day it came in, a refund (negative) on the day it went back — valued by
+ * `paymentExVatSatang` and put in its period's bucket. Voided payments are left
+ * out in the SQL: a mistake that was recorded again is not money.
+ */
+async function getReceivedSatangByPeriod(
+  granularity: RevenuePeriodGranularity,
+  dateFromRaw: string,
+  dateToRaw: string
+): Promise<Map<string, number>> {
+  const [rows] = await query<RowDataPacket[]>(
+    `SELECT p.paidDate, p.amountSatang, p.vatSatang,
+            d.docType, d.totalSatang AS docTotalSatang, d.vatSatang AS docVatSatang, d.vatRate AS docVatRate,
+            r.vatSatang AS receiptVatSatang
+     FROM acc_payments p
+     JOIN acc_documents d ON d.id = p.documentId
+     LEFT JOIN acc_documents r ON r.id = p.receiptId
+     WHERE p.voidedAt IS NULL AND p.paidDate >= ? AND p.paidDate < ?`,
+    [dateFromRaw, dateToRaw]
+  );
+  const received = new Map<string, number>();
+  for (const p of rows) {
+    const key = paidDatePeriodKey(granularity, String(p.paidDate ?? ""));
+    if (!key) continue;
+    const exVat = paymentExVatSatang({
+      amountSatang: Number(p.amountSatang) || 0,
+      vatSatang: nullableSatang(p.vatSatang),
+      receiptVatSatang: nullableSatang(p.receiptVatSatang),
+      docType: String(p.docType ?? ""),
+      docTotalSatang: Number(p.docTotalSatang) || 0,
+      docVatSatang: Number(p.docVatSatang) || 0,
+      docVatRate: Number(p.docVatRate) || 0,
+    });
+    received.set(key, (received.get(key) ?? 0) + exVat);
+  }
+  return received;
+}
+
 function buildRevenuePeriodRow(
   period: string,
   salesRow: RowDataPacket | undefined,
-  expenseRow: RowDataPacket | undefined
+  expenseRow: RowDataPacket | undefined,
+  receivedSatang: number
 ): RevenueByPeriod {
   const revenue = Number(salesRow?.revenue || 0);
   const cost = Number(salesRow?.cost || 0);
@@ -1228,6 +1295,8 @@ function buildRevenuePeriodRow(
   return {
     period,
     revenue,
+    // Satang are summed as whole numbers and turned into baht once, here.
+    received: receivedSatang / 100,
     deals: Number(salesRow?.deals || 0),
     cost,
     // The dashboard chart's "รายจ่าย" series is meant to read as total
@@ -1269,6 +1338,8 @@ async function getRevenueByPeriod(
     params
   );
 
+  const receivedMap = await getReceivedSatangByPeriod(granularity, dateFromRaw, dateToRaw);
+
   const map = new Map(rows.map((r) => [r.period, r]));
   const expMap = new Map(expRows.map((r) => [r.period, r]));
 
@@ -1281,7 +1352,7 @@ async function getRevenueByPeriod(
     const period = revenuePeriodKey(granularity, d);
     if (!seen.has(period)) {
       seen.add(period);
-      result.push(buildRevenuePeriodRow(period, map.get(period), expMap.get(period)));
+      result.push(buildRevenuePeriodRow(period, map.get(period), expMap.get(period), receivedMap.get(period) ?? 0));
     }
     advanceRevenuePeriod(granularity, d);
   }

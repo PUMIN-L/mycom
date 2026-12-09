@@ -721,12 +721,13 @@ describe('salesDashboardStore', () => {
         ] as any)
         .mockResolvedValueOnce([
           [{ period: '2026-01', expenses: 0 }],
-        ] as any);
+        ] as any)
+        .mockResolvedValueOnce([[]] as never); // no payments
 
       const months = await getRevenueByMonth('2026-01-01', '2027-01-01');
       expect(months.length).toBe(12);
-      expect(months[0]).toEqual({ period: '2026-01', revenue: 50000, deals: 5, cost: 0, expense: 0, profit: 50000, margin: 100 });
-      expect(months[1]).toEqual({ period: '2026-02', revenue: 0, deals: 0, cost: 0, expense: 0, profit: 0, margin: 0 });
+      expect(months[0]).toEqual({ period: '2026-01', revenue: 50000, received: 0, deals: 5, cost: 0, expense: 0, profit: 50000, margin: 100 });
+      expect(months[1]).toEqual({ period: '2026-02', revenue: 0, received: 0, deals: 0, cost: 0, expense: 0, profit: 0, margin: 0 });
     });
 
     it('getRevenueByMonth computes profit/margin correctly with non-zero cost AND expense', async () => {
@@ -736,7 +737,8 @@ describe('salesDashboardStore', () => {
         ] as any)
         .mockResolvedValueOnce([
           [{ period: '2026-01', expenses: 5000 }],
-        ] as any);
+        ] as any)
+        .mockResolvedValueOnce([[]] as never); // no payments
 
       const months = await getRevenueByMonth('2026-01-01', '2026-02-01');
       // profit = revenue - cost - rawExpense = 50000 - 10000 - 5000 = 35000
@@ -744,7 +746,7 @@ describe('salesDashboardStore', () => {
       // the "expense" field combines cost + rawExpense (10000 + 5000 = 15000)
       // so the dashboard chart's "รายจ่าย" series reads as total company
       // outflow, matching the overview card and the Expenses page total.
-      expect(months[0]).toEqual({ period: '2026-01', revenue: 50000, deals: 5, cost: 10000, expense: 15000, profit: 35000, margin: 70 });
+      expect(months[0]).toEqual({ period: '2026-01', revenue: 50000, received: 0, deals: 5, cost: 10000, expense: 15000, profit: 35000, margin: 70 });
     });
 
     it('getRevenueByMonth queries with a %Y-%m period format', async () => {
@@ -762,13 +764,14 @@ describe('salesDashboardStore', () => {
         ] as any)
         .mockResolvedValueOnce([
           [{ period: '2026-08-01', expenses: 100 }],
-        ] as any);
+        ] as any)
+        .mockResolvedValueOnce([[]] as never); // no payments
 
       const days = await getRevenueByDay('2026-08-01', '2026-08-03');
       expect(days.length).toBe(2);
       // expense field = cost + rawExpense = 200 + 100 = 300 (combined total)
-      expect(days[0]).toEqual({ period: '2026-08-01', revenue: 1000, deals: 1, cost: 200, expense: 300, profit: 700, margin: 70 });
-      expect(days[1]).toEqual({ period: '2026-08-02', revenue: 0, deals: 0, cost: 0, expense: 0, profit: 0, margin: 0 });
+      expect(days[0]).toEqual({ period: '2026-08-01', revenue: 1000, received: 0, deals: 1, cost: 200, expense: 300, profit: 700, margin: 70 });
+      expect(days[1]).toEqual({ period: '2026-08-02', revenue: 0, received: 0, deals: 0, cost: 0, expense: 0, profit: 0, margin: 0 });
     });
 
     it('getRevenueByDay queries with a %Y-%m-%d period format', async () => {
@@ -785,12 +788,13 @@ describe('salesDashboardStore', () => {
         ] as any)
         .mockResolvedValueOnce([
           [{ period: '2026-Q1', expenses: 0 }],
-        ] as any);
+        ] as any)
+        .mockResolvedValueOnce([[]] as never); // no payments
 
       const quarters = await getRevenueByQuarter('2026-01-01', '2027-01-01');
       expect(quarters.length).toBe(4);
-      expect(quarters[0]).toEqual({ period: '2026-Q1', revenue: 150000, deals: 12, cost: 0, expense: 0, profit: 150000, margin: 100 });
-      expect(quarters[1]).toEqual({ period: '2026-Q2', revenue: 0, deals: 0, cost: 0, expense: 0, profit: 0, margin: 0 });
+      expect(quarters[0]).toEqual({ period: '2026-Q1', revenue: 150000, received: 0, deals: 12, cost: 0, expense: 0, profit: 150000, margin: 100 });
+      expect(quarters[1]).toEqual({ period: '2026-Q2', revenue: 0, received: 0, deals: 0, cost: 0, expense: 0, profit: 0, margin: 0 });
       expect(new Set(quarters.map((q) => q.period)).size).toBe(quarters.length);
     });
 
@@ -799,6 +803,210 @@ describe('salesDashboardStore', () => {
       await getRevenueByQuarter('2026-01-01', '2026-04-01');
       const salesSql = vi.mocked(query).mock.calls[0][0] as string;
       expect(salesSql).toContain("CONCAT(YEAR(saleDate), '-Q', QUARTER(saleDate))");
+    });
+
+    // ── รายรับ (`received`) — money actually collected, by the day it was paid ──
+    // The third query of every period read: live acc_payments by paidDate, each
+    // joined to its document, summed ex VAT (receivedRules.ts) and bucketed in JS
+    // by the same keys as the sales rows. ยอดขาย (revenue) stays the invoices
+    // by their issue date.
+    describe('received (รายรับ — cash collected, ex VAT, by paidDate)', () => {
+      /** A payment row as the SQL hands it back — BIGINT as numbers, the DECIMAL VAT rate as text. */
+      const pay = (over: Record<string, unknown> = {}) => ({
+        paidDate: '2026-01-15',
+        amountSatang: 10_700_000,
+        vatSatang: 700_000,
+        receiptVatSatang: null,
+        docType: 'INV',
+        docTotalSatang: 10_700_000,
+        docVatSatang: 700_000,
+        docVatRate: '7.00',
+        ...over,
+      });
+      /** Answers the three reads in the order the store makes them: sales, company expenses, payments. */
+      const mockReads = (sales: unknown[], expenses: unknown[], payments: unknown[]) =>
+        vi.mocked(query)
+          .mockResolvedValueOnce([sales] as never)
+          .mockResolvedValueOnce([expenses] as never)
+          .mockResolvedValueOnce([payments] as never);
+
+      it('sums each month\'s payments ex VAT, on the month they were PAID — a part payment per installment', async () => {
+        mockReads([], [], [
+          pay({ paidDate: '2026-01-15' }), // 107,000.00 incl. VAT -> 100,000.00
+          pay({ paidDate: '2026-01-28', amountSatang: 5_350_000, vatSatang: 350_000 }), // 53,500.00 -> 50,000.00
+          pay({ paidDate: '2026-02-03', amountSatang: 5_350_000, vatSatang: 350_000 }), // 50,000.00
+        ]);
+
+        const months = await getRevenueByMonth('2026-01-01', '2027-01-01');
+
+        expect(months[0].received).toBe(150000);
+        expect(months[1].received).toBe(50000);
+        expect(months[2].received).toBe(0);
+      });
+
+      it('a month with no payment reads 0 — every period row carries `received`', async () => {
+        mockReads([], [], [pay({ paidDate: '2026-04-10' })]);
+
+        const months = await getRevenueByMonth('2026-01-01', '2027-01-01');
+
+        expect(months).toHaveLength(12);
+        expect(months.map((m) => m.received)).toEqual([0, 0, 0, 100000, 0, 0, 0, 0, 0, 0, 0, 0]);
+      });
+
+      it('leaves ยอดขาย, ต้นทุน, รายจ่าย and กำไร as they were — only `received` follows the payments', async () => {
+        // An invoice issued in January and paid in March: the sale is January's, the money March's.
+        mockReads(
+          [{ period: '2026-01', revenue: 100000, cost: 40000, deals: 1 }],
+          [{ period: '2026-01', expenses: 10000 }],
+          [pay({ paidDate: '2026-03-05' })]
+        );
+
+        const [jan, , mar] = await getRevenueByMonth('2026-01-01', '2026-04-01');
+
+        expect(jan).toEqual({ period: '2026-01', revenue: 100000, received: 0, deals: 1, cost: 40000, expense: 50000, profit: 50000, margin: 50 });
+        expect(mar).toEqual({ period: '2026-03', revenue: 0, received: 100000, deals: 0, cost: 0, expense: 0, profit: 0, margin: 0 });
+      });
+
+      it('takes a refund off the month it was paid back — a negative row, minus its VAT share', async () => {
+        mockReads([], [], [
+          pay({ paidDate: '2026-02-03', amountSatang: 5_350_000, vatSatang: 350_000 }), // +50,000.00
+          // 10,700.00 back to the customer on the 107,000.00 / 7,000.00 invoice (the row stores a VAT of 0)
+          pay({ paidDate: '2026-02-20', amountSatang: -1_070_000, vatSatang: 0 }), // -10,000.00
+        ]);
+
+        const [, feb] = await getRevenueByMonth('2026-01-01', '2026-03-01');
+
+        expect(feb.received).toBe(40000);
+      });
+
+      it('a month holding only a refund goes below zero (the money went out)', async () => {
+        mockReads([], [], [pay({ paidDate: '2026-05-02', amountSatang: -1_070_000, vatSatang: 0 })]);
+
+        const months = await getRevenueByMonth('2026-05-01', '2026-06-01');
+
+        expect(months[0].received).toBe(-10000);
+      });
+
+      it('counts a deposit on a customer PO the day it came in — the VAT inside it taken out at the PO\'s rate', async () => {
+        mockReads([], [], [
+          pay({ paidDate: '2026-03-12', amountSatang: 5_350_000, vatSatang: null, docType: 'SO', docTotalSatang: 21_400_000, docVatSatang: 1_400_000, docVatRate: '7.00' }),
+        ]);
+
+        const months = await getRevenueByMonth('2026-03-01', '2026-04-01');
+
+        expect(months[0].received).toBe(50000);
+      });
+
+      it('an older payment with no VAT of its own takes its receipt\'s VAT', async () => {
+        mockReads([], [], [
+          pay({ paidDate: '2026-06-09', amountSatang: 5_350_001, vatSatang: null, receiptVatSatang: 350_001 }),
+        ]);
+
+        const months = await getRevenueByMonth('2026-06-01', '2026-07-01');
+
+        expect(months[0].received).toBe(50000);
+      });
+
+      it('an older payment with neither takes its share of the invoice\'s VAT', async () => {
+        mockReads([], [], [pay({ paidDate: '2026-06-09', amountSatang: 5_350_000, vatSatang: null, receiptVatSatang: null })]);
+
+        const months = await getRevenueByMonth('2026-06-01', '2026-07-01');
+
+        expect(months[0].received).toBe(50000);
+      });
+
+      it('reads BIGINT that arrives as text, and sums in satang before it makes baht (no 0.1 + 0.2 drift)', async () => {
+        mockReads([], [], [
+          pay({ paidDate: '2026-07-01', amountSatang: '1000001', vatSatang: '65421' }), // 9,345.80
+          pay({ paidDate: '2026-07-02', amountSatang: '1000001', vatSatang: '65421' }), // 9,345.80
+        ]);
+
+        const months = await getRevenueByMonth('2026-07-01', '2026-08-01');
+
+        expect(months[0].received).toBe(18691.6);
+      });
+
+      it('asks only for LIVE payments in the window, by paidDate, each with its document and its receipt', async () => {
+        vi.mocked(query).mockResolvedValue([[]] as never);
+
+        await getRevenueByMonth('2026-01-01', '2027-01-01');
+
+        const [sql, params] = vi.mocked(query).mock.calls[2] as [string, unknown[]];
+        expect(sql).toContain('FROM acc_payments p');
+        // A voided payment is a mistake that was recorded again — it is not money.
+        expect(sql).toContain('p.voidedAt IS NULL');
+        expect(sql).toContain('p.paidDate >= ?');
+        expect(sql).toContain('p.paidDate < ?');
+        expect(sql).not.toContain('<= ?');
+        expect(sql).toMatch(/JOIN acc_documents d ON d\.id = p\.documentId/);
+        expect(sql).toMatch(/LEFT JOIN acc_documents r ON r\.id = p\.receiptId/);
+        expect(sql).toContain('AS receiptVatSatang');
+        expect(params).toEqual(['2026-01-01', '2027-01-01']);
+      });
+
+      it('makes exactly three reads — sales, expenses, payments', async () => {
+        vi.mocked(query).mockResolvedValue([[]] as never);
+
+        await getRevenueByMonth('2026-01-01', '2026-02-01');
+
+        expect(query).toHaveBeenCalledTimes(3);
+      });
+
+      it('ignores a payment dated outside the periods it is drawing, and a malformed date', async () => {
+        mockReads([], [], [
+          pay({ paidDate: '2027-01-05' }),
+          pay({ paidDate: '2025-12-31' }),
+          pay({ paidDate: 'not-a-date' }),
+          pay({ paidDate: '2026-01-10' }),
+        ]);
+
+        const months = await getRevenueByMonth('2026-01-01', '2027-01-01');
+
+        expect(months.map((m) => m.received)).toEqual([100000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+      });
+
+      it('by day: two payments on one day add up, and each day keeps its own', async () => {
+        mockReads([], [], [
+          pay({ paidDate: '2026-08-01' }),
+          pay({ paidDate: '2026-08-01', amountSatang: 5_350_000, vatSatang: 350_000 }),
+          pay({ paidDate: '2026-08-02', amountSatang: 5_350_000, vatSatang: 350_000 }),
+        ]);
+
+        const days = await getRevenueByDay('2026-08-01', '2026-08-04');
+
+        expect(days.map((d) => [d.period, d.received])).toEqual([
+          ['2026-08-01', 150000],
+          ['2026-08-02', 50000],
+          ['2026-08-03', 0],
+        ]);
+      });
+
+      it('by quarter: January and March are Q1, April Q2, October and December Q4 — keyed "YYYY-Qn"', async () => {
+        mockReads([], [], [
+          pay({ paidDate: '2026-01-15' }),
+          pay({ paidDate: '2026-03-31' }),
+          pay({ paidDate: '2026-04-01' }),
+          pay({ paidDate: '2026-10-01' }),
+          pay({ paidDate: '2026-12-31' }),
+        ]);
+
+        const quarters = await getRevenueByQuarter('2026-01-01', '2027-01-01');
+
+        expect(quarters.map((q) => [q.period, q.received])).toEqual([
+          ['2026-Q1', 200000],
+          ['2026-Q2', 100000],
+          ['2026-Q3', 0],
+          ['2026-Q4', 200000],
+        ]);
+      });
+
+      it('a payment on the last day of a period is that period\'s — no timezone shifts it into the next', async () => {
+        mockReads([], [], [pay({ paidDate: '2026-01-31' }), pay({ paidDate: '2026-02-01' })]);
+
+        const months = await getRevenueByMonth('2026-01-01', '2026-03-01');
+
+        expect(months.map((m) => [m.period, m.received])).toEqual([['2026-01', 100000], ['2026-02', 100000]]);
+      });
     });
 
     it('getRevenueByCategory computes percentages and applies date filters', async () => {
@@ -1705,13 +1913,15 @@ describe('salesDashboardStore — schema v33 line items', () => {
       vi.mocked(query).mockReset();
       vi.mocked(query)
         .mockResolvedValueOnce([[{ period: '2026-03', revenue: persisted.totalAmount, cost: persisted.costAmount, deals: 1 }]] as never)
-        .mockResolvedValueOnce([[]] as never);
+        .mockResolvedValueOnce([[]] as never)
+        .mockResolvedValueOnce([[]] as never); // no payments
 
       const [march] = await getRevenueByMonth('2026-03-01', '2026-04-01');
 
       expect(march).toEqual({
         period: '2026-03',
         revenue: 300000,
+        received: 0,
         deals: 1,
         cost: EXPECTED_COST,
         expense: EXPECTED_COST, // cost + 0 company expenses

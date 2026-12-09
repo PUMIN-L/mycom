@@ -75,11 +75,12 @@ import {
  * can stop a save — the exact failure mode this phase forbids. */
 const SERIAL_CHECK_TIMEOUT_MS = 8000;
 
-/** The one green for revenue (ยอดขาย / รายรับ) in BOTH bar charts.
+/** The one green for money coming in (ยอดขาย / รายรับ) in BOTH bar charts.
  * emerald-500 — already this file's green: the "กำไร" overview card is
- * emerald. Declared once on purpose: the two charts plot the SAME `revenue`
- * series, so they must never be able to drift into two
- * different colours again. The matching tooltip text is `text-emerald-600`
+ * emerald. Declared once on purpose: the top chart plots `revenue` (ยอดขาย,
+ * invoices by issue date) and the bottom one `received` (รายรับ, money
+ * collected) — different figures, one meaning, so they must never be able to
+ * drift into two different colours again. The matching tooltip text is `text-emerald-600`
  * (same -500 fill / -600 text pairing the amber and rose series already use).
  * ต้นทุนสินค้า stays amber and รายจ่าย stays rose — they mean different things
  * (see the permanent note under the charts). */
@@ -1487,7 +1488,10 @@ export default function DashboardPage() {
                   </ResponsiveContainer>
                 </div>
                 
-                {/* Chart 2: Revenue vs Expense */}
+                {/* Chart 2: money received vs expense. "รายรับ" is `received` — what was
+                    actually collected, before VAT (withholding counted, deposits in,
+                    refunds out), by the day it was paid — NOT `revenue`, the invoices
+                    Chart 1 plots as ยอดขาย. */}
                 <div className="h-[280px] border-t border-gray-100 pt-6 pb-4">
                   <h3 className="text-sm font-bold text-gray-800 mb-4 text-center">รายรับ & รายจ่ายบริษัท</h3>
                   <ResponsiveContainer width="100%" height="100%">
@@ -1502,7 +1506,7 @@ export default function DashboardPage() {
                           return (
                             <div className="bg-white rounded-[16px] border border-gray-100 p-4 shadow-[0_4px_20px_-4px_rgba(0,0,0,0.1)] text-sm">
                               <div className="font-semibold text-gray-900 mb-2">{label}</div>
-                              <div className="text-emerald-600 font-medium">รายรับ: ฿{fmtDec(d?.revenue || 0)}</div>
+                              <div className="text-emerald-600 font-medium">รายรับ: ฿{fmtDec(d?.received || 0)}</div>
                               <div className="text-rose-500 font-medium">รายจ่าย: ฿{fmtDec(d?.expense || 0)}</div>
                             </div>
                           );
@@ -1511,19 +1515,21 @@ export default function DashboardPage() {
                       <Legend formatter={(value: string) => value === "expense" ? "รายจ่าย" : "รายรับ"} wrapperStyle={{ paddingTop: "10px" }} />
                       <Bar dataKey="expense" fill="#f43f5e" radius={[4, 4, 0, 0]} name="expense" maxBarSize={40} />
                       <ReferenceLine y={0} stroke="#cbd5e1" />
-                      <Bar dataKey="revenue" name="revenue" maxBarSize={40} radius={[4, 4, 0, 0]} fill={REVENUE_GREEN} />
+                      <Bar dataKey="received" name="received" maxBarSize={40} radius={[4, 4, 0, 0]} fill={REVENUE_GREEN} />
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
               </div>
             )}
 
-            {/* Task 17.4 — permanent note on the two different meanings of "ต้นทุน".
+            {/* Task 17.4 — permanent note on what the two charts count: ยอดขาย
+                (invoices issued, by issue date) vs รายรับ (money collected, by the
+                day it was paid), and the two different meanings of "ต้นทุน".
                 Lives outside the loading branch so it is always on screen: no tooltip,
                 no popover, no accordion, no `hidden`/`sm:block`, no truncate. */}
             <p className="mt-6 pt-4 border-t border-gray-100 text-xs leading-relaxed text-gray-500">
               <span className="font-semibold text-gray-600">หมายเหตุ:</span>{" "}
-              {"“ต้นทุนสินค้า” ในกราฟบน คือต้นทุนทั้งหมดที่กรอกไว้ตอนบันทึกยอดขาย (ราคาทุนสินค้า ค่ารถ ค่าขนส่ง ค่าคอมมิชชั่น ฯลฯ) ส่วน “รายจ่าย” ในกราฟล่าง รวมรายจ่ายบริษัท (ค่าเช่า เงินเดือน ค่าน้ำ-ค่าไฟ) เข้าไปด้วย ตัวเลขสองกราฟจึงไม่เท่ากันเป็นปกติ"}
+              {"“ยอดขาย” ในกราฟบน นับจากใบแจ้งหนี้ที่ออกแล้ว ตามวันที่ออกใบ ส่วน “รายรับ” ในกราฟล่าง คือเงินที่เก็บได้จริง ตามวันที่รับเงิน (ก่อน VAT นับรวมส่วนที่ลูกค้าหัก ณ ที่จ่าย รวมเงินมัดจำ และหักเงินที่คืนลูกค้า) ใบที่ยังไม่ได้เก็บเงินจึงยังไม่นับ “ต้นทุนสินค้า” ในกราฟบน คือต้นทุนทั้งหมดที่กรอกไว้ในยอดขาย (ราคาทุนสินค้า ค่ารถ ค่าขนส่ง ค่าคอมมิชชั่น ฯลฯ) ส่วน “รายจ่าย” ในกราฟล่าง รวมรายจ่ายบริษัท (ค่าเช่า เงินเดือน ค่าน้ำ-ค่าไฟ) เข้าไปด้วย ตัวเลขสองกราฟจึงไม่เท่ากันเป็นปกติ"}
             </p>
           </div>
 

@@ -1590,6 +1590,25 @@ the product forms that link suppliers said ผู้ผลิต.
   - **A credit note's sale** (docType CN, or a negative total) has no แก้ไข in the
     table and no แก้ไขยอดขาย in the view window; the view window says "มาจาก …"
     with a link.
+- **ยอดขาย and รายรับ are different figures** (the two bar charts, one
+  `RevenueByPeriod` row each): `revenue` = ยอดขาย = the invoices issued, by issue
+  date (`sales_records.totalAmount` by `saleDate`, unchanged — the overview cards,
+  profit and chart 1 read it); `received` = รายรับ = money actually collected,
+  before VAT, by the day it was paid (chart 2's green bars and tooltip). Each
+  `getRevenueByMonth/Day/Quarter` makes a third read: live `acc_payments`
+  (`voidedAt IS NULL`) with `paidDate` in `[from, to)`, joined to their document
+  (+ their receipt, LEFT), each valued by the pure
+  [`paymentExVatSatang`](./app/lib/accounting/receivedRules.ts) — a refund (negative
+  row) = amount + its VAT share of the invoice; else amount − the row's own
+  `vatSatang` (v53); else amount − its receipt's VAT; else a deposit on a PO
+  (`SO`) has its VAT inside the amount (`vatInsideSatang`) and an invoice's payment
+  its share of the invoice's VAT. The amount is the SETTLED one, withholding and
+  fee included, so what the customer withheld counts as received and a fully paid
+  invoice's รายรับ equals its ยอดขาย. Rows are bucketed in JS by the `paidDate`
+  text (no Date, no timezone) and summed in satang, divided by 100 once per
+  bucket. A deposit (on the PO) plus the invoice made against it (which deducts the
+  deposit before VAT) are the whole sale, nothing counted twice. Commission is
+  untouched. A permanent note under the charts says all of this in Thai.
 - **No "smart insights" are worked out** (item 12): `GET /api/admin/dashboard`
   stopped calling `getSmartInsights` — the page has not shown them since
   2073ab9, and they cost about six queries on every load and every ◀ ▶. The

@@ -12,7 +12,7 @@
  */
 import { render, screen, fireEvent, waitFor, within, act } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { cloneElement, type ReactElement } from "react";
+import { cloneElement, createElement, type ReactElement, type ReactNode } from "react";
 import { periodLabel } from "@/app/lib/dashboardPeriod";
 
 vi.mock("next/navigation", () => ({
@@ -20,12 +20,26 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/dashboard",
   useSearchParams: () => new URLSearchParams(),
 }));
+// What each chart is told to draw — every bar's data key and every tooltip's renderer.
+const chartProbe = vi.hoisted(() => ({
+  bars: [] as Array<{ dataKey: unknown; name: unknown }>,
+  tooltips: [] as Array<(props: unknown) => ReactNode>,
+}));
 // A fixed-size chart, so the axes (and today's marker) render in jsdom.
 vi.mock("recharts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("recharts")>();
   return {
     ...actual,
     ResponsiveContainer: ({ children }: { children: ReactElement }) => cloneElement(children, { width: 800, height: 280 } as never),
+    // Recorded, then drawn exactly as before.
+    Bar: (props: { dataKey: unknown; name: unknown }) => {
+      chartProbe.bars.push({ dataKey: props.dataKey, name: props.name });
+      return createElement(actual.Bar as never, props as never);
+    },
+    Tooltip: (props: { content?: (p: unknown) => ReactNode }) => {
+      if (props.content) chartProbe.tooltips.push(props.content);
+      return createElement(actual.Tooltip as never, props as never);
+    },
   };
 });
 
@@ -41,7 +55,7 @@ const overviewOf = (revenue: number) => ({
 
 function dashboardBody(type: string, value: string, revenue = 150000) {
   const monthly = type === "year"
-    ? Array.from({ length: 12 }, (_, i) => ({ period: `${value}-${String(i + 1).padStart(2, "0")}`, revenue: 1000, deals: 1, cost: 0, expense: 0, profit: 0, margin: 0 }))
+    ? Array.from({ length: 12 }, (_, i) => ({ period: `${value}-${String(i + 1).padStart(2, "0")}`, revenue: 1000, received: 400, deals: 1, cost: 300, expense: 700, profit: 0, margin: 0 }))
     : [];
   return {
     overview: { ...overviewOf(revenue), periodLabel: periodLabel(type as "year", value, NOW) },
@@ -402,5 +416,85 @@ describe("dashboard — colours and headings", () => {
     const now = screen.getByRole("button", { name: "ปีนี้" });
     expect(now.className).toContain("text-indigo-600");
     expect(now.className).not.toContain("#87704d");
+  });
+});
+
+// ยอดขาย (top chart) is the invoices issued, by issue date; รายรับ (bottom chart)
+// is the money actually collected, by the day it was paid — two different
+// series now, so the bottom chart reads `received`, never `revenue`.
+describe("dashboard — รายรับ is money collected (the bottom chart)", () => {
+  const NOTE =
+    "“ยอดขาย” ในกราฟบน นับจากใบแจ้งหนี้ที่ออกแล้ว ตามวันที่ออกใบ ส่วน “รายรับ” ในกราฟล่าง คือเงินที่เก็บได้จริง ตามวันที่รับเงิน (ก่อน VAT นับรวมส่วนที่ลูกค้าหัก ณ ที่จ่าย รวมเงินมัดจำ และหักเงินที่คืนลูกค้า) ใบที่ยังไม่ได้เก็บเงินจึงยังไม่นับ “ต้นทุนสินค้า” ในกราฟบน คือต้นทุนทั้งหมดที่กรอกไว้ในยอดขาย (ราคาทุนสินค้า ค่ารถ ค่าขนส่ง ค่าคอมมิชชั่น ฯลฯ) ส่วน “รายจ่าย” ในกราฟล่าง รวมรายจ่ายบริษัท (ค่าเช่า เงินเดือน ค่าน้ำ-ค่าไฟ) เข้าไปด้วย ตัวเลขสองกราฟจึงไม่เท่ากันเป็นปกติ";
+
+  beforeEach(() => {
+    chartProbe.bars.length = 0;
+    chartProbe.tooltips.length = 0;
+  });
+
+  /** What each chart's tooltip says for one period row, as plain text. */
+  function tooltipTexts(row: Record<string, unknown>): string[] {
+    return chartProbe.tooltips.map((content) => {
+      const { container, unmount } = render(<>{content({ active: true, payload: [{ payload: row }], label: "ม.ค." })}</>);
+      const text = container.textContent ?? "";
+      unmount();
+      return text;
+    });
+  }
+
+  it("draws the top chart's green bars from `revenue` and the bottom chart's from `received`", async () => {
+    await renderLoaded();
+    const keys = new Set(chartProbe.bars.map((b) => b.dataKey));
+    expect(keys).toEqual(new Set(["cost", "revenue", "expense", "received"]));
+  });
+
+  it("the bottom chart's tooltip shows รายรับ as the money collected, not the sales — and its รายจ่าย as before", async () => {
+    await renderLoaded();
+    const row = { period: "2026-01", name: "ม.ค.", revenue: 1000, received: 400, cost: 300, expense: 700 };
+    const texts = tooltipTexts(row);
+
+    const bottom = texts.find((t) => t.includes("รายรับ:"));
+    expect(bottom).toBeDefined();
+    expect(bottom).toContain("รายรับ: ฿400.00");
+    expect(bottom).toContain("รายจ่าย: ฿700.00");
+    expect(bottom).not.toContain("1,000.00");
+  });
+
+  it("the top chart's tooltip still shows ยอดขาย from `revenue` — the collected money never reaches it", async () => {
+    await renderLoaded();
+    const texts = tooltipTexts({ period: "2026-01", name: "ม.ค.", revenue: 1000, received: 400, cost: 300, expense: 700 });
+
+    const top = texts.find((t) => t.includes("ยอดขาย:"));
+    expect(top).toBeDefined();
+    expect(top).toContain("ยอดขาย: ฿1,000.00");
+    expect(top).toContain("ต้นทุนสินค้า: ฿300.00");
+    expect(top).not.toContain("400.00");
+  });
+
+  it("a period with no `received` shows ฿0.00 rather than breaking", async () => {
+    await renderLoaded();
+    const bottom = tooltipTexts({ period: "2026-01", name: "ม.ค.", revenue: 1000, cost: 0, expense: 0 }).find((t) => t.includes("รายรับ:"));
+    expect(bottom).toContain("รายรับ: ฿0.00");
+  });
+
+  it("keeps the legend words รายรับ / รายจ่าย for the bottom chart", async () => {
+    await renderLoaded();
+    await waitFor(() => expect(document.querySelectorAll(".recharts-legend-item-text").length).toBeGreaterThan(0));
+    const legend = Array.from(document.querySelectorAll(".recharts-legend-item-text")).map((e) => e.textContent);
+    expect(legend).toEqual(expect.arrayContaining(["รายรับ", "รายจ่าย", "ยอดขาย", "ต้นทุนสินค้า"]));
+  });
+
+  it("explains both charts in a permanent note: ยอดขาย by the invoice's date, รายรับ as cash collected (before VAT, withholding counted, deposits in, refunds out)", async () => {
+    render(<DashboardPage />);
+    // Outside the loading branch — on screen before any data arrives.
+    const note = Array.from(document.querySelectorAll("p")).find((p) => p.textContent?.includes(NOTE));
+    expect(note).toBeDefined();
+    expect(note!.textContent).toContain("หมายเหตุ:");
+    expect(note!.className).not.toMatch(/hidden|truncate/);
+    await waitFor(() => expect(document.querySelector("[data-overview-cards]")).toBeTruthy());
+  });
+
+  it("no longer says the bottom chart's รายรับ is the same figure as ยอดขาย (the old note)", async () => {
+    await renderLoaded();
+    expect(document.body.textContent).not.toContain("ที่กรอกไว้ตอนบันทึกยอดขาย");
   });
 });

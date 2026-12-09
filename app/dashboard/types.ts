@@ -19,7 +19,8 @@ export interface DashboardData {
 }
 
 export interface ChartPeriod {
-  period: string; revenue: number; deals: number; cost: number; expense: number; profit: number; margin: number;
+  /** `revenue` = ยอดขาย (invoices by issue date); `received` = รายรับ (money collected, ex VAT, by the day it was paid). */
+  period: string; revenue: number; received: number; deals: number; cost: number; expense: number; profit: number; margin: number;
 }
 
 export interface TopItem {
