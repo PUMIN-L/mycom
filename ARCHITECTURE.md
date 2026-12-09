@@ -1541,6 +1541,13 @@ the product forms that link suppliers said ผู้ผลิต.
   chart's "now" marker — is indigo; green #065f46 is saving a sale; amber,
   red and emerald carry meaning (no cost yet / a warning, a loss, a profit).
   Headings carry no emoji.
+- **The header's links to other pages** (`<nav aria-label="หน้าที่เกี่ยวข้อง">`,
+  item 6): อุปกรณ์ที่ขาย (`/customers?tab=equipment`) and บันทึกรายจ่าย
+  (`/expenses`, the only way to it) are tinted pills the size of the
+  รายการขาย / Excel ones — sky and rose (rose = รายจ่าย, as chart 2's bars) —
+  with an `aria-hidden` icon, a focus ring, and still `<Link>`s, never
+  buttons: nothing in that nav may look like a selected tab. The header's
+  action row wraps at every width (no `flex-nowrap`).
 - **No "smart insights" are worked out** (item 12): `GET /api/admin/dashboard`
   stopped calling `getSmartInsights` — the page has not shown them since
   2073ab9, and they cost about six queries on every load and every ◀ ▶. The

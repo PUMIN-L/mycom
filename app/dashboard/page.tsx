@@ -1151,16 +1151,32 @@ export default function DashboardPage() {
             </div>
           </div>
 
-          <div className="flex flex-wrap lg:flex-nowrap items-center gap-3 w-full lg:w-auto">
+          {/* The row wraps at every width (no flex-nowrap): with the two pills
+              below it is wider than the room beside the title at xl, and every
+              item is whitespace-nowrap shrink-0, so a narrow screen gets more
+              lines, never a sideways scroll. */}
+          <div className="flex flex-wrap items-center gap-3 w-full lg:w-auto">
             {/* ปุ่มกลับไประบบจัดการ — มุมขวาบน สไตล์เดียวกับหน้า admin อื่นๆ */}
             <AdminHomeButton />
-            {/* Other pages: plain links — this page has no tabs, and nothing
-                here should look like one that is selected (item 6). */}
-            <nav aria-label="หน้าที่เกี่ยวข้อง" className="flex items-center gap-1 text-sm">
-              <Link href="/customers?tab=equipment" className="px-3 py-1.5 text-gray-600 font-medium rounded-full hover:text-gray-900 hover:bg-white/60 transition-all whitespace-nowrap">
+            {/* Other pages: tinted pills the size of รายการขาย / Excel beside
+                them, so they are easy to see — the only way to /customers
+                (equipment) and /expenses from here. They stay <Link>s (this
+                page has no tabs, and nothing here should look like one that is
+                selected — item 6); each icon is aria-hidden so the names stay
+                exactly อุปกรณ์ที่ขาย / บันทึกรายจ่าย. */}
+            <nav aria-label="หน้าที่เกี่ยวข้อง" className="flex flex-wrap items-center gap-2">
+              <Link
+                href="/customers?tab=equipment"
+                className="h-[40px] px-4 rounded-full border border-sky-200 bg-sky-50 text-sky-800 hover:bg-sky-100 text-sm font-semibold flex items-center gap-2 whitespace-nowrap shrink-0 shadow-sm transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-sky-400"
+              >
+                <svg aria-hidden="true" className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" /></svg>
                 อุปกรณ์ที่ขาย
               </Link>
-              <Link href="/expenses" className="px-3 py-1.5 text-gray-600 font-medium rounded-full hover:text-gray-900 hover:bg-white/60 transition-all whitespace-nowrap">
+              <Link
+                href="/expenses"
+                className="h-[40px] px-4 rounded-full border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 text-sm font-semibold flex items-center gap-2 whitespace-nowrap shrink-0 shadow-sm transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-rose-400"
+              >
+                <svg aria-hidden="true" className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 14l6-6m-5.5.5h.01m4.99 5h.01M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16l3.5-2 3.5 2 3.5-2 3.5 2z" /></svg>
                 บันทึกรายจ่าย
               </Link>
             </nav>

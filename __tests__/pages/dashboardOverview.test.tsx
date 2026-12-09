@@ -364,6 +364,32 @@ describe("dashboard — the header", () => {
     expect(screen.getByRole("button", { name: "Excel" }).textContent).toBe("Excel");
     expect(screen.getByRole("button", { name: /^รายการขาย/ })).toBeTruthy();
   });
+
+  // The two links are the only way to reach /customers (equipment) and /expenses
+  // from here — they read as real buttons (tinted pills the size of the
+  // รายการขาย / Excel ones) while staying links.
+  it("shows อุปกรณ์ที่ขาย and บันทึกรายจ่าย as tinted button-like links with an icon", async () => {
+    await renderLoaded();
+    const nav = screen.getByRole("navigation", { name: "หน้าที่เกี่ยวข้อง" });
+    const cases = [
+      { name: "อุปกรณ์ที่ขาย", href: "/customers?tab=equipment", tint: "bg-sky-50" },
+      { name: "บันทึกรายจ่าย", href: "/expenses", tint: "bg-rose-50" },
+    ];
+    for (const { name, href, tint } of cases) {
+      const link = within(nav).getByRole("link", { name });
+      expect(link).toHaveAttribute("href", href);
+      const icon = link.querySelector("svg");
+      expect(icon).not.toBeNull();
+      expect(icon!.getAttribute("aria-hidden")).toBe("true");
+      const classes = link.className.split(/\s+/);
+      expect(classes).toContain("rounded-full");
+      expect(classes).toContain("border");
+      expect(classes).toContain("h-[40px]");
+      expect(classes).toContain(tint);
+    }
+    // Still links, never buttons — nothing in the nav looks like a selected tab.
+    expect(within(nav).queryByRole("button")).toBeNull();
+  });
 });
 
 // Item 11 — one colour per meaning; headings without emoji.
