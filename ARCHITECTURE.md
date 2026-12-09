@@ -2142,6 +2142,15 @@ see "The old /billing is removed" below). Files:
     links back ("สร้างจากใบวางบิล … →"). On the note's edit page the editor gets
     `billingLocked`: a banner and every field but ผู้ขาย and หมายเหตุ in a
     `<fieldset disabled>`.
+  - **The sheet machinery is shared** ([`SheetPaper.tsx`](./app/accounting/SheetPaper.tsx)):
+    the fixed A4 sheets, the measuring copy, the pagination, ต้นฉบับ + สำเนา in one
+    print root, the copy's corner and the screen scale all live there, given the
+    words, the details rows, the signatures, the figures and ONE accent colour
+    (`idPrefix` makes every `data-testid`: "billing" gives `billing-paper` …). The
+    billing note in purple is [`BillingNotePaper.tsx`](./app/accounting/billing-notes/BillingNotePaper.tsx),
+    a thin wrapper that only supplies those (the HTML it renders is unchanged); the
+    CSS classes (`billing-paper`, `bn-…`) and `data-bn-…` markers keep their names
+    for every paper standing on it. What follows describes the paper itself.
   - **The paper** ([`BillingNotePaper.tsx`](./app/accounting/billing-notes/BillingNotePaper.tsx),
     the owner's FlowAccount sample, 2026-12-07; no FlowAccount branding):
     our name followed by our branch, tax IDs without dashes, DD/MM/YYYY dates
