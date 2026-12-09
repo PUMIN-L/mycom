@@ -1548,6 +1548,48 @@ the product forms that link suppliers said ผู้ผลิต.
   with an `aria-hidden` icon, a focus ring, and still `<Link>`s, never
   buttons: nothing in that nav may look like a selected tab. The header's
   action row wraps at every width (no `flex-nowrap`).
+- **Sales an accounting document made** (an invoice's, an external invoice's, a
+  credit note's — `accountingDocsOf`, [`salesDashboardStore.ts`](./app/lib/salesDashboardStore.ts):
+  one `acc_documents WHERE salesRecordId IN (…)` scan, INV preferred over CN over
+  the first; no index, the table is small): `listSalesRecords` / `getSalesRecord`
+  carry `accountingDoc: { id, docType, docNo } | null`. The pure names, links and
+  Thai refusals live in [`lib/saleAccountingLock.ts`](./app/lib/saleAccountingLock.ts),
+  shared by the server and the screens.
+  - **No delete**: `deleteSalesRecord` and `DELETE /api/admin/sales/[id]` answer
+    409 — the route asks FIRST, before `cleanupEquipmentsForSalesRecord` unlinks
+    the machines. The table shows a link to the document where the bin was.
+  - **No change of what the document owns**: `updateSalesRecord` compares, through
+    `cleanInput` on both sides (DECIMAL strings are not changes), saleType,
+    salesperson, customer, company, product, product name, category, qty, unit
+    price, the effective total, saleDate, poRef and quotationId — any change is a
+    409 naming the fields, nothing written. A plain read before the transaction,
+    NO `FOR UPDATE` on acc_documents (the accounting module locks the document
+    first and the sale second). `invoiceRef` / `receiptRef` are the accounting
+    module's (a payment writes the receipt): the stored values are always kept,
+    whatever the body sends. Everything else (note, deliveryRef, quotationRef,
+    warranty, costs, serials) behaves as before.
+  - **The forms** (the dashboard's and the CRM alerts page's
+    `SalesRecordEditModal`) show [`SaleAccountingLockNotice`](./app/components/SaleAccountingLockNotice.tsx)
+    and disable those fields with `<fieldset disabled>`; the multi-line banner
+    (its "delete and recreate" advice) gives way to it. `saleFormProblems`
+    takes `locked`: no date / PO / invoice / product / qty / price / warranty
+    checks (an invoice's sale has no PO number or warranty dates of its own), the
+    cost checks stay. `syncEquipmentRowsForSalesRecord` leaves the dates of a
+    machine alone when the sale-level template carries none (otherwise a
+    cost-only save of an invoice's sale would clear every machine's warranty).
+  - **The machines keep their own model** (`keepModels`): the PUT route passes
+    `{ keepModels: !!updated.accountingDoc }` as the 5th argument of
+    `syncEquipmentRowsForSalesRecord`. The sale-level template's product is the
+    sale's "main" line — the LARGEST amount, which on an invoice can be a service
+    — and a machine list of one model is not "mixed", so every cost-only save
+    would otherwise stamp the service's `productId` / `productName` on every
+    machine. With `keepModels` an existing machine that inherits the template
+    keeps its model; a row that names its own model still writes it, a new
+    machine is still born with the template's, and the warranty-date rule above
+    is unchanged (typed dates stamp, empty ones leave the machines' own).
+  - **A credit note's sale** (docType CN, or a negative total) has no แก้ไข in the
+    table and no แก้ไขยอดขาย in the view window; the view window says "มาจาก …"
+    with a link.
 - **No "smart insights" are worked out** (item 12): `GET /api/admin/dashboard`
   stopped calling `getSmartInsights` — the page has not shown them since
   2073ab9, and they cost about six queries on every load and every ◀ ▶. The
@@ -1694,7 +1736,15 @@ see "The old /billing is removed" below). Files:
     text, so documents already issued print spaced too.
   - **The dashboard's บันทึกยอดขาย** leads to a new invoice while the module
     is on (so a sale is never typed in twice); with it off (the live site
-    before go-live) the old form still records sales.
+    before go-live) the old form still records sales. The server says the same:
+    `POST /api/admin/sales` answers 409 while `isAccountingEnabled()`.
+  - **A sale a document made is the document's** (`acc_documents.salesRecordId`;
+    invoice, external invoice, credit note). The dashboard may not delete it
+    (409, "ยกเลิกใบแจ้งหนี้ที่ระบบบัญชี" — cancelling the document removes the
+    sale itself, by direct SQL, never through `deleteSalesRecord`) nor change what
+    the document owns — see §8f "Sales an accounting document made". Costs, note,
+    delivery note, warranty and serials stay editable: the owner types costs
+    into these sales afterwards.
   - The store's functions are `getAccDocument` / `listAccDocuments` /
     `deleteAccDocument` — not `getDocument` & co., which are the PDF
     catalog's (`documentStore.ts`; `catalogCacheInvalidation.test.ts` matches

@@ -17,7 +17,8 @@ import SearchableDropdown from "../components/SearchableDropdown";
 import type { SearchableDropdownOption } from "../components/SearchableDropdown";
 import FormattedNumberInput from "../components/FormattedNumberInput";
 import ConfirmDialog from "../components/ConfirmDialog";
-import type { SalesRecord, CustomerEquipment } from "../lib/types";
+import type { SalesRecord, CustomerEquipment, SaleAccountingDoc } from "../lib/types";
+import SaleAccountingLockNotice from "../components/SaleAccountingLockNotice";
 import QuotationPickerSection from "../components/QuotationPickerSection";
 import type { QuotationSelection } from "../components/QuotationPickerSection";
 import QuotationLineItemsEditor from "../components/QuotationLineItemsEditor";
@@ -165,6 +166,14 @@ export default function DashboardPage() {
    * synchronous setState inside an effect and an extra render for every open.
    */
   const [lineCountFor, setLineCountFor] = useState<{ id: string; count: number } | null>(null);
+  /**
+   * The invoice / credit note that made the sale being edited (`null` for a
+   * hand-typed one, and for a new sale). Such a sale's amounts, date, customer,
+   * salesperson, product and document numbers belong to the document — the
+   * server refuses a change (409) — so those fields are locked on the form and
+   * only the costs, note, delivery note, warranty and serials stay editable.
+   */
+  const [editingAccountingDoc, setEditingAccountingDoc] = useState<SaleAccountingDoc | null>(null);
   const [viewingRecord, setViewingRecord] = useState<SalesRecord | null>(null);
   const [recordSearch, setRecordSearch] = useState("");
   /** The table keeps to the period picked at the top ("period"), or shows every sale ("all"). */
@@ -235,6 +244,10 @@ export default function DashboardPage() {
     lineCountFor && editingId && lineCountFor.id === editingId ? lineCountFor.count : 0;
   /** This bill has several products, so the one-product fields cannot describe it. */
   const multiLineBill = editingLineCount > 1;
+  /** The document that made the sale being edited — null on a new sale. */
+  const accountingLock = editingId ? editingAccountingDoc : null;
+  /** The money / product boxes are read-only: a multi-line bill, or a sale a document made. */
+  const lockMoneyFields = multiLineBill || accountingLock !== null;
 
   const resetQuotationState = useCallback(() => {
     setQuotationId("");
@@ -344,9 +357,10 @@ export default function DashboardPage() {
   /** Opens the form on `initialForm` — a new sale when `id` is null. The red
    * marks of an earlier attempt are cleared: they used to come back on a
    * fresh, empty form. */
-  const openSaleForm = (id: string | null, initialForm: SalesFormData, initialCosts: CostItemLocal[]) => {
+  const openSaleForm = (id: string | null, initialForm: SalesFormData, initialCosts: CostItemLocal[], accountingDoc: SaleAccountingDoc | null = null) => {
     resetQuotationState();
     setEditingId(id);
+    setEditingAccountingDoc(accountingDoc);
     setForm(initialForm);
     setCostItems(initialCosts);
     setShowCostCalc(initialCosts.length > 0);
@@ -642,6 +656,7 @@ export default function DashboardPage() {
       missingCosts: linesActive ? (lineReport ? lineReport.missingCosts : findMissingCosts(lines)) : [],
       costItems,
       showCostCalc,
+      locked: accountingLock !== null,
     });
   // After a save that failed on them: the form keeps saying what is missing —
   // and painting it red — until each is filled (item 4).
@@ -990,7 +1005,7 @@ export default function DashboardPage() {
 
       // Show form ONLY after all data (including cost items) is fully loaded
       // This prevents the user from clicking Save too early and accidentally wiping out cost items
-      openSaleForm(fullRec.id, loadedForm, loadedCosts);
+      openSaleForm(fullRec.id, loadedForm, loadedCosts, fullRec.accountingDoc ?? null);
     } catch {
       showToast("เกิดข้อผิดพลาดในการดึงข้อมูลต้นทุน กรุณาลองใหม่", "error");
     } finally {
@@ -1745,6 +1760,12 @@ export default function DashboardPage() {
               {/* Item 9: the form in sections — what was sold, to whom, what it
                   cost, its documents, its warranty — headings over the fields. */}
               <h3 className="text-xs font-bold uppercase tracking-wide text-gray-500">ข้อมูลการขาย</h3>
+              {/* A sale a document (an invoice) made: say so, once, at the top.
+                  The multi-line notice below would tell the admin to delete the
+                  sale and rebuild it from the quotation — wrong for an invoice's
+                  sale, so it gives way to this one. */}
+              {accountingLock && <SaleAccountingLockNotice doc={accountingLock} />}
+              <fieldset disabled={accountingLock !== null} className="contents">
               <div className="flex items-center gap-6 pb-2">
                 <label className="flex items-center gap-2 cursor-pointer">
                   <input type="radio" name="saleType" value="equipment" checked={form.saleType === "equipment"} onChange={(e) => { const v = e.target.value; setForm(prev => ({ ...prev, saleType: v })); }} className="w-4 h-4 text-indigo-600 focus:ring-indigo-500" />
@@ -1755,13 +1776,15 @@ export default function DashboardPage() {
                   <span className="text-sm font-semibold text-gray-800">🔧 ขายงาน Service</span>
                 </label>
               </div>
+              </fieldset>
+              <fieldset disabled={accountingLock !== null} className="contents">
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="block text-sm font-semibold text-gray-700 mb-1.5">วันที่ขาย <span className="text-red-500">*</span></label>
                   <DatePicker
                       selected={form.saleDate ? new Date(form.saleDate) : null}
                       onChange={(date) => { const v = date ? toLocalDateString(date) : ""; setForm(prev => ({ ...prev, saleDate: v })); }}
-                      className={`w-full px-4 py-2.5 border rounded-xl text-sm focus:outline-none focus:ring-2 transition-all ${fieldErrors.saleDate ? "border-red-500 bg-red-50 focus:border-red-500 focus:ring-red-200 error-border" : "bg-gray-50 border-gray-200 focus:ring-indigo-500/20 focus:border-indigo-500"}`}
+                      className={`w-full px-4 py-2.5 border rounded-xl text-sm focus:outline-none focus:ring-2 transition-all disabled:bg-gray-100 disabled:text-gray-500 ${fieldErrors.saleDate ? "border-red-500 bg-red-50 focus:border-red-500 focus:ring-red-200 error-border" : "bg-gray-50 border-gray-200 focus:ring-indigo-500/20 focus:border-indigo-500"}`}
                     />
                 </div>
                 <div>
@@ -1769,6 +1792,7 @@ export default function DashboardPage() {
                   <SearchableDropdown options={salespersonOptions} value={form.salespersonId} onChange={(v) => setForm(prev => ({ ...prev, salespersonId: v }))} placeholder="เลือกเซลล์..." />
                 </div>
               </div>
+              </fieldset>
 
               <h3 className="pt-3 border-t border-gray-100 text-xs font-bold uppercase tracking-wide text-gray-500">สินค้าและลูกค้า</h3>
               {/* ── Quotation picker (tasks 10-11) ─────────────────────────
@@ -1821,7 +1845,7 @@ export default function DashboardPage() {
                 />
               )}
 
-              {multiLineBill && (
+              {multiLineBill && !accountingLock && (
                 <div className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-sm text-amber-900">
                   <p className="font-bold">ใบขายนี้มีสินค้า {editingLineCount} รายการ</p>
                   <p className="mt-1 leading-relaxed">
@@ -1836,12 +1860,12 @@ export default function DashboardPage() {
 
               {/* The flat single-product fields. They stay exactly as they were
                   and drive the save whenever no quotation line is in play —
-                  except on a multi-line bill, where they are locked (see
-                  `multiLineBill`). `<fieldset disabled>` is how this project
+                  except on a multi-line bill or a sale a document made, where
+                  they are locked (see `lockMoneyFields`). `<fieldset disabled>` is how this project
                   disables a SearchableDropdown, and it carries to the plain
                   inputs in the same block for free. */}
               {!linesActive && (
-              <fieldset disabled={multiLineBill} className="contents">
+              <fieldset disabled={lockMoneyFields} className="contents">
               <div>
                 <label className="block text-sm font-semibold text-gray-700 mb-1.5">สินค้าจากระบบ</label>
                 <SearchableDropdown
@@ -1858,7 +1882,7 @@ export default function DashboardPage() {
               )}
 
               {!linesActive && (
-              <fieldset disabled={multiLineBill} className="contents">
+              <fieldset disabled={lockMoneyFields} className="contents">
               <div>
                 <label className="block text-sm font-semibold text-gray-700 mb-1.5">ชื่อสินค้าที่แสดง <span className="text-red-500">*</span></label>
                 <input
@@ -1874,6 +1898,7 @@ export default function DashboardPage() {
               )}
 
               {!quotationEnabled && (
+              <fieldset disabled={accountingLock !== null} className="contents">
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="block text-sm font-semibold text-gray-700 mb-1.5">ลูกค้า</label>
@@ -1892,10 +1917,11 @@ export default function DashboardPage() {
                   <SearchableDropdown options={companyOptions} value={form.companyId} onChange={(v) => setForm(prev => ({ ...prev, companyId: v }))} placeholder="เลือกบริษัท..." />
                 </div>
               </div>
+              </fieldset>
               )}
 
               {!linesActive && (
-              <fieldset disabled={multiLineBill} className="contents">
+              <fieldset disabled={lockMoneyFields} className="contents">
               <div className="grid grid-cols-3 gap-4">
                 <div>
                   <label className="block text-sm font-semibold text-gray-700 mb-1.5">จำนวน <span className="text-red-500">*</span></label>
@@ -2038,11 +2064,13 @@ export default function DashboardPage() {
                     className="w-full px-3 py-2.5 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-indigo-200 focus:border-indigo-400 outline-none" />
                 </div>
                 )}
+                <fieldset disabled={accountingLock !== null} className="contents">
                 <div>
                   <label className="block text-sm font-semibold text-gray-700 mb-1.5">อ้างอิงใบ PO <span className="text-red-500">*</span></label>
                   <input type="text" value={form.poRef} onChange={(e) => { const v = e.target.value; setForm(prev => ({ ...prev, poRef: v })); }} placeholder="เลขที่ใบ PO"
-                    className={`w-full px-3 py-2.5 border rounded-xl text-sm focus:ring-2 outline-none ${fieldErrors.poRef ? "border-red-500 bg-red-50 focus:border-red-500 focus:ring-red-200 error-border" : "border-gray-200 focus:ring-indigo-200 focus:border-indigo-400"}`} />
+                    className={`w-full px-3 py-2.5 border rounded-xl text-sm focus:ring-2 outline-none disabled:bg-gray-100 disabled:text-gray-500 ${fieldErrors.poRef ? "border-red-500 bg-red-50 focus:border-red-500 focus:ring-red-200 error-border" : "border-gray-200 focus:ring-indigo-200 focus:border-indigo-400"}`} />
                 </div>
+                </fieldset>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -2051,16 +2079,20 @@ export default function DashboardPage() {
                   <input type="text" value={form.deliveryRef} onChange={(e) => { const v = e.target.value; setForm(prev => ({ ...prev, deliveryRef: v })); }} placeholder="เลขที่ใบส่งสินค้า"
                     className="w-full px-3 py-2.5 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-indigo-200 focus:border-indigo-400 outline-none" />
                 </div>
+                <fieldset disabled={accountingLock !== null} className="contents">
                 <div>
                   <label className="block text-sm font-semibold text-gray-700 mb-1.5">อ้างอิงใบ Invoice</label>
                   <input type="text" value={form.invoiceRef} onChange={(e) => { const v = e.target.value; setForm(prev => ({ ...prev, invoiceRef: v })); }} placeholder="เลขที่ใบ Invoice"
-                    className={`w-full px-3 py-2.5 border rounded-xl text-sm focus:ring-2 outline-none ${fieldErrors.invoiceRef ? "border-red-500 bg-red-50 focus:border-red-500 focus:ring-red-200 error-border" : "border-gray-200 focus:ring-indigo-200 focus:border-indigo-400"}`} />
+                    className={`w-full px-3 py-2.5 border rounded-xl text-sm focus:ring-2 outline-none disabled:bg-gray-100 disabled:text-gray-500 ${fieldErrors.invoiceRef ? "border-red-500 bg-red-50 focus:border-red-500 focus:ring-red-200 error-border" : "border-gray-200 focus:ring-indigo-200 focus:border-indigo-400"}`} />
                 </div>
+                </fieldset>
+                <fieldset disabled={accountingLock !== null} className="contents">
                 <div>
                   <label className="block text-sm font-semibold text-gray-700 mb-1.5">อ้างอิงใบเสร็จ</label>
                   <input type="text" value={form.receiptRef} onChange={(e) => { const v = e.target.value; setForm(prev => ({ ...prev, receiptRef: v })); }} placeholder="เลขที่ใบเสร็จ"
-                    className="w-full px-3 py-2.5 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-indigo-200 focus:border-indigo-400 outline-none" />
+                    className="w-full px-3 py-2.5 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-indigo-200 focus:border-indigo-400 outline-none disabled:bg-gray-100 disabled:text-gray-500" />
                 </div>
+                </fieldset>
               </div>
 
               {/* Bill-level warranty + serials: replaced by the per-machine rows

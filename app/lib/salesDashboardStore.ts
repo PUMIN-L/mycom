@@ -8,11 +8,14 @@ import { MAX_MONEY_AMOUNT, toSatang } from "./moneyAmount";
 import { periodDateRange, periodLabel as periodLabelOf, shiftPeriod, type PeriodType } from "./dashboardPeriod";
 
 // ── Types ────────────────────────────────────────────────────────────────────
-import type { SalesRecord, CostItem, CustomerEquipment } from "./types";
+import type { SalesRecord, SaleAccountingDoc, CostItem, CustomerEquipment } from "./types";
+import { saleDeleteRefusal, saleEditRefusal } from "./saleAccountingLock";
 import { replaceLineItemsForSale, isTotalAmountProvided } from "./saleLineItemStore";
 import type { SaleLineItem } from "./saleLineItemStore";
 import { syncEquipmentRowsForSalesRecord } from "./crmStore";
 import type { EquipmentRowInput } from "./crmStore";
+
+export type { SaleAccountingDoc };
 
 /**
  * `quotationId` is a SOFT link to the source quotation (no FK — quotations are
@@ -271,6 +274,36 @@ export async function addSalesRecord(
   return (await getSalesRecord(id))!;
 }
 
+/**
+ * The accounting document each of these sales was made by (`acc_documents.
+ * salesRecordId` — an issued invoice, a recorded external invoice, a credit
+ * note), one query for all of them. A sale with no entry in the map was typed in
+ * by hand. Several documents may point at one sale: the invoice wins, then a
+ * credit note, then whichever came first.
+ *
+ * `salesRecordId` has no index and does not need one — `acc_documents` is
+ * small, and this is one `IN (…)` scan per list or per sale.
+ */
+export async function accountingDocsOf(saleIds: string[]): Promise<Map<string, SaleAccountingDoc>> {
+  const found = new Map<string, SaleAccountingDoc>();
+  if (saleIds.length === 0) return found;
+  const result = await query<RowDataPacket[]>(
+    `SELECT id, docType, docNo, salesRecordId FROM acc_documents
+      WHERE salesRecordId IN (${saleIds.map(() => "?").join(", ")})`,
+    saleIds
+  );
+  const rows: RowDataPacket[] = Array.isArray(result?.[0]) ? result[0] : [];
+  const rank = (docType: string) => (docType === "INV" ? 0 : docType === "CN" ? 1 : 2);
+  for (const r of rows) {
+    const saleId = String(r.salesRecordId ?? "");
+    if (!saleId) continue;
+    const doc: SaleAccountingDoc = { id: String(r.id), docType: String(r.docType ?? ""), docNo: r.docNo ? String(r.docNo) : null };
+    const kept = found.get(saleId);
+    if (!kept || rank(doc.docType) < rank(kept.docType)) found.set(saleId, doc);
+  }
+  return found;
+}
+
 export async function getSalesRecord(id: string): Promise<SalesRecord | null> {
   const [rows] = await query<RowDataPacket[]>(
     `${LIST_SELECT} WHERE sr.id = ?`,
@@ -305,6 +338,9 @@ export async function getSalesRecord(id: string): Promise<SalesRecord | null> {
       record.equipments = [];
       record.serialNumbers = [];
     }
+    // The document that made this sale, if one did (an invoice's sale cannot
+    // be changed or deleted from the dashboard — see `updateSalesRecord`).
+    record.accountingDoc = (await accountingDocsOf([id])).get(id) ?? null;
   }
   return record;
 }
@@ -391,6 +427,46 @@ function changedLineDerivedScalars(
 const SELECT_LINE_IDS_SQL = `SELECT id FROM sales_record_items WHERE salesRecordId = ?
      ORDER BY sortOrder ASC, createdAt ASC`;
 
+/**
+ * What an accounting document owns on the sale it made, with the Thai name of
+ * the field that edits each, in the order the refusal lists them. The money is
+ * `effectiveTotalAmount`, listed after the unit price.
+ */
+const ACCOUNTING_OWNED_SCALARS = [
+  ["saleType", "ประเภทการขาย"],
+  ["salespersonId", "เซลล์"],
+  ["customerId", "ลูกค้า"],
+  ["companyId", "บริษัท"],
+  ["productId", "สินค้าจากระบบ"],
+  ["productName", "ชื่อสินค้า"],
+  ["categoryId", "หมวดหมู่สินค้า"],
+  ["qty", "จำนวน"],
+  ["unitPrice", "ราคาต่อหน่วย"],
+] as const;
+const ACCOUNTING_OWNED_AFTER_TOTAL = [
+  ["saleDate", "วันที่ขาย"],
+  ["poRef", "เลขที่ PO"],
+  ["quotationId", "ใบเสนอราคา"],
+] as const;
+
+/**
+ * Which of the fields a document owns this edit CHANGES, in Thai. Both sides go
+ * through `cleanInput` (as `changedLineDerivedScalars` does), so a DECIMAL that
+ * mysql2 returned as `"80000.00"` is not a change against the `80000` the form
+ * posts back — a plain re-post of the record must go through.
+ */
+function changedAccountingOwnedFields(
+  before: ReturnType<typeof cleanInput>,
+  after: ReturnType<typeof cleanInput>
+): string[] {
+  const changed: string[] = ACCOUNTING_OWNED_SCALARS.filter(([field]) => before[field] !== after[field]).map(([, label]) => label);
+  if (effectiveTotalAmount(before) !== effectiveTotalAmount(after)) changed.push("ยอดรวม");
+  for (const [field, label] of ACCOUNTING_OWNED_AFTER_TOTAL) {
+    if (before[field] !== after[field]) changed.push(label);
+  }
+  return changed;
+}
+
 /** The sale's line-item ids in display order, on the caller's connection. */
 async function readLineItemIds(
   conn: TxConnection,
@@ -412,9 +488,27 @@ export async function updateSalesRecord(
   // A credit note's reduction (negative amounts) belongs to the accounting
   // module — this form would clamp it to ฿0 and lose the reduction.
   if (Number(existing.totalAmount) < 0) throw new ApiError(409, "รายการนี้มาจากใบลดหนี้ — แก้ไขหรือยกเลิกที่ระบบบัญชี (ใบลดหนี้) แทน");
+  /** The invoice / credit note that made this sale, if one did (read by `getSalesRecord`). */
+  const doc = existing.accountingDoc ?? null;
   /** The stored sale, cleaned — the baseline every "did this change?" test uses. */
   const before = cleanInput(existing);
-  const v = cleanInput({ ...existing, ...data });
+  // A sale a document made keeps the document's invoice and receipt numbers
+  // whatever the body says: the accounting module writes them (a payment records
+  // the receipt), and a form opened before that payment re-posts a stale one.
+  const v = cleanInput({
+    ...existing,
+    ...data,
+    ...(doc ? { invoiceRef: existing.invoiceRef, receiptRef: existing.receiptRef } : {}),
+  });
+  if (doc) {
+    // The document owns the amounts, date, customer, salesperson, product and
+    // PO: changing them here moved the dashboard and left the document as it
+    // was. A plain read, taken before the transaction and with no lock on
+    // acc_documents — the accounting module locks the document first and the
+    // sale second, so locking them the other way round could deadlock.
+    const owned = changedAccountingOwnedFields(before, v);
+    if (owned.length > 0) throw new ApiError(409, saleEditRefusal(doc, owned));
+  }
   // The merge means "provided" is true whenever the STORED sale has a total, so
   // a plain re-save of a discounted sale keeps its ฿0/net figure instead of
   // being healed back up to qty × unitPrice.
@@ -554,6 +648,11 @@ async function syncSingleLineItemToScalars(
 }
 
 export async function deleteSalesRecord(id: string): Promise<boolean> {
+  // A sale a document made is deleted by cancelling that document (the
+  // accounting module removes its sale itself) — never from here, which would
+  // leave an issued invoice with no sale.
+  const doc = (await accountingDocsOf([id])).get(id);
+  if (doc) throw new ApiError(409, saleDeleteRefusal(doc));
   const [res] = await query<ResultSetHeader>(
     "DELETE FROM sales_records WHERE id = ?",
     [id]
@@ -944,7 +1043,14 @@ export async function listSalesRecords(filters?: SalesListFilters): Promise<Sale
     list.push({ productId: String(line.productId ?? ""), productName: String(line.productName ?? "") });
     linesBySale.set(key, list);
   }
-  return records.map((r) => ({ ...r, lineItems: linesBySale.get(String(r.id)) ?? [] }));
+  // The invoice / credit note that made each sale — the table shows a link to it
+  // in place of a delete button, and a credit note's sale offers no edit.
+  const docsBySale = await accountingDocsOf(records.map((r) => String(r.id)));
+  return records.map((r) => ({
+    ...r,
+    lineItems: linesBySale.get(String(r.id)) ?? [],
+    accountingDoc: docsBySale.get(String(r.id)) ?? null,
+  }));
 }
 
 // ── Aggregate Queries ────────────────────────────────────────────────────────

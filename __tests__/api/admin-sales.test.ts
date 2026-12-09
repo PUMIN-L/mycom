@@ -18,6 +18,7 @@ vi.mock('@/app/lib/salesDashboardStore', async () => {
     getSalesRecord: vi.fn(),
     updateSalesRecord: vi.fn(),
     deleteSalesRecord: vi.fn(),
+    accountingDocsOf: vi.fn(),
     SaleScalarsNotAttributableError: actual.SaleScalarsNotAttributableError,
     // REAL, not a stub. The route asks it whether a payload is an equipment
     // sale, and the whole point of sharing it with the store is that both
@@ -33,8 +34,16 @@ import {
   getSalesRecord,
   updateSalesRecord,
   deleteSalesRecord,
+  accountingDocsOf,
   SaleScalarsNotAttributableError,
 } from '@/app/lib/salesDashboardStore';
+import { ApiError } from '@/app/lib/apiHelpers';
+
+// With the accounting module ON a sale is made by issuing an invoice, so the
+// hand-typed POST is refused. Every create test below runs with it OFF (the
+// live site before go-live); the one that pins the refusal turns it on.
+vi.mock('@/app/lib/accounting/flags', () => ({ isAccountingEnabled: vi.fn(() => false) }));
+import { isAccountingEnabled } from '@/app/lib/accounting/flags';
 
 // The [id] route touches equipment sync/cleanup; stubbed so no DB work leaks
 // out of these route tests.
@@ -91,6 +100,8 @@ describe('Admin Sales API', () => {
     vi.mocked(getSession).mockResolvedValue(null);
     vi.mocked(query).mockResolvedValue([[]] as any);
     vi.mocked(createSaleWithLineItems).mockResolvedValue({ id: 'rec-1' } as any);
+    vi.mocked(isAccountingEnabled).mockReturnValue(false);
+    vi.mocked(accountingDocsOf).mockResolvedValue(new Map());
   });
 
   describe('GET /api/admin/sales', () => {
@@ -129,6 +140,32 @@ describe('Admin Sales API', () => {
       const res = await postSale({});
       expect(res.status).toBe(401);
       expect(createSaleWithLineItems).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('POST /api/admin/sales — the accounting module is on', () => {
+    const body = { saleDate: '2026-08-22', productName: 'Scale A', qty: 1, unitPrice: 1000 };
+
+    it('refuses a hand-typed sale with 409 — a sale is made by issuing an invoice', async () => {
+      vi.mocked(getSession).mockResolvedValue(admin);
+      vi.mocked(isAccountingEnabled).mockReturnValue(true);
+      const res = await postSale(body);
+      expect(res.status).toBe(409);
+      expect((await res.json()).error).toBe('บันทึกยอดขายได้จากการออกใบแจ้งหนี้ในระบบบัญชีเท่านั้น (เมนู บัญชี › ใบแจ้งหนี้ › สร้างใบใหม่)');
+      expect(createSaleWithLineItems).not.toHaveBeenCalled();
+    });
+
+    it('says so before it looks at the body, but after it knows who asks', async () => {
+      vi.mocked(isAccountingEnabled).mockReturnValue(true);
+      expect((await postSale({})).status).toBe(401);
+      vi.mocked(getSession).mockResolvedValue(admin);
+      expect((await postSale({})).status).toBe(409);
+    });
+
+    it('still saves one with the module off', async () => {
+      vi.mocked(getSession).mockResolvedValue(admin);
+      expect((await postSale(body)).status).toBe(201);
+      expect(createSaleWithLineItems).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -717,6 +754,29 @@ describe('Admin Sales API', () => {
       expect(cleanupEquipmentsForSalesRecord).not.toHaveBeenCalled();
     });
 
+    // A sale an invoice made: the store refuses a change of what the document
+    // owns (409). The machines must not be touched either — the route syncs them
+    // by the BODY's saleType, which for a refused edit is exactly the wrong thing.
+    it('answers an accounting-owned refusal with 409 and its Thai message, and touches no machine', async () => {
+      vi.mocked(getSession).mockResolvedValue(admin);
+      const message = 'ยอดขายนี้มาจากใบแจ้งหนี้ INV-1 — แก้ ลูกค้า จาก Dashboard ไม่ได้ ต้องแก้ที่ระบบบัญชี';
+
+      for (const saleType of ['equipment', 'service']) {
+        vi.mocked(updateSalesRecord).mockRejectedValueOnce(new ApiError(409, message));
+        const res = await updateSale(
+          new NextRequest('http://localhost:3000/api/admin/sales/1', {
+            method: 'PUT',
+            body: JSON.stringify({ saleType, customerId: 'c-2', serialNumbers: ['SN-1'] }),
+          }),
+          { params: Promise.resolve({ id: '1' }) }
+        );
+        expect(res.status).toBe(409);
+        expect((await res.json()).error).toBe(message);
+      }
+      expect(syncEquipmentRowsForSalesRecord).not.toHaveBeenCalled();
+      expect(cleanupEquipmentsForSalesRecord).not.toHaveBeenCalled();
+    });
+
     /**
      * The edit form is the ONE place a sale that already owns machines is
      * re-synced, so this is where the row ids have to survive the trip.
@@ -821,6 +881,60 @@ describe('Admin Sales API', () => {
           { serialNumber: 'SN-2' },
         ]);
       });
+
+      // A sale an invoice made owns its product: its "main" line can be a
+      // service, and the sale-level template (which the sync stamps on machines
+      // that inherit it) would then put the SERVICE's product on every machine.
+      // The route tells the sync to keep the machines' models for such a sale.
+      it('tells the sync to keep the machines\' models when an accounting document made the sale', async () => {
+        vi.mocked(updateSalesRecord).mockResolvedValue({
+          id: '1',
+          qty: 2,
+          customerId: 'cus-1',
+          productId: 'SERVICE-9',
+          accountingDoc: { id: 'doc-1', docType: 'INV', docNo: 'INV-2026-0007' },
+        } as never);
+
+        await putSale({ saleType: 'equipment', qty: 2, serialNumbers: ['SN-1', 'SN-2'] });
+
+        expect(syncEquipmentRowsForSalesRecord).toHaveBeenCalledTimes(1);
+        const call = vi.mocked(syncEquipmentRowsForSalesRecord).mock.calls[0];
+        expect(call[4]).toEqual({ keepModels: true });
+        // The route never opens a transaction of its own for it.
+        expect(call[3]).toBeUndefined();
+      });
+
+      it('a credit note\'s sale keeps the machines\' models too', async () => {
+        vi.mocked(updateSalesRecord).mockResolvedValue({
+          id: '1',
+          qty: 1,
+          customerId: 'cus-1',
+          accountingDoc: { id: 'cn-1', docType: 'CN', docNo: null },
+        } as never);
+
+        await putSale({ saleType: 'equipment', qty: 1, serialNumbers: ['SN-1'] });
+
+        expect(vi.mocked(syncEquipmentRowsForSalesRecord).mock.calls[0][4]).toEqual({ keepModels: true });
+      });
+
+      it('a hand-typed sale does not keep them — today\'s behaviour', async () => {
+        // accountingDoc absent, then null: both mean "no document made this".
+        for (const accountingDoc of [undefined, null]) {
+          vi.mocked(syncEquipmentRowsForSalesRecord).mockClear();
+          vi.mocked(updateSalesRecord).mockResolvedValue({
+            id: '1',
+            qty: 2,
+            customerId: 'cus-1',
+            productId: 'p-1',
+            ...(accountingDoc === undefined ? {} : { accountingDoc }),
+          } as never);
+
+          await putSale({ saleType: 'equipment', qty: 2, serialNumbers: ['SN-1', 'SN-2'] });
+
+          const opts = vi.mocked(syncEquipmentRowsForSalesRecord).mock.calls[0][4];
+          expect(opts?.keepModels ?? false).toBe(false);
+        }
+      });
     });
   });
 
@@ -837,6 +951,48 @@ describe('Admin Sales API', () => {
       );
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual({ success: true });
+      // The machines are unlinked FIRST — and the sale is only then deleted.
+      expect(cleanupEquipmentsForSalesRecord).toHaveBeenCalledWith('1');
+      expect(vi.mocked(cleanupEquipmentsForSalesRecord).mock.invocationCallOrder[0]).toBeLessThan(
+        vi.mocked(deleteSalesRecord).mock.invocationCallOrder[0]
+      );
+    });
+
+    it('refuses a sale an invoice made with 409 — BEFORE its machines are unlinked, and deletes nothing', async () => {
+      vi.mocked(getSession).mockResolvedValue(admin);
+      vi.mocked(accountingDocsOf).mockResolvedValue(new Map([['1', { id: 'doc-1', docType: 'INV', docNo: 'INV-2026-0007' }]]));
+
+      const res = await deleteSale(
+        new NextRequest('http://localhost:3000/api/admin/sales/1', { method: 'DELETE' }),
+        { params: Promise.resolve({ id: '1' }) }
+      );
+      expect(res.status).toBe(409);
+      expect((await res.json()).error).toBe(
+        'ยอดขายนี้มาจากใบแจ้งหนี้ INV-2026-0007 — ลบจาก Dashboard ไม่ได้ ถ้าต้องการยกเลิก ให้ยกเลิกใบแจ้งหนี้ที่ระบบบัญชี'
+      );
+      expect(accountingDocsOf).toHaveBeenCalledWith(['1']);
+      expect(cleanupEquipmentsForSalesRecord).not.toHaveBeenCalled();
+      expect(deleteSalesRecord).not.toHaveBeenCalled();
+    });
+
+    it('names a credit note as such', async () => {
+      vi.mocked(getSession).mockResolvedValue(admin);
+      vi.mocked(accountingDocsOf).mockResolvedValue(new Map([['1', { id: 'cn-1', docType: 'CN', docNo: null }]]));
+      const res = await deleteSale(
+        new NextRequest('http://localhost:3000/api/admin/sales/1', { method: 'DELETE' }),
+        { params: Promise.resolve({ id: '1' }) }
+      );
+      expect(res.status).toBe(409);
+      expect((await res.json()).error).toBe('ยอดขายนี้มาจากใบลดหนี้ — ลบจาก Dashboard ไม่ได้ ถ้าต้องการยกเลิก ให้ยกเลิกใบลดหนี้ที่ระบบบัญชี');
+    });
+
+    it('is refused for a stranger before anything is read', async () => {
+      const res = await deleteSale(
+        new NextRequest('http://localhost:3000/api/admin/sales/1', { method: 'DELETE' }),
+        { params: Promise.resolve({ id: '1' }) }
+      );
+      expect(res.status).toBe(401);
+      expect(accountingDocsOf).not.toHaveBeenCalled();
     });
   });
 });

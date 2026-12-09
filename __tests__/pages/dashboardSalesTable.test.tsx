@@ -330,3 +330,40 @@ describe("dashboard sales table — a list cut at its limit", () => {
     expect(screen.queryByTestId("sales-cut-off")).toBeNull();
   });
 });
+
+// A sale an accounting document made belongs to that document: the table gives
+// it a link to the document where the delete button was — and none to a credit note's sale to edit.
+describe("dashboard sales table — sales an accounting document made", () => {
+  const withDoc = [
+    { ...RECORDS[0], id: "rec-inv", productName: "Scale INV", accountingDoc: { id: "inv-1", docType: "INV", docNo: "INV-2026-0007" } },
+    { ...RECORDS[1], id: "rec-cn", productName: "Scale CN", totalAmount: "-500.00", accountingDoc: { id: "cn-1", docType: "CN", docNo: "CN-2026-0002" } },
+    { ...RECORDS[2], id: "rec-plain", productName: "Scale PLAIN", saleDate: "2026-10-02", accountingDoc: null },
+  ];
+  const rowOf = (name: RegExp) => within(screen.getByRole("row", { name }));
+
+  it("has no delete on an invoice's sale (a link to the invoice instead), no edit or delete on a credit note's, and both on a plain one", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname === "/api/admin/dashboard") return json(DASHBOARD);
+      if (url.pathname === "/api/admin/sales") return json(withDoc);
+      return json([]);
+    }));
+    render(<DashboardPage />);
+    await waitFor(() => expect(heading()).toBe("รายการขาย ปี 2569 (3)"));
+
+    const inv = rowOf(/Scale INV/);
+    expect(inv.queryByTitle("ลบรายการ")).toBeNull();
+    expect(inv.getByRole("button", { name: "แก้ไข" })).toBeTruthy();
+    expect(inv.getByRole("link", { name: "INV-2026-0007" })).toHaveAttribute("href", "/accounting/invoices/inv-1");
+
+    const cn = rowOf(/Scale CN/);
+    expect(cn.queryByTitle("ลบรายการ")).toBeNull();
+    expect(cn.queryByRole("button", { name: "แก้ไข" })).toBeNull();
+    expect(cn.getByRole("link", { name: "CN-2026-0002" })).toHaveAttribute("href", "/accounting/credit-notes/cn-1");
+
+    const plain = rowOf(/Scale PLAIN/);
+    expect(plain.getByTitle("ลบรายการ")).toBeTruthy();
+    expect(plain.getByRole("button", { name: "แก้ไข" })).toBeTruthy();
+    expect(plain.queryByRole("link")).toBeNull();
+  });
+});

@@ -1138,6 +1138,180 @@ describe('syncEquipmentRowsForSalesRecord — pass 0: row id', () => {
       );
     });
   });
+
+  /**
+   * A sale an invoice made carries no warranty dates of its own (its machines
+   * hold them), and the dashboard form no longer asks for them on such a sale —
+   * so a cost-only or serial-only save arrives with a template that has NONE.
+   * That must read as "no opinion", not as "clear the warranty of every machine".
+   */
+  describe('a sale-level template with no warranty dates leaves the machines\' own dates alone', () => {
+    const bare = {
+      customerId: 'cust-1', productId: 'P1', productName: 'เครื่องวัด A',
+      quotationNumber: '', warrantyCertNumber: '', warrantyType: '',
+      warrantyStartDate: null, warrantyEndDate: null, status: 'Active' as const,
+    };
+
+    it('does not write the dates of a row that inherits them, on a one-model sale', async () => {
+      mockConnRowsFor([{ id: 'eq-1', serialNumber: '', productId: 'P1' }, { id: 'eq-2', serialNumber: '', productId: 'P1' }]);
+      await syncEquipmentRowsForSalesRecord(
+        'sale-1',
+        [{ id: 'eq-1', serialNumber: 'SN-1' }, { id: 'eq-2', serialNumber: 'SN-2' }],
+        bare
+      );
+      for (const row of updatesByColumn()) {
+        expect(row).not.toHaveProperty('warrantyStartDate');
+        expect(row).not.toHaveProperty('warrantyEndDate');
+        // ...while the serial the admin typed lands.
+        expect(row.serialNumber).toMatch(/^SN-[12]$/);
+      }
+    });
+
+    it('still writes dates a row names itself, or that the template carries', async () => {
+      mockConnRowsFor([{ id: 'eq-1', serialNumber: 'SN-1', productId: 'P1' }]);
+      await syncEquipmentRowsForSalesRecord('sale-1', [{ id: 'eq-1', serialNumber: 'SN-1', warrantyStartDate: '2026-01-01', warrantyEndDate: '2027-01-01' }], bare);
+      expect(updatesByColumn()[0].warrantyStartDate).toBe('2026-01-01');
+      expect(updatesByColumn()[0].warrantyEndDate).toBe('2027-01-01');
+
+      conn.query.mockReset();
+      mockConnRowsFor([{ id: 'eq-1', serialNumber: 'SN-1', productId: 'P1' }]);
+      await syncEquipmentRowsForSalesRecord('sale-1', [{ id: 'eq-1', serialNumber: 'SN-1' }], { ...bare, warrantyStartDate: '2026-03-01', warrantyEndDate: '2027-03-01' });
+      expect(updatesByColumn()[0].warrantyStartDate).toBe('2026-03-01');
+      expect(updatesByColumn()[0].warrantyEndDate).toBe('2027-03-01');
+    });
+  });
+
+  /**
+   * A sale an invoice made owns its product. Its "main" line (the largest
+   * amount) can be a SERVICE, so the sale-level template carries the service's
+   * product while every machine on the bill is one machine model — a list that
+   * is NOT mixed, which is exactly the case that used to restamp the machines.
+   * `keepModels` (the PUT route passes it for such a sale) stops that.
+   */
+  describe('keepModels — the machines of a sale a document made keep their own model', () => {
+    // The template of an invoice whose biggest line is a service.
+    const serviceMain = {
+      customerId: 'cust-1', productId: 'SERVICE-9', productName: 'ค่าบริการติดตั้ง',
+      quotationNumber: 'QT-1', warrantyCertNumber: '', warrantyType: '',
+      warrantyStartDate: null, warrantyEndDate: null, status: 'Active' as const,
+    };
+
+    it('without keepModels a one-model sale is restamped with the template product (today)', async () => {
+      mockConnRowsFor([
+        { id: 'eq-1', serialNumber: '', productId: 'P1' },
+        { id: 'eq-2', serialNumber: '', productId: 'P1' },
+      ]);
+      await syncEquipmentRowsForSalesRecord(
+        'sale-1',
+        [{ id: 'eq-1', serialNumber: 'SN-1' }, { id: 'eq-2', serialNumber: 'SN-2' }],
+        serviceMain
+      );
+      for (const row of updatesByColumn()) {
+        expect(row.productId).toBe('SERVICE-9');
+        expect(row.productName).toBe('ค่าบริการติดตั้ง');
+      }
+
+      // `keepModels: false` is the same as leaving it out.
+      conn.query.mockReset();
+      mockConnRowsFor([{ id: 'eq-1', serialNumber: '', productId: 'P1' }]);
+      await syncEquipmentRowsForSalesRecord(
+        'sale-1',
+        [{ id: 'eq-1', serialNumber: 'SN-1' }],
+        serviceMain,
+        undefined,
+        { keepModels: false }
+      );
+      expect(updatesByColumn()[0].productId).toBe('SERVICE-9');
+    });
+
+    it('with keepModels a NON-mixed machine list keeps every machine\'s productId and productName', async () => {
+      mockConnRowsFor([
+        { id: 'eq-1', serialNumber: '', productId: 'P1' },
+        { id: 'eq-2', serialNumber: '', productId: 'P1' },
+      ]);
+      await syncEquipmentRowsForSalesRecord(
+        'sale-1',
+        [{ id: 'eq-1', serialNumber: 'SN-1' }, { id: 'eq-2', serialNumber: 'SN-2' }],
+        serviceMain,
+        undefined,
+        { keepModels: true }
+      );
+      const rows = updatesByColumn();
+      expect(rows).toHaveLength(2);
+      for (const row of rows) {
+        expect(row).not.toHaveProperty('productId');
+        expect(row).not.toHaveProperty('productName');
+        // The serial the admin typed still lands, each on its own machine.
+        expect(row.serialNumber).toMatch(/^SN-[12]$/);
+      }
+      expect(callsMatching('INSERT INTO customer_equipments')).toHaveLength(0);
+      expect(callsMatching("UPDATE customer_equipments SET salesRecordId = ''")).toHaveLength(0);
+    });
+
+    it('with keepModels a row that names its OWN model still writes it', async () => {
+      mockConnRowsFor([
+        { id: 'eq-1', serialNumber: 'SN-1', productId: 'P1' },
+        { id: 'eq-2', serialNumber: 'SN-2', productId: 'P1' },
+      ]);
+      await syncEquipmentRowsForSalesRecord(
+        'sale-1',
+        [
+          { id: 'eq-1', serialNumber: 'SN-1', productId: 'P5', productName: 'รุ่น P5' },
+          { id: 'eq-2', serialNumber: 'SN-2' },
+        ],
+        serviceMain,
+        undefined,
+        { keepModels: true }
+      );
+      const rows = updatesByColumn();
+      expect(rows.find((r) => r.__id === 'eq-1')!.productId).toBe('P5');
+      expect(rows.find((r) => r.__id === 'eq-1')!.productName).toBe('รุ่น P5');
+      expect(rows.find((r) => r.__id === 'eq-2')).not.toHaveProperty('productId');
+    });
+
+    it('with keepModels a NEW machine is still born with the template product', async () => {
+      mockConnRowsFor([{ id: 'eq-1', serialNumber: 'SN-1', productId: 'P1' }]);
+      await syncEquipmentRowsForSalesRecord(
+        'sale-1',
+        [{ id: 'eq-1', serialNumber: 'SN-1' }, { serialNumber: 'SN-NEW' }],
+        serviceMain,
+        undefined,
+        { keepModels: true }
+      );
+      const inserts = callsMatching('INSERT INTO customer_equipments');
+      expect(inserts).toHaveLength(1);
+      // INSERT bind order: id, salesRecordId, customerId, productId, productName, ...
+      expect(inserts[0][1][3]).toBe('SERVICE-9');
+      expect(inserts[0][1][4]).toBe('ค่าบริการติดตั้ง');
+    });
+
+    it('keepModels leaves the warranty-date rule alone: dates the template carries still stamp', async () => {
+      mockConnRowsFor([{ id: 'eq-1', serialNumber: 'SN-1', productId: 'P1' }]);
+      await syncEquipmentRowsForSalesRecord(
+        'sale-1',
+        [{ id: 'eq-1', serialNumber: 'SN-1' }],
+        { ...serviceMain, warrantyStartDate: '2026-03-01', warrantyEndDate: '2027-03-01' },
+        undefined,
+        { keepModels: true }
+      );
+      const row = updatesByColumn()[0];
+      expect(row).not.toHaveProperty('productId');
+      expect(row.warrantyStartDate).toBe('2026-03-01');
+      expect(row.warrantyEndDate).toBe('2027-03-01');
+    });
+
+    it('also works when the sync runs inside the caller\'s own connection', async () => {
+      mockConnRowsFor([{ id: 'eq-1', serialNumber: 'SN-1', productId: 'P1' }]);
+      await syncEquipmentRowsForSalesRecord(
+        'sale-1',
+        [{ id: 'eq-1', serialNumber: 'SN-1' }],
+        serviceMain,
+        conn as never,
+        { keepModels: true }
+      );
+      expect(updatesByColumn()[0]).not.toHaveProperty('productId');
+    });
+  });
 });
 
 describe('findEquipmentsBySerial', () => {

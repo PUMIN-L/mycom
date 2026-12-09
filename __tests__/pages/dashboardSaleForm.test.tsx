@@ -218,6 +218,119 @@ describe("dashboard sale form — editing a sale", () => {
   });
 });
 
+// A sale an invoice made belongs to the invoice: what the accounting module owns
+// (amounts, date, customer, salesperson, product, document numbers) is locked
+// here, and what it does not (costs, note, delivery note, warranty, serials)
+// stays — so the owner can still type the costs in afterwards.
+describe("dashboard sale form — a sale an accounting document made", () => {
+  const DOC = { id: "inv-1", docType: "INV", docNo: "INV-2026-0007" };
+  // The invoice made it: no PO typed on the sale, and no warranty dates on the sale itself.
+  const LINKED = { ...RECORD, poRef: "", invoiceRef: "INV-2026-0007", receiptRef: "RC-1", accountingDoc: DOC };
+  let sent: { url: string; method: string; body: Record<string, unknown> | unknown[] }[] = [];
+
+  function serve(sale: unknown, items: unknown[] = [{ id: "i1" }]) {
+    sent = [];
+    override = (path, init) => {
+      if (path === "/api/admin/sales" && !init?.method) return json([sale]);
+      if (path === "/api/admin/sales/rec-1/items") return json({ items });
+      if (init?.method === "PUT" && (path === "/api/admin/sales/rec-1" || path === "/api/admin/sales/rec-1/costs/sync")) {
+        sent.push({ url: path, method: "PUT", body: JSON.parse(String(init.body)) });
+        return json(sale);
+      }
+      if (path === "/api/admin/sales/rec-1") return json(sale);
+      return undefined;
+    };
+  }
+  async function openEdit() {
+    await renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "แก้ไข" }));
+    return screen.findByRole("dialog", { name: "แก้ไขรายการ" });
+  }
+  const inputUnder = (dialog: HTMLElement, label: RegExp) => within(dialog).getByText(label).parentElement!.querySelector("input")!;
+
+  it("says where the sale came from and what can still be changed here, with a link to the document", async () => {
+    serve(LINKED);
+    const dialog = await openEdit();
+    const banner = within(dialog).getByTestId("sale-accounting-lock");
+    expect(within(banner).getByText("ยอดขายนี้มาจากใบแจ้งหนี้ INV-2026-0007")).toBeTruthy();
+    expect(banner.textContent).toContain(
+      "ยอดเงิน วันที่ขาย ลูกค้า เซลล์ สินค้า และเลขเอกสาร แก้ได้ที่ระบบบัญชีเท่านั้น — ที่นี่แก้ได้เฉพาะ ต้นทุน หมายเหตุ เลขใบส่งของ การรับประกัน และ Serial"
+    );
+    expect(within(banner).getByRole("link", { name: "เปิดใบแจ้งหนี้" })).toHaveAttribute("href", "/accounting/invoices/inv-1");
+  });
+
+  it("locks what the invoice owns — and leaves costs, delivery note and note editable", async () => {
+    serve(LINKED);
+    const dialog = await openEdit();
+    for (const locked of [
+      within(dialog).getByLabelText(/ขายเครื่อง/),
+      within(dialog).getByLabelText(/ขายงาน Service/),
+      inputUnder(dialog, /^วันที่ขาย/),
+      within(dialog).getByPlaceholderText("ชื่อเครื่อง / สินค้า / บริการ"),
+      inputUnder(dialog, /^จำนวน/),
+      inputUnder(dialog, /ราคาต่อหน่วย/),
+      inputUnder(dialog, /^ยอดรวม/),
+      poInput(),
+      within(dialog).getByPlaceholderText("เลขที่ใบ Invoice"),
+      within(dialog).getByPlaceholderText("เลขที่ใบเสร็จ"),
+    ]) {
+      expect(locked).toBeDisabled();
+    }
+    // The salesperson's dropdown is a button in a disabled fieldset too.
+    expect(within(dialog).getByRole("button", { name: /สมชาย/ })).toBeDisabled();
+
+    // What stays.
+    expect(within(dialog).getByPlaceholderText("เลขที่ใบส่งสินค้า")).not.toBeDisabled();
+    expect(screen.getByDisplayValue("หมายเหตุเดิม")).not.toBeDisabled();
+    expect(screen.getByDisplayValue("ค่ารถ")).not.toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: /\+ เพิ่มรายการต้นทุน/ })).not.toBeDisabled();
+  });
+
+  it("saves the costs of an invoice's sale with no PO number on it — the empty PO does not block it", async () => {
+    serve(LINKED);
+    const dialog = await openEdit();
+    expect(poInput().value).toBe("");
+    const costRow = screen.getByDisplayValue("ค่ารถ").parentElement!;
+    fireEvent.change(within(costRow).getByPlaceholderText("0"), { target: { value: "800" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "บันทึกการแก้ไข" }));
+
+    await waitFor(() => expect(sent.map((s) => s.url)).toEqual(["/api/admin/sales/rec-1", "/api/admin/sales/rec-1/costs/sync"]));
+    expect(within(dialog).queryByTestId("sale-form-missing")).toBeNull();
+    expect((sent[1].body as { amount: number }[])[0].amount).toBe(800);
+    await waitFor(() => expect(formDialog()).toBeNull());
+  });
+
+  it("does not show the multi-line banner on top — its advice to delete and recreate is wrong for an invoice's sale", async () => {
+    serve(LINKED, [{ id: "i1" }, { id: "i2" }]);
+    const dialog = await openEdit();
+    expect(within(dialog).getByTestId("sale-accounting-lock")).toBeTruthy();
+    expect(within(dialog).queryByText(/ใบขายนี้มีสินค้า/)).toBeNull();
+    expect(within(dialog).getByPlaceholderText("ชื่อเครื่อง / สินค้า / บริการ")).toBeDisabled();
+  });
+
+  it("names the document by its type alone while it has no number — no double space", async () => {
+    serve({ ...LINKED, accountingDoc: { id: "inv-9", docType: "INV", docNo: null } });
+    const dialog = await openEdit();
+    expect(within(dialog).getByText("ยอดขายนี้มาจากใบแจ้งหนี้")).toBeTruthy();
+    expect(within(dialog).getByRole("link", { name: "เปิดใบแจ้งหนี้" })).toHaveAttribute("href", "/accounting/invoices/inv-9");
+  });
+
+  it("leaves an ordinary sale exactly as it was — no banner, nothing locked, the PO still required", async () => {
+    serve(RECORD);
+    const dialog = await openEdit();
+    expect(within(dialog).queryByTestId("sale-accounting-lock")).toBeNull();
+    expect(poInput()).not.toBeDisabled();
+    expect(within(dialog).getByPlaceholderText("เลขที่ใบ Invoice")).not.toBeDisabled();
+    expect(inputUnder(dialog, /^วันที่ขาย/)).not.toBeDisabled();
+    expect(within(dialog).getByPlaceholderText("ชื่อเครื่อง / สินค้า / บริการ")).not.toBeDisabled();
+    // ...and the empty PO of a sale that had none is still asked for.
+    fireEvent.change(poInput(), { target: { value: "" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "บันทึกการแก้ไข" }));
+    expect((await within(dialog).findByTestId("sale-form-missing")).textContent).toContain("อ้างอิง PO");
+    expect(sent).toEqual([]);
+  });
+});
+
 describe("dashboard sale form — a fresh start", () => {
   it("does not carry the red marks of an earlier attempt into a new form", async () => {
     const dialog = await openNewSale();

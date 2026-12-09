@@ -87,4 +87,28 @@ describe("saleFormProblems", () => {
     // Product fields are on the lines then — never asked for on the form.
     expect(check({ useLines: true, costItems: [], form: { ...filled, productName: "", qty: 0, unitPrice: 0 } }).missing).toEqual([]);
   });
+
+  // A sale an invoice made: the accounting module owns its date, PO, product,
+  // quantity, price and the invoice number, and its machines keep their own
+  // warranty (the sale's own dates are empty) — a cost-only save must not be
+  // blocked by any of those being empty here.
+  describe("a locked sale (made by an accounting document)", () => {
+    const emptied = { ...filled, saleDate: "", poRef: "", productName: "", qty: 0, unitPrice: 0, saleType: "equipment" as const, warrantyStartDate: "", warrantyEndDate: "", deliveryRef: "DO-1", invoiceRef: "" };
+
+    it("skips the checks of the locked fields and of the warranty dates", () => {
+      expect(check({ locked: true, form: emptied })).toEqual({ errors: {}, missing: [] });
+    });
+
+    it("still asks for them when it is not locked", () => {
+      const { errors } = check({ locked: false, form: emptied });
+      expect(Object.keys(errors).sort()).toEqual(["invoiceRef", "poRef", "productName", "qty", "saleDate", "unitPrice", "warrantyEndDate", "warrantyStartDate"]);
+      expect(Object.keys(check({ form: emptied }).errors).length).toBe(8);
+    });
+
+    it("keeps the cost checks: a calculator row with no amount still stops the save", () => {
+      const cost = "ต้นทุน (กรุณาเปิดเครื่องคิดต้นทุน แล้วกรอกยอดต้นทุน)";
+      expect(check({ locked: true, form: emptied, costItems: [{ costType: "transport", amount: 0 }] }).missing).toEqual([cost]);
+      expect(check({ locked: true, form: emptied, costItems: [], showCostCalc: false }).missing).toEqual([cost]);
+    });
+  });
 });

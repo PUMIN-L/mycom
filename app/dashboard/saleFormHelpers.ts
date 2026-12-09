@@ -15,6 +15,14 @@ export interface SaleFormCheck {
   missingCosts: readonly MissingCostLocation[];
   costItems: readonly Pick<CostItemLocal, "costType" | "amount">[];
   showCostCalc: boolean;
+  /**
+   * The sale was made by an accounting document (an invoice): the document owns
+   * its date, PO, product, quantity, price and invoice number — locked on the
+   * form — and its machines keep their own warranty (the sale's own dates are
+   * empty). So none of those is asked for; the cost checks stay. Without this a
+   * cost-only save of an invoice's sale is stopped by its empty PO number.
+   */
+  locked?: boolean;
 }
 
 /**
@@ -26,18 +34,22 @@ export interface SaleFormCheck {
 export function saleFormProblems(c: SaleFormCheck): { errors: Partial<Record<SaleFormErrorKey, true>>; missing: string[] } {
   const { form } = c;
   const errors: Partial<Record<SaleFormErrorKey, true>> = {};
-  if (!form.saleDate) errors.saleDate = true;
-  if (!form.poRef.trim()) errors.poRef = true;
-  if (form.deliveryRef && !form.invoiceRef) errors.invoiceRef = true;
-  if (c.useLines) {
-    if (c.lineErrors.length > 0) errors.lines = true;
-  } else {
-    if (!form.productName.trim()) errors.productName = true;
-    if (!form.qty || form.qty <= 0) errors.qty = true;
-    if (!form.unitPrice || form.unitPrice <= 0) errors.unitPrice = true;
-    if (form.saleType === "equipment") {
-      if (!form.warrantyStartDate) errors.warrantyStartDate = true;
-      if (!form.warrantyEndDate) errors.warrantyEndDate = true;
+  // A locked sale (made by a document) is asked for none of the date, PO,
+  // invoice number, product, quantity, price or warranty — see `locked`.
+  if (!c.locked) {
+    if (!form.saleDate) errors.saleDate = true;
+    if (!form.poRef.trim()) errors.poRef = true;
+    if (form.deliveryRef && !form.invoiceRef) errors.invoiceRef = true;
+    if (c.useLines) {
+      if (c.lineErrors.length > 0) errors.lines = true;
+    } else {
+      if (!form.productName.trim()) errors.productName = true;
+      if (!form.qty || form.qty <= 0) errors.qty = true;
+      if (!form.unitPrice || form.unitPrice <= 0) errors.unitPrice = true;
+      if (form.saleType === "equipment") {
+        if (!form.warrantyStartDate) errors.warrantyStartDate = true;
+        if (!form.warrantyEndDate) errors.warrantyEndDate = true;
+      }
     }
   }
   const billCost = c.costItems.reduce((sum, ci) => sum + ci.amount, 0);

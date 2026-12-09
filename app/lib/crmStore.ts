@@ -309,10 +309,25 @@ function resolveEquipmentRow(
   };
 }
 
+/** Options of a machine-list sync. */
+export type EquipmentSyncOptions = {
+  /**
+   * Never stamp the sale-level template's product (productId / productName) over
+   * an EXISTING machine that inherits it — even when the machine list holds only
+   * one model. For a sale an accounting document made: the document owns the
+   * product, and the sale's "main" line (the largest amount) may be a service,
+   * so the template would put the service's product on every machine. A row that
+   * names its own model still writes it, and a brand-new machine is still born
+   * with the template's product.
+   */
+  keepModels?: boolean;
+};
+
 async function runEquipmentSync(
   conn: TxConn,
   salesRecordId: string,
-  rows: ResolvedRow[]
+  rows: ResolvedRow[],
+  opts: EquipmentSyncOptions = {}
 ): Promise<void> {
   const [existingRows] = await conn.query(
     `SELECT id, serialNumber FROM customer_equipments WHERE salesRecordId = ? ORDER BY createdAt ASC, id ASC`,
@@ -493,7 +508,9 @@ async function runEquipmentSync(
   //    values must not be stamped over a machine of a different model. A row
   //    that submits its own model/dates always writes them, and a genuine
   //    single-model sale is untouched by this rule — changing the product there
-  //    still updates every machine on the bill.
+  //    still updates every machine on the bill. EXCEPT `opts.keepModels` (a sale
+  //    an accounting document made): there the product is the document's, so an
+  //    inheriting row keeps its model even on a one-model bill.
   //  • status is gone from the UPDATE for the same reason ownershipSource and
   //    warrantyAlertEnabled are: the sale form has no such field, both sale
   //    routes hardcode "Active", and writing it would silently resurrect a
@@ -502,8 +519,13 @@ async function runEquipmentSync(
   //    INSERT (defaults) or from the equipment form, nowhere else.
   for (const { existingId, row } of pairs) {
     const v = cleanEquipment(row.data);
-    const keepModel = saleIsMixedModel && row.inheritsProduct;
-    const keepWarrantyDates = saleIsMixedModel && row.inheritsWarrantyDates;
+    const keepModel = row.inheritsProduct && (saleIsMixedModel || opts.keepModels === true);
+    // A template with NO dates at all says nothing about the warranty — a sale an
+    // invoice made carries none (its machines hold their own), and the sale form
+    // does not ask for them there — so an inheriting row keeps what it has
+    // instead of being cleared.
+    const templateHasNoDates = !row.data.warrantyStartDate && !row.data.warrantyEndDate;
+    const keepWarrantyDates = row.inheritsWarrantyDates && (saleIsMixedModel || templateHasNoDates);
     const sets: string[] = [];
     const params: unknown[] = [];
     const set = (fragment: string, value: unknown) => {
@@ -623,12 +645,16 @@ async function runEquipmentSync(
  * items and its machines commit all-or-nothing; omit it and the sync opens its
  * own transaction as before. Either way the body is idempotent: re-running
  * with the same serials updates the same rows in place.
+ *
+ * `opts.keepModels` (a sale an accounting document made) keeps every existing
+ * machine's own model even on a one-model list — see {@link EquipmentSyncOptions}.
  */
 export async function syncEquipmentRowsForSalesRecord(
   salesRecordId: string,
   rows: EquipmentRowInput[],
   shared: Partial<CustomerEquipment>,
-  conn?: TxConn
+  conn?: TxConn,
+  opts: EquipmentSyncOptions = {}
 ): Promise<void> {
   if (!salesRecordId) return;
 
@@ -637,11 +663,11 @@ export async function syncEquipmentRowsForSalesRecord(
     .map((row) => resolveEquipmentRow(row, shared, salesRecordId));
 
   if (conn) {
-    await runEquipmentSync(conn, salesRecordId, resolved);
+    await runEquipmentSync(conn, salesRecordId, resolved, opts);
     return;
   }
   await withTransaction((c) =>
-    runEquipmentSync(c as unknown as TxConn, salesRecordId, resolved)
+    runEquipmentSync(c as unknown as TxConn, salesRecordId, resolved, opts)
   );
 }
 

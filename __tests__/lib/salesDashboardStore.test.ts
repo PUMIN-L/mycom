@@ -36,6 +36,7 @@ import {
   ProductCostIsPerLineError,
   ProductCostNotAttributableError,
   SaleScalarsNotAttributableError,
+  accountingDocsOf,
 } from '@/app/lib/salesDashboardStore';
 
 beforeEach(() => {
@@ -123,6 +124,7 @@ describe('salesDashboardStore', () => {
           ],
         ] as any) // existing record check
         .mockResolvedValueOnce([[]] as any) // equipments check
+        .mockResolvedValueOnce([[]] as never) // accounting document: none
         // The UPDATE itself now runs on the transaction connection (it has to
         // carry the edit down to the sale's line item atomically), so it is no
         // longer one of the module-level `query` calls.
@@ -147,7 +149,8 @@ describe('salesDashboardStore', () => {
             },
           ],
         ] as any) // reload
-        .mockResolvedValueOnce([[]] as any);
+        .mockResolvedValueOnce([[]] as never) // its equipments
+        .mockResolvedValueOnce([[]] as never); // its accounting document
       conn.query.mockImplementation(async (sql: string) =>
         sql.includes('FROM sales_record_items') ? [[{ id: 'sri-1' }]] : [[]]
       );
@@ -171,6 +174,7 @@ describe('salesDashboardStore', () => {
       vi.mocked(query)
         .mockResolvedValueOnce([[existing]] as any) // existing record
         .mockResolvedValueOnce([[]] as any) // equipments
+        .mockResolvedValueOnce([[]] as never) // accounting document: none
         .mockResolvedValueOnce([[{ ...existing, qty: 3, totalAmount: 1500 }]] as any) // reload
         .mockResolvedValueOnce([[]] as any);
       conn.query.mockImplementation(async (sql: string) =>
@@ -283,6 +287,7 @@ describe('salesDashboardStore', () => {
       vi.mocked(query)
         .mockResolvedValueOnce([[drifted]] as any) // existing record
         .mockResolvedValueOnce([[]] as any) // equipments
+        .mockResolvedValueOnce([[]] as never) // accounting document: none
         .mockResolvedValueOnce([[{ ...drifted, invoiceRef: 'INV-1' }]] as any) // reload
         .mockResolvedValueOnce([[]] as any);
       installMultiLineConn();
@@ -316,6 +321,7 @@ describe('salesDashboardStore', () => {
       vi.mocked(query)
         .mockResolvedValueOnce([[existing]] as any) // existing record
         .mockResolvedValueOnce([[]] as any) // equipments
+        .mockResolvedValueOnce([[]] as never) // accounting document: none
         .mockResolvedValueOnce([[{ ...existing, note: 'แถมเครื่อง' }]] as any) // reload
         .mockResolvedValueOnce([[]] as any);
       conn.query.mockImplementation(async (sql: string) =>
@@ -341,7 +347,9 @@ describe('salesDashboardStore', () => {
     });
 
     it('deleteSalesRecord deletes row and returns true on success', async () => {
-      vi.mocked(query).mockResolvedValueOnce([{ affectedRows: 1 }] as any);
+      vi.mocked(query)
+        .mockResolvedValueOnce([[]] as never) // no accounting document made this sale
+        .mockResolvedValueOnce([{ affectedRows: 1 }] as never);
       const res = await deleteSalesRecord('rec-1');
       expect(res).toBe(true);
     });
@@ -376,7 +384,8 @@ describe('salesDashboardStore', () => {
             { salesRecordId: 'rec-2', productId: '', productName: 'ค่าติดตั้ง' },
             { salesRecordId: 'rec-1', productId: 'p-b', productName: 'Scale B' },
           ],
-        ] as any);
+        ] as never)
+        .mockResolvedValueOnce([[]] as never); // the accounting documents of those sales
 
       const rows = await listSalesRecords();
 
@@ -385,7 +394,7 @@ describe('salesDashboardStore', () => {
         [{ productId: '', productName: 'ค่าติดตั้ง' }],
         [],
       ]);
-      expect(vi.mocked(query)).toHaveBeenCalledTimes(2);
+      expect(vi.mocked(query)).toHaveBeenCalledTimes(3);
       const [sql, params] = vi.mocked(query).mock.calls[1];
       expect(sql).toContain('FROM sales_record_items');
       expect(sql).toContain('WHERE salesRecordId IN (?, ?, ?)');
@@ -1355,6 +1364,8 @@ function installFakeQuery(db: FakeDb) {
     if (text.includes('WHERE sr.id = ?')) {
       return [db.tables.sales_records.filter((r) => r.id === p[0])];
     }
+    // getSalesRecord also asks which accounting document made the sale: none here.
+    if (text.includes('FROM acc_documents')) return [[]];
     // getSalesRecord now reads the row ID and model of each machine too, so the
     // edit form can send those ids back and keep every serial box bound to the
     // machine it was loaded from.
@@ -2504,5 +2515,223 @@ describe('countSalesRecords / SALES_LIST_LIMIT', () => {
     vi.mocked(query).mockResolvedValueOnce([[{ n: 7 }]] as never);
     expect(await countSalesRecords()).toBe(7);
     expect(String(vi.mocked(query).mock.calls[0][0])).toBe('SELECT COUNT(*) AS n FROM sales_records sr');
+  });
+});
+
+// ── Sales that an accounting document made (/dashboard may not change them) ──────────────
+// A sale an invoice (or a credit note) created is the DOCUMENT's: changing its
+// amount or its customer here moved the dashboard and left the invoice as it
+// was, and deleting it here left an issued invoice with no sale. The dashboard
+// keeps what the accounting module does not own: costs, note, delivery note,
+// warranty, serials.
+describe('sales made by an accounting document', () => {
+  /** A sale as mysql2 returns it: money as DECIMAL strings. */
+  const LINKED = {
+    id: 'rec-inv', salespersonId: 'sp-1', customerId: 'c-1', companyId: 'co-1',
+    productId: 'p-1', productName: 'Scale A', categoryId: 1, qty: 2,
+    unitPrice: '40000.00', totalAmount: '80000.00', costAmount: '0.00', saleType: 'equipment',
+    saleDate: '2026-08-22', quotationRef: '', poRef: 'PO-5', deliveryRef: '',
+    invoiceRef: 'INV-2026-0007', receiptRef: 'RC-1', quotationId: 'q-1',
+    warrantyStartDate: null, warrantyEndDate: null, equipmentId: null, note: '',
+    createdAt: '2026-08-22T00:00:00.000Z',
+  };
+  const INV_DOC = { id: 'doc-1', docType: 'INV', docNo: 'INV-2026-0007', salesRecordId: 'rec-inv' };
+
+  /** Answers by SQL, so the order of the store's reads does not matter. */
+  function installDb(opts: { sale?: Record<string, unknown> | null; docs?: unknown[]; lines?: unknown[] } = {}) {
+    const state = { sale: 'sale' in opts ? opts.sale : LINKED, docs: opts.docs ?? [INV_DOC] };
+    vi.mocked(query).mockImplementation((async (sql: string) => {
+      const text = String(sql);
+      if (text.includes('FROM acc_documents')) return [state.docs];
+      if (text.includes('FROM customer_equipments')) return [[]];
+      if (text.includes('FROM sales_records sr')) return [state.sale ? [state.sale] : []];
+      if (text.includes('FROM sales_record_items')) return [opts.lines ?? []];
+      if (text.includes('DELETE FROM sales_records')) return [{ affectedRows: 1 }];
+      return [[]];
+    }) as never);
+    conn.query.mockImplementation(async (sql: string) =>
+      String(sql).includes('FROM sales_record_items') ? [[{ id: 'sri-1' }]] : [[]]
+    );
+    return state;
+  }
+  afterEach(() => {
+    vi.mocked(query).mockReset();
+  });
+
+  const rowUpdate = () => conn.query.mock.calls.find((c) => String(c[0]).includes('UPDATE sales_records SET'));
+  const nothingWritten = () => {
+    expect(vi.mocked(withTransaction)).not.toHaveBeenCalled();
+    expect(conn.query).not.toHaveBeenCalled();
+  };
+
+  describe('accountingDocsOf', () => {
+    it('asks nothing for no sales', async () => {
+      expect((await accountingDocsOf([])).size).toBe(0);
+      expect(vi.mocked(query)).not.toHaveBeenCalled();
+    });
+
+    it('reads the documents of all the sales in ONE query', async () => {
+      vi.mocked(query).mockResolvedValueOnce([[{ id: 'd1', docType: 'INV', docNo: 'INV-1', salesRecordId: 'a' }]] as never);
+      const docs = await accountingDocsOf(['a', 'b', 'c']);
+      expect(vi.mocked(query)).toHaveBeenCalledTimes(1);
+      const [sql, params] = vi.mocked(query).mock.calls[0];
+      expect(String(sql)).toContain('FROM acc_documents');
+      expect(String(sql)).toContain('salesRecordId IN (?, ?, ?)');
+      expect(params).toEqual(['a', 'b', 'c']);
+      expect(docs.get('a')).toEqual({ id: 'd1', docType: 'INV', docNo: 'INV-1' });
+      expect(docs.has('b')).toBe(false);
+    });
+
+    it('prefers the invoice, then the credit note, then the first one found', async () => {
+      vi.mocked(query).mockResolvedValueOnce([[
+        { id: 'cn-a', docType: 'CN', docNo: 'CN-1', salesRecordId: 'a' },
+        { id: 'inv-a', docType: 'INV', docNo: 'INV-1', salesRecordId: 'a' },
+        { id: 'bn-b', docType: 'BN', docNo: 'BN-1', salesRecordId: 'b' },
+        { id: 'cn-b', docType: 'CN', docNo: 'CN-2', salesRecordId: 'b' },
+        { id: 'x-c', docType: 'BN', docNo: 'BN-9', salesRecordId: 'c' },
+        { id: 'y-c', docType: 'SO', docNo: null, salesRecordId: 'c' },
+      ]] as never);
+      const docs = await accountingDocsOf(['a', 'b', 'c']);
+      expect(docs.get('a')!.id).toBe('inv-a');
+      expect(docs.get('b')!.id).toBe('cn-b');
+      expect(docs.get('c')).toEqual({ id: 'x-c', docType: 'BN', docNo: 'BN-9' });
+    });
+
+    it('says null for a document with no number yet', async () => {
+      vi.mocked(query).mockResolvedValueOnce([[{ id: 'd1', docType: 'INV', docNo: '', salesRecordId: 'a' }]] as never);
+      expect((await accountingDocsOf(['a'])).get('a')!.docNo).toBeNull();
+    });
+  });
+
+  describe('reading', () => {
+    it('getSalesRecord carries the document the sale came from — or null', async () => {
+      installDb();
+      expect((await getSalesRecord('rec-inv'))!.accountingDoc).toEqual({ id: 'doc-1', docType: 'INV', docNo: 'INV-2026-0007' });
+      installDb({ docs: [] });
+      expect((await getSalesRecord('rec-inv'))!.accountingDoc).toBeNull();
+    });
+
+    it('listSalesRecords carries it on every sale, from one extra query', async () => {
+      vi.mocked(query)
+        .mockResolvedValueOnce([[{ id: 'rec-1' }, { id: 'rec-2' }]] as never) // sales
+        .mockResolvedValueOnce([[]] as never) // lines
+        .mockResolvedValueOnce([[{ id: 'd2', docType: 'CN', docNo: 'CN-1', salesRecordId: 'rec-2' }]] as never); // documents
+      const rows = await listSalesRecords();
+      expect(rows.map((r) => r.accountingDoc)).toEqual([null, { id: 'd2', docType: 'CN', docNo: 'CN-1' }]);
+      expect(vi.mocked(query)).toHaveBeenCalledTimes(3);
+      expect(vi.mocked(query).mock.calls[2][1]).toEqual(['rec-1', 'rec-2']);
+    });
+  });
+
+  describe('delete', () => {
+    it('refuses a sale an invoice made, and deletes nothing', async () => {
+      installDb();
+      await expect(deleteSalesRecord('rec-inv')).rejects.toMatchObject({
+        status: 409,
+        message: 'ยอดขายนี้มาจากใบแจ้งหนี้ INV-2026-0007 — ลบจาก Dashboard ไม่ได้ ถ้าต้องการยกเลิก ให้ยกเลิกใบแจ้งหนี้ที่ระบบบัญชี',
+      });
+      expect(vi.mocked(query).mock.calls.some((c) => String(c[0]).includes('DELETE FROM sales_records'))).toBe(false);
+    });
+
+    it('refuses a credit note\'s sale in its own words', async () => {
+      installDb({ docs: [{ id: 'cn-1', docType: 'CN', docNo: 'CN-2026-0002', salesRecordId: 'rec-inv' }] });
+      await expect(deleteSalesRecord('rec-inv')).rejects.toMatchObject({ status: 409, message: expect.stringContaining('ให้ยกเลิกใบลดหนี้ที่ระบบบัญชี') });
+    });
+
+    it('still deletes a sale no document made', async () => {
+      installDb({ docs: [] });
+      expect(await deleteSalesRecord('rec-inv')).toBe(true);
+      expect(vi.mocked(query).mock.calls.some((c) => String(c[0]).includes('DELETE FROM sales_records'))).toBe(true);
+    });
+  });
+
+  describe('edit — what the document owns is refused, nothing written', () => {
+    it.each([
+      ['the total', { qty: 3, unitPrice: 40000, totalAmount: 120000 }, 'จำนวน / ยอดรวม'],
+      ['the total alone', { totalAmount: 90000 }, 'ยอดรวม'],
+      ['the customer', { customerId: 'c-2' }, 'ลูกค้า'],
+      ['the date', { saleDate: '2026-08-23' }, 'วันที่ขาย'],
+      ['the sale type', { saleType: 'service' }, 'ประเภทการขาย'],
+      ['the salesperson, company, product and PO', { salespersonId: 'sp-2', companyId: 'co-2', productId: 'p-2', productName: 'Scale Z', poRef: 'PO-6' }, 'เซลล์ / บริษัท / สินค้าจากระบบ / ชื่อสินค้า / เลขที่ PO'],
+      ['the category, unit price and quotation', { categoryId: 4, unitPrice: 41000, totalAmount: 80000, quotationId: 'q-2' }, 'หมวดหมู่สินค้า / ราคาต่อหน่วย / ใบเสนอราคา'],
+    ])('refuses a change of %s', async (_what, body, fieldsInThai) => {
+      installDb();
+      await expect(updateSalesRecord('rec-inv', body)).rejects.toMatchObject({
+        status: 409,
+        message:
+          `ยอดขายนี้มาจากใบแจ้งหนี้ INV-2026-0007 — แก้ ${fieldsInThai} จาก Dashboard ไม่ได้ ต้องแก้ที่ระบบบัญชี ` +
+          '(ต้นทุน หมายเหตุ เลขใบส่งของ การรับประกัน และ Serial ยังแก้ที่นี่ได้)',
+      });
+      nothingWritten();
+    });
+
+    it('leaves the document number out of the message when it has none (no double space)', async () => {
+      installDb({ docs: [{ ...INV_DOC, docNo: null }] });
+      await expect(updateSalesRecord('rec-inv', { customerId: 'c-2' })).rejects.toMatchObject({
+        message: expect.stringMatching(/^ยอดขายนี้มาจากใบแจ้งหนี้ — แก้ ลูกค้า จาก/),
+      });
+    });
+
+    it('does not read an unchanged DECIMAL string as a change — a re-post of the record as it was loaded goes through', async () => {
+      installDb();
+      const loaded = (await getSalesRecord('rec-inv'))!;
+      await expect(updateSalesRecord('rec-inv', { ...loaded })).resolves.toBeTruthy();
+      expect(rowUpdate()).toBeDefined();
+      // The money is what it was.
+      expect(rowUpdate()![1]![6]).toBe(2); // qty
+      expect(rowUpdate()![1]![7]).toBe(40000); // unitPrice
+      expect(rowUpdate()![1]![8]).toBe(80000); // totalAmount
+      expect(rowUpdate()![1]![11]).toBe('2026-08-22'); // saleDate
+    });
+
+    it('allows what the accounting module does not own: note, delivery note, quotation ref, warranty, cost', async () => {
+      installDb();
+      await updateSalesRecord('rec-inv', {
+        note: 'ส่งของแล้ว', deliveryRef: 'DO-77', quotationRef: 'QT-5',
+        warrantyStartDate: '2026-08-22', warrantyEndDate: '2027-08-21', costAmount: 55000,
+        // re-posted exactly as stored
+        customerId: 'c-1', totalAmount: '80000.00', saleDate: '2026-08-22',
+      } as never);
+      const params = rowUpdate()![1] as unknown[];
+      expect(params[20]).toBe('ส่งของแล้ว'); // note
+      expect(params[14]).toBe('DO-77'); // deliveryRef
+      expect(params[12]).toBe('QT-5'); // quotationRef
+      expect(params[17]).toBe('2026-08-22'); // warrantyStartDate
+      expect(params[18]).toBe('2027-08-21'); // warrantyEndDate
+      expect(params[9]).toBe(55000); // costAmount, as today
+    });
+
+    it('keeps the stored invoice and receipt numbers whatever the body says — they are the accounting module\'s', async () => {
+      installDb();
+      // A form opened before a payment was recorded re-posts a stale receipt number: neither a failure nor an overwrite.
+      await updateSalesRecord('rec-inv', { invoiceRef: 'OLD-INV', receiptRef: '', note: 'x' });
+      let params = rowUpdate()![1] as unknown[];
+      expect(params[15]).toBe('INV-2026-0007');
+      expect(params[16]).toBe('RC-1');
+
+      conn.query.mockClear();
+      await updateSalesRecord('rec-inv', { invoiceRef: '', receiptRef: 'RC-STALE' });
+      params = rowUpdate()![1] as unknown[];
+      expect(params[15]).toBe('INV-2026-0007');
+      expect(params[16]).toBe('RC-1');
+    });
+
+    it('a credit note\'s negative sale is still refused first, with its own message', async () => {
+      installDb({ sale: { ...LINKED, totalAmount: '-1000.00' }, docs: [{ id: 'cn-1', docType: 'CN', docNo: 'CN-1', salesRecordId: 'rec-inv' }] });
+      await expect(updateSalesRecord('rec-inv', { note: 'x' })).rejects.toMatchObject({
+        status: 409,
+        message: 'รายการนี้มาจากใบลดหนี้ — แก้ไขหรือยกเลิกที่ระบบบัญชี (ใบลดหนี้) แทน',
+      });
+    });
+
+    it('leaves a sale no document made exactly as it was: every field editable, the body\'s invoice number written', async () => {
+      installDb({ docs: [] });
+      await updateSalesRecord('rec-inv', { customerId: 'c-2', totalAmount: 90000, invoiceRef: 'MY-INV', receiptRef: 'MY-RC' });
+      const params = rowUpdate()![1] as unknown[];
+      expect(params[1]).toBe('c-2');
+      expect(params[8]).toBe(90000);
+      expect(params[15]).toBe('MY-INV');
+      expect(params[16]).toBe('MY-RC');
+    });
   });
 });

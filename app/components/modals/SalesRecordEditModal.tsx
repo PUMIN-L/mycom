@@ -3,7 +3,8 @@ import React, { useState, useEffect } from "react";
 import DatePicker from "../DatePicker";
 import SearchableDropdown from "../SearchableDropdown";
 import FormattedNumberInput from "../FormattedNumberInput";
-import type { SalesRecord } from "../../lib/types";
+import type { SalesRecord, SaleAccountingDoc } from "../../lib/types";
+import SaleAccountingLockNotice from "../SaleAccountingLockNotice";
 import { toLocalDateString } from "../../lib/dateFormat";
 // Shared with the dashboard's own edit form so both read "is this bill mixed?"
 // by the SAME rule the server matches machines with (productGroupKey).
@@ -102,6 +103,15 @@ export default function SalesRecordEditModal({
    */
   const [lineCount, setLineCount] = useState(0);
   const multiLineBill = lineCount > 1;
+  /**
+   * The invoice / credit note that made the record being edited (null for a
+   * hand-typed sale). Its amounts, date, customer, salesperson, product and
+   * document numbers belong to the document — the server refuses a change
+   * (409) — so they are locked here, with the banner saying why; costs, note,
+   * delivery note, warranty and serials stay editable.
+   */
+  const [accountingDoc, setAccountingDoc] = useState<SaleAccountingDoc | null>(null);
+  const locked = accountingDoc !== null;
 
   useEffect(() => {
     async function loadData() {
@@ -129,6 +139,7 @@ export default function SalesRecordEditModal({
           const itemsRes = await fetch(`/api/admin/sales/${editingId}/items`);
           const itemsData = itemsRes.ok ? await itemsRes.json() : null;
           setLineCount(Array.isArray(itemsData?.items) ? itemsData.items.length : 0);
+          setAccountingDoc(fullRec.accountingDoc ?? null);
 
           setForm({
             saleType: fullRec.saleType || "equipment",
@@ -211,15 +222,20 @@ export default function SalesRecordEditModal({
   const handleSave = async () => {
     if (isSaving) return;
     const errors: Record<string, boolean> = {};
-    if (!form.saleDate) errors.saleDate = true;
-    if (!form.productName) errors.productName = true;
-    if (!form.qty || form.qty < 1) errors.qty = true;
-    if (form.unitPrice === undefined || form.unitPrice === null) errors.unitPrice = true;
-    if (!form.poRef) errors.poRef = true;
+    // A sale a document made is asked for none of the fields the document owns
+    // (they are locked and may be empty — an invoice's sale has no PO number on
+    // it) nor the warranty dates (its machines hold their own).
+    if (!locked) {
+      if (!form.saleDate) errors.saleDate = true;
+      if (!form.productName) errors.productName = true;
+      if (!form.qty || form.qty < 1) errors.qty = true;
+      if (form.unitPrice === undefined || form.unitPrice === null) errors.unitPrice = true;
+      if (!form.poRef) errors.poRef = true;
 
-    if (form.saleType === "equipment") {
-      if (!form.warrantyStartDate) errors.warrantyStartDate = true;
-      if (!form.warrantyEndDate) errors.warrantyEndDate = true;
+      if (form.saleType === "equipment") {
+        if (!form.warrantyStartDate) errors.warrantyStartDate = true;
+        if (!form.warrantyEndDate) errors.warrantyEndDate = true;
+      }
     }
 
     if (showCostCalc) {
@@ -331,6 +347,8 @@ export default function SalesRecordEditModal({
           </button>
         </div>
         <div className="p-6 space-y-5 overflow-y-auto min-h-0">
+            {accountingDoc && <SaleAccountingLockNotice doc={accountingDoc} />}
+            <fieldset disabled={locked} className="contents">
             <div className="flex gap-6 mb-2">
               <label className="flex items-center gap-2 cursor-pointer">
                 <input type="radio" name="saleType" value="equipment" checked={form.saleType === "equipment"} onChange={(e) => { const v = e.target.value; setForm(prev => ({ ...prev, saleType: v as any })); }} className="w-4 h-4 text-indigo-600 focus:ring-indigo-500" />
@@ -341,7 +359,9 @@ export default function SalesRecordEditModal({
                 <span className="text-sm font-semibold text-gray-800">🔧 ขายงาน Service</span>
               </label>
             </div>
+            </fieldset>
             
+            <fieldset disabled={locked} className="contents">
             <div className="grid grid-cols-2 gap-4 relative z-[60]">
               <div>
                 <label className="block text-sm font-semibold text-gray-700 mb-1.5">วันที่ขาย <span className="text-red-500">*</span></label>
@@ -356,8 +376,9 @@ export default function SalesRecordEditModal({
                 <SearchableDropdown options={salespersonOptions} value={form.salespersonId} onChange={(v) => setForm(prev => ({ ...prev, salespersonId: v }))} placeholder="เลือกเซลล์..." />
               </div>
             </div>
+            </fieldset>
 
-            {multiLineBill && (
+            {multiLineBill && !locked && (
               <div className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-sm text-amber-900">
                 <p className="font-bold">ใบขายนี้มีสินค้า {lineCount} รายการ</p>
                 <p className="mt-1 leading-relaxed">
@@ -373,7 +394,7 @@ export default function SalesRecordEditModal({
             {/* `<fieldset disabled>` is how this project disables a field group
                 (it is also the only way to disable a SearchableDropdown), and
                 `display: contents` keeps the surrounding layout untouched. */}
-            <fieldset disabled={multiLineBill} className="contents">
+            <fieldset disabled={multiLineBill || locked} className="contents">
             <div>
               <label className="block text-sm font-semibold text-gray-700 mb-1.5">ชื่อสินค้าที่แสดง <span className="text-red-500">*</span></label>
               <input
@@ -387,6 +408,7 @@ export default function SalesRecordEditModal({
             </div>
             </fieldset>
             
+            <fieldset disabled={locked} className="contents">
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <label className="block text-sm font-semibold text-gray-700 mb-1.5">ลูกค้า</label>
@@ -405,8 +427,9 @@ export default function SalesRecordEditModal({
                 <SearchableDropdown options={companyOptions} value={form.companyId} onChange={(v) => setForm(prev => ({ ...prev, companyId: v }))} placeholder="เลือกบริษัท..." />
               </div>
             </div>
+            </fieldset>
 
-            <fieldset disabled={multiLineBill} className="contents">
+            <fieldset disabled={multiLineBill || locked} className="contents">
             <div className="grid grid-cols-3 gap-4">
               <div>
                 <label className="block text-sm font-semibold text-gray-700 mb-1.5">จำนวน <span className="text-red-500">*</span></label>
@@ -497,10 +520,12 @@ export default function SalesRecordEditModal({
                 <label className="block text-sm font-semibold text-gray-700 mb-1.5">อ้างอิงใบเสนอราคา</label>
                 <input type="text" value={form.quotationRef} onChange={(e) => setForm(prev => ({ ...prev, quotationRef: e.target.value }))} placeholder="เลขที่ใบเสนอราคา" className="w-full px-3 py-2.5 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-indigo-200 focus:border-indigo-400 outline-none" />
               </div>
+              <fieldset disabled={locked} className="contents">
               <div>
                 <label className="block text-sm font-semibold text-gray-700 mb-1.5">อ้างอิงใบ PO <span className="text-red-500">*</span></label>
-                <input type="text" value={form.poRef} onChange={(e) => setForm(prev => ({ ...prev, poRef: e.target.value }))} placeholder="เลขที่ใบ PO" className={`w-full px-3 py-2.5 border rounded-xl text-sm focus:ring-2 outline-none ${formErrors.poRef ? "border-red-500 bg-red-50 focus:border-red-500 focus:ring-red-200" : "border-gray-200 focus:ring-indigo-200 focus:border-indigo-400"}`} />
+                <input type="text" value={form.poRef} onChange={(e) => setForm(prev => ({ ...prev, poRef: e.target.value }))} placeholder="เลขที่ใบ PO" className={`w-full px-3 py-2.5 border rounded-xl text-sm focus:ring-2 outline-none disabled:bg-gray-100 disabled:text-gray-500 ${formErrors.poRef ? "border-red-500 bg-red-50 focus:border-red-500 focus:ring-red-200" : "border-gray-200 focus:ring-indigo-200 focus:border-indigo-400"}`} />
               </div>
+              </fieldset>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -508,14 +533,18 @@ export default function SalesRecordEditModal({
                 <label className="block text-sm font-semibold text-gray-700 mb-1.5">อ้างอิงใบส่งสินค้า</label>
                 <input type="text" value={form.deliveryRef} onChange={(e) => setForm(prev => ({ ...prev, deliveryRef: e.target.value }))} placeholder="เลขที่ใบส่งสินค้า" className="w-full px-3 py-2.5 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-indigo-200 focus:border-indigo-400 outline-none" />
               </div>
+              <fieldset disabled={locked} className="contents">
               <div>
                 <label className="block text-sm font-semibold text-gray-700 mb-1.5">อ้างอิงใบ Invoice</label>
-                <input type="text" value={form.invoiceRef} onChange={(e) => setForm(prev => ({ ...prev, invoiceRef: e.target.value }))} placeholder="เลขที่ใบ Invoice" className={`w-full px-3 py-2.5 border rounded-xl text-sm focus:ring-2 outline-none ${formErrors.invoiceRef ? "border-red-500 bg-red-50 focus:border-red-500 focus:ring-red-200" : "border-gray-200 focus:ring-indigo-200 focus:border-indigo-400"}`} />
+                <input type="text" value={form.invoiceRef} onChange={(e) => setForm(prev => ({ ...prev, invoiceRef: e.target.value }))} placeholder="เลขที่ใบ Invoice" className={`w-full px-3 py-2.5 border rounded-xl text-sm focus:ring-2 outline-none disabled:bg-gray-100 disabled:text-gray-500 ${formErrors.invoiceRef ? "border-red-500 bg-red-50 focus:border-red-500 focus:ring-red-200" : "border-gray-200 focus:ring-indigo-200 focus:border-indigo-400"}`} />
               </div>
+              </fieldset>
+              <fieldset disabled={locked} className="contents">
               <div>
                 <label className="block text-sm font-semibold text-gray-700 mb-1.5">อ้างอิงใบเสร็จ</label>
-                <input type="text" value={form.receiptRef} onChange={(e) => setForm(prev => ({ ...prev, receiptRef: e.target.value }))} placeholder="เลขที่ใบเสร็จ" className="w-full px-3 py-2.5 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-indigo-200 focus:border-indigo-400 outline-none" />
+                <input type="text" value={form.receiptRef} onChange={(e) => setForm(prev => ({ ...prev, receiptRef: e.target.value }))} placeholder="เลขที่ใบเสร็จ" className="w-full px-3 py-2.5 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-indigo-200 focus:border-indigo-400 outline-none disabled:bg-gray-100 disabled:text-gray-500" />
               </div>
+              </fieldset>
             </div>
 
             {form.saleType === "equipment" && (

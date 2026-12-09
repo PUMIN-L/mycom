@@ -467,3 +467,54 @@ describe('SalesTable — reading and using it', () => {
     expect(setRecordSearch).toHaveBeenLastCalledWith('INV-9');
   });
 });
+
+// A sale an accounting document made belongs to that document: no delete (the
+// invoice would be left without its sale), a link to it instead; a credit
+// note's negative sale cannot be edited here at all (the server refuses it).
+describe('SalesTable — sales an accounting document made', () => {
+  const INV = { id: 'inv-1', docType: 'INV', docNo: 'INV-2026-0007' };
+  const CN = { id: 'cn-1', docType: 'CN', docNo: 'CN-2026-0002' };
+  const editButton = () => screen.queryByRole('button', { name: 'แก้ไข' });
+  const deleteButton = () => screen.queryByTitle('ลบรายการ');
+
+  it('takes the delete button off an invoice sale and puts a link to the invoice in its place', () => {
+    const { onView } = renderTable({ records: [makeRecord({ accountingDoc: INV })] });
+    expect(deleteButton()).toBeNull();
+    // Editing stays: costs are typed into an invoice's sale afterwards.
+    expect(editButton()).not.toBeNull();
+    const chip = screen.getByRole('link', { name: 'INV-2026-0007' });
+    expect(chip.getAttribute('href')).toBe('/accounting/invoices/inv-1');
+    expect(chip.getAttribute('title')).toBe('ดูเอกสารในระบบบัญชี');
+    // Following it does not open the sale's window as well.
+    fireEvent.click(chip);
+    expect(onView).not.toHaveBeenCalled();
+  });
+
+  it('names the document by its type when it has no number yet', () => {
+    renderTable({ records: [makeRecord({ id: 'a', accountingDoc: { ...INV, docNo: null } }), makeRecord({ id: 'b', accountingDoc: { ...CN, docNo: null } })] });
+    expect(screen.getByRole('link', { name: 'ใบแจ้งหนี้' }).getAttribute('href')).toBe('/accounting/invoices/inv-1');
+    expect(screen.getByRole('link', { name: 'ใบลดหนี้' }).getAttribute('href')).toBe('/accounting/credit-notes/cn-1');
+  });
+
+  it('gives a credit note\'s sale neither แก้ไข nor delete — only the link to the credit note', () => {
+    renderTable({ records: [makeRecord({ totalAmount: -1000, costAmount: 0, accountingDoc: CN })] });
+    expect(editButton()).toBeNull();
+    expect(deleteButton()).toBeNull();
+    expect(screen.getByRole('link', { name: 'CN-2026-0002' }).getAttribute('href')).toBe('/accounting/credit-notes/cn-1');
+  });
+
+  it('reads a negative total as a credit note too, whatever the link says', () => {
+    renderTable({ records: [makeRecord({ totalAmount: '-1000.00' as never, accountingDoc: null })] });
+    expect(editButton()).toBeNull();
+  });
+
+  it('leaves a sale no document made with both buttons and no link', () => {
+    renderTable({ records: [makeRecord({ accountingDoc: null })] });
+    expect(editButton()).not.toBeNull();
+    expect(deleteButton()).not.toBeNull();
+    expect(screen.queryByRole('link')).toBeNull();
+    // ...and one from a list that does not carry the field at all.
+    renderTable({ records: [makeRecord({ id: 'old' })] });
+    expect(screen.getAllByTitle('ลบรายการ').length).toBe(2);
+  });
+});

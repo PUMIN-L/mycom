@@ -14,6 +14,8 @@ import type { SalesRecord } from "../../../lib/types";
 import { query } from "../../../lib/db";
 import { isValidDateString } from "../../../lib/dateFormat";
 import { saleNumbersError } from "../../../lib/saleInput";
+import { isAccountingEnabled } from "../../../lib/accounting/flags";
+import { ACCOUNTING_ONLY_SALE_MESSAGE } from "../../../lib/saleAccountingLock";
 
 /**
  * Sale payload. Two accepted shapes, both ending in the SAME atomic write:
@@ -194,6 +196,13 @@ export const POST = withRoute(
   "บันทึกยอดขายไม่สำเร็จ",
   async (request: NextRequest) => {
     await requireAuth();
+    // With the accounting module on, a sale IS an issued invoice: issuing one
+    // records the sale by itself, so a hand-typed one would count twice (and
+    // belong to no document). Refused before the body is even read. The module
+    // off (the live site before go-live) still takes the dashboard's own form.
+    if (isAccountingEnabled()) {
+      return NextResponse.json({ error: ACCOUNTING_ONLY_SALE_MESSAGE }, { status: 409 });
+    }
     const body = (await request.json()) as SaleBody;
 
     if (!body.saleDate || !/^\d{4}-\d{2}-\d{2}$/.test(body.saleDate)) {

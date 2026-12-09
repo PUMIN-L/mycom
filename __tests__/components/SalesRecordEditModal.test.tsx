@@ -217,3 +217,107 @@ describe('SalesRecordEditModal — saving the costs', () => {
     expect(onSaveSuccess).toHaveBeenCalledTimes(1);
   });
 });
+
+/**
+ * A sale an invoice made belongs to the invoice (the CRM alerts page opens this
+ * same form): what the accounting module owns is locked and said so, what it
+ * does not own (costs, delivery note, note, serials) stays — and a cost-only
+ * save is not blocked by the PO number or the warranty dates the invoice's sale
+ * never carried.
+ */
+describe('SalesRecordEditModal — a sale an accounting document made', () => {
+  const alertSpy = vi.fn();
+  // The invoice made it: no PO typed on the sale, no warranty dates on the sale itself.
+  const LINKED = {
+    ...RECORD,
+    id: 'rec-inv',
+    poRef: '',
+    invoiceRef: 'INV-2026-0007',
+    receiptRef: 'RC-1',
+    warrantyStartDate: null,
+    warrantyEndDate: null,
+    accountingDoc: { id: 'inv-1', docType: 'INV', docNo: 'INV-2026-0007' },
+  };
+
+  function install(record: unknown = LINKED, items: unknown[] = [MULTI_LINE_ITEMS[1]]) {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/costs/sync')) return { ok: true, status: 200, json: async () => ({}) } as Response;
+      if (url.endsWith('/items')) return { ok: true, json: async () => ({ items }) } as Response;
+      if (url.endsWith('/costs')) return { ok: true, json: async () => ({ items: [] }) } as Response;
+      if (init?.method === 'PUT') return { ok: true, status: 200, json: async () => record } as Response;
+      return { ok: true, json: async () => record } as Response;
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    return fetchMock;
+  }
+  const open = (onSaveSuccess = vi.fn()) =>
+    render(<SalesRecordEditModal editingId="rec-inv" onClose={vi.fn()} onSaveSuccess={onSaveSuccess} {...LOOKUPS} />);
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubGlobal('alert', alertSpy);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('says where the sale came from and what is still editable, with a link to the document', async () => {
+    install();
+    open();
+    const banner = await screen.findByTestId('sale-accounting-lock');
+    expect(banner.textContent).toContain('ยอดขายนี้มาจากใบแจ้งหนี้ INV-2026-0007');
+    expect(banner.textContent).toContain('แก้ได้ที่ระบบบัญชีเท่านั้น — ที่นี่แก้ได้เฉพาะ ต้นทุน หมายเหตุ เลขใบส่งของ การรับประกัน และ Serial');
+    expect(screen.getByRole('link', { name: 'เปิดใบแจ้งหนี้' })).toHaveAttribute('href', '/accounting/invoices/inv-1');
+  });
+
+  it('locks what the invoice owns and leaves costs, delivery note and serials editable', async () => {
+    install();
+    open();
+    await screen.findByTestId('sale-accounting-lock');
+    expect(screen.getByLabelText(/ขายเครื่อง/)).toBeDisabled();
+    expect(screen.getByLabelText(/ขายงาน Service/)).toBeDisabled();
+    expect(screen.getByDisplayValue('Scale B')).toBeDisabled(); // ชื่อสินค้าที่แสดง
+    expect(screen.getByPlaceholderText('1')).toBeDisabled(); // จำนวน
+    expect(screen.getByDisplayValue('50,000')).toBeDisabled(); // ราคาต่อหน่วย
+    expect(screen.getByDisplayValue('80,000')).toBeDisabled(); // ยอดรวม
+    expect(screen.getByPlaceholderText('เลขที่ใบ PO')).toBeDisabled();
+    expect(screen.getByPlaceholderText('เลขที่ใบ Invoice')).toBeDisabled();
+    expect(screen.getByPlaceholderText('เลขที่ใบเสร็จ')).toBeDisabled();
+    expect(screen.getByRole('button', { name: /สมชาย/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /คุณเอ/ })).toBeDisabled();
+
+    expect(screen.getByPlaceholderText('เลขที่ใบส่งสินค้า')).not.toBeDisabled();
+    expect(screen.getByPlaceholderText('เลขที่ใบเสนอราคา')).not.toBeDisabled();
+    expect(screen.getByRole('button', { name: /เปิด ตัวช่วยคำนวณต้นทุน/ })).not.toBeDisabled();
+    expect(screen.getAllByPlaceholderText('Serial Number...')[0]).not.toBeDisabled();
+  });
+
+  it('saves a cost-only edit: the empty PO and the warranty dates it never had do not stop it', async () => {
+    const fetchMock = install();
+    const onSaveSuccess = vi.fn();
+    open(onSaveSuccess);
+    await screen.findByTestId('sale-accounting-lock');
+    fireEvent.click(screen.getByRole('button', { name: 'บันทึกข้อมูล' }));
+    await waitFor(() => expect(onSaveSuccess).toHaveBeenCalled());
+    expect(alertSpy).not.toHaveBeenCalled();
+    expect(fetchMock.mock.calls.some(([u, i]) => String(u) === '/api/admin/sales/rec-inv' && (i as RequestInit)?.method === 'PUT')).toBe(true);
+  });
+
+  it('does not show the multi-line banner on top of it', async () => {
+    install(LINKED, MULTI_LINE_ITEMS);
+    open();
+    await screen.findByTestId('sale-accounting-lock');
+    expect(screen.queryByText(/ใบขายนี้มีสินค้า/)).not.toBeInTheDocument();
+    expect(screen.getByPlaceholderText('1')).toBeDisabled();
+  });
+
+  it('leaves a sale no document made alone — no banner, nothing locked, the PO still required', async () => {
+    install({ ...LINKED, poRef: '', accountingDoc: null });
+    open();
+    expect(await screen.findByDisplayValue('Scale B')).not.toBeDisabled();
+    expect(screen.queryByTestId('sale-accounting-lock')).not.toBeInTheDocument();
+    expect(screen.getByPlaceholderText('เลขที่ใบ PO')).not.toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'บันทึกข้อมูล' }));
+    await waitFor(() => expect(alertSpy).toHaveBeenCalledWith('กรุณากรอกข้อมูลที่จำเป็นให้ครบถ้วน'));
+  });
+});

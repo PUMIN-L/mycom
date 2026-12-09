@@ -1,6 +1,8 @@
 "use client";
 import React, { useState, useEffect, useCallback } from "react";
+import Link from "next/link";
 import type { SalesRecord } from "../lib/types";
+import { accountingDocHref, accountingDocLabel, isCreditNoteSale } from "../lib/saleAccountingLock";
 import SearchableDropdown from "../components/SearchableDropdown";
 import Spinner from "../components/Spinner";
 import SearchBox from "../components/SearchBox";
@@ -593,21 +595,38 @@ export default function SalesTable({
                   </td>
                   <td className="py-3 text-right pr-2">
                     <div className="flex items-center justify-end gap-1.5">
-                      <button
-                        onClick={(e) => { e.stopPropagation(); onEdit(r); }}
-                        disabled={openingId !== null}
-                        className="px-2.5 py-1 text-xs font-semibold bg-indigo-50 text-indigo-600 hover:bg-indigo-100 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-wait"
-                        title="แก้ไขยอดขาย"
-                      >
-                        แก้ไข
-                      </button>
-                      <button
-                        onClick={(e) => { e.stopPropagation(); onDelete(r.id); }}
-                        className="p-1.5 text-gray-400 hover:text-red-600 transition-colors rounded-lg hover:bg-red-50"
-                        title="ลบรายการ"
-                      >
-                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
-                      </button>
+                      {/* A credit note's sale is never edited here (the server
+                          refuses it — the reduction belongs to the credit note). */}
+                      {!isCreditNoteSale(r) && (
+                        <button
+                          onClick={(e) => { e.stopPropagation(); onEdit(r); }}
+                          disabled={openingId !== null}
+                          className="px-2.5 py-1 text-xs font-semibold bg-indigo-50 text-indigo-600 hover:bg-indigo-100 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-wait"
+                          title="แก้ไขยอดขาย"
+                        >
+                          แก้ไข
+                        </button>
+                      )}
+                      {r.accountingDoc ? (
+                        // A sale an invoice / credit note made is cancelled with
+                        // that document, never deleted here: a link to it instead.
+                        <Link
+                          href={accountingDocHref(r.accountingDoc)}
+                          onClick={(e) => e.stopPropagation()}
+                          title="ดูเอกสารในระบบบัญชี"
+                          className="px-2 py-1 text-xs font-semibold text-sky-700 bg-sky-50 hover:bg-sky-100 rounded-lg transition-colors whitespace-nowrap"
+                        >
+                          {r.accountingDoc.docNo || accountingDocLabel(r.accountingDoc)}
+                        </Link>
+                      ) : (
+                        <button
+                          onClick={(e) => { e.stopPropagation(); onDelete(r.id); }}
+                          className="p-1.5 text-gray-400 hover:text-red-600 transition-colors rounded-lg hover:bg-red-50"
+                          title="ลบรายการ"
+                        >
+                          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>

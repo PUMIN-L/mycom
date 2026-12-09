@@ -1,6 +1,8 @@
 "use client";
 import React, { useRef } from "react";
+import Link from "next/link";
 import type { SalesRecord } from "../lib/types";
+import { accountingDocHref, accountingDocLabel, isCreditNoteSale } from "../lib/saleAccountingLock";
 import { useModalEscape } from "../components/useModalEscape";
 import { fmtThaiDate } from "./types";
 
@@ -31,6 +33,18 @@ export default function ViewRecordModal({ record, onClose, onEdit }: ViewRecordM
           </button>
         </div>
         <div className="p-6 space-y-6">
+          {record.accountingDoc && (
+            // A sale an invoice / credit note made: where it came from, and the way to it.
+            <p data-testid="sale-accounting-source" className="text-sm text-gray-600">
+              มาจาก {record.accountingDoc.docNo ? `${accountingDocLabel(record.accountingDoc)} ` : null}
+              <Link
+                href={accountingDocHref(record.accountingDoc)}
+                className="font-semibold text-sky-700 hover:text-sky-800 underline"
+              >
+                {record.accountingDoc.docNo || accountingDocLabel(record.accountingDoc)}
+              </Link>
+            </p>
+          )}
           <div className="grid grid-cols-2 gap-y-4 gap-x-6 text-sm">
             <div>
               <div className="text-gray-500 mb-1">วันที่ขาย</div>
@@ -114,16 +128,20 @@ export default function ViewRecordModal({ record, onClose, onEdit }: ViewRecordM
           <button onClick={onClose} className="px-5 py-2.5 bg-white border border-gray-200 text-gray-700 rounded-xl font-semibold hover:bg-gray-50 hover:border-gray-300 transition-all text-sm shadow-sm">
             ปิด
           </button>
-          <button 
-            onClick={() => {
-              onClose();
-              onEdit(record);
-            }} 
-            className="px-5 py-2.5 bg-indigo-600 text-white rounded-xl font-semibold hover:bg-indigo-700 transition-all text-sm flex items-center gap-2 shadow-sm"
-          >
-            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" /></svg>
-            แก้ไขยอดขาย
-          </button>
+          {/* Never for a credit note's sale: its reduction belongs to the credit
+              note, and the server refuses the edit. */}
+          {!isCreditNoteSale(record) && (
+            <button
+              onClick={() => {
+                onClose();
+                onEdit(record);
+              }}
+              className="px-5 py-2.5 bg-indigo-600 text-white rounded-xl font-semibold hover:bg-indigo-700 transition-all text-sm flex items-center gap-2 shadow-sm"
+            >
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" /></svg>
+              แก้ไขยอดขาย
+            </button>
+          )}
         </div>
       </div>
     </div>

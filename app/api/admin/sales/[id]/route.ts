@@ -6,8 +6,10 @@ import {
   getSalesRecord,
   updateSalesRecord,
   deleteSalesRecord,
+  accountingDocsOf,
   SaleScalarsNotAttributableError,
 } from "../../../../lib/salesDashboardStore";
+import { saleDeleteRefusal } from "../../../../lib/saleAccountingLock";
 import {
   syncEquipmentRowsForSalesRecord,
   cleanupEquipmentsForSalesRecord,
@@ -128,20 +130,29 @@ export const PUT = withRoute(
       const qty = Math.max(1, Math.min(50, Number(body.qty || updated.qty) || 1));
       const trimmedRows = equipmentRows.slice(0, qty);
       try {
-        await syncEquipmentRowsForSalesRecord(id, trimmedRows, {
-          customerId,
-          productId: body.productId || updated.productId || "",
-          productName: body.productName || updated.productName || "",
-          quotationNumber: body.quotationRef || updated.quotationRef || "",
-          warrantyCertNumber: "",
-          warrantyType: "",
-          warrantyStartDate: body.warrantyStartDate || updated.warrantyStartDate || null,
-          warrantyEndDate: body.warrantyEndDate || updated.warrantyEndDate || null,
-          // Only ever reaches a BRAND-NEW machine: the sync no longer writes
-          // status onto an existing row, so a re-save cannot resurrect a
-          // machine someone marked หมดอายุ.
-          status: "Active",
-        });
+        await syncEquipmentRowsForSalesRecord(
+          id,
+          trimmedRows,
+          {
+            customerId,
+            productId: body.productId || updated.productId || "",
+            productName: body.productName || updated.productName || "",
+            quotationNumber: body.quotationRef || updated.quotationRef || "",
+            warrantyCertNumber: "",
+            warrantyType: "",
+            warrantyStartDate: body.warrantyStartDate || updated.warrantyStartDate || null,
+            warrantyEndDate: body.warrantyEndDate || updated.warrantyEndDate || null,
+            // Only ever reaches a BRAND-NEW machine: the sync no longer writes
+            // status onto an existing row, so a re-save cannot resurrect a
+            // machine someone marked หมดอายุ.
+            status: "Active",
+          },
+          undefined,
+          // A sale an accounting document made owns its product: the sale's
+          // "main" line is the largest-amount one and may be a SERVICE, whose
+          // product the template would otherwise stamp on every machine.
+          { keepModels: !!updated.accountingDoc }
+        );
       } catch (err: any) {
         console.error("syncEquipmentRowsForSalesRecord failed:", err);
         equipmentWarning = `บันทึกยอดขายสำเร็จ แต่ซิงค์อุปกรณ์ล้มเหลว: ${err.message}`;
@@ -170,6 +181,13 @@ export const DELETE = withRoute(
   async (_request: NextRequest, { params }: Ctx) => {
     await requireAuth();
     const { id } = await params;
+    // A sale an invoice (or credit note) made is cancelled with that document,
+    // never here. Asked FIRST: the machines below are unlinked before the sale
+    // goes, so a refusal after that would have detached them for nothing.
+    const doc = (await accountingDocsOf([id])).get(id);
+    if (doc) {
+      return NextResponse.json({ error: saleDeleteRefusal(doc) }, { status: 409 });
+    }
     // Clean up linked equipment records first
     try {
       await cleanupEquipmentsForSalesRecord(id);

@@ -31,3 +31,38 @@ describe("ViewRecordModal", () => {
     expect(onClose).toHaveBeenCalledTimes(2);
   });
 });
+
+// A sale an accounting document made: say where it came from, link to it, and
+// offer no edit window for a credit note's negative sale (the server refuses it).
+describe("ViewRecordModal — a sale an accounting document made", () => {
+  const withDoc = (doc: { id: string; docType: string; docNo: string | null } | null, over: Partial<SalesRecord> = {}) =>
+    ({ ...RECORD, accountingDoc: doc, ...over }) as unknown as SalesRecord;
+  const editButton = () => screen.queryByRole("button", { name: "แก้ไขยอดขาย" });
+
+  it("says it came from the invoice and links to it — and still offers แก้ไขยอดขาย (the costs are typed there)", () => {
+    render(<ViewRecordModal record={withDoc({ id: "inv-1", docType: "INV", docNo: "INV-2026-0007" })} onClose={vi.fn()} onEdit={vi.fn()} />);
+    expect(screen.getByTestId("sale-accounting-source").textContent).toBe("มาจาก ใบแจ้งหนี้ INV-2026-0007");
+    const link = screen.getByRole("link", { name: "INV-2026-0007" });
+    expect(link.getAttribute("href")).toBe("/accounting/invoices/inv-1");
+    expect(editButton()).not.toBeNull();
+  });
+
+  it("hides แก้ไขยอดขาย for a credit note's sale, and links to the credit note", () => {
+    render(<ViewRecordModal record={withDoc({ id: "cn-1", docType: "CN", docNo: "CN-2026-0002" }, { totalAmount: -1000 })} onClose={vi.fn()} onEdit={vi.fn()} />);
+    expect(editButton()).toBeNull();
+    expect(screen.getByTestId("sale-accounting-source").textContent).toBe("มาจาก ใบลดหนี้ CN-2026-0002");
+    expect(screen.getByRole("link", { name: "CN-2026-0002" }).getAttribute("href")).toBe("/accounting/credit-notes/cn-1");
+  });
+
+  it("reads a negative total as a credit note even with no document attached", () => {
+    render(<ViewRecordModal record={withDoc(null, { totalAmount: -50 })} onClose={vi.fn()} onEdit={vi.fn()} />);
+    expect(editButton()).toBeNull();
+  });
+
+  it("says nothing of a document for a sale none made", () => {
+    render(<ViewRecordModal record={withDoc(null)} onClose={vi.fn()} onEdit={vi.fn()} />);
+    expect(screen.queryByTestId("sale-accounting-source")).toBeNull();
+    expect(screen.queryByRole("link")).toBeNull();
+    expect(editButton()).not.toBeNull();
+  });
+});
