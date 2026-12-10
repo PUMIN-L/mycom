@@ -351,8 +351,10 @@ describe("voiding an invoice", () => {
     override = (path) => (path === "/api/accounting/documents/inv1" ? json({ document: { ...INVOICE, status: "void", voidReason: "ออกผิดลูกค้า" }, seller: SELLER, impact: IMPACT }) : undefined);
     render(<InvoiceDocumentPage />);
     expect(await screen.findByText("ใบแจ้งหนี้นี้ถูกยกเลิกแล้ว")).toBeInTheDocument();
-    // Printed, it says so across it.
-    expect(screen.getByTestId("invoice-void-mark")).toHaveTextContent("ยกเลิก");
+    // Printed, it says so across it — on the original and on the copy (one print holds both).
+    const marks = screen.getAllByTestId("invoice-void-mark");
+    expect(marks).toHaveLength(2);
+    for (const mark of marks) expect(mark).toHaveTextContent("ยกเลิก");
     expect(screen.getByText("เหตุผล: ออกผิดลูกค้า")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "ยกเลิกใบแจ้งหนี้" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "ออกใบลดหนี้" })).not.toBeInTheDocument();

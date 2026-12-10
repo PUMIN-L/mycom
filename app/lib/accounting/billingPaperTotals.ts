@@ -38,6 +38,8 @@ export interface PaperLineIn {
   discountSatang: number;
   /** The line's own withholding rate (%) — only a note of typed items has one (see `PaperInvoiceIn.lineWht`); null / absent = none. */
   whtPercent?: number | null;
+  /** Lines printed under the item's name, one each (an invoice's serial numbers: "S/N: A1, A2"); absent / empty = none. */
+  detailLines?: string[];
 }
 
 /** What the paper prints of a billed invoice: its own figures (BEFORE any credit note) and its items. */
@@ -86,6 +88,8 @@ export interface PaperRow {
   /** "{rate} %" for a service when the customer withholds, else "ไม่หัก" — on a note of typed items, the line's own rate. */
   whtText: string;
   valueSatang: number;
+  /** Printed under the name, one per line — present only when the item has some. */
+  detailLines?: string[];
 }
 
 export interface PaperGroup {
@@ -162,6 +166,7 @@ export function billingPaperFigures(invoices: readonly PaperInvoiceIn[], whtPerc
       vatText: inv.vatRate > 0 ? `${inv.vatRate} %` : "-",
       whtText: inv.lineWht ? lineWhtText(l.whtPercent) : l.lineType === "service" && rate > 0 ? `${rate} %` : "ไม่หัก",
       valueSatang: lineAmountSatang(l),
+      ...(l.detailLines && l.detailLines.length > 0 ? { detailLines: [...l.detailLines] } : {}),
     })),
   }));
 

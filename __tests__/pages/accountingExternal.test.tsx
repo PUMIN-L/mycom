@@ -134,6 +134,13 @@ describe("an outside invoice's page", () => {
     render(<InvoiceDocumentPage />);
     expect(await screen.findByTestId("external-banner")).toHaveTextContent("ต้นฉบับเก็บไว้ที่: แฟ้มใบกำกับ 2569 ตู้ 2");
     expect(screen.queryByRole("button", { name: "พิมพ์ต้นฉบับ" })).toBeNull();
+    // No print button at all — and the paper is only looked at: not a print root (Ctrl+P prints the page as it is), no copy.
+    expect(screen.queryByRole("button", { name: "พิมพ์ / บันทึก PDF" })).toBeNull();
+    expect(screen.queryByText(/Save as PDF/)).toBeNull();
+    await screen.findByTestId("invoice-paper");
+    expect(document.querySelector("[data-print-root]")).toBeNull();
+    expect(screen.queryByTestId("invoice-copy-duplicate")).toBeNull();
+    expect(screen.queryByTestId("invoice-copy-label")).toBeNull();
   });
 
   it("fixes a typo in the number — only with a reason", async () => {

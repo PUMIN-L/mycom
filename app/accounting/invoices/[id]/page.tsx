@@ -8,18 +8,20 @@ import AccountingFrame from "../../AccountingFrame";
 import StatusBadge from "../../StatusBadge";
 import DocumentDeleteDialog, { type DeletionImpactView } from "../../DocumentDeleteDialog";
 import InvoiceEditor, { type EditorDocument } from "../InvoiceEditor";
-import InvoicePaper, { type PaperDocument } from "../InvoicePaper";
+import InvoicePaper, { type InvoicePaperHandle, type PaperDocument } from "../InvoicePaper";
 import Spinner from "../../../components/Spinner";
 import { errorMessageOf } from "../../../lib/apiErrorMessage";
 import { bangkokDateString, formatDisplayDate, formatDisplayDateTime, isValidDateString, toLocalDateString } from "../../../lib/dateFormat";
 import { BILLING_REMINDER_LEAD_DAYS } from "../../../lib/alertThresholds";
 import DatePicker from "../../../components/DatePicker";
 import { formatSatang } from "../../../lib/accounting/money";
+import { paperFileBase } from "../../../lib/accounting/billingFileName";
 import { displayStatusOf } from "../../../lib/accounting/invoiceRules";
 import type { AccountingSettings, AuditEntry, BankAccount, SellerProfile } from "../../../lib/accounting/types";
 import { deliveryOrderOf, useOrderDetail } from "../../sales-orders/orderClient";
 import { useAccountingLookups } from "../../useAccountingLookups";
 import { useAccountingSettings } from "../../useAccountingSettings";
+import { usePrintFileTitle } from "../../usePrintFileTitle";
 import PaymentDialog, { type RecordedPaymentView } from "../../payments/PaymentDialog";
 import PaymentsPanel, { useInvoicePayments } from "../../payments/PaymentsPanel";
 import VoidDocumentDialog from "../../VoidDocumentDialog";
@@ -47,6 +49,8 @@ interface Loaded {
   document: LoadedDocument;
   seller: SellerProfile | null;
   impact: DeletionImpactView;
+  /** What the paper prints that the document does not hold: ผู้ขาย's name and the customer's usual withholding rate. */
+  paper?: { salespersonName: string; whtPercent: number };
   /** The billing notes it is on (step 7). */
   billingNotes?: { id: string; docNo: string | null; issueDate: string }[];
   /** The ใบวางบิล of typed items it was made from (its relatedDocId) — absent when it was not. */
@@ -59,7 +63,7 @@ export default function InvoiceDocumentPage() {
   const { id } = useParams<{ id: string }>();
   const [title, setTitle] = useState("ใบแจ้งหนี้");
   return (
-    <AccountingFrame tab="invoices" title={title}>
+    <AccountingFrame tab="invoices" title={title} wide>
       <InvoiceDocument id={String(id)} onTitle={setTitle} />
     </AccountingFrame>
   );
@@ -131,7 +135,7 @@ function InvoiceDocument({ id, onTitle }: { id: string; onTitle: (title: string)
     );
   }
 
-  const { document: doc, seller, impact, billingNotes = [], credit, fromBillingNote } = state;
+  const { document: doc, seller, impact, paper, billingNotes = [], credit, fromBillingNote } = state;
   const { settings: accSettings } = settings.state;
   const label = doc.docNo ?? "ร่างใบแจ้งหนี้";
   const deleteDialog = deleting && (
@@ -168,6 +172,7 @@ function InvoiceDocument({ id, onTitle }: { id: string; onTitle: (title: string)
       <IssuedView
         doc={doc}
         seller={seller}
+        paper={paper}
         billingNotes={billingNotes}
         fromBillingNote={fromBillingNote}
         credit={credit ?? { creditNotes: [], refundDueSatang: 0 }}
@@ -356,6 +361,7 @@ function FromBillingNoteLink({ note }: { note: { id: string; docNo: string | nul
 function IssuedView({
   doc,
   seller,
+  paper,
   billingNotes,
   fromBillingNote,
   credit,
@@ -365,6 +371,8 @@ function IssuedView({
 }: {
   doc: LoadedDocument;
   seller: SellerProfile | null;
+  /** ผู้ขาย's name and the customer's usual withholding rate — absent from an older answer. */
+  paper?: { salespersonName: string; whtPercent: number };
   billingNotes: { id: string; docNo: string | null; issueDate: string }[];
   fromBillingNote?: { id: string; docNo: string | null };
   credit: { creditNotes: { id: string; docNo: string | null; status: string; issueDate: string; totalSatang: number }[]; refundDueSatang: number };
@@ -375,7 +383,7 @@ function IssuedView({
 }) {
   const external = doc.source === "external";
   const [editingReference, setEditingReference] = useState(false);
-  const [copyLabel, setCopyLabel] = useState<"ต้นฉบับ" | "สำเนา">("ต้นฉบับ");
+  const paperRef = useRef<InvoicePaperHandle>(null);
   const [audit, setAudit] = useState<AuditEntry[] | null>(null);
   const [paying, setPaying] = useState(false);
   const [recorded, setRecorded] = useState<RecordedPaymentView | null>(null);
@@ -417,10 +425,19 @@ function IssuedView({
     onChanged();
   };
 
-  // Print after the label has been drawn on the paper.
-  const printAs = (label: "ต้นฉบับ" | "สำเนา") => {
-    setCopyLabel(label);
-    setTimeout(() => window.print(), 50);
+  // ── Printing: one button, ต้นฉบับ + สำเนา in one file, named {us}_{number}_{customer}_{ชื่องาน} ──
+  // Chrome names the PDF after document.title (see usePrintFileTitle). An outside document prints nothing here.
+  const fileBase = external
+    ? ""
+    : paperFileBase({ sellerName: seller?.name ?? "", docNo: doc.docNo, buyerName: doc.buyerName, projectName: doc.projectName, fallback: "ใบแจ้งหนี้" });
+  const markPrintTitle = usePrintFileTitle(fileBase);
+  const print = () => {
+    markPrintTitle(); // some browsers read the title before `beforeprint` has run
+    // The paper cuts itself into sheets from what it measured in the real font: make sure that is done
+    // (usually it is, and this is synchronous) — if the font is still arriving, wait for it, then print.
+    const ready = paperRef.current?.prepareForPrint();
+    if (ready) void ready.then(() => window.print(), () => window.print());
+    else window.print();
   };
 
   return (
@@ -433,9 +450,10 @@ function IssuedView({
           </div>
         )}
         <InvoicePaper
-          doc={doc}
+          ref={paperRef}
+          doc={{ ...doc, salespersonName: paper?.salespersonName ?? "" }}
           seller={seller ?? { name: "", address: "", taxId: "", branchCode: "", phone: "", email: "" }}
-          copyLabel={external ? null : copyLabel}
+          whtPercent={paper?.whtPercent ?? 0}
           printable={!external}
           voided={doc.status === "void"}
         />
@@ -509,15 +527,10 @@ function IssuedView({
             </button>
           ) : (
             <>
-              <div className="grid grid-cols-2 gap-2 pt-1">
-                <button type="button" onClick={() => printAs("ต้นฉบับ")} className="px-3 py-2.5 rounded-xl bg-sky-600 text-white font-semibold hover:bg-sky-700">
-                  พิมพ์ต้นฉบับ
-                </button>
-                <button type="button" onClick={() => printAs("สำเนา")} className="px-3 py-2.5 rounded-xl border border-sky-200 text-sky-700 font-semibold hover:bg-sky-50">
-                  พิมพ์สำเนา
-                </button>
-              </div>
-              <p className="text-xs text-gray-500">เลือกเครื่องพิมพ์ «Save as PDF» เพื่อบันทึกเป็นไฟล์ PDF</p>
+              <button type="button" onClick={print} title="ต้นฉบับ + สำเนา ในไฟล์เดียว" className="w-full px-3 py-2.5 rounded-xl bg-sky-600 text-white font-semibold hover:bg-sky-700">
+                พิมพ์ / บันทึก PDF
+              </button>
+              <p className="text-xs text-gray-500">ได้ต้นฉบับ + สำเนาในไฟล์เดียว — เลือกเครื่องพิมพ์ «Save as PDF» เพื่อบันทึกเป็นไฟล์ PDF</p>
             </>
           )}
         </div>

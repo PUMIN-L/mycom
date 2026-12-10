@@ -54,6 +54,7 @@ import {
   recordExternalInvoice,
   replaceLines,
   updateExternalReference,
+  invoicePaperExtras,
   peekNextDocNo,
   saleInputFromInvoice,
   updateInvoiceDraft,
@@ -1270,5 +1271,42 @@ describe("listAccDocuments — onBillingNote also counts an invoice made from an
     ], []] as never);
     const rows = await listAccDocuments({ type: "INV" });
     expect(rows.map((r) => r.onBillingNote)).toEqual([true, false]);
+  });
+});
+
+// What an invoice's paper prints that the document itself does not hold (the owner's FlowAccount invoice sample):
+// ผู้ขาย (the salesperson's name) and the customer company's usual withholding rate — the same two reads the billing note's paper makes.
+describe("invoicePaperExtras", () => {
+  const sqlOf = () => vi.mocked(query).mock.calls.map(([sql]) => String(sql));
+
+  it("is the salesperson's name, trimmed, and the company's usual withholding rate, as a number", async () => {
+    vi.mocked(query).mockImplementation(router([
+      [/FROM salespeople WHERE id = \? LIMIT 1/, () => [{ name: "  Pumin Lomwong " }]],
+      [/FROM companies WHERE id = \? LIMIT 1/, () => [{ whtPercent: "3.00" }]],
+    ]) as never);
+    expect(await invoicePaperExtras({ salespersonId: "sp1", companyId: "co1" })).toEqual({ salespersonName: "Pumin Lomwong", whtPercent: 3 });
+    const calls = vi.mocked(query).mock.calls;
+    expect(calls.find(([sql]) => /FROM salespeople/.test(String(sql)))![1]).toEqual(["sp1"]);
+    expect(calls.find(([sql]) => /FROM companies/.test(String(sql)))![1]).toEqual(["co1"]);
+    expect(sqlOf().some((sql) => /SELECT name FROM salespeople/.test(sql))).toBe(true);
+    expect(sqlOf().some((sql) => /SELECT whtPercent FROM companies/.test(sql))).toBe(true);
+  });
+
+  it("no salesperson and no company on the document: nothing is read — a blank name and no withholding", async () => {
+    expect(await invoicePaperExtras({ salespersonId: "", companyId: "" })).toEqual({ salespersonName: "", whtPercent: 0 });
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it("one that is not found (deleted since), or a company with no rate: a blank name / 0", async () => {
+    vi.mocked(query).mockImplementation(router([
+      [/FROM salespeople/, () => []],
+      [/FROM companies/, () => [{ whtPercent: null }]],
+    ]) as never);
+    expect(await invoicePaperExtras({ salespersonId: "gone", companyId: "co1" })).toEqual({ salespersonName: "", whtPercent: 0 });
+  });
+
+  it("a rate with decimals stays as it is (1.5)", async () => {
+    vi.mocked(query).mockImplementation(router([[/FROM companies/, () => [{ whtPercent: "1.50" }]]]) as never);
+    expect(await invoicePaperExtras({ salespersonId: "", companyId: "co1" })).toEqual({ salespersonName: "", whtPercent: 1.5 });
   });
 });

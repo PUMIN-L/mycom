@@ -366,3 +366,22 @@ describe("an invoice without lines (nothing to list)", () => {
     expect(f.rows.at(-1)).toMatchObject({ key: "payable", amountSatang: 0 });
   });
 });
+
+// The invoice's own paper (the owner's FlowAccount invoice sample) prints lines under an item's name — its serial numbers.
+describe("an item's detail lines", () => {
+  it("are passed through to its row, in order; an item with none has no detailLines at all", () => {
+    const withDetail: PaperLineIn = { ...goods("เครื่อง Thickness", 1, 1_500_000), detailLines: ["S/N: A1, A2", "รับประกัน 12 เดือน"] };
+    const f = billingPaperFigures([invoice("1", [withDetail, goods("ปากกา", 1, 10_000), { ...service("ค่าติดตั้ง", 1, 5_000), detailLines: [] }])], 0);
+    const [a, b, c] = f.groups[0].rows;
+    expect(a.detailLines).toEqual(["S/N: A1, A2", "รับประกัน 12 เดือน"]);
+    expect(b).not.toHaveProperty("detailLines");
+    expect(c).not.toHaveProperty("detailLines");
+  });
+
+  it("change nothing in the money", () => {
+    const plain = billingPaperFigures([invoice("1", [goods("เครื่อง", 1, 1_500_000)])], 3);
+    const detailed = billingPaperFigures([invoice("1", [{ ...goods("เครื่อง", 1, 1_500_000), detailLines: ["S/N: A1"] }])], 3);
+    expect(detailed.rows).toEqual(plain.rows);
+    expect(detailed.payableSatang).toBe(plain.payableSatang);
+  });
+});

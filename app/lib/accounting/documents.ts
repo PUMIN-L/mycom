@@ -257,6 +257,26 @@ export async function setInvoiceBillingDate(id: string, billingDate: string | nu
   return (await getAccDocument(id))!;
 }
 
+/**
+ * What an invoice's paper prints that the document itself does not hold (the owner's FlowAccount invoice
+ * sample): ผู้ขาย — the salesperson's name, "" when none or not found — and the customer company's usual
+ * withholding rate (0 when none), which the paper's หัก ณ ที่จ่าย column and totals use. The same two reads
+ * the billing note's paper makes (billingNotes.ts).
+ */
+export async function invoicePaperExtras(doc: { salespersonId: string; companyId: string }): Promise<{ salespersonName: string; whtPercent: number }> {
+  let salespersonName = "";
+  if (doc.salespersonId) {
+    const [rows] = await query<RowDataPacket[]>("SELECT name FROM salespeople WHERE id = ? LIMIT 1", [doc.salespersonId]);
+    salespersonName = str(rows[0]?.name).trim();
+  }
+  let whtPercent = 0;
+  if (doc.companyId) {
+    const [rows] = await query<RowDataPacket[]>("SELECT whtPercent FROM companies WHERE id = ? LIMIT 1", [doc.companyId]);
+    whtPercent = num(rows[0]?.whtPercent);
+  }
+  return { salespersonName, whtPercent };
+}
+
 /** The billing notes an invoice is on (not cancelled), oldest first. */
 export async function billingNotesOf(invoiceId: string): Promise<{ id: string; docNo: string | null; issueDate: string }[]> {
   const [rows] = await query<RowDataPacket[]>(

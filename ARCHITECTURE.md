@@ -1782,19 +1782,52 @@ see "The old /billing is removed" below). Files:
     unlinked. Refused while payments or other documents point at it. The
     dialog says all of this first (`deletionImpact`).
   - **Printing** is the browser's: the paper ([`InvoicePaper.tsx`](./app/accounting/invoices/InvoicePaper.tsx))
-    hides the rest of the page in print, original or copy; "Save as PDF"
-    makes the file. Nothing is stored. Every paper of the module (invoice,
+    hides the rest of the page in print; "Save as PDF" makes the file. Nothing is
+    stored. **The invoice paper is the owner's FlowAccount invoice sample
+    (2026-12-09) — the billing note's sheet in blue** (`INVOICE_BLUE` = **#2c97ce**,
+    [`billingPaperStyle.ts`](./app/accounting/billing-notes/billingPaperStyle.ts)),
+    on the shared [`SheetPaper`](./app/accounting/SheetPaper.tsx) (see §8g, "The sheet
+    machinery is shared"); `InvoicePaper` only supplies the words and the figures:
+    the title is `invoiceTitle` with the spaces round the "/" taken out
+    ("ใบส่งสินค้า/ใบแจ้งหนี้/ใบกำกับภาษี", 17 pt — `titleSize: "small"` — whenever it has a "/",
+    else the large 21 pt); under it the copy word "ต้นฉบับ (เอกสารออกเป็นชุด)" /
+    "สำเนา (เอกสารออกเป็นชุด)"; the ruled box says เลขที่ ("(ได้เลขตอนออกเอกสาร)" on a draft),
+    วันที่, เครดิต, ครบกำหนด (`billingCreditOf`) and ผู้ขาย, and **under** the box
+    ชื่องาน and PO ลูกค้า when filled (`detailsAfter`); the nine columns, a machine's
+    serial numbers as an "S/N: A1, A2" line under its name (`detailLines`, only for a line
+    ticked as a machine), the totals, หมายเหตุ and the signatures "ในนาม {customer}" /
+    ผู้รับสินค้า / บริการ and "ในนาม {us}" / ผู้อนุมัติ. The money is
+    `billingPaperFigures` over the ONE invoice (nothing credited, all of it billed), so the
+    rows read as in the sample; the **withholding** is the customer company's usual rate
+    (`companies.whtPercent`) on the SERVICES' share of the VAT base (`serviceBaseSatang`),
+    shown "{rate} %" on a service row and "ไม่หัก" on the rest. The document holds
+    neither the rate nor ผู้ขาย's name, so `GET /api/accounting/documents/[id]` answers, for an
+    INVOICE (draft too), `paper: { salespersonName, whtPercent }`
+    (`invoicePaperExtras`, [`documents.ts`](./app/lib/accounting/documents.ts) — the two reads
+    the billing note's detail makes); the page passes them in, the editor's preview takes them
+    from its lists. **One print = ต้นฉบับ then สำเนา in one file**: the page has ONE
+    button "พิมพ์ / บันทึก PDF" (the two "พิมพ์ต้นฉบับ" / "พิมพ์สำเนา" are gone) which readies the
+    sheets (`prepareForPrint`) and prints; the PDF is named
+    `{our company}_{number}_{customer}_{ชื่องาน}` (`paperFileBase`,
+    [`billingFileName.ts`](./app/lib/accounting/billingFileName.ts), the project left out when
+    blank) through [`usePrintFileTitle`](./app/accounting/usePrintFileTitle.ts) — shared with the
+    billing note's page; the page is `wide` so the sheet can grow on screen. A paper that is
+    only looked at is `printable={false}` — an invoice issued elsewhere (no print button) and the
+    editor's preview (a grey "ร่าง" stamp, no copy word): no print root, no print stylesheet and
+    no copy, so Ctrl+P there prints the page as it is. Every paper of the module (invoice,
     receipt, billing note, credit note) puts the website's own logo in front of
     our company's name ([`SellerLogo.tsx`](./app/accounting/SellerLogo.tsx) — a
     plain `<img>`, 11 mm wide, as on the quotation's paper). All four print with
-    ONE stylesheet, [`paperPrint.ts`](./app/accounting/paperPrint.ts): the PAGE has
+    ONE stylesheet, [`paperPrint.ts`](./app/accounting/paperPrint.ts) (the invoice and the billing
+    note add their sheet rules after it, `BILLING_PAPER_CSS`): the PAGE has
     no margin, so the browser has nowhere to print its date, time and page title
     (the owner, 2026-11-23); the paper keeps its 10 mm inside itself
     (`box-decoration-break: clone` repeats it on a second page where supported).
     Addresses — ours and the customer's — are spaced after each label word when
     drawn ("อำเภอเมือง" → "อำเภอ เมือง",
     [`thaiAddressSpacing.ts`](./app/lib/thaiAddressSpacing.ts)), never in the stored
-    text, so documents already issued print spaced too.
+    text, so documents already issued print spaced too (on the invoice and the billing
+    note the address also breaks to a new line at the district).
   - **The dashboard's บันทึกยอดขาย** leads to a new invoice while the module
     is on (so a sale is never typed in twice); with it off (the live site
     before go-live) the old form still records sales. The server says the same:
@@ -2146,11 +2179,18 @@ see "The old /billing is removed" below). Files:
     the fixed A4 sheets, the measuring copy, the pagination, ต้นฉบับ + สำเนา in one
     print root, the copy's corner and the screen scale all live there, given the
     words, the details rows, the signatures, the figures and ONE accent colour
-    (`idPrefix` makes every `data-testid`: "billing" gives `billing-paper` …). The
-    billing note in purple is [`BillingNotePaper.tsx`](./app/accounting/billing-notes/BillingNotePaper.tsx),
-    a thin wrapper that only supplies those (the HTML it renders is unchanged); the
-    CSS classes (`billing-paper`, `bn-…`) and `data-bn-…` markers keep their names
-    for every paper standing on it. What follows describes the paper itself.
+    (`idPrefix` makes every `data-testid`: "billing" gives `billing-paper` …). Two papers
+    stand on it: the billing note in purple,
+    [`BillingNotePaper.tsx`](./app/accounting/billing-notes/BillingNotePaper.tsx), and the
+    invoice in blue, [`InvoicePaper.tsx`](./app/accounting/invoices/InvoicePaper.tsx) (§8g,
+    "Printing") — thin wrappers that only supply those; the CSS classes (`billing-paper`,
+    `bn-…`) and `data-bn-…` markers keep their names for both. Options beyond the
+    billing note's: `copyWords` may be null (no word under the title), `printable` false (no print
+    root / print stylesheet / copy — the original's sheets only), `draft` (a grey "ร่าง" stamp on
+    every sheet, `{prefix}-draft-mark`; the cancelled stamp is `{prefix}-void-mark`),
+    `titleSize` "small" (17 pt on a 24 px line, `.bn-title-small`), `detailsAfter` (rows under the ruled box,
+    `.bn-details-after`) and an item's `detailLines` (lines under its name). What follows
+    describes the billing note's paper itself.
   - **The paper** ([`BillingNotePaper.tsx`](./app/accounting/billing-notes/BillingNotePaper.tsx),
     the owner's FlowAccount sample, 2026-12-07; no FlowAccount branding):
     our name followed by our branch, tax IDs without dashes, DD/MM/YYYY dates
@@ -2332,7 +2372,10 @@ see "The old /billing is removed" below). Files:
     prints both; the PDF's name is
     `{our company}_{number}_{customer}` ([`billingFileName.ts`](./app/lib/accounting/billingFileName.ts)),
     set as `document.title` on `beforeprint` and given back on `afterprint`
-    (as the quotation does).
+    (as the quotation does) by [`usePrintFileTitle`](./app/accounting/usePrintFileTitle.ts) —
+    listeners registered once on mount, in a LAYOUT effect (a passive one is too late on the
+    invoice's page, whose hook mounts in the same commit as the paper), the latest name read
+    from a ref another layout effect keeps current; the invoice's page uses the same hook.
   - **A note can be edited after it is made — everything until money is
     received, then only ผู้ขาย and หมายเหตุ** (owner, 2026-12-08: "แก้ได้ทุกอย่าง
     จนกว่าจะรับเงิน"). `PUT /api/accounting/billing-notes/[id]` (`updateBillingNote`;

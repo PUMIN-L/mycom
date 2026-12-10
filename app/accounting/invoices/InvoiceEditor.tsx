@@ -1252,10 +1252,14 @@ export default function InvoiceEditor({
       {showPreview && !ordering && !billing && (
         <InvoicePaper
           draft
-          copyLabel={null}
+          printable={false}
           seller={seller ?? { name: "", address: "", taxId: "", branchCode: "", phone: "", email: "" }}
+          // ผู้ขาย and the customer's usual withholding rate, as the issued paper will print them — taken from the lists the form
+          // picks from (the issued paper's page gets them from the server).
+          whtPercent={Number(lookups.companies.find((c) => c.id === input.companyId)?.whtPercent) || 0}
           doc={{
             ...input,
+            salespersonName: lookups.salespeople.find((s) => s.id === input.salespersonId)?.name ?? "",
             docNo: external ? externalFields.docNo || null : null,
             dueDate,
             creditDays: Math.max(0, input.creditDays),

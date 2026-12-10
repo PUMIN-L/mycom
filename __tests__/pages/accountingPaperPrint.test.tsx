@@ -42,7 +42,6 @@ const PAPERS: [string, () => ReactElement][] = [
       <InvoicePaper
         printable
         seller={SELLER}
-        copyLabel="ต้นฉบับ"
         doc={{
           docNo: "INV2026110001", isTaxInvoice: true, issueDate: "2026-11-19", dueDate: "2026-12-19", creditDays: 30, ...BUYER,
           customerPoNo: "v v v v", projectName: "", note: "", priceMode: "exclusive", vatRate: 7,
@@ -94,16 +93,23 @@ const PAPERS: [string, () => ReactElement][] = [
 
 afterEach(cleanup);
 
+/**
+ * The papers that stand on the shared A4 sheets (SheetPaper) — the billing note and, since the owner's FlowAccount invoice
+ * sample (2026-12-09), the invoice: the address breaks to a new line at the district, and the sheets' own rules ride after the
+ * shared print stylesheet.
+ */
+const ON_SHEETS = new Set(["invoice / tax invoice", "billing note"]);
+
 describe("the addresses on the papers: a space after each label word", () => {
   it.each(PAPERS)("%s — ours and the customer's", (name, paper) => {
     const { container } = render(paper());
     const text = container.textContent ?? "";
-    if (name === "billing note") {
-      // The billing note (round 3, 2026-12-08) breaks the address to a new line at the district; the words and spaces are the same.
+    if (ON_SHEETS.has(name)) {
+      // The billing note (round 3, 2026-12-08) and the invoice break the address to a new line at the district; the words and spaces are the same.
       expect(text).toContain("93 ถนน งามวงศ์วาน ตำบล บางเขน\nอำเภอ เมืองนนทบุรี จ. นนทบุรี 11000");
       expect(text).toContain("เลขที่ 88 หมู่ 8 ซอย 8 ถนน วงเวียนกลาง ตำบล บนบก\nอำเภอ มีไก่ จังหวัด นอนมา 88888");
     } else {
-      // Every other paper keeps its address on its own lines, as before.
+      // The receipt and the credit note keep their address on its own lines, as before.
       expect(text).toContain(OURS);
       expect(text).toContain(THEIRS);
     }
@@ -126,7 +132,7 @@ describe("no date, time or page title at the top of the printed sheet", () => {
   it.each(PAPERS)("%s prints with it", (name, paper) => {
     const { container } = render(paper());
     const styles = [...container.querySelectorAll("style")].map((s) => s.textContent);
-    // The billing note adds its own rules (its font, its two copies) AFTER the shared sheet — which stays as it is.
-    expect(styles).toEqual(name === "billing note" ? [PAPER_PRINT_CSS, BILLING_PAPER_CSS] : [PAPER_PRINT_CSS]);
+    // The papers on the shared sheets add their own rules (the font, the two copies) AFTER the shared sheet — which stays as it is.
+    expect(styles).toEqual(ON_SHEETS.has(name) ? [PAPER_PRINT_CSS, BILLING_PAPER_CSS] : [PAPER_PRINT_CSS]);
   });
 });

@@ -18,6 +18,12 @@ import { BILLING_SHEET } from "../../lib/accounting/billingPages";
 /** The sample's purple — titles and labels. One constant. */
 export const BILLING_PURPLE = "#754595";
 
+/**
+ * The blue of the owner's FlowAccount invoice sample (2026-12-09): the same sheet as the billing note's, in this colour —
+ * the title, the copy word, every label and the copy's triangle. One constant.
+ */
+export const INVOICE_BLUE = "#2c97ce";
+
 /** The sample's one rule colour: the right-hand block, the table, the totals, the signature lines. */
 export const BILLING_LINE = "#d5d5d5";
 
@@ -75,6 +81,10 @@ const A4_HEIGHT_MM = 297;
  * three groups (รวมเป็นเงิน…; the tax rows; the rows that take off) in a 230 pt
  * box on the right, the amount in words on the left 10 pt below the grand total.
  *
+ * The invoice's longer title ("ใบส่งสินค้า/ใบแจ้งหนี้/ใบกำกับภาษี") is smaller than the billing note's
+ * (`.bn-title-small`: 17 pt = 22.67 px, on a 24 px line — measured in Chrome against its sample, that keeps
+ * the title, the copy word and the details box within 0.5 pt of it); a title with a "/" asks for it.
+ *
  * Colour: the paper asks for `print-color-adjust: exact`. Chrome, with the print
  * dialog's "Background graphics" off (its default) and the default `economy`,
  * DARKENS a text colour it judges too light for a white page — the purple
@@ -97,8 +107,10 @@ export const BILLING_PAPER_CSS = `
 .billing-paper .bn-head-left img { margin-top: -4px; }
 .billing-paper .bn-body { display: flow-root; margin-top: 13.9px; }
 .billing-paper .bn-title { font-size: 28px; line-height: 1; margin-top: 12.1px; }
+.billing-paper .bn-title-small { font-size: 22.67px; line-height: 24px; }
 .billing-paper .bn-copy-word { font-size: 16px; line-height: 1; margin-top: -4.1px; }
 .billing-paper .bn-details { display: grid; grid-template-columns: 113.33px 1fr; margin-top: 9.5px; padding: 10.3px 0 8.5px 6.67px; border-top: 1px solid ${BILLING_LINE}; border-bottom: 1px solid ${BILLING_LINE}; }
+.billing-paper .bn-details-after { display: grid; grid-template-columns: 113.33px 1fr; padding: 10.3px 0 0 6.67px; }
 .billing-paper .bn-customer { margin-top: 13.5px; }
 .billing-paper .bn-items { width: 100%; table-layout: fixed; border-collapse: collapse; }
 .billing-paper .bn-items th { font-weight: 400; white-space: nowrap; padding: 3.7px 5.33px 1.9px 0; }

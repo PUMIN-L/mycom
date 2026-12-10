@@ -29,6 +29,7 @@ vi.mock("@/app/lib/accounting/documents", () => ({
   updateExternalReference: vi.fn(async () => ({ id: "x1" })),
   recentExternalNotes: vi.fn(async () => ["แฟ้ม 2569"]),
   billingNotesOf: vi.fn(async () => []),
+  invoicePaperExtras: vi.fn(async () => ({ salespersonName: "", whtPercent: 0 })),
 }));
 import * as docs from "@/app/lib/accounting/documents";
 vi.mock("@/app/lib/accounting/payments", () => ({ receiptDetail: vi.fn(async () => ({ payment: {}, invoice: {} })) }));
@@ -128,6 +129,38 @@ describe("GET /api/accounting/documents/[id]", () => {
     expect(body.creditOf).toEqual({ id: "inv1", docNo: "INV2026110001", issueDate: "2026-11-01", isTaxInvoice: true });
     expect(creditContext).not.toHaveBeenCalled();
     expect(body.credit).toBeUndefined();
+  });
+});
+
+// The invoice's paper prints ผู้ขาย and uses the customer's usual withholding rate (the owner's FlowAccount invoice sample).
+describe("GET /api/accounting/documents/[id] — the invoice's paper extras", () => {
+  const read = async (doc: Record<string, unknown>) => {
+    vi.mocked(docs.getAccDocument).mockResolvedValue({ sellerVersionId: "v0", ...doc } as never);
+    vi.mocked(docs.deletionImpact).mockResolvedValue(impact("issued") as never);
+    return (await getOne(req(`/api/accounting/documents/${String(doc.id)}`), ctx(String(doc.id)))).json();
+  };
+
+  it("an invoice answers paper: { salespersonName, whtPercent }, read for the document's salesperson and company", async () => {
+    vi.mocked(docs.invoicePaperExtras).mockResolvedValueOnce({ salespersonName: "Pumin Lomwong", whtPercent: 3 });
+    const doc = { id: "inv1", docType: "INV", status: "issued", salespersonId: "sp1", companyId: "co1" };
+    const body = await read(doc);
+    expect(docs.invoicePaperExtras).toHaveBeenCalledWith(expect.objectContaining({ salespersonId: "sp1", companyId: "co1" }));
+    expect(body.paper).toEqual({ salespersonName: "Pumin Lomwong", whtPercent: 3 });
+  });
+
+  it("a draft invoice answers it too", async () => {
+    vi.mocked(docs.invoicePaperExtras).mockResolvedValueOnce({ salespersonName: "", whtPercent: 0 });
+    const body = await read({ id: "d1", docType: "INV", status: "draft", salespersonId: "", companyId: "" });
+    expect(body.paper).toEqual({ salespersonName: "", whtPercent: 0 });
+  });
+
+  it("a receipt, a credit note and a customer PO answer no paper, and nothing is read for one", async () => {
+    for (const docType of ["RE", "CN", "SO"]) {
+      vi.mocked(docs.invoicePaperExtras).mockClear();
+      const body = await read({ id: "x1", docType, status: "issued", salespersonId: "sp1", companyId: "co1", relatedDocId: null });
+      expect(body, docType).not.toHaveProperty("paper");
+      expect(docs.invoicePaperExtras, docType).not.toHaveBeenCalled();
+    }
   });
 });
 

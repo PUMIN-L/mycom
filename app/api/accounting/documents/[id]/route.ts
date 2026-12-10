@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { withRoute, jsonError } from "../../../../lib/apiHelpers";
 import { requirePassword } from "../../../../lib/twoFactorReauth";
 import { noStoreJson, requireAccountingUser } from "../../../../lib/accounting/guard";
-import { billingNotesOf, deleteAccDocument, deletionImpact, getAccDocument, updateInvoiceDraft } from "../../../../lib/accounting/documents";
+import { billingNotesOf, deleteAccDocument, deletionImpact, getAccDocument, invoicePaperExtras, updateInvoiceDraft } from "../../../../lib/accounting/documents";
 import { cleanInvoiceInput } from "../../../../lib/accounting/invoiceRules";
 import { getSellerProfile, getSellerVersion } from "../../../../lib/accounting/settings";
 import { receiptDetail } from "../../../../lib/accounting/payments";
@@ -13,7 +13,9 @@ type Ctx = { params: Promise<{ id: string }> };
 // GET /api/accounting/documents/[id] — the document, its lines, our company
 // as it prints on it (its own version once issued; the current one on a
 // draft), and what deleting it would do. A receipt also brings the payment it
-// records and the invoice it pays (`receipt`) — it prints both.
+// records and the invoice it pays (`receipt`) — it prints both. An invoice also brings `paper`: the
+// salesperson's name and the customer's usual withholding rate, which its paper prints (the document
+// holds neither).
 export const GET = withRoute("โหลดเอกสารไม่สำเร็จ", async (_request: NextRequest, { params }: Ctx) => {
   await requireAccountingUser();
   const { id } = await params;
@@ -28,10 +30,13 @@ export const GET = withRoute("โหลดเอกสารไม่สำเ�
   const creditOf = doc.docType === "CN" && doc.relatedDocId ? await getAccDocument(doc.relatedDocId) : null;
   // An invoice made from a billing note of typed items (a draft too): which note — the page links back to it.
   const madeFrom = doc.docType === "INV" && doc.relatedDocId ? await getAccDocument(doc.relatedDocId) : null;
+  // An invoice's paper: ผู้ขาย and the customer's usual withholding rate.
+  const paper = doc.docType === "INV" ? await invoicePaperExtras(doc) : null;
   return noStoreJson({
     document: doc,
     seller,
     impact: await deletionImpact(id),
+    ...(paper ? { paper } : {}),
     ...(receipt ? { receipt } : {}),
     ...(billingNotes.length > 0 ? { billingNotes } : {}),
     ...(credit ? { credit: { creditNotes: credit.creditNotes, refundDueSatang: credit.refundDueSatang } } : {}),

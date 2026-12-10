@@ -12,6 +12,8 @@ import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import SheetPaper, { type SheetPaperHandle, type SheetPaperProps } from "@/app/accounting/SheetPaper";
 import { measureBillingPaper } from "@/app/accounting/billing-notes/measureBillingPaper";
 import { billingPaperFigures, type PaperInvoiceIn } from "@/app/lib/accounting/billingPaperTotals";
+import { BILLING_PAPER_CSS } from "@/app/accounting/billing-notes/billingPaperStyle";
+import { PAPER_PRINT_CSS } from "@/app/accounting/paperPrint";
 
 // jsdom has no layout: without a measure the paper is one sheet per copy.
 vi.mock("@/app/accounting/billing-notes/measureBillingPaper", () => ({ measureBillingPaper: vi.fn(() => null) }));
@@ -193,5 +195,201 @@ describe("SheetPaper — the handle", () => {
     render(<SheetPaper {...props()} ref={ref} />);
     expect(typeof ref.current?.prepareForPrint).toBe("function");
     await expect(Promise.resolve(ref.current!.prepareForPrint())).resolves.toBeUndefined();
+  });
+});
+
+// ── What the invoice's paper asked of it (the owner's FlowAccount invoice sample) ────────────────────────
+
+describe("SheetPaper — printable", () => {
+  it("is the default: the root is the print root, the print stylesheet rides in it, and there is a copy", () => {
+    const { container } = render(<SheetPaper {...props()} />);
+    expect(container.querySelector('[data-testid="invoice-paper"]')!.hasAttribute("data-print-root")).toBe(true);
+    expect([...container.querySelectorAll("style")].map((s) => s.textContent)).toEqual([PAPER_PRINT_CSS, BILLING_PAPER_CSS]);
+    expect(container.querySelector('[data-testid="invoice-copy-duplicate"]')).not.toBeNull();
+  });
+
+  it("false: no print root, no print stylesheet, no copy and no copy's corner — Ctrl+P prints the page as it is, not a blank sheet", () => {
+    const { container } = render(<SheetPaper {...props({ printable: false })} />);
+    expect(container.querySelector("[data-print-root]")).toBeNull();
+    // The sheet's own look is still there (without it the paper is unstyled); the rule that hides the rest of the page is not.
+    expect([...container.querySelectorAll("style")].map((s) => s.textContent)).toEqual([BILLING_PAPER_CSS]);
+    expect(container.querySelector('[data-testid="invoice-copy-duplicate"]')).toBeNull();
+    expect(container.querySelector('[data-testid="invoice-copy-corner"]')).toBeNull();
+    // The original is all there is: one sheet in jsdom, with everything on it.
+    expect(container.querySelectorAll('[data-testid="invoice-sheet"]')).toHaveLength(1);
+    expect(container.querySelector('[data-testid="invoice-copy-original"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="invoice-measurer"]')).not.toBeNull();
+    expect(container.querySelectorAll('[data-testid="invoice-signatures"]')).toHaveLength(1);
+    expect(container.querySelectorAll('[data-testid="invoice-paper-totals"]')).toHaveLength(1);
+  });
+
+  it("false and paginated: every page of the original is there, and still no copy", () => {
+    measure.mockReturnValue({ bodyTop: 300, tableHead: 30, units: [450, 450], totals: 200, note: 80 });
+    const { container } = render(<SheetPaper {...props({ printable: false })} />);
+    const sheets = container.querySelectorAll('[data-testid="invoice-sheet"]');
+    expect(sheets.length).toBeGreaterThan(1);
+    expect(container.querySelector('[data-testid="invoice-copy-duplicate"]')).toBeNull();
+    expect(sheets).toHaveLength(container.querySelectorAll('[data-testid="invoice-copy-original"] [data-testid="invoice-sheet"]').length);
+  });
+});
+
+describe("SheetPaper — copyWords", () => {
+  it("null: no word under the title on any sheet", () => {
+    const { container } = render(<SheetPaper {...props({ copyWords: null })} />);
+    expect(container.querySelector('[data-testid="invoice-copy-label"]')).toBeNull();
+    expect(container.textContent).not.toContain("ต้นฉบับ");
+    expect(container.textContent).not.toContain("สำเนา");
+    expect(container.querySelector(".bn-copy-word")).toBeNull();
+    // The rest of the heading is still there.
+    expect(original().getByText("ใบแจ้งหนี้/ใบกำกับภาษี")).toBeInTheDocument();
+    expect(original().getByText("เลขที่", { selector: "dt" })).toBeInTheDocument();
+  });
+});
+
+describe("SheetPaper — draft", () => {
+  it("every sheet — the original's and the copy's — shows a grey ร่าง stamp; the measuring copy none", () => {
+    const { container } = render(<SheetPaper {...props({ draft: true })} />);
+    for (const copy of [original(), duplicate()]) {
+      const mark = copy.getByTestId("invoice-draft-mark");
+      expect(mark).toHaveTextContent("ร่าง");
+      expect(mark.querySelector("span")!.className).toContain("text-gray-200/70");
+      expect(mark.querySelector("span")!.className).not.toContain("text-red");
+      expect(mark.getAttribute("aria-hidden")).toBe("true");
+    }
+    expect(container.querySelectorAll('[data-testid="invoice-draft-mark"]')).toHaveLength(2);
+    expect(within(container.querySelector('[data-testid="invoice-measurer"]') as HTMLElement).queryByText("ร่าง")).toBeNull();
+  });
+
+  it("not asked for: no stamp", () => {
+    const { container } = render(<SheetPaper {...props()} />);
+    expect(container.querySelector('[data-testid="invoice-draft-mark"]')).toBeNull();
+    expect(container.textContent).not.toContain("ร่าง");
+  });
+
+  it("a draft that is not printable shows it on its one sheet", () => {
+    const { container } = render(<SheetPaper {...props({ draft: true, printable: false })} />);
+    expect(container.querySelectorAll('[data-testid="invoice-draft-mark"]')).toHaveLength(1);
+  });
+});
+
+describe("SheetPaper — the void stamp's test id", () => {
+  it("is `{prefix}-void-mark`, on every sheet and not on the measuring copy", () => {
+    const { container } = render(<SheetPaper {...props({ voided: true })} />);
+    expect(container.querySelectorAll('[data-testid="invoice-void-mark"]')).toHaveLength(2);
+    expect(original().getByTestId("invoice-void-mark")).toHaveTextContent("ยกเลิก");
+    expect(duplicate().getByTestId("invoice-void-mark")).toHaveTextContent("ยกเลิก");
+    expect(within(container.querySelector('[data-testid="invoice-measurer"]') as HTMLElement).queryByText("ยกเลิก")).toBeNull();
+    expect(container.querySelector('[data-testid="invoice-draft-mark"]')).toBeNull();
+  });
+
+  it("with the billing note's prefix it is billing-void-mark", () => {
+    const { container } = render(<SheetPaper {...props({ idPrefix: "billing", voided: true })} />);
+    expect(container.querySelectorAll('[data-testid="billing-void-mark"]')).toHaveLength(2);
+    expect(container.querySelector('[data-testid="invoice-void-mark"]')).toBeNull();
+  });
+
+  it("a live document has none", () => {
+    const { container } = render(<SheetPaper {...props()} />);
+    expect(container.querySelector('[data-testid="invoice-void-mark"]')).toBeNull();
+  });
+});
+
+describe("SheetPaper — titleSize", () => {
+  it("large is the default: no bn-title-small class", () => {
+    const { container } = render(<SheetPaper {...props()} />);
+    const titles = container.querySelectorAll(".bn-title");
+    expect(titles.length).toBeGreaterThan(0);
+    for (const t of titles) expect(t.classList.contains("bn-title-small")).toBe(false);
+  });
+
+  it("small puts bn-title-small on the title of every sheet (the measuring copy too — it must measure the same heading)", () => {
+    const { container } = render(<SheetPaper {...props({ titleSize: "small" })} />);
+    const titles = container.querySelectorAll(".bn-title");
+    expect(titles).toHaveLength(3);
+    for (const t of titles) expect(t.classList.contains("bn-title-small")).toBe(true);
+    for (const t of container.querySelectorAll(".bn-title-small")) expect(t.classList.contains("bn-title")).toBe(true);
+  });
+
+  it("its stylesheet rule is 17 pt (22.67 px) on a 24 px line, after the title's own, so it wins", () => {
+    expect(BILLING_PAPER_CSS).toContain(".billing-paper .bn-title-small { font-size: 22.67px; line-height: 24px; }");
+    expect(BILLING_PAPER_CSS.indexOf(".bn-title-small")).toBeGreaterThan(BILLING_PAPER_CSS.indexOf(".billing-paper .bn-title {"));
+    expect(BILLING_PAPER_CSS).toContain(".billing-paper .bn-title { font-size: 28px;");
+  });
+});
+
+describe("SheetPaper — detailsAfter", () => {
+  it("rows under the ruled box, label in the accent and value in black, in order", () => {
+    render(<SheetPaper {...props({ detailsAfter: [{ label: "ชื่องาน", value: "เทสโปรเจค (เทสรายละเอียด )" }, { label: "PO ลูกค้า", value: "PO-6611" }] })} />);
+    for (const copy of [original(), duplicate()]) {
+      const box = copy.getByText("เลขที่", { selector: "dt" }).closest("dl")!;
+      const after = copy.getByText("ชื่องาน", { selector: "dt" }).closest("dl")!;
+      expect(after).not.toBe(box);
+      expect(after.className).toContain("bn-details-after");
+      expect(after.className).toContain("tabular-nums");
+      // Right under the box, in the same column.
+      expect(box.nextElementSibling).toBe(after);
+      expect(box.parentElement).toBe(after.parentElement);
+      expect([...after.querySelectorAll("dt")].map((dt) => [dt.textContent, dt.nextElementSibling!.tagName, dt.nextElementSibling!.textContent])).toEqual([
+        ["ชื่องาน", "DD", "เทสโปรเจค (เทสรายละเอียด )"],
+        ["PO ลูกค้า", "DD", "PO-6611"],
+      ]);
+      expect(copy.getByText("ชื่องาน", { selector: "dt" })).toHaveStyle({ color: ACCENT_RGB });
+      expect(copy.getByText("PO ลูกค้า", { selector: "dt" })).toHaveStyle({ color: ACCENT_RGB });
+      // The values are in the ink of the page, not the accent.
+      expect(within(after as HTMLElement).getByText("PO-6611")).not.toHaveStyle({ color: ACCENT_RGB });
+      // The box itself has none of them.
+      expect(box.textContent).not.toContain("ชื่องาน");
+    }
+  });
+
+  it("an empty list or none at all renders nothing", () => {
+    const { container, rerender } = render(<SheetPaper {...props({ detailsAfter: [] })} />);
+    expect(container.querySelector(".bn-details-after")).toBeNull();
+    rerender(<SheetPaper {...props()} />);
+    expect(container.querySelector(".bn-details-after")).toBeNull();
+  });
+
+  it("its stylesheet rule: the label / value columns of the box, no rules, the first baseline 17.1 pt under the box", () => {
+    expect(BILLING_PAPER_CSS).toContain(".billing-paper .bn-details-after { display: grid; grid-template-columns: 113.33px 1fr; padding: 10.3px 0 0 6.67px; }");
+  });
+
+  it("is part of what is measured: the measuring copy carries it too", () => {
+    const { container } = render(<SheetPaper {...props({ detailsAfter: [{ label: "ชื่องาน", value: "งาน A" }] })} />);
+    expect(container.querySelectorAll(".bn-details-after")).toHaveLength(3);
+    expect(container.querySelector('[data-testid="invoice-measurer"] .bn-details-after')).not.toBeNull();
+  });
+});
+
+describe("SheetPaper — an item's detail lines", () => {
+  const withDetail = (detailLines?: string[]): SheetPaperProps["figures"] =>
+    billingPaperFigures([{ ...INVOICE, lines: [{ lineType: "goods", name: "เครื่อง Thickness", qty: 1, unit: "เครื่อง", unitPriceSatang: 1_500_000, discountSatang: 0, ...(detailLines ? { detailLines } : {}) }] }], 0);
+  const cell = () => original().getByTestId("invoice-paper-items").querySelector("tbody tr.bn-row td:nth-child(2)") as HTMLElement;
+
+  it("the name, then each detail line on a line of its own, in the same ink and size", () => {
+    render(<SheetPaper {...props({ figures: withDetail(["S/N: A1, A2", "รับประกัน 12 เดือน"]) })} />);
+    const spans = [...cell().querySelectorAll("span")];
+    expect(spans.map((s) => s.textContent)).toEqual(["S/N: A1, A2", "รับประกัน 12 เดือน"]);
+    for (const s of spans) {
+      expect(s.className).toContain("block");
+      expect(s.className).toContain("whitespace-pre-line");
+      // Plain: no size, weight or colour of its own.
+      expect(s.className).not.toMatch(/text-|font-/);
+    }
+    expect(cell().firstChild!.textContent).toBe("เครื่อง Thickness");
+    expect(cell().textContent).toBe("เครื่อง ThicknessS/N: A1, A2รับประกัน 12 เดือน");
+  });
+
+  it("with none, the cell is exactly the name alone — no element in it", () => {
+    for (const figures of [withDetail(), withDetail([])]) {
+      cleanup();
+      render(<SheetPaper {...props({ figures })} />);
+      expect(cell().children).toHaveLength(0);
+      expect(cell().innerHTML).toBe("เครื่อง Thickness");
+    }
+  });
+
+  it("a line break inside a detail line is kept", () => {
+    render(<SheetPaper {...props({ figures: withDetail(["บรรทัดหนึ่ง\nบรรทัดสอง"]) })} />);
+    expect(cell().querySelector("span")!.textContent).toBe("บรรทัดหนึ่ง\nบรรทัดสอง");
   });
 });

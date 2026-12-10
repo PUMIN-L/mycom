@@ -36,7 +36,6 @@ describe("the company logo on the accounting papers", () => {
     render(
       <InvoicePaper
         seller={SELLER}
-        copyLabel={null}
         doc={{
           docNo: "INV2026110009", isTaxInvoice: true, issueDate: "2026-11-19", dueDate: null, creditDays: 0, ...BUYER,
           customerPoNo: "", projectName: "", note: "", priceMode: "exclusive", vatRate: 7,

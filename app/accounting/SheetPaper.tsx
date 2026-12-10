@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
+import { Fragment, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { flushSync } from "react-dom";
 import { bahtText } from "../lib/bahtText";
 import { formatSlashDate } from "../lib/dateFormat";
@@ -46,16 +46,21 @@ export interface SheetPaperProps {
    * "billing-copy-duplicate", "billing-measurer", "billing-copy-corner", "billing-seller-name",
    * "billing-seller-address", "billing-buyer-name", "billing-buyer-address", "billing-copy-label",
    * "billing-paper-items", "billing-paper-totals", "billing-totals-rule", "billing-baht-text",
-   * "billing-signatures" and "billing-page-number"; "invoice" gives "invoice-paper", …
+   * "billing-signatures", "billing-page-number", "billing-void-mark" (a cancelled document's stamp) and
+   * "billing-draft-mark" (a draft's); "invoice" gives "invoice-paper", …
    */
   idPrefix: string;
   /** The colour of the title, the copy word, every label (details, ลูกค้า, totals, หมายเหตุ) and the copy's triangle. */
   accent: string;
   title: string;
-  /** The word under the title: on the original's sheets / on the copy's. */
-  copyWords: { original: string; duplicate: string };
+  /** "large" (the default) is the billing note's 21 pt; "small" 17 pt — for a long title such as the invoice's. */
+  titleSize?: "large" | "small";
+  /** The word under the title: on the original's sheets / on the copy's. null: no word at all. */
+  copyWords: { original: string; duplicate: string } | null;
   /** The rows of the ruled box under the title, in order (label in the accent colour, value in black). */
   details: SheetPaperRow[];
+  /** Rows UNDER the ruled box, in the same label / value columns and with no rules (the invoice's ชื่องาน and PO ลูกค้า). */
+  detailsAfter?: SheetPaperRow[];
   seller: SellerProfile;
   buyer: { name: string; address: string; taxId: string; branch: string };
   figures: BillingPaperFigures;
@@ -63,6 +68,14 @@ export interface SheetPaperProps {
   /** [the customer's (left), ours (right)] — "ในนาม …" over the role / วันที่ lines. */
   signatures: readonly [SheetPaperSignature, SheetPaperSignature];
   voided: boolean;
+  /** A draft: a grey "ร่าง" across every sheet (not on the measuring copy). */
+  draft?: boolean;
+  /**
+   * true (the default): the paper is the print root — printing hides the rest of the page — and carries the copy
+   * (สำเนา) after the original. false: a paper that is only looked at (an invoice issued elsewhere, the editor's
+   * preview): no print root, no print stylesheet and no copy, so Ctrl+P prints the page as it is, not a blank sheet.
+   */
+  printable?: boolean;
   ref?: Ref<SheetPaperHandle>;
 }
 
@@ -99,6 +112,8 @@ function unitsOf(groups: PaperGroup[]): TableUnit[] {
   return units;
 }
 
+const NO_ROWS: SheetPaperRow[] = [];
+
 /** What every sheet shares. */
 interface PaperContext {
   idPrefix: string;
@@ -106,8 +121,10 @@ interface PaperContext {
   accentStyle: { color: string };
   accent: string;
   title: string;
-  copyWords: { original: string; duplicate: string };
+  titleSize: "large" | "small";
+  copyWords: { original: string; duplicate: string } | null;
   details: SheetPaperRow[];
+  detailsAfter: SheetPaperRow[];
   seller: SellerProfile;
   buyer: SheetPaperProps["buyer"];
   figures: BillingPaperFigures;
@@ -115,6 +132,7 @@ interface PaperContext {
   note: string;
   signatures: readonly [SheetPaperSignature, SheetPaperSignature];
   voided: boolean;
+  draft: boolean;
 }
 
 const sameMeasure = (a: BillingPaperMeasure | null, b: BillingPaperMeasure | null) => {
@@ -131,7 +149,8 @@ const sameMeasure = (a: BillingPaperMeasure | null, b: BillingPaperMeasure | nul
  * invoice's when there are several), the totals, the note, and where both sides
  * sign. ONE print root holds both copies — the original, then the copy; on screen
  * only the original shows. Printing hides everything else on the page, as the
- * other papers do — no PDF is stored.
+ * other papers do — no PDF is stored (a paper that is not `printable` has no
+ * copy and does not take over the page).
  *
  * The text, the rules and the signatures are the sample's, measured (see
  * billing-notes/billingPaperStyle.ts): nothing is bold, the ink is black with
@@ -149,13 +168,52 @@ const sameMeasure = (a: BillingPaperMeasure | null, b: BillingPaperMeasure | nul
  * just before printing. Until there is a measure (the first paint, or no layout
  * engine) the paper is ONE sheet holding everything.
  *
+ * Two papers stand on it: the billing note (purple, BillingNotePaper) and the
+ * invoice (blue, InvoicePaper). A paper that is only looked at (`printable`
+ * false) is the original's sheets alone, not the print root — see the prop.
+ *
  * The CSS classes (`billing-paper`, `bn-…`) and the `data-bn-…` markers are the
  * billing note's, kept for every paper that stands on this one; only the
  * data-testids take the `idPrefix` of the paper.
  */
-export default function SheetPaper({ idPrefix, accent, title, copyWords, details, seller, buyer, figures, note, signatures, voided, ref }: SheetPaperProps) {
+export default function SheetPaper({
+  idPrefix,
+  accent,
+  title,
+  titleSize = "large",
+  copyWords,
+  details,
+  detailsAfter,
+  seller,
+  buyer,
+  figures,
+  note,
+  signatures,
+  voided,
+  draft = false,
+  printable = true,
+  ref,
+}: SheetPaperProps) {
   const units = useMemo(() => unitsOf(figures.groups), [figures]);
-  const ctx: PaperContext = { idPrefix, accentStyle: { color: accent }, accent, title, copyWords, details, seller, buyer, figures, units, note, signatures, voided };
+  const after = detailsAfter ?? NO_ROWS;
+  const ctx: PaperContext = {
+    idPrefix,
+    accentStyle: { color: accent },
+    accent,
+    title,
+    titleSize,
+    copyWords,
+    details,
+    detailsAfter: after,
+    seller,
+    buyer,
+    figures,
+    units,
+    note,
+    signatures,
+    voided,
+    draft,
+  };
 
   // ── The sheets ──────────────────────────────────────────────────────────────
   const [measured, setMeasured] = useState<BillingPaperMeasure | null>(null);
@@ -181,8 +239,8 @@ export default function SheetPaper({ idPrefix, accent, title, copyWords, details
   // the same note does not measure again. (The figures come from the invoices and the rate, so they change
   // exactly when those do.)
   const dataKey = useMemo(
-    () => JSON.stringify([title, copyWords, details, seller, buyer, figures, note, signatures]),
-    [title, copyWords, details, seller, buyer, figures, note, signatures],
+    () => JSON.stringify([title, titleSize, copyWords, details, after, seller, buyer, figures, note, signatures]),
+    [title, titleSize, copyWords, details, after, seller, buyer, figures, note, signatures],
   );
   useLayoutEffect(() => {
     measureNow();
@@ -243,8 +301,8 @@ export default function SheetPaper({ idPrefix, accent, title, copyWords, details
   );
 
   return (
-    <div data-print-root="" data-testid={`${idPrefix}-paper`} className="billing-paper relative mx-auto w-full">
-      <style>{PAPER_PRINT_CSS}</style>
+    <div data-print-root={printable ? "" : undefined} data-testid={`${idPrefix}-paper`} className="billing-paper relative mx-auto w-full">
+      {printable && <style>{PAPER_PRINT_CSS}</style>}
       <style>{BILLING_PAPER_CSS}</style>
       <section data-testid={`${idPrefix}-copy-original`} className="bn-copy">
         {pages.map((page, i) => (
@@ -253,9 +311,11 @@ export default function SheetPaper({ idPrefix, accent, title, copyWords, details
           </FitToWidth>
         ))}
       </section>
-      <section data-testid={`${idPrefix}-copy-duplicate`} className="bn-copy bn-copy-2">
-        {pages.map((page, i) => sheet("duplicate", page, i))}
-      </section>
+      {printable && (
+        <section data-testid={`${idPrefix}-copy-duplicate`} className="bn-copy bn-copy-2">
+          {pages.map((page, i) => sheet("duplicate", page, i))}
+        </section>
+      )}
       {/* The hidden copy the parts are measured on: every row once, the totals, the note. Never printed. */}
       <div ref={measureRef} data-testid={`${idPrefix}-measurer`} aria-hidden="true" className="bn-measure">
         <Sheet ctx={ctx} kind="original" page={{ from: 0, to: units.length, tableHead: true, totals: true, closing: true }} index={0} count={1} measuring />
@@ -287,7 +347,7 @@ function Sheet({
   /** The measuring copy: no test ids, no stamp, no signatures. */
   measuring?: boolean;
 }) {
-  const { idPrefix, accent, accentStyle, figures, units, note, signatures, voided } = ctx;
+  const { idPrefix, accent, accentStyle, figures, units, note, signatures, voided, draft } = ctx;
   const ids = !measuring;
   const mark = (name: string) => (measuring ? { [name]: "" } : {});
   return (
@@ -297,8 +357,13 @@ function Sheet({
       className={`bn-sheet${flow ? " bn-sheet-flow" : ""}`}
       {...mark("data-bn-sheet")}
     >
+      {draft && !measuring && (
+        <div aria-hidden="true" data-testid={`${idPrefix}-draft-mark`} className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden">
+          <span className="text-[90px] font-black text-gray-200/70 -rotate-12 select-none">ร่าง</span>
+        </div>
+      )}
       {voided && !measuring && (
-        <div aria-hidden="true" className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden">
+        <div aria-hidden="true" data-testid={`${idPrefix}-void-mark`} className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden">
           <span className="text-[90px] font-black text-red-200/80 -rotate-12 select-none">ยกเลิก</span>
         </div>
       )}
@@ -345,7 +410,7 @@ function Sheet({
 
 /** The heading every sheet repeats: our company and the customer on the left, the title and the details on the right. */
 function Heading({ ctx, original, ids }: { ctx: PaperContext; original: boolean; ids: boolean }) {
-  const { idPrefix, accentStyle, title, copyWords, details, seller, buyer } = ctx;
+  const { idPrefix, accentStyle, title, titleSize, copyWords, details, detailsAfter, seller, buyer } = ctx;
   const sellerBranch = branchLabel(seller.branchCode);
   const buyerBranch = branchLabel(buyer.branch);
   const contact = [seller.phone && `โทร. ${seller.phone}`, seller.email].filter(Boolean).join(" · ");
@@ -381,18 +446,34 @@ function Heading({ ctx, original, ids }: { ctx: PaperContext; original: boolean;
       </div>
 
       <div className="shrink-0">
-        <p className="bn-title text-center" style={accentStyle}>{title}</p>
-        <p data-testid={id("copy-label")} className="bn-copy-word text-center" style={accentStyle}>{original ? copyWords.original : copyWords.duplicate}</p>
+        <p className={`bn-title${titleSize === "small" ? " bn-title-small" : ""} text-center`} style={accentStyle}>{title}</p>
+        {copyWords && (
+          <p data-testid={id("copy-label")} className="bn-copy-word text-center" style={accentStyle}>{original ? copyWords.original : copyWords.duplicate}</p>
+        )}
         <dl className="bn-details tabular-nums">
-          {details.map((row, i) => (
-            <Fragment key={i}>
-              <dt style={accentStyle}>{row.label}</dt>
-              <dd>{row.value}</dd>
-            </Fragment>
-          ))}
+          <DetailRows rows={details} accentStyle={accentStyle} />
         </dl>
+        {detailsAfter.length > 0 && (
+          <dl className="bn-details-after tabular-nums">
+            <DetailRows rows={detailsAfter} accentStyle={accentStyle} />
+          </dl>
+        )}
       </div>
     </div>
+  );
+}
+
+/** The label / value pairs of a details list: the label in the accent colour, the value in black. */
+function DetailRows({ rows, accentStyle }: { rows: SheetPaperRow[]; accentStyle: { color: string } }) {
+  return (
+    <>
+      {rows.map((row, i) => (
+        <Fragment key={i}>
+          <dt style={accentStyle}>{row.label}</dt>
+          <dd>{row.value}</dd>
+        </Fragment>
+      ))}
+    </>
   );
 }
 
@@ -435,9 +516,19 @@ function ItemsTable({ units, idPrefix, ids, measuring }: { units: TableUnit[]; i
 }
 
 function ItemRow({ row: r, unitMark }: { row: PaperRow; unitMark: Record<string, string> }) {
-  const cells = [
+  const cells: ReactNode[] = [
     r.number,
-    r.name,
+    // The name, then each detail line (a machine's serial numbers…) on a line of its own; with none, the name alone.
+    r.detailLines && r.detailLines.length > 0 ? (
+      <>
+        {r.name}
+        {r.detailLines.map((line, i) => (
+          <span key={i} className="block whitespace-pre-line">{line}</span>
+        ))}
+      </>
+    ) : (
+      r.name
+    ),
     r.qty.toLocaleString("en-US", { maximumFractionDigits: 2 }),
     r.unit,
     formatSatang(r.unitPriceSatang),

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import AccountingFrame from "../../AccountingFrame";
 import BillingNotePaper, { type BillingPaperHandle } from "../BillingNotePaper";
 import DocumentDeleteDialog, { type DeletionImpactView } from "../../DocumentDeleteDialog";
@@ -27,6 +27,7 @@ import {
 } from "../../../lib/accounting/billingRules";
 import type { SellerProfile } from "../../../lib/accounting/types";
 import { useAccountingSettings } from "../../useAccountingSettings";
+import { usePrintFileTitle } from "../../usePrintFileTitle";
 
 export default function BillingNotePage() {
   const { id } = useParams<{ id: string }>();
@@ -137,32 +138,10 @@ function BillingNote({ id, onTitle }: { id: string; onTitle: (title: string) => 
   const again = () => setReload((n) => n + 1);
 
   // ── The file name "Save as PDF" suggests ───────────────────────────────────
-  // Chrome names that file after document.title. For the time of a print the title
-  // reads {our company}_{number}_{customer} (billingFileName.ts) and `afterprint`
-  // puts it back. The first title seen is the one kept, so setting it twice (the
-  // button, then the browser's own `beforeprint`) cannot make the changed one the
-  // "old" one. Registered for the page's life, so plain Ctrl+P is covered too.
+  // Chrome names that file after document.title: for the time of a print it reads
+  // {our company}_{number}_{customer} (billingFileName.ts) — see usePrintFileTitle.
   const fileBase = state.status === "ok" ? billingFileBase({ sellerName: state.seller?.name ?? "", docNo: state.note.docNo, buyerName: state.note.buyerName }) : "";
-  const titleBeforePrintRef = useRef<string | null>(null);
-  const markPrintTitle = useCallback(() => {
-    if (!fileBase) return;
-    if (titleBeforePrintRef.current === null) titleBeforePrintRef.current = document.title;
-    document.title = fileBase;
-  }, [fileBase]);
-  const restorePrintTitle = useCallback(() => {
-    if (titleBeforePrintRef.current === null) return;
-    document.title = titleBeforePrintRef.current;
-    titleBeforePrintRef.current = null;
-  }, []);
-  useEffect(() => {
-    window.addEventListener("beforeprint", markPrintTitle);
-    window.addEventListener("afterprint", restorePrintTitle);
-    return () => {
-      window.removeEventListener("beforeprint", markPrintTitle);
-      window.removeEventListener("afterprint", restorePrintTitle);
-      restorePrintTitle(); // leaving mid-print: the next page keeps its own title
-    };
-  }, [markPrintTitle, restorePrintTitle]);
+  const markPrintTitle = usePrintFileTitle(fileBase);
 
   useEffect(() => {
     let cancelled = false;

@@ -722,8 +722,12 @@ describe("the text exactly like the sample's: ONE weight (nothing bold), three s
     expect(base).toMatch(/[^-]color:\s*#000000/);
     expect(rule(".billing-paper .bn-title")).toMatch(/font-size:\s*28px/);
     expect(rule(".billing-paper .bn-copy-word")).toMatch(/font-size:\s*16px/);
+    // The one other size: the invoice's smaller title (17 pt = 22.67 px), set only on a paper that asks for it (`.bn-title-small`).
+    expect(rule(".billing-paper .bn-title-small")).toMatch(/font-size:\s*22\.67px/);
+    // …on a 24 px line: measured in Chrome against the sample, that puts the title, the copy word and the details box within 0.5 pt.
+    expect(rule(".billing-paper .bn-title-small")).toMatch(/line-height:\s*24px/);
     const sizes = [...BILLING_PAPER_CSS.matchAll(/font-size:\s*([^;}]+)/g)].map((m) => m[1].trim());
-    expect(sizes.sort()).toEqual(["15px", "16px", "28px"]);
+    expect(sizes.sort()).toEqual(["15px", "16px", "22.67px", "28px"]);
   });
 
   it("the table's heading cells are regular too (a <th> is bold by default)", () => {

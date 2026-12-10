@@ -5,10 +5,11 @@
  *  • a new invoice: a company fills the buyer in, totals are live, problems
  *    are said before anything is sent, and issuing shows the number it will
  *    get before it is given;
- *  • an issued one: the paper, printing as original or copy, and deleting
+ *  • an issued one: the paper, printing (ONE button, original + copy in one
+ *    file, the PDF named {us}_{number}_{customer}_{ชื่องาน}), and deleting
  *    with everything it takes along said first.
  */
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within, act } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const router = { push: vi.fn(), replace: vi.fn(), prefetch: vi.fn(), back: vi.fn() };
@@ -344,6 +345,115 @@ describe("a new invoice", () => {
   });
 });
 
+// ดูตัวอย่างเอกสาร — the invoice's paper as a draft, drawn while the form is still half typed. The new paper works the
+// services' share of the VAT base out (serviceBaseSatang → allocateProportionally) — which must never break on what a
+// form holds mid-typing: no line filled, an empty quantity or price, zero amounts, a discount bigger than the bill.
+describe("a new invoice — the preview (ดูตัวอย่างเอกสาร)", () => {
+  async function loaded() {
+    render(<NewInvoicePage />);
+    await screen.findByLabelText(/ชื่อลูกค้าที่พิมพ์ในเอกสาร/);
+  }
+  const open = () => fireEvent.click(screen.getByRole("button", { name: "ดูตัวอย่างเอกสาร" }));
+  const original = () => within(screen.getByTestId("invoice-copy-original"));
+  const total = (label: string) => original().getByText(label).closest("[data-row]")!.querySelector("[data-amount]")!.textContent;
+  const choose = async (id: string, label: string) => {
+    fireEvent.click(document.getElementById(id)!);
+    fireEvent.click(await within(document.querySelector("[data-dropdown-panel]") as HTMLElement).findByText(label));
+  };
+
+  it("opens on a blank new invoice: the draft stamp, no number yet, nothing to copy or print, every total 0.00", async () => {
+    await loaded();
+    open();
+    expect(await screen.findByTestId("invoice-paper")).toBeInTheDocument();
+    expect(original().getByTestId("invoice-draft-mark")).toHaveTextContent("ร่าง");
+    expect(original().getByText("เลขที่", { selector: "dt" }).nextElementSibling).toHaveTextContent("(ได้เลขตอนออกเอกสาร)");
+    // Only looked at: no print root (Ctrl+P prints the page), no copy, no copy word.
+    expect(document.querySelector("[data-print-root]")).toBeNull();
+    expect(screen.queryByTestId("invoice-copy-duplicate")).toBeNull();
+    expect(screen.queryByTestId("invoice-copy-label")).toBeNull();
+    for (const label of ["รวมเป็นเงิน", "มูลค่าที่คำนวณภาษี", "ภาษีมูลค่าเพิ่ม", "จำนวนเงินรวมทั้งสิ้น", "หักภาษี ณ ที่จ่ายทั้งสิ้น", "ยอดจ่าย"]) expect(total(label), label).toBe("0.00");
+    // …and it hides again.
+    fireEvent.click(screen.getByRole("button", { name: "ซ่อนตัวอย่างเอกสาร" }));
+    expect(screen.queryByTestId("invoice-paper")).toBeNull();
+  });
+
+  it("with one line of no value — a name, an empty quantity, no price — and with a second, blank line beside it", async () => {
+    await loaded();
+    fireEvent.change(screen.getByLabelText("ชื่อรายการที่ 1"), { target: { value: "งานติดตั้ง" } });
+    fireEvent.change(screen.getByLabelText("จำนวน"), { target: { value: "" } });
+    open();
+    expect(await screen.findByTestId("invoice-paper")).toBeInTheDocument();
+    expect(within(original().getByTestId("invoice-paper-items")).getByText("งานติดตั้ง")).toBeInTheDocument();
+    expect(total("จำนวนเงินรวมทั้งสิ้น")).toBe("0.00");
+    // A second line, still blank.
+    fireEvent.click(screen.getByRole("button", { name: "+ เพิ่มรายการ" }));
+    expect(screen.getByTestId("invoice-paper")).toBeInTheDocument();
+    expect(original().getByTestId("invoice-paper-items").querySelectorAll("tbody tr.bn-row")).toHaveLength(2);
+    expect(total("จำนวนเงินรวมทั้งสิ้น")).toBe("0.00");
+  });
+
+  it("with a SERVICE line of zero value and a customer that withholds — the services' share of an empty base", async () => {
+    override = (path) => {
+      if (path === "/api/companies") return json([{ id: "co1", name: "บริษัท เอ จำกัด", taxId: "0107537000114", branchCode: "00000", whtPercent: "3.00" }]);
+      return undefined;
+    };
+    await loaded();
+    await waitFor(() => expect(calls("/api/companies")).toHaveLength(1));
+    fireEvent.click(screen.getByLabelText(/บริษัทลูกค้า/));
+    fireEvent.click(await screen.findByRole("button", { name: /บริษัท เอ จำกัด/ }));
+    await choose("inv-line-0-lineType", "บริการ");
+    fireEvent.change(screen.getByLabelText("ชื่อรายการที่ 1"), { target: { value: "ค่าติดตั้ง" } });
+    fireEvent.change(screen.getByLabelText("จำนวน"), { target: { value: "0" } });
+    fireEvent.change(screen.getByLabelText("ราคา/หน่วย (บาท)"), { target: { value: "0" } });
+    open();
+    expect(await screen.findByTestId("invoice-paper")).toBeInTheDocument();
+    expect(original().getByTestId("invoice-paper-items").querySelector("tbody tr.bn-row td:nth-child(8)")!.textContent).toBe("3 %");
+    expect(total("หักภาษี ณ ที่จ่ายทั้งสิ้น")).toBe("0.00");
+    expect(total("ยอดจ่าย")).toBe("0.00");
+  });
+
+  it("with a bill discount bigger than the bill, and a price that is not a number — it still draws", async () => {
+    await loaded();
+    fireEvent.change(screen.getByLabelText("ชื่อรายการที่ 1"), { target: { value: "งาน" } });
+    fireEvent.change(screen.getByLabelText("ราคา/หน่วย (บาท)"), { target: { value: "100" } });
+    fireEvent.change(screen.getByLabelText("ส่วนลดท้ายบิล (บาท)"), { target: { value: "500" } });
+    open();
+    expect(await screen.findByTestId("invoice-paper")).toBeInTheDocument();
+    expect(total("รวมเป็นเงิน")).toBe("100.00");
+    fireEvent.change(screen.getByLabelText("ราคา/หน่วย (บาท)"), { target: { value: "abc" } });
+    fireEvent.change(screen.getByLabelText("ส่วนลดท้ายบิล (บาท)"), { target: { value: "x" } });
+    expect(screen.getByTestId("invoice-paper")).toBeInTheDocument();
+    expect(total("รวมเป็นเงิน")).toBe("0.00");
+  });
+
+  it("shows what the issued paper will: ผู้ขาย from the salespeople, the customer's usual withholding rate on a service, ชื่องาน and PO", async () => {
+    override = (path) => {
+      if (path === "/api/companies") return json([{ id: "co1", name: "บริษัท เอ จำกัด", taxId: "0107537000114", branchCode: "00000", whtPercent: "3.00" }]);
+      if (path === "/api/salespeople") return json([{ id: "sp1", name: "Pumin Lomwong" }]);
+      return undefined;
+    };
+    await loaded();
+    await waitFor(() => expect(calls("/api/salespeople")).toHaveLength(1));
+    fireEvent.click(screen.getByLabelText(/บริษัทลูกค้า/));
+    fireEvent.click(await screen.findByRole("button", { name: /บริษัท เอ จำกัด/ }));
+    await choose("inv-salespersonId", "Pumin Lomwong");
+    await choose("inv-line-0-lineType", "บริการ");
+    fireEvent.change(screen.getByLabelText("ชื่อรายการที่ 1"), { target: { value: "ค่าติดตั้ง" } });
+    fireEvent.change(screen.getByLabelText("ราคา/หน่วย (บาท)"), { target: { value: "5,000" } });
+    fireEvent.change(document.getElementById("inv-customerPoNo") as HTMLInputElement, { target: { value: "PO-6611" } });
+    fireEvent.change(document.getElementById("inv-projectName") as HTMLInputElement, { target: { value: "เทสโปรเจค" } });
+    open();
+    expect(await screen.findByTestId("invoice-paper")).toBeInTheDocument();
+    expect(original().getByText("ผู้ขาย", { selector: "dt" }).nextElementSibling).toHaveTextContent("Pumin Lomwong");
+    expect(original().getByText("ชื่องาน", { selector: "dt" }).nextElementSibling).toHaveTextContent("เทสโปรเจค");
+    expect(original().getByText("PO ลูกค้า", { selector: "dt" }).nextElementSibling).toHaveTextContent("PO-6611");
+    expect(original().getByTestId("invoice-paper-items").querySelector("tbody tr.bn-row td:nth-child(8)")!.textContent).toBe("3 %");
+    expect(total("จำนวนเงินรวมทั้งสิ้น")).toBe("5,350.00");
+    expect(total("หักภาษี ณ ที่จ่ายทั้งสิ้น")).toBe("150.00");
+    expect(total("ยอดจ่าย")).toBe("5,200.00");
+  });
+});
+
 describe("an issued invoice", () => {
   beforeEach(() => {
     params = { id: "d3" };
@@ -355,18 +465,26 @@ describe("an issued invoice", () => {
 
   it("prints as the paper the customer gets — title, number, total in words", async () => {
     render(<InvoiceDocumentPage />);
-    expect(await screen.findByText("ใบส่งสินค้า / ใบแจ้งหนี้ / ใบกำกับภาษี")).toBeInTheDocument();
+    // The paper holds an original, a copy and a hidden measuring copy: every word is there more than once.
+    expect((await screen.findAllByText("ใบส่งสินค้า/ใบแจ้งหนี้/ใบกำกับภาษี")).length).toBeGreaterThan(0);
     expect(screen.getAllByText("INV2026110033").length).toBeGreaterThan(0);
-    expect(screen.getByText(/สองหมื่นสามร้อยสามสิบบาทถ้วน/)).toBeInTheDocument();
+    expect(screen.getAllByText(/สองหมื่นสามร้อยสามสิบบาทถ้วน/).length).toBeGreaterThan(0);
   });
 
-  it("prints a copy marked สำเนา", async () => {
-    const print = vi.fn();
-    vi.stubGlobal("print", print);
+  it("the paper is the print root, with the original AND the copy (one print = both)", async () => {
     render(<InvoiceDocumentPage />);
-    fireEvent.click(await screen.findByRole("button", { name: "พิมพ์สำเนา" }));
-    expect(screen.getByText("(สำเนา)")).toBeInTheDocument();
-    await waitFor(() => expect(print).toHaveBeenCalledTimes(1));
+    await screen.findByTestId("invoice-paper");
+    expect(screen.getByTestId("invoice-paper").hasAttribute("data-print-root")).toBe(true);
+    expect(within(screen.getByTestId("invoice-copy-original")).getByTestId("invoice-copy-label")).toHaveTextContent("ต้นฉบับ (เอกสารออกเป็นชุด)");
+    expect(within(screen.getByTestId("invoice-copy-duplicate")).getByTestId("invoice-copy-label")).toHaveTextContent("สำเนา (เอกสารออกเป็นชุด)");
+  });
+
+  it("the page is wider than the module's others, so the paper has room to grow on screen", async () => {
+    render(<InvoiceDocumentPage />);
+    await screen.findByTestId("invoice-paper");
+    const main = document.querySelector("main")!;
+    expect(main.querySelector('[class~="max-w-[100rem]"]')).not.toBeNull();
+    expect(main.querySelector(".max-w-7xl")).toBeNull();
   });
 
   it("says what deleting takes along, and asks for the password", async () => {
@@ -381,6 +499,137 @@ describe("an issued invoice", () => {
   it("links to its sale on the dashboard", async () => {
     render(<InvoiceDocumentPage />);
     expect(await screen.findByRole("link", { name: /เปิดรายการขายใน dashboard/ })).toHaveAttribute("href", "/dashboard?edit=sale-9");
+  });
+});
+
+// Printing: ONE button, both copies in one file, named {us}_{number}_{customer}_{ชื่องาน}
+// (the owner's FlowAccount invoice sample), and ผู้ขาย + the customer's withholding rate from the answer's `paper`.
+describe("an issued invoice — printing and its paper's extras", () => {
+  const PAGE_TITLE = "หน้าใบแจ้งหนี้";
+  const FILE = "บริษัท โปรฟิน แล็บ จำกัด_INV2026110033_บริษัท เอ จำกัด_เทสโปรเจค (เทสรายละเอียด )";
+  const SERVICE_LINE = { ...ISSUED_DOC.lines[0], lineType: "service", name: "ค่าติดตั้ง", unit: "งาน", unitPriceSatang: 500000, amountSatang: 500000 };
+  let doc: Record<string, unknown>;
+  let paperExtras: unknown;
+  let titleAtPrint: string[];
+  let printSpy: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    params = { id: "d3" };
+    // 19,000.00 of goods + 5,000.00 of services, 7% VAT.
+    doc = {
+      ...ISSUED_DOC, projectName: "เทสโปรเจค (เทสรายละเอียด )", lines: [ISSUED_DOC.lines[0], SERVICE_LINE],
+      subtotalSatang: 2400000, vatBaseSatang: 2400000, vatSatang: 168000, totalSatang: 2568000,
+    };
+    paperExtras = { salespersonName: "Pumin Lomwong", whtPercent: 3 };
+    override = (path, init) => {
+      if (path === "/api/accounting/documents/d3" && !init?.method) return json({ document: doc, seller: SELLER, impact: IMPACT, ...(paperExtras === undefined ? {} : { paper: paperExtras }) });
+      return undefined;
+    };
+    document.title = PAGE_TITLE;
+    titleAtPrint = [];
+    printSpy = vi.spyOn(window, "print").mockImplementation(() => { titleAtPrint.push(document.title); });
+  });
+  afterEach(() => {
+    printSpy.mockRestore();
+  });
+  const printButton = () => screen.findByRole("button", { name: "พิมพ์ / บันทึก PDF" });
+
+  it("ONE button — พิมพ์ / บันทึก PDF, saying ต้นฉบับ + สำเนา come in one file — replaces the two (พิมพ์ต้นฉบับ / พิมพ์สำเนา)", async () => {
+    render(<InvoiceDocumentPage />);
+    const button = await printButton();
+    expect(button).toHaveAttribute("title", "ต้นฉบับ + สำเนา ในไฟล์เดียว");
+    expect(button.className).toContain("w-full");
+    expect(screen.queryByRole("button", { name: "พิมพ์ต้นฉบับ" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "พิมพ์สำเนา" })).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /พิมพ์/ })).toHaveLength(1);
+    const hint = screen.getByText("ได้ต้นฉบับ + สำเนาในไฟล์เดียว — เลือกเครื่องพิมพ์ «Save as PDF» เพื่อบันทึกเป็นไฟล์ PDF");
+    expect(hint.className).toContain("text-xs");
+    // The old hint is gone, and there is no copy label to switch.
+    expect(screen.queryByText("เลือกเครื่องพิมพ์ «Save as PDF» เพื่อบันทึกเป็นไฟล์ PDF")).not.toBeInTheDocument();
+    expect(screen.queryByText("(สำเนา)")).not.toBeInTheDocument();
+  });
+
+  it("prints once; the file is named {our company}_{number}_{customer}_{ชื่องาน} while print() runs, and put back at afterprint", async () => {
+    render(<InvoiceDocumentPage />);
+    fireEvent.click(await printButton());
+    expect(printSpy).toHaveBeenCalledTimes(1);
+    expect(titleAtPrint).toEqual([FILE]);
+    window.dispatchEvent(new Event("afterprint"));
+    expect(document.title).toBe(PAGE_TITLE);
+  });
+
+  it("a blank ชื่องาน is left out of the name", async () => {
+    doc = { ...doc, projectName: "" };
+    render(<InvoiceDocumentPage />);
+    fireEvent.click(await printButton());
+    expect(titleAtPrint).toEqual(["บริษัท โปรฟิน แล็บ จำกัด_INV2026110033_บริษัท เอ จำกัด"]);
+  });
+
+  it("the paper's font still arriving: the button waits for it (the sheets are cut from the real font), THEN prints — once, the file already named", async () => {
+    render(<InvoiceDocumentPage />);
+    const button = await printButton();
+    let arrive!: () => void;
+    const ready = new Promise<void>((resolve) => { arrive = resolve; });
+    Object.defineProperty(document, "fonts", { configurable: true, value: { status: "loading", ready, addEventListener: () => {}, removeEventListener: () => {} } });
+    try {
+      fireEvent.click(button);
+      expect(printSpy).not.toHaveBeenCalled();
+      expect(document.title).toBe(FILE);
+      arrive();
+      await act(async () => { await ready; });
+      await waitFor(() => expect(printSpy).toHaveBeenCalledTimes(1));
+      expect(titleAtPrint).toEqual([FILE]);
+    } finally {
+      delete (document as unknown as { fonts?: unknown }).fonts;
+    }
+  });
+
+  it("plain Ctrl+P (no button): beforeprint sets the name, afterprint gives the title back", async () => {
+    render(<InvoiceDocumentPage />);
+    await printButton();
+    expect(document.title).toBe(PAGE_TITLE);
+    window.dispatchEvent(new Event("beforeprint"));
+    expect(document.title).toBe(FILE);
+    window.dispatchEvent(new Event("afterprint"));
+    expect(document.title).toBe(PAGE_TITLE);
+  });
+
+  it("leaving the page during a print gives the title back, and the listeners go", async () => {
+    const { unmount } = render(<InvoiceDocumentPage />);
+    await printButton();
+    window.dispatchEvent(new Event("beforeprint"));
+    expect(document.title).toBe(FILE);
+    unmount();
+    expect(document.title).toBe(PAGE_TITLE);
+    window.dispatchEvent(new Event("beforeprint"));
+    expect(document.title).toBe(PAGE_TITLE);
+  });
+
+  it("ผู้ขาย and the customer's usual withholding rate come from the answer's paper: the name in the details, the rate on the service row", async () => {
+    render(<InvoiceDocumentPage />);
+    await printButton();
+    const original = within(screen.getByTestId("invoice-copy-original"));
+    expect(original.getByText("ผู้ขาย", { selector: "dt" }).nextElementSibling).toHaveTextContent("Pumin Lomwong");
+    const rows = [...original.getByTestId("invoice-paper-items").querySelectorAll("tbody tr.bn-row")];
+    expect(rows.map((r) => r.querySelectorAll("td")[7].textContent)).toEqual(["ไม่หัก", "3 %"]);
+    // 3 % of the 5,000.00 of services.
+    expect(original.getByText("หักภาษี ณ ที่จ่ายทั้งสิ้น").closest("[data-row]")!.querySelector("[data-amount]")).toHaveTextContent("150.00");
+  });
+
+  it("an answer without a paper (an older one): ผู้ขาย — and nothing withheld", async () => {
+    paperExtras = undefined;
+    render(<InvoiceDocumentPage />);
+    await printButton();
+    const original = within(screen.getByTestId("invoice-copy-original"));
+    expect(original.getByText("ผู้ขาย", { selector: "dt" }).nextElementSibling).toHaveTextContent("—");
+    const rows = [...original.getByTestId("invoice-paper-items").querySelectorAll("tbody tr.bn-row")];
+    expect(rows.map((r) => r.querySelectorAll("td")[7].textContent)).toEqual(["ไม่หัก", "ไม่หัก"]);
+  });
+
+  it("a cancelled invoice's paper wears the ยกเลิก stamp (it can still be printed, never as a live one)", async () => {
+    doc = { ...doc, status: "void", voidReason: "ลูกค้ายกเลิก" };
+    render(<InvoiceDocumentPage />);
+    await printButton();
+    expect(within(screen.getByTestId("invoice-copy-original")).getByTestId("invoice-void-mark")).toBeInTheDocument();
   });
 });
 

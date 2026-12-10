@@ -682,7 +682,6 @@ describe("the invoice paper with a deposit", () => {
     render(
       <InvoicePaper
         seller={SELLER}
-        copyLabel={null}
         doc={{
           docNo: "INV2026110009", isTaxInvoice: true, issueDate: "2026-11-19", dueDate: null, creditDays: 0,
           buyerName: "บริษัท เอ จำกัด", buyerAddress: "1 ถนนงามวงศ์วาน", buyerTaxId: "0107537000114", buyerBranch: "00000",
@@ -692,7 +691,8 @@ describe("the invoice paper with a deposit", () => {
         }}
       />
     );
-    expect(screen.getByText("หักเงินมัดจำ (รวม VAT)").nextElementSibling).toHaveTextContent("321.00");
+    // The paper holds the same rows on every sheet and in its hidden measuring copy: the first is the one looked at.
+    expect(screen.getAllByText("หักเงินมัดจำ (รวม VAT)")[0].nextElementSibling).toHaveTextContent("321.00");
   });
 });
 

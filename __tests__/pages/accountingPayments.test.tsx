@@ -208,7 +208,7 @@ describe("รับชำระเงิน on an invoice", () => {
     override = (path) => (path === "/api/accounting/documents/inv1/payments" ? json([]) : undefined);
     render(<InvoiceDocumentPage />);
     expect(await within(await screen.findByTestId("payments-panel")).findByText("โหลดรายการรับชำระไม่สำเร็จ")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "พิมพ์ต้นฉบับ" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "พิมพ์ / บันทึก PDF" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "รับชำระเงิน" })).toBeDisabled();
   });
 
