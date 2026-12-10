@@ -1793,9 +1793,9 @@ see "The old /billing is removed" below). Files:
     else the large 21 pt); under it the copy word "ต้นฉบับ (เอกสารออกเป็นชุด)" /
     "สำเนา (เอกสารออกเป็นชุด)"; the ruled box says เลขที่ ("(ได้เลขตอนออกเอกสาร)" on a draft),
     วันที่, เครดิต, ครบกำหนด (`billingCreditOf`) and ผู้ขาย, and **under** the box
-    ชื่องาน and PO ลูกค้า when filled (`detailsAfter`); the nine columns, a machine's
-    serial numbers as an "S/N: A1, A2" line under its name (`detailLines`, only for a line
-    ticked as a machine), the totals, หมายเหตุ and the signatures "ในนาม {customer}" /
+    ชื่องาน and PO ลูกค้า when filled (`detailsAfter`); the nine columns, an item's
+    description (schema v62, below) and then a machine's serial numbers as an "S/N: A1, A2"
+    line under its name (`detailLines`; the S/N only for a line ticked as a machine), the totals, หมายเหตุ and the signatures "ในนาม {customer}" /
     ผู้รับสินค้า / บริการ and "ในนาม {us}" / ผู้อนุมัติ. The money is
     `billingPaperFigures` over the ONE invoice (nothing credited, all of it billed), so the
     rows read as in the sample; the **withholding** is the customer company's usual rate
@@ -2140,6 +2140,23 @@ see "The old /billing is removed" below). Files:
     line); editing the rate of a line is a change of the
     lines (an audit line, `typedBillingNoteChanges`). VAT-exempt choices are NOT
     offered (none was asked for).
+    **An item's description** (owner, 2026-12-10: the FlowAccount sample prints a second
+    line under each item's name; **schema v62**: `acc_document_lines.description VARCHAR(1000)
+    NOT NULL DEFAULT ''`, `DocLineInput.description?` — "" / absent = none,
+    `INVOICE_LIMITS.description` = 1000; `cleanInvoiceInput` trims only its two ends and keeps
+    its line breaks, `replaceLines` writes it, `rowToLine` reads it): a SEPARATE field — the
+    name (the dashboard sale, the machine register, the lists) is unchanged. The editor (invoice,
+    PO and typed note alike) has a `<textarea>` "รายละเอียด (พิมพ์ใต้ชื่อในเอกสาร ถ้ามี)" under the
+    name. It goes wherever a line is copied: a PO's lines onto its delivery invoice
+    (`deliveryLinesOf`), a typed note's items onto the invoice made from it
+    (`invoiceSeedFromBillingNote`), a quotation item's "รายละเอียด / สเปค" onto the PO made
+    from it (`orderSeedFromQuotation`). A credit note's lines have none (its paper is unchanged).
+    Printed as the paper row's `detailLines`: on the invoice, the description and then the
+    "S/N: …" line; on the billing note, the description of each billed invoice's item
+    (`paperOf` reads it with the lines) and of a typed note's own item. A description changed
+    ALONE is a change of a typed note's lines (`typedBillingNoteChanges` compares it → the items
+    are rewritten, ONE audit line "แก้รายการ"); a draft and a PO rewrite their lines whole on every
+    save, so they compare nothing.
     **An invoice made from it** (owner, 2026-12-08: money is received through an
     invoice made from the note; **no schema change** — it uses the existing
     `acc_documents.relatedDocId`, INV → BN). The note's page offers "สร้างใบแจ้งหนี้จาก
@@ -2305,8 +2322,10 @@ see "The old /billing is removed" below). Files:
     its first row, `glueUnits`), the totals, the note — and the room under the
     heading, and answers which sheet holds what: (1) **every sheet repeats the
     whole heading**, and the table head starts every sheet that has rows; (2) rows
-    fill a sheet in order, a row is never split, a sub-heading never ends a sheet
-    alone; (3) the **totals are never split** — if they do not fit under the last
+    fill a sheet in order, a sub-heading never ends a sheet alone, and a row is kept
+    whole — it is split **only when it is taller than an empty sheet** (a 1,000-character
+    description in the 3.4 cm column can be), at a LINE of its description, the
+    figures on the first piece only (see "A row taller than a sheet" below); (3) the **totals are never split** — if they do not fit under the last
     rows they go to the next sheet under a repeated table head with no rows
     (sample16); (4) **หมายเหตุ + the note + the signatures are ONE closing unit** on
     the last sheet — if the note does not fit above the signatures (which are pinned,
@@ -2339,6 +2358,21 @@ see "The old /billing is removed" below). Files:
     loading font, measures, and only then does the page call `window.print()`.
     Until there is a measure that matches the rows on the page (the first paint, no
     layout engine such as jsdom) the paper is ONE flowing sheet with everything.
+    **A row taller than a sheet** (step 3b): for a unit taller than an empty sheet
+    (`isTallUnit`) the measurer also reads the row's description cell line by line
+    ([`readLines.ts`](./app/accounting/billing-notes/readLines.ts) walks the text
+    character by character with `Range.getClientRects`; a new line is a new block, a
+    kept "\n", or a `top` more than half a line below the line's) into `tall`
+    (`lines`, `pitch`, `pad`; only such units, so a normal paper pays nothing and its
+    measure has no `tall`). The paginator gets the counts only and splits the row at
+    a line: the first piece starts under the rows already on the sheet when
+    `MIN_SPLIT_LINES` (3) lines fit there, else on a new sheet; the sheets' `fromLine` /
+    `toLine` say where a piece starts and stops; a row that fits an empty sheet, or
+    whose empty sheet could not hold 3 lines, is whole as ever. `SheetPaper` draws a
+    piece as its lines, each a `block whitespace-nowrap` span (an empty line a
+    non-breaking space), and on a continued piece no sub-heading and eight empty
+    cells; the measuring copy always draws whole rows, and `sameMeasure` compares
+    the words too.
     On screen each sheet of the original sits in
     [`FitToWidth`](./app/quotation/FitToWidth.tsx) (a phone shows the A4 sheet
     scaled to the column) with `maxScale` = `BILLING_SCREEN_MAX_SCALE` (1.5), so a
@@ -2364,8 +2398,8 @@ see "The old /billing is removed" below). Files:
     25-line note (3 sheets), 100 items (7), a 500-character name (words, or Thai
     with no spaces: 25–35 lines, it fits one sheet; the description cell has
     `overflow-wrap: anywhere`, so an unbroken string wraps instead of running over
-    the figures — only an absurd 500 × "W", 46 lines, is taller than a sheet and is
-    clipped at its foot) and a 1000-character note. Not copied: the purple top-right corner, the footer
+    the figures — a row taller than a sheet, such as an absurd 500 × "W", goes on over
+    the next sheet) and a 1000-character note. Not copied: the purple top-right corner, the footer
     text, and FlowAccount's glitch of dropping the หัก ณ ที่จ่าย column from the
     repeated head on page 2 (ours keeps every column); an invoice's sub-heading is
     not repeated on a sheet that continues its rows. One button, "พิมพ์ / บันทึก PDF",

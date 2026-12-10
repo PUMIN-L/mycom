@@ -317,6 +317,76 @@ describe("a new invoice", () => {
     expect(posted.lines[0]).not.toHaveProperty("whtPercent");
   });
 
+  describe("a line's รายละเอียด (v62 — printed under its name)", () => {
+    const post = () => JSON.parse(String((calls("/api/accounting/documents", "POST")[0][1] as RequestInit).body));
+    const box = (n: number) => screen.getByLabelText(`รายละเอียดรายการ ${n}`) as HTMLTextAreaElement;
+    const fillIn = () => {
+      fireEvent.change(screen.getByLabelText(/ชื่อลูกค้าที่พิมพ์ในเอกสาร/), { target: { value: "บริษัท เอ จำกัด" } });
+      fireEvent.change(screen.getByLabelText("ชื่อรายการที่ 1"), { target: { value: "เครื่อง Thickness" } });
+      fireEvent.change(screen.getByLabelText("ราคา/หน่วย (บาท)"), { target: { value: "15000" } });
+    };
+    beforeEach(() => {
+      override = (path, init) => (path === "/api/accounting/documents" && init?.method === "POST" ? json({ ...ISSUED_DOC, id: "new-1", status: "draft", docNo: null, updatedAt: "t0" }, 201) : undefined);
+    });
+
+    it("is a two-row box under the name, with its own placeholder, a 1000-character limit, and a label for each item", async () => {
+      await loaded();
+      const textarea = box(1);
+      expect(textarea.tagName).toBe("TEXTAREA");
+      expect(textarea.rows).toBe(2);
+      expect(textarea).toHaveAttribute("placeholder", "รายละเอียด (พิมพ์ใต้ชื่อในเอกสาร ถ้ามี)");
+      expect(textarea).toHaveAttribute("maxlength", "1000");
+      expect(textarea.className).toContain("resize-y");
+      // Under the name's own input, in the same line card.
+      expect(screen.getByLabelText("ชื่อรายการที่ 1").closest("[data-testid='invoice-line']")).toBe(textarea.closest("[data-testid='invoice-line']"));
+      expect(screen.getByLabelText("ชื่อรายการที่ 1").compareDocumentPosition(textarea) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "+ เพิ่มรายการ" }));
+      expect(box(2)).toHaveValue("");
+    });
+
+    it("what is typed in the box of line 1 is sent as lines[0].description — trimmed at its ends, the line break inside kept; a line left blank sends ''", async () => {
+      await loaded();
+      fillIn();
+      fireEvent.click(screen.getByRole("button", { name: "+ เพิ่มรายการ" }));
+      fireEvent.change(screen.getByLabelText("ชื่อรายการที่ 2"), { target: { value: "สายไฟ" } });
+      fireEvent.change(screen.getAllByLabelText("ราคา/หน่วย (บาท)")[1], { target: { value: "100" } });
+      fireEvent.change(box(1), { target: { value: "  0.001 ความละเอียด\nรุ่นพิเศษ  " } });
+      fireEvent.click(screen.getByRole("button", { name: "บันทึกร่าง" }));
+      await waitFor(() => expect(calls("/api/accounting/documents", "POST")).toHaveLength(1));
+      expect(post().lines.map((l: { description: string }) => l.description)).toEqual(["0.001 ความละเอียด\nรุ่นพิเศษ", ""]);
+    });
+
+    it("an invoice that never touches the box still sends '' — the API always stores a string", async () => {
+      await loaded();
+      fillIn();
+      fireEvent.click(screen.getByRole("button", { name: "บันทึกร่าง" }));
+      await waitFor(() => expect(calls("/api/accounting/documents", "POST")).toHaveLength(1));
+      expect(post().lines[0].description).toBe("");
+    });
+
+    it("typing in the box makes the form unsaved (the leave-page warning's snapshot sees it)", async () => {
+      await loaded();
+      const untouched = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(untouched);
+      expect(untouched.defaultPrevented).toBe(false);
+      fireEvent.change(box(1), { target: { value: "รายละเอียด" } });
+      const typed = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(typed);
+      expect(typed.defaultPrevented).toBe(true);
+    });
+
+    it("the preview prints it under the name, as the issued paper will", async () => {
+      await loaded();
+      fillIn();
+      fireEvent.change(box(1), { target: { value: "0.001 ความละเอียด" } });
+      fireEvent.click(screen.getByRole("button", { name: "ดูตัวอย่างเอกสาร" }));
+      const paper = within(await screen.findByTestId("invoice-copy-original"));
+      const cell = paper.getByTestId("invoice-paper-items").querySelector("tbody tr.bn-row td:nth-child(2)") as HTMLElement;
+      expect(cell.firstChild!.textContent).toBe("เครื่อง Thickness");
+      expect(cell.querySelector("span")!.textContent).toBe("0.001 ความละเอียด");
+    });
+  });
+
   it("saves, shows the number it will get, and issues on confirmation", async () => {
     override = (path, init) => {
       if (path === "/api/accounting/documents" && init?.method === "POST") {
@@ -454,6 +524,36 @@ describe("a new invoice — the preview (ดูตัวอย่างเอก
   });
 });
 
+describe("a saved draft — a line's รายละเอียด (v62)", () => {
+  const DRAFT_DOC = {
+    ...ISSUED_DOC, id: "d4", docNo: null, status: "draft", salesRecordId: null, issuedAt: null, issuedBy: null,
+    lines: [{ ...ISSUED_DOC.lines[0], description: "0.001 ความละเอียด\nรุ่นพิเศษ" }, { ...ISSUED_DOC.lines[0], name: "สายไฟ" }],
+  };
+  beforeEach(() => {
+    params = { id: "d4" };
+    override = (path, init) => {
+      if (path !== "/api/accounting/documents/d4") return undefined;
+      if (init?.method === "PUT") return json({ ...DRAFT_DOC, updatedAt: "t2" });
+      return json({ document: DRAFT_DOC, seller: SELLER, impact: { ...IMPACT, status: "draft", docNo: null } });
+    };
+  });
+
+  it("opens with each line's stored description in its box — a line with none (an old row) has an empty one", async () => {
+    render(<InvoiceDocumentPage />);
+    expect(await screen.findByLabelText("รายละเอียดรายการ 1")).toHaveValue("0.001 ความละเอียด\nรุ่นพิเศษ");
+    expect(screen.getByLabelText("รายละเอียดรายการ 2")).toHaveValue("");
+  });
+
+  it("saving over the draft sends them again — a description changed ALONE goes with the PUT", async () => {
+    render(<InvoiceDocumentPage />);
+    fireEvent.change(await screen.findByLabelText("รายละเอียดรายการ 2"), { target: { value: "ยาว 5 เมตร" } });
+    fireEvent.click(screen.getByRole("button", { name: "บันทึกร่าง" }));
+    await waitFor(() => expect(calls("/api/accounting/documents/d4", "PUT")).toHaveLength(1));
+    const sent = JSON.parse(String((calls("/api/accounting/documents/d4", "PUT")[0][1] as RequestInit).body));
+    expect(sent.lines.map((l: { description: string }) => l.description)).toEqual(["0.001 ความละเอียด\nรุ่นพิเศษ", "ยาว 5 เมตร"]);
+  });
+});
+
 describe("an issued invoice", () => {
   beforeEach(() => {
     params = { id: "d3" };
@@ -469,6 +569,20 @@ describe("an issued invoice", () => {
     expect((await screen.findAllByText("ใบส่งสินค้า/ใบแจ้งหนี้/ใบกำกับภาษี")).length).toBeGreaterThan(0);
     expect(screen.getAllByText("INV2026110033").length).toBeGreaterThan(0);
     expect(screen.getAllByText(/สองหมื่นสามร้อยสามสิบบาทถ้วน/).length).toBeGreaterThan(0);
+  });
+
+  it("a line's description (v62) is printed under its name on the issued paper — the original and the copy", async () => {
+    override = (path, init) =>
+      path === "/api/accounting/documents/d3" && !init?.method
+        ? json({ document: { ...ISSUED_DOC, lines: [{ ...ISSUED_DOC.lines[0], description: "จาระบีเกรดอาหาร" }] }, seller: SELLER, impact: IMPACT })
+        : undefined;
+    render(<InvoiceDocumentPage />);
+    await screen.findByTestId("invoice-paper");
+    for (const id of ["invoice-copy-original", "invoice-copy-duplicate"]) {
+      const cell = within(screen.getByTestId(id)).getByTestId("invoice-paper-items").querySelector("tbody tr.bn-row td:nth-child(2)") as HTMLElement;
+      expect(cell.firstChild!.textContent).toBe("อะไหล่ Grip");
+      expect(cell.querySelector("span")!.textContent).toBe("จาระบีเกรดอาหาร");
+    }
   });
 
   it("the paper is the print root, with the original AND the copy (one print = both)", async () => {

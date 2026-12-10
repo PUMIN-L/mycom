@@ -38,7 +38,7 @@ export interface PaperLineIn {
   discountSatang: number;
   /** The line's own withholding rate (%) — only a note of typed items has one (see `PaperInvoiceIn.lineWht`); null / absent = none. */
   whtPercent?: number | null;
-  /** Lines printed under the item's name, one each (an invoice's serial numbers: "S/N: A1, A2"); absent / empty = none. */
+  /** Lines printed under the item's name, one each — its description (line breaks kept), then an invoice's serial numbers ("S/N: A1, A2"); absent / empty = none. */
   detailLines?: string[];
 }
 

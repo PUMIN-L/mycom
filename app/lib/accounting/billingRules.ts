@@ -270,6 +270,8 @@ export interface TypedBillingState {
     lineType: string;
     productId: string;
     name: string;
+    /** The description printed under the name ("" = none) — a change of it alone is a change of the lines. */
+    description: string;
     qty: number;
     unit: string;
     unitPriceSatang: number;
@@ -301,13 +303,14 @@ export const typedBillingLockedChange = (c: TypedBillingNoteChanges): boolean =>
 /**
  * What an edit of a note of typed items changes. Any of the six customer fields
  * is a change of the customer; the lines differ when the lists do — a field of
- * any line (qty and the withholding rate compared as numbers: the database's "2.00" is 2), or their ORDER.
+ * any line (its description too; qty and the withholding rate compared as numbers: the database's "2.00" is 2), or their ORDER.
  */
 export function typedBillingNoteChanges(before: TypedBillingState, after: TypedBillingState): TypedBillingNoteChanges {
   const lineSame = (a: TypedBillingState["lines"][number], b: TypedBillingState["lines"][number]) =>
     a.lineType === b.lineType &&
     a.productId === b.productId &&
     a.name === b.name &&
+    a.description === b.description &&
     Number(a.qty) === Number(b.qty) &&
     a.unit === b.unit &&
     a.unitPriceSatang === b.unitPriceSatang &&

@@ -2,7 +2,7 @@
 // quotation's own arithmetic (quotationToSale.buildLineDrafts, which folds the
 // bill discount into each line's) turned into the PO's lines and customer.
 import { CUSTOM_PRODUCT_SENTINEL, buildLineDrafts, type QuotationLine } from "../../lib/quotationToSale";
-import type { DocLineInput, InvoiceInput } from "../../lib/accounting/invoiceRules";
+import { INVOICE_LIMITS, type DocLineInput, type InvoiceInput } from "../../lib/accounting/invoiceRules";
 import { companyAddressText } from "../../customers/companyAddress";
 import type { LookupCompany } from "../useAccountingLookups";
 
@@ -26,6 +26,10 @@ export type OrderSeed = Partial<InvoiceInput> & { lines: DocLineInput[] };
 
 const satang = (baht: number) => Math.max(0, Math.round((Number(baht) || 0) * 100));
 
+/** The quotation item's "รายละเอียด / สเปค" as a PO line's description: text only, trimmed at its ends (line breaks kept), cut to the column's 1000. */
+const descriptionOf = (item: QuotationLine | undefined): string =>
+  typeof item?.description === "string" ? item.description.trim().slice(0, INVOICE_LIMITS.description) : "";
+
 export function orderSeedFromQuotation(rec: QuotationRecordView, products: readonly { id: string }[], companies: readonly LookupCompany[]): OrderSeed {
   const data = rec.data ?? {};
   const drafts = buildLineDrafts({
@@ -35,13 +39,15 @@ export function orderSeedFromQuotation(rec: QuotationRecordView, products: reado
     discountType: data.discountType,
     totalsVersion: data.totalsVersion,
   });
-  const lines: DocLineInput[] = drafts.map((d) => {
+  // buildLineDrafts keeps the items' order and count, so a draft and its quotation item share an index.
+  const lines: DocLineInput[] = drafts.map((d, i) => {
     const productId = d.productId && d.productId !== CUSTOM_PRODUCT_SENTINEL && !d.productMissing ? d.productId : "";
     return {
       // A catalog product is goods (and, as on the invoice, a machine to track); anything else is taken as a service — the admin checks.
       lineType: productId ? "goods" : "service",
       productId,
       name: d.productName,
+      description: descriptionOf(data.items?.[i]),
       qty: d.qty,
       unit: d.unit,
       unitPriceSatang: satang(d.unitPrice),

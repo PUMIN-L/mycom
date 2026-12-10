@@ -24,6 +24,8 @@ export interface BillingNoteForInvoice {
     lineType?: string | null;
     productId?: string | null;
     name?: string | null;
+    /** The description printed under the name (v62) — an older answer has none. */
+    description?: string | null;
     qty?: number | string | null;
     unit?: string | null;
     unitPriceSatang?: number | string | null;
@@ -56,6 +58,7 @@ export function invoiceSeedFromBillingNote(note: BillingNoteForInvoice): Invoice
       lineType: l.lineType === "service" ? "service" : "goods",
       productId: text(l.productId),
       name: text(l.name),
+      description: text(l.description),
       qty: Number(l.qty),
       unit: text(l.unit),
       unitPriceSatang: Number(l.unitPriceSatang) || 0,

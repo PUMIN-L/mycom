@@ -339,6 +339,43 @@ describe("the items", () => {
     expect(duplicate().getByText("S/N: A1, A2")).toBeInTheDocument();
   });
 
+  describe("a line's description (v62 — the owner's sample: 'เครื่อง Thickness' then '0.001 ความละเอียด')", () => {
+    const nameCell = (scope = original()) => scope.getByTestId("invoice-paper-items").querySelector("tbody tr.bn-row td:nth-child(2)") as HTMLElement;
+
+    it("prints under the name, on a line of its own — and in both copies", () => {
+      render(paper({ doc: { lines: [{ ...GOODS, description: "0.001 ความละเอียด" }] } }));
+      const cell = nameCell();
+      expect(cell.firstChild!.textContent).toBe("เครื่อง Thickness");
+      const spans = [...cell.querySelectorAll("span")];
+      expect(spans.map((s) => s.textContent)).toEqual(["0.001 ความละเอียด"]);
+      expect(spans[0].className).toContain("block");
+      expect(spans[0].className).toContain("whitespace-pre-line");
+      expect(duplicate().getByText("0.001 ความละเอียด")).toBeInTheDocument();
+    });
+
+    it("keeps its line breaks (it is plain text printed pre-line)", () => {
+      render(paper({ doc: { lines: [{ ...GOODS, description: "บรรทัดแรก\nบรรทัดสอง" }] } }));
+      expect(nameCell().querySelector("span")!.textContent).toBe("บรรทัดแรก\nบรรทัดสอง");
+    });
+
+    it("comes BEFORE the S/N line of a machine", () => {
+      render(paper({ doc: { lines: [{ ...GOODS, isMachine: true, serials: "A1\nA2", description: "0.001 ความละเอียด" }] } }));
+      expect([...nameCell().querySelectorAll("span")].map((s) => s.textContent)).toEqual(["0.001 ความละเอียด", "S/N: A1, A2"]);
+    });
+
+    it("a blank one (empty, spaces only, or none at all) prints nothing extra — no empty line under the name", () => {
+      render(paper({ doc: { lines: [{ ...GOODS, description: "" }, { ...GOODS, description: "   " }, GOODS] } }));
+      const cells = [...original().getByTestId("invoice-paper-items").querySelectorAll("tbody tr.bn-row td:nth-child(2)")];
+      expect(cells).toHaveLength(3);
+      for (const c of cells) expect(c.querySelector("span")).toBeNull();
+    });
+
+    it("a machine without serials, with a description: just the description", () => {
+      render(paper({ doc: { lines: [{ ...GOODS, isMachine: true, serials: "", description: "รุ่นพิเศษ" }] } }));
+      expect([...nameCell().querySelectorAll("span")].map((s) => s.textContent)).toEqual(["รุ่นพิเศษ"]);
+    });
+  });
+
   it("a line without serials is its name alone", () => {
     render(paper({ doc: { lines: [{ ...GOODS, isMachine: true, serials: " , " }, { ...GOODS, name: "ปากกา" }] } }));
     const cells = [...original().getByTestId("invoice-paper-items").querySelectorAll("tbody tr.bn-row td:nth-child(2)")];

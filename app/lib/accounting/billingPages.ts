@@ -8,9 +8,12 @@
  *
  *  1. Every sheet carries the whole heading; the table head starts every sheet
  *     that has rows.
- *  2. Items fill a sheet in order. A row is never split. An invoice's
- *     sub-heading is glued to its first row (`glueUnits`), so it never ends a
- *     sheet alone.
+ *  2. Items fill a sheet in order. A row is not split — unless it is taller than
+ *     an EMPTY sheet (a long description in a narrow column can be): then, and
+ *     only then, it is split at a LINE of its text and goes on, line by line, over
+ *     the next sheet(s) under the repeated head, so nothing is lost and nothing is
+ *     printed twice (`tall`, `fromLine` / `toLine`). An invoice's sub-heading is
+ *     glued to its first row (`glueUnits`), so it never ends a sheet alone.
  *  3. The totals are never split: if they do not fit under the last rows they go
  *     to the next sheet, under a repeated table head with no rows (sample16).
  *  4. หมายเหตุ, the note and the signatures are ONE closing unit on the LAST
@@ -77,6 +80,18 @@ export interface PaginatorInput {
   totals: number;
   /** หมายเหตุ + the note, with the gap above it; 0 when there is no note. */
   note: number;
+  /**
+   * Only for the units taller than an empty sheet, by unit index: how many lines the row's text has, one line's height
+   * and what the row takes besides its lines (the padding, the rule). Counts only — the module stays pure and knows no
+   * words. A unit with no entry (or an entry that is no usable measure) is never split.
+   */
+  tall?: Readonly<Record<number, TallUnit>>;
+}
+
+export interface TallUnit {
+  lines: number;
+  pitch: number;
+  pad: number;
 }
 
 export interface PaperPage {
@@ -88,12 +103,37 @@ export interface PaperPage {
   totals: boolean;
   /** หมายเหตุ + note + the signatures + this is the copy's last sheet. */
   closing: boolean;
+  /** The sheet's FIRST unit is the rest of a row begun on the sheet before: it starts at this line of its text. */
+  fromLine?: number;
+  /** The sheet's LAST unit goes on over the next sheet: it stops before this line of its text. */
+  toLine?: number;
 }
 
 /** A measured height that is not a usable number counts as nothing. */
 const px = (n: number) => (Number.isFinite(n) && n > 0 ? n : 0);
 /** Float error must not decide whether a part that fits exactly fits. */
 const EPS = 1e-6;
+
+/**
+ * The least number of lines a piece of a split row may have on a sheet. A row is split only if an empty sheet holds at
+ * least this many lines of it, and it begins on a sheet that already has rows only if this many fit there — else it goes
+ * to a new sheet. (Guards an absurd heading, so a row never makes thousands of sheets of one line.)
+ */
+export const MIN_SPLIT_LINES = 3;
+
+/** Is a unit taller than what an EMPTY sheet holds under the table head — the only kind of row that is split? (The measurer asks it too.) */
+export function isTallUnit(tableHead: number, unit: number, bodyLimit: number): boolean {
+  return px(tableHead) + px(unit) > bodyLimit + EPS;
+}
+
+/** How many whole lines of `pitch` fit in `room` px. */
+const linesIn = (room: number, pitch: number) => Math.floor((room + EPS) / pitch);
+
+/** A tall entry is believed only when it is a real measure: whole lines, a line with a height. */
+function usableTall(t: TallUnit | undefined): TallUnit | null {
+  if (!t || !Number.isInteger(t.lines) || t.lines < 1 || !Number.isFinite(t.pitch) || t.pitch <= 0) return null;
+  return { lines: t.lines, pitch: t.pitch, pad: px(t.pad) };
+}
 
 /** A unit is its sub-heading and its first row together; a row with no sub-heading is itself. */
 export function glueUnits(parts: readonly { subhead: number; row: number }[]): number[] {
@@ -112,10 +152,39 @@ export function paginateBillingPaper(input: PaginatorInput): PaperPage[] {
   let page: PaperPage = { from: 0, to: 0, tableHead: true, totals: false, closing: false };
   let used = tableHead;
 
-  // 1 + 2: the rows, in order. The first row of a sheet always goes on it, however tall:
-  // a row is never split, and this keeps the loop moving.
+  // 1 + 2: the rows, in order. The first row of a sheet always goes on it, however tall, and
+  // this keeps the loop moving. A row is whole — unless it is taller than an EMPTY sheet and
+  // the measure gave its lines: then it is dealt out line by line (below).
   for (let i = 0; i < units.length; i++) {
     const h = px(units[i]);
+    const t = isTallUnit(tableHead, h, bodyLimit) ? usableTall(input.tall?.[i]) : null;
+    if (t) {
+      // `lead` — the sub-heading, if any, and the padding — is spent before the FIRST piece's lines; `t.pad` before every later one's.
+      const lead = Math.max(0, h - t.lines * t.pitch);
+      // An empty sheet must hold MIN_SPLIT_LINES lines under the head and the larger of the two, or the row is left whole.
+      if (linesIn(bodyLimit - tableHead - Math.max(lead, t.pad), t.pitch) >= MIN_SPLIT_LINES) {
+        if (page.to > page.from && linesIn(bodyLimit - used - lead, t.pitch) < MIN_SPLIT_LINES) {
+          pages.push(page);
+          page = { from: i, to: i, tableHead: true, totals: false, closing: false };
+          used = tableHead;
+        }
+        let line = 0;
+        for (;;) {
+          const spent = line === 0 ? lead : t.pad;
+          // As many whole lines as fit — at least one, so the loop always moves.
+          const fit = Math.min(t.lines - line, Math.max(1, linesIn(bodyLimit - used - spent, t.pitch)));
+          used += spent + fit * t.pitch;
+          page.to = i + 1;
+          line += fit;
+          if (line >= t.lines) break;
+          page.toLine = line;
+          pages.push(page);
+          page = { from: i, to: i + 1, tableHead: true, totals: false, closing: false, fromLine: line };
+          used = tableHead;
+        }
+        continue;
+      }
+    }
     if (page.to > page.from && used + h > bodyLimit + EPS) {
       pages.push(page);
       page = { from: i, to: i, tableHead: true, totals: false, closing: false };

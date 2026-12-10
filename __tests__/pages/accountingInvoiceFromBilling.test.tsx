@@ -124,8 +124,8 @@ describe("invoiceSeedFromBillingNote — what the note hands to the invoice", ()
       priceMode: "inclusive", discountSatang: 10000, creditDays: 45, note: "นัดรับเช็ควันศุกร์",
     });
     expect(seed.lines).toStrictEqual([
-      { lineType: "goods", productId: "p1", name: "เครื่องชั่ง AND GR-200", qty: 2, unit: "เครื่อง", unitPriceSatang: 100000, discountSatang: 0, isMachine: false, serials: "", warrantyMonths: null, sourceLineId: "" },
-      { lineType: "service", productId: "", name: "ติดตั้ง", qty: 1, unit: "งาน", unitPriceSatang: 50000, discountSatang: 0, isMachine: false, serials: "", warrantyMonths: null, sourceLineId: "" },
+      { lineType: "goods", productId: "p1", name: "เครื่องชั่ง AND GR-200", description: "", qty: 2, unit: "เครื่อง", unitPriceSatang: 100000, discountSatang: 0, isMachine: false, serials: "", warrantyMonths: null, sourceLineId: "" },
+      { lineType: "service", productId: "", name: "ติดตั้ง", description: "", qty: 1, unit: "งาน", unitPriceSatang: 50000, discountSatang: 0, isMachine: false, serials: "", warrantyMonths: null, sourceLineId: "" },
     ]);
     for (const line of seed.lines) expect(line).not.toHaveProperty("whtPercent");
   });
@@ -137,7 +137,19 @@ describe("invoiceSeedFromBillingNote — what the note hands to the invoice", ()
 
   it("an item's machine, serials, warranty and PO line stay off whatever the note's line holds; a line type that is not 'service' is goods", () => {
     const seed = invoiceSeedFromBillingNote({ ...NOTE, lines: [{ ...NOTE.lines[0], lineType: "other", isMachine: true, serials: "SN", warrantyMonths: 12, sourceLineId: "L1", productId: null }] as never });
-    expect(seed.lines[0]).toStrictEqual({ lineType: "goods", productId: "", name: "เครื่องชั่ง AND GR-200", qty: 2, unit: "เครื่อง", unitPriceSatang: 100000, discountSatang: 0, isMachine: false, serials: "", warrantyMonths: null, sourceLineId: "" });
+    expect(seed.lines[0]).toStrictEqual({ lineType: "goods", productId: "", name: "เครื่องชั่ง AND GR-200", description: "", qty: 2, unit: "เครื่อง", unitPriceSatang: 100000, discountSatang: 0, isMachine: false, serials: "", warrantyMonths: null, sourceLineId: "" });
+  });
+
+  it("each item's description (v62) is carried over, line breaks and all — the invoice prints it under the name as the note does; an item with none (or a stored null) seeds ''", () => {
+    const seed = invoiceSeedFromBillingNote({
+      ...NOTE,
+      lines: [
+        { ...NOTE.lines[0], description: "0.001 ความละเอียด\nรุ่นพิเศษ" },
+        { ...NOTE.lines[1], description: null },
+        { ...NOTE.lines[1], description: 5 as never },
+      ],
+    });
+    expect(seed.lines.map((l) => l.description)).toEqual(["0.001 ความละเอียด\nรุ่นพิเศษ", "", ""]);
   });
 });
 

@@ -3,7 +3,8 @@
  * (app/lib/accounting/billingPages.ts), as FlowAccount's multi-page samples do it
  * (the owner, 2026-12-07):
  *  • every page repeats the heading, and the table head starts every page that has
- *    rows; a row is never split; an invoice's sub-heading moves with its first row;
+ *    rows; a row is never split (unless it is taller than an empty sheet and the measure gave its lines — the last
+ *    describe); an invoice's sub-heading moves with its first row;
  *  • the totals are never split — when they do not fit they go to the next page under
  *    a repeated head (sample16);
  *  • หมายเหตุ + the note + the signatures are ONE closing unit on the last page, the
@@ -17,6 +18,7 @@ import {
   BILLING_SHEET,
   billingBodyLimits,
   glueUnits,
+  MIN_SPLIT_LINES,
   paginateBillingPaper,
   type PaperPage,
 } from "@/app/lib/accounting/billingPages";
@@ -194,5 +196,288 @@ describe("glueUnits", () => {
   it("a unit is its sub-heading and its first row together; a row with no sub-heading is itself", () => {
     expect(glueUnits([{ subhead: 0, row: 40 }, { subhead: 24, row: 41.67 }, { subhead: 0, row: 40 }])).toEqual([40, 65.67, 40]);
     expect(glueUnits([])).toEqual([]);
+  });
+});
+
+// ── A row taller than a whole sheet goes on over the next sheet(s) — step 3b ─────────────────────────────────
+// Since a line can carry a description of up to 1,000 characters in a 3.4 cm column, a row can be taller than an
+// empty sheet. The paginator then splits it at a LINE of its text (it is told the line count, the line height and
+// the row's padding — never the words); a row that fits an empty sheet behaves exactly as above.
+
+const PITCH = 17.475;
+const PAD = 6.7;
+const tallOf = (lines: number, pad = PAD) => ({ lines, pitch: PITCH, pad });
+/** How high a row of `lines` lines is, an invoice sub-heading of `extra` px above it included. */
+const rowH = (lines: number, extra = 0) => lines * PITCH + PAD + extra;
+
+interface Piece {
+  page: number;
+  start: number;
+  end: number;
+}
+
+/** The pieces of unit `unit` (a text of `lines` lines) on each sheet that holds it, read off from / to / fromLine / toLine. */
+function piecesOf(pages: PaperPage[], unit: number, lines: number): Piece[] {
+  const out: Piece[] = [];
+  pages.forEach((p, page) => {
+    if (unit < p.from || unit >= p.to) return;
+    const start = unit === p.from && p.fromLine !== undefined ? p.fromLine : 0;
+    const end = unit === p.to - 1 && p.toLine !== undefined ? p.toLine : lines;
+    out.push({ page, start, end });
+  });
+  return out;
+}
+
+/** The lines of `unit` on the sheets, in order, no gap and no overlap, from 0 up to `lines`. */
+function expectCoveredOnce(pages: PaperPage[], unit: number, lines: number) {
+  let next = 0;
+  for (const piece of piecesOf(pages, unit, lines)) {
+    expect(piece.start).toBe(next);
+    expect(piece.end).toBeGreaterThan(piece.start);
+    next = piece.end;
+  }
+  expect(next).toBe(lines);
+}
+
+type Tall = Record<number, { lines: number; pitch: number; pad: number }>;
+
+/** What a sheet holds, px: the head, its rows (a piece at its own price) and the totals. */
+function used(page: PaperPage, input: { tableHead: number; totals: number; units: readonly number[]; tall?: Tall }): number {
+  let sum = page.tableHead ? input.tableHead : 0;
+  for (let u = page.from; u < page.to; u++) {
+    const t = input.tall?.[u];
+    const start = u === page.from && page.fromLine !== undefined ? page.fromLine : 0;
+    const end = u === page.to - 1 && page.toLine !== undefined ? page.toLine : (t?.lines ?? 0);
+    if (!t || (start === 0 && end === t.lines)) {
+      sum += input.units[u];
+    } else {
+      const lead = Math.max(0, input.units[u] - t.lines * t.pitch);
+      sum += (start === 0 ? lead : t.pad) + (end - start) * t.pitch;
+    }
+  }
+  return sum + (page.totals ? input.totals : 0);
+}
+
+describe("paginateBillingPaper — a row taller than an empty sheet is split at a line of its text", () => {
+  it("MIN_SPLIT_LINES is 3", () => {
+    expect(MIN_SPLIT_LINES).toBe(3);
+  });
+
+  it("a 60-line row (pitch 17.475, pad 6.7) alone: the sheet holds 40 of its lines, the next the other 20 — exactly the pages below", () => {
+    // room under the head: 731.33 − 24 − 6.7 = 700.6 px = 40 lines; the 20 left + the totals fit page 2, the note does not.
+    const pages = paginateBillingPaper({ ...base, units: [rowH(60)], tall: { 0: tallOf(60) } });
+    expect(pages).toEqual([
+      { from: 0, to: 1, tableHead: true, totals: false, closing: false, toLine: 40 },
+      { from: 0, to: 1, tableHead: true, totals: true, closing: false, fromLine: 40 },
+      closingOnly(1),
+    ]);
+  });
+
+  it("every line of the row is on exactly one sheet, in order; every sheet is within the limit and has the head; the totals and the closing unit come only at the end", () => {
+    const input = { ...base, units: [rowH(60)], tall: { 0: tallOf(60) } };
+    const pages = paginateBillingPaper(input);
+    expectCoveredOnce(pages, 0, 60);
+    for (const p of pages.filter((q) => q.to > q.from)) {
+      expect(p.tableHead).toBe(true);
+      expect(used(p, input)).toBeLessThanOrEqual(LIMITS.bodyLimit + 1e-6);
+    }
+    const last = piecesOf(pages, 0, 60).at(-1)!.page;
+    expect(pages.slice(0, last).some((p) => p.totals || p.closing)).toBe(false);
+    expect(pages.filter((p) => p.totals)).toHaveLength(1);
+    expect(pages.filter((p) => p.closing)).toHaveLength(1);
+    expect(pages.at(-1)!.closing).toBe(true);
+  });
+
+  it("the first piece has no fromLine and the last has no toLine — the keys are not there at all", () => {
+    const pages = paginateBillingPaper({ ...base, units: [rowH(60)], tall: { 0: tallOf(60) } });
+    expect("fromLine" in pages[0]).toBe(false);
+    expect("toLine" in pages[1]).toBe(false);
+    expect("toLine" in pages[0]).toBe(true);
+    expect("fromLine" in pages[1]).toBe(true);
+    // The pages that hold no row never carry them.
+    expect("fromLine" in pages[2] || "toLine" in pages[2]).toBe(false);
+  });
+
+  it("a row long enough for three sheets: the middle sheet has both fromLine and toLine", () => {
+    const input = { ...base, units: [rowH(100)], tall: { 0: tallOf(100) } };
+    const pages = paginateBillingPaper(input);
+    expect(pages.slice(0, 3).map((p) => [p.from, p.to, p.fromLine, p.toLine])).toEqual([
+      [0, 1, undefined, 40],
+      [0, 1, 40, 80],
+      [0, 1, 80, undefined],
+    ]);
+    expectCoveredOnce(pages, 0, 100);
+    for (const p of pages.filter((q) => q.to > q.from)) expect(used(p, input)).toBeLessThanOrEqual(LIMITS.bodyLimit + 1e-6);
+  });
+
+  it("short rows before it: it starts under them when at least 3 lines fit there", () => {
+    // 10 rows: 24 + 416.7 = 440.7 used; 731.33 − 440.7 − 6.7 = 283.9 px = 16 lines.
+    const units = [...rows(10), rowH(60)];
+    const pages = paginateBillingPaper({ ...base, units, tall: { 10: tallOf(60) } });
+    expect(pages[0]).toEqual({ from: 0, to: 11, tableHead: true, totals: false, closing: false, toLine: 16 });
+    expect(pages[1]).toMatchObject({ from: 10, to: 11, fromLine: 16 });
+    expectCoveredOnce(pages, 10, 60);
+    // …and every short row is on the first sheet, once.
+    for (let u = 0; u < 10; u++) expect(piecesOf(pages, u, 0)).toHaveLength(1);
+  });
+
+  it("…and on a new sheet when fewer than 3 lines fit under them (the boundary is exact)", () => {
+    // 3 lines left (after the lead) exactly → starts there; a hair less → a new sheet.
+    const room = (lines: number) => LIMITS.bodyLimit - 24 - PAD - lines * PITCH;
+    const fits = paginateBillingPaper({ ...base, units: [room(3), rowH(60)], tall: { 1: tallOf(60) } });
+    expect(fits[0]).toMatchObject({ from: 0, to: 2, toLine: 3 });
+    const not = paginateBillingPaper({ ...base, units: [room(3) + 0.01, rowH(60)], tall: { 1: tallOf(60) } });
+    expect(not[0]).toEqual({ from: 0, to: 1, tableHead: true, totals: false, closing: false });
+    expect(not[1]).toMatchObject({ from: 1, to: 2, tableHead: true });
+    expect("fromLine" in not[1]).toBe(false);
+    expectCoveredOnce(not, 1, 60);
+    // 2 lines left is far from 3: a new sheet, and the row begins at its line 0 there.
+    const two = paginateBillingPaper({ ...base, units: [room(2), rowH(60)], tall: { 1: tallOf(60) } });
+    expect(two[0]).toEqual({ from: 0, to: 1, tableHead: true, totals: false, closing: false });
+    expect(piecesOf(two, 1, 60)[0]).toEqual({ page: 1, start: 0, end: 40 });
+  });
+
+  it("short rows after it follow the last piece on the same sheet when they fit — each row exactly once", () => {
+    // The last piece: 24 + 6.7 + 20 × 17.475 = 380.2; two more rows (83.3) → 463.5.
+    const units = [rowH(60), ROW, ROW];
+    const pages = paginateBillingPaper({ ...base, units, tall: { 0: tallOf(60) } });
+    expect(pages[1]).toMatchObject({ from: 0, to: 3, fromLine: 40, tableHead: true });
+    expect("toLine" in pages[1]).toBe(false);
+    expectCoveredOnce(pages, 0, 60);
+    expect(piecesOf(pages, 1, 0)).toHaveLength(1);
+    expect(piecesOf(pages, 2, 0)).toHaveLength(1);
+    expect(piecesOf(pages, 1, 0)[0].page).toBe(1);
+  });
+
+  it("…and the ones that do not fit start the next sheet", () => {
+    const units = [rowH(60), 200, 200, 200];
+    const input = { ...base, units, tall: { 0: tallOf(60) } };
+    const pages = paginateBillingPaper(input);
+    expectCoveredOnce(pages, 0, 60);
+    // 380.2 + 200 + 200 = 780.2 > 731.3: only one of the three rows is under the last piece.
+    expect(pages[1]).toMatchObject({ from: 0, to: 2, fromLine: 40 });
+    expect(pages[2]).toMatchObject({ from: 2, to: 4, tableHead: true });
+    for (let u = 1; u < 4; u++) expect(piecesOf(pages, u, 0)).toHaveLength(1);
+    for (const p of pages.filter((q) => q.to > q.from)) expect(used(p, input)).toBeLessThanOrEqual(LIMITS.bodyLimit + 1e-6);
+  });
+
+  it("two tall rows one after the other: the second begins under the first one's last piece when 3 lines fit, and every line is on a sheet once", () => {
+    const input = { ...base, units: [rowH(60), rowH(60)], tall: { 0: tallOf(60), 1: tallOf(60) } };
+    const pages = paginateBillingPaper(input);
+    expectCoveredOnce(pages, 0, 60);
+    expectCoveredOnce(pages, 1, 60);
+    // Page 2 holds the end of row 0 and the start of row 1 (380.2 used; 731.33 − 380.2 − 6.7 = 344.4 px = 19 more lines).
+    expect(pages[1]).toMatchObject({ from: 0, to: 2, fromLine: 40, toLine: 19 });
+    for (const p of pages.filter((q) => q.to > q.from)) expect(used(p, input)).toBeLessThanOrEqual(LIMITS.bodyLimit + 1e-6);
+  });
+
+  it("a sub-heading's lead (h = lines × pitch + pad + 24): the first piece holds fewer lines by it, the later pieces do not pay for it", () => {
+    const input = { ...base, units: [rowH(60, 24)], tall: { 0: tallOf(60) } };
+    const pages = paginateBillingPaper(input);
+    // lead = 30.7 → 731.33 − 24 − 30.7 = 676.6 px = 38 lines; the next sheet pays the padding only (40 lines' room).
+    expect(pages[0]).toMatchObject({ from: 0, to: 1, toLine: 38 });
+    expect(pages[1]).toMatchObject({ from: 0, to: 1, fromLine: 38 });
+    expect("toLine" in pages[1]).toBe(false);
+    expectCoveredOnce(pages, 0, 60);
+    for (const p of pages.filter((q) => q.to > q.from)) expect(used(p, input)).toBeLessThanOrEqual(LIMITS.bodyLimit + 1e-6);
+  });
+
+  it("a row that ends exactly at the limit is not split — the result is the one without tall", () => {
+    const h = LIMITS.bodyLimit - 24;
+    const plain = paginateBillingPaper({ ...base, units: [h] });
+    expect(paginateBillingPaper({ ...base, units: [h], tall: { 0: tallOf(40) } })).toEqual(plain);
+    // a rounding hair over the limit is still "fits" (the paginator's own tolerance)…
+    expect(paginateBillingPaper({ ...base, units: [h + 1e-7], tall: { 0: tallOf(40) } })).toEqual(paginateBillingPaper({ ...base, units: [h + 1e-7] }));
+    // …a hundredth of a pixel over is not.
+    const over = paginateBillingPaper({ ...base, units: [h + 0.01], tall: { 0: tallOf(40) } });
+    expect(piecesOf(over, 0, 40)).toHaveLength(2);
+    expect("toLine" in over[0]).toBe(true);
+  });
+
+  it("tall given for a row that fits changes nothing — for any number of rows", () => {
+    for (const n of [1, 5, 16, 40]) {
+      const units = rows(n);
+      const tall: Tall = Object.fromEntries(units.map((_, i) => [i, tallOf(2)]));
+      expect(paginateBillingPaper({ ...base, units, tall })).toEqual(paginateBillingPaper({ ...base, units }));
+    }
+    // An empty tall map, or an entry for a row that is not there, is no entry.
+    expect(paginateBillingPaper({ ...base, units: rows(3), tall: {} })).toEqual(paginateBillingPaper({ ...base, units: rows(3) }));
+    expect(paginateBillingPaper({ ...base, units: rows(3), tall: { 7: tallOf(2) } })).toEqual(paginateBillingPaper({ ...base, units: rows(3) }));
+  });
+
+  it("a too-tall row WITHOUT a tall entry is today's: a sheet of its own, never split", () => {
+    const units = [100, rowH(60), 100];
+    const today = paginateBillingPaper({ ...base, units });
+    expect(today.map((p) => [p.from, p.to])).toEqual([[0, 1], [1, 2], [2, 3]]);
+    expect(paginateBillingPaper({ ...base, units, tall: {} })).toEqual(today);
+    expect(paginateBillingPaper({ ...base, units, tall: { 0: tallOf(2) } })).toEqual(today);
+    for (const p of today) expect("fromLine" in p || "toLine" in p).toBe(false);
+  });
+
+  it("an absurdly small bodyLimit (an empty sheet could not hold 3 lines): today's result, no loop", () => {
+    // 60 − 24 − 6.7 = 29.3 px: one line.
+    const small = { ...base, bodyLimit: 60, closingLimit: 60 };
+    const units = [rowH(500)];
+    expect(paginateBillingPaper({ ...small, units, tall: { 0: tallOf(500) } })).toEqual(paginateBillingPaper({ ...small, units }));
+    // A heading that leaves nothing at all.
+    const none = { ...base, bodyLimit: -50, closingLimit: -50 };
+    expect(paginateBillingPaper({ ...none, units, tall: { 0: tallOf(500) } })).toEqual(paginateBillingPaper({ ...none, units }));
+    // The lead alone is more than a sheet (a sub-heading of 800 px): no split either.
+    expect(paginateBillingPaper({ ...base, units: [rowH(60, 800)], tall: { 0: tallOf(60) } })).toEqual(paginateBillingPaper({ ...base, units: [rowH(60, 800)] }));
+  });
+
+  it("a tall entry that is not a usable measure (no lines, a pitch that is not a positive number, NaN) is no entry", () => {
+    const units = [rowH(60)];
+    const today = paginateBillingPaper({ ...base, units });
+    for (const bad of [
+      { lines: 0, pitch: PITCH, pad: PAD },
+      { lines: 60, pitch: 0, pad: PAD },
+      { lines: 60, pitch: Number.NaN, pad: PAD },
+      { lines: 60, pitch: -3, pad: PAD },
+      { lines: Number.NaN, pitch: PITCH, pad: PAD },
+      { lines: 60.5, pitch: PITCH, pad: PAD },
+    ]) {
+      expect(paginateBillingPaper({ ...base, units, tall: { 0: bad } })).toEqual(today);
+    }
+  });
+
+  it("is pure: the input, tall included, is left alone, and the same input gives the same pages", () => {
+    const input = { ...base, units: [...rows(3), rowH(90), ...rows(2)], tall: { 3: tallOf(90) } };
+    const copy = JSON.stringify(input);
+    expect(paginateBillingPaper(input)).toEqual(paginateBillingPaper(input));
+    expect(JSON.stringify(input)).toBe(copy);
+  });
+
+  it("any row height from 3 to 400 lines, with 0 to 15 rows before it and 0 to 20 after, with and without a sub-heading: every line once, every sheet within the limit, the end in order", () => {
+    for (const lines of [3, 5, 17, 40, 41, 80, 120, 333, 400]) {
+      for (const extra of [0, 24]) {
+        for (const before of [0, 1, 5, 12, 15]) {
+          for (const after of [0, 1, 3, 20]) {
+            const units = [...rows(before), rowH(lines, extra), ...rows(after)];
+            const input = { ...base, units, tall: { [before]: tallOf(lines) } };
+            const label = `lines ${lines} extra ${extra} before ${before} after ${after}`;
+            const pages = paginateBillingPaper(input);
+            expectCoveredOnce(pages, before, lines);
+            for (let u = 0; u < units.length; u++) if (u !== before) expect(piecesOf(pages, u, 0), `${label}: unit ${u}`).toHaveLength(1);
+            for (const p of pages.filter((q) => q.to > q.from)) {
+              expect(p.tableHead, label).toBe(true);
+              expect(used(p, input), label).toBeLessThanOrEqual(LIMITS.bodyLimit + 1e-6);
+            }
+            // In order, with nothing skipped: each sheet starts where the last one left off (or at the same row, mid-text).
+            let next = 0;
+            for (const p of pages) {
+              if (p.to === p.from) continue;
+              expect(p.from === next || (p.from === next - 1 && p.fromLine !== undefined), label).toBe(true);
+              next = p.to;
+            }
+            expect(next, label).toBe(units.length);
+            expect(pages.filter((p) => p.totals), label).toHaveLength(1);
+            expect(pages.filter((p) => p.closing), label).toHaveLength(1);
+            expect(pages.at(-1)!.closing, label).toBe(true);
+            expect(pages.length, label).toBeLessThanOrEqual(Math.ceil(lines / MIN_SPLIT_LINES) + before + after + 3);
+          }
+        }
+      }
+    }
   });
 });

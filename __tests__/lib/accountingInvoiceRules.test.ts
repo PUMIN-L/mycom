@@ -15,6 +15,7 @@ import {
   billingStateOf,
   BILLING_STATE_LABELS,
   dueDateOf,
+  INVOICE_LIMITS,
   invoiceProblems,
   invoiceTitle,
   issueProblems,
@@ -69,6 +70,36 @@ describe("cleanInvoiceInput", () => {
   it("an unreadable price arrives as an impossible one, so the rules can name it", () => {
     const input = cleanInvoiceInput({ lines: [{ name: "ก", qty: 1, unitPriceSatang: "abc" }] });
     expect(input.lines[0].unitPriceSatang).toBe(-1);
+  });
+
+  describe("a line's description (v62 — printed under its name)", () => {
+    const descriptionOf = (description: unknown) => cleanInvoiceInput({ lines: [{ name: "ก", qty: 1, unitPriceSatang: 100, description }] }).lines[0].description;
+
+    it("is cut at 1000 — one column's worth", () => {
+      expect(INVOICE_LIMITS.description).toBe(1000);
+    });
+
+    it("is kept: only its two ends are trimmed — the line breaks inside stay (it prints with them)", () => {
+      expect(descriptionOf("  0.001 ความละเอียด  ")).toBe("0.001 ความละเอียด");
+      expect(descriptionOf("\n บรรทัดแรก\nบรรทัดสอง \n")).toBe("บรรทัดแรก\nบรรทัดสอง");
+    });
+
+    it("is cut to 1000 characters", () => {
+      expect(descriptionOf("ก".repeat(1500))).toBe("ก".repeat(1000));
+    });
+
+    it("is '' when the line sent none, sent null, or sent something that is not text — the API always stores a string", () => {
+      expect(descriptionOf(undefined)).toBe("");
+      expect(descriptionOf(null)).toBe("");
+      expect(descriptionOf({})).toBe("");
+      expect(descriptionOf("   ")).toBe("");
+      expect(cleanInvoiceInput({ lines: [{ name: "ก", qty: 1, unitPriceSatang: 100 }] }).lines[0].description).toBe("");
+    });
+
+    it("a service line keeps it too (it is not a machine's field)", () => {
+      const line = cleanInvoiceInput({ lines: [{ lineType: "service", name: "ติดตั้ง", qty: 1, unitPriceSatang: 100, description: "รวมค่าเดินทาง" }] }).lines[0];
+      expect(line).toMatchObject({ lineType: "service", description: "รวมค่าเดินทาง" });
+    });
   });
 });
 

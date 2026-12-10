@@ -28,6 +28,7 @@ vi.mock("next/navigation", () => ({
 import SalesOrderListPage from "@/app/accounting/sales-orders/page";
 import NewSalesOrderPage from "@/app/accounting/sales-orders/new/page";
 import SalesOrderPage from "@/app/accounting/sales-orders/[id]/page";
+import { orderSeedFromQuotation } from "@/app/accounting/sales-orders/quotationSeed";
 import NewInvoicePage from "@/app/accounting/invoices/new/page";
 import RecordExternalInvoicePage from "@/app/accounting/invoices/record-external/page";
 import ReceiptDocumentPage from "@/app/accounting/receipts/[id]/page";
@@ -170,7 +171,7 @@ describe("a new customer PO", () => {
       customerId: "c1",
       customerCompany: "บริษัท เอ จำกัด",
       items: [
-        { id: "i1", productId: "p1", name: "เครื่องชั่ง AND GR-200", qty: 2, unit: "เครื่อง", unitPrice: 1500 },
+        { id: "i1", productId: "p1", name: "เครื่องชั่ง AND GR-200", description: "ความละเอียด 0.001 g\nพร้อมฝาครอบ", qty: 2, unit: "เครื่อง", unitPrice: 1500 },
         { id: "i2", name: "ติดตั้ง", qty: 1, unit: "งาน", unitPrice: 200 },
       ],
     },
@@ -205,6 +206,18 @@ describe("a new customer PO", () => {
     expect(screen.getByTestId("order-banner")).toHaveTextContent("ยังไม่นับเป็นยอดขาย");
   });
 
+  it("each quotation item's รายละเอียด / สเปค fills the line's รายละเอียด (v62) — and is sent with the PO; an item with none leaves it empty", async () => {
+    await fromQuotation();
+    expect(screen.getByLabelText("รายละเอียดรายการ 1")).toHaveValue("ความละเอียด 0.001 g\nพร้อมฝาครอบ");
+    expect(screen.getByLabelText("รายละเอียดรายการ 2")).toHaveValue("");
+    fireEvent.change(screen.getByLabelText(/เลขที่ PO ลูกค้า/), { target: { value: "PO-6611" } });
+    fireEvent.change(screen.getByLabelText(/เก็บ PO ตัวจริงไว้ที่/), { target: { value: "อีเมลลูกค้า 18 พ.ย." } });
+    fireEvent.click(screen.getByRole("button", { name: "บันทึก PO ลูกค้า" }));
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/accounting/sales-orders/so9"));
+    const sent = bodyOf("/api/accounting/sales-orders", "POST");
+    expect(sent.lines.map((l: { description: string }) => l.description)).toEqual(["ความละเอียด 0.001 g\nพร้อมฝาครอบ", ""]);
+  });
+
   it("has no withholding field on its lines and sends no whtPercent — a line's own rate is for a billing note of typed items", async () => {
     await fromQuotation();
     expect(screen.queryByLabelText("หัก ณ ที่จ่าย")).not.toBeInTheDocument();
@@ -230,6 +243,34 @@ describe("a new customer PO", () => {
     expect(sent).toMatchObject({ customerPoNo: "PO-6611", storageNote: "อีเมลลูกค้า 18 พ.ย.", isTaxInvoice: false, salesOrderId: "", companyId: "co1" });
     expect(sent.lines[0]).toMatchObject({ productId: "p1", isMachine: true, qty: 2, unitPriceSatang: 150000 });
     expect(sent.lines[1]).toMatchObject({ lineType: "service", isMachine: false });
+  });
+});
+
+describe("orderSeedFromQuotation — the quotation item's description (v62)", () => {
+  const seedOf = (items: Record<string, unknown>[]) =>
+    orderSeedFromQuotation({ id: "q1", docNo: "QT-2611-001", data: { items: items as never } }, [], []);
+
+  it("a PO line takes the description of the quotation item at the same place — as text, trimmed at its ends, line breaks kept", () => {
+    const seed = seedOf([
+      { id: "i1", name: "เครื่องชั่ง", qty: 1, unit: "เครื่อง", unitPrice: 1000, description: "  ความละเอียด 0.001 g\nพร้อมฝาครอบ  " },
+      { id: "i2", name: "ติดตั้ง", qty: 1, unit: "งาน", unitPrice: 200, description: "รวมค่าเดินทาง" },
+    ]);
+    expect(seed.lines.map((l) => [l.name, l.description])).toEqual([["เครื่องชั่ง", "ความละเอียด 0.001 g\nพร้อมฝาครอบ"], ["ติดตั้ง", "รวมค่าเดินทาง"]]);
+  });
+
+  it("an item with none, or one that is not text (an old quotation), gives ''", () => {
+    const seed = seedOf([
+      { id: "i1", name: "ก", qty: 1, unit: "ชิ้น", unitPrice: 10 },
+      { id: "i2", name: "ข", qty: 1, unit: "ชิ้น", unitPrice: 10, description: null },
+      { id: "i3", name: "ค", qty: 1, unit: "ชิ้น", unitPrice: 10, description: 42 },
+      { id: "i4", name: "ง", qty: 1, unit: "ชิ้น", unitPrice: 10, description: "   " },
+    ]);
+    expect(seed.lines.map((l) => l.description)).toEqual(["", "", "", ""]);
+  });
+
+  it("is cut to 1000 characters — what a line's column holds", () => {
+    const seed = seedOf([{ id: "i1", name: "ก", qty: 1, unit: "ชิ้น", unitPrice: 10, description: "ก".repeat(1500) }]);
+    expect(seed.lines[0].description).toBe("ก".repeat(1000));
   });
 });
 
@@ -446,6 +487,20 @@ describe("a delivery from a customer PO", () => {
     fireEvent.click(screen.getByRole("button", { name: "บันทึกร่าง" }));
     expect(await screen.findByText("ยังบันทึกไม่ได้: เกินจำนวนที่เหลือใน PO (เหลือ 2 ชิ้น)")).toBeInTheDocument();
     expect(calls("/api/accounting/documents", "POST")).toHaveLength(0);
+  });
+
+  it("each line opens with its PO line's description (v62) and the draft sends it — a line with none sends ''", async () => {
+    override = (path, init) => {
+      if (path === "/api/accounting/sales-orders/so1") return json({ ...DETAIL, order: { ...ORDER, lines: [{ ...ORDER.lines[0], description: "ปั๊มสแตนเลส\nรุ่น 2 นิ้ว" }, ORDER.lines[1]] } });
+      if (path === "/api/accounting/documents" && init?.method === "POST") return json({ ...ORDER, id: "inv-new", docType: "INV", status: "draft" }, 201);
+      return undefined;
+    };
+    await loaded();
+    expect(screen.getByLabelText("รายละเอียดรายการ 1")).toHaveValue("ปั๊มสแตนเลส\nรุ่น 2 นิ้ว");
+    expect(screen.getByLabelText("รายละเอียดรายการ 2")).toHaveValue("");
+    fireEvent.click(screen.getByRole("button", { name: "บันทึกร่าง" }));
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/accounting/invoices/inv-new"));
+    expect(bodyOf("/api/accounting/documents", "POST").lines.map((l: { description: string }) => l.description)).toEqual(["ปั๊มสแตนเลส\nรุ่น 2 นิ้ว", ""]);
   });
 
   it("saves the draft pointing at the PO and each of its lines", async () => {

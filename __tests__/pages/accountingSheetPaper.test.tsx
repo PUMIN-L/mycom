@@ -10,7 +10,7 @@ import { createRef } from "react";
 import { render, within, cleanup } from "@testing-library/react";
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import SheetPaper, { type SheetPaperHandle, type SheetPaperProps } from "@/app/accounting/SheetPaper";
-import { measureBillingPaper } from "@/app/accounting/billing-notes/measureBillingPaper";
+import { measureBillingPaper, type BillingPaperMeasure } from "@/app/accounting/billing-notes/measureBillingPaper";
 import { billingPaperFigures, type PaperInvoiceIn } from "@/app/lib/accounting/billingPaperTotals";
 import { BILLING_PAPER_CSS } from "@/app/accounting/billing-notes/billingPaperStyle";
 import { PAPER_PRINT_CSS } from "@/app/accounting/paperPrint";
@@ -391,5 +391,200 @@ describe("SheetPaper — an item's detail lines", () => {
   it("a line break inside a detail line is kept", () => {
     render(<SheetPaper {...props({ figures: withDetail(["บรรทัดหนึ่ง\nบรรทัดสอง"]) })} />);
     expect(cell().querySelector("span")!.textContent).toBe("บรรทัดหนึ่ง\nบรรทัดสอง");
+  });
+});
+
+// ── An item row taller than a whole sheet goes on over the next sheet(s) — step 3b ───────────────────────────
+// `measureBillingPaper` is mocked here, so the measure it would read in a browser is handed over: for a unit taller
+// than an empty sheet it carries `tall` — the lines of the row's text as the browser wrapped them. The sheets draw
+// those lines, a piece on each, and the figures once, on the first piece.
+
+describe("SheetPaper — a row taller than a sheet goes on over the next sheet", () => {
+  const PITCH = 17.475;
+  const PAD = 6.7;
+  const lineTexts = (n: number, word = "บรรทัด") => Array.from({ length: n }, (_, i) => `${word} ${i + 1}`);
+  const rowHeight = (lines: number, extra = 0) => lines * PITCH + PAD + extra;
+
+  /** One item, qty 3 at 15,000.00 (value 45,000.00), its name and then `detail` lines under it. */
+  const tallInvoice = (detail: string[], over: Partial<PaperInvoiceIn> = {}): PaperInvoiceIn => ({
+    ...INVOICE,
+    lines: [{ lineType: "goods", name: "เครื่องวัดความหนา", qty: 3, unit: "เครื่อง", unitPriceSatang: 1_500_000, discountSatang: 0, detailLines: detail }],
+    ...over,
+  });
+  const figuresOf = (...invoices: PaperInvoiceIn[]) => billingPaperFigures(invoices, 0);
+
+  /** The measure of ONE unit that is `lines.length` lines tall: bodyTop 300 leaves 750.7 px; 40 lines fit under the head. */
+  const tallMeasure = (lines: string[], over: Partial<BillingPaperMeasure> = {}): BillingPaperMeasure => ({
+    bodyTop: 300,
+    tableHead: 30,
+    units: [rowHeight(lines.length)],
+    totals: 200,
+    note: 80,
+    tall: { 0: { lines, pitch: PITCH, pad: PAD } },
+    ...over,
+  });
+
+  type Copy = "original" | "duplicate";
+  const sheetsOf = (copy: Copy) => [...document.querySelectorAll<HTMLElement>(`[data-testid="invoice-copy-${copy}"] [data-testid="invoice-sheet"]`)];
+  const itemRows = (root: ParentNode) => [...root.querySelectorAll<HTMLElement>('[data-testid="invoice-paper-items"] tr.bn-row')];
+  const cellTexts = (tr: HTMLElement) => [...tr.querySelectorAll("td")].map((td) => td.textContent);
+  /** The text of the lines drawn on a sheet, in order — an empty line is a non-breaking space, turned back into "". */
+  const linesOn = (sheet: HTMLElement) =>
+    itemRows(sheet).flatMap((tr) => [...tr.querySelectorAll("td:nth-child(2) span.whitespace-nowrap")].map((s) => s.textContent!.replace(/\u00a0/g, "")));
+  const copyText = (copy: Copy) => document.querySelector(`[data-testid="invoice-copy-${copy}"]`)!.textContent!;
+
+  it("on the original every line is on exactly one sheet, in order — nothing lost, nothing twice", () => {
+    const lines = lineTexts(60);
+    measure.mockReturnValue(tallMeasure(lines));
+    render(<SheetPaper {...props({ figures: figuresOf(tallInvoice(lines)) })} />);
+    const sheets = sheetsOf("original");
+    expect(sheets.length).toBeGreaterThan(1);
+    expect(sheets.flatMap(linesOn)).toEqual(lines);
+    // 40 lines fit the first sheet's room (750.7 − 30 − 6.7 = 714 px), the other 20 the second's.
+    expect(linesOn(sheets[0])).toHaveLength(40);
+    expect(linesOn(sheets[1])).toHaveLength(20);
+    // Each sheet has its table head, and each line is its own block that the browser cannot wrap again.
+    for (const sheet of sheets.slice(0, 2)) {
+      expect(within(sheet).getByText("รายละเอียด")).toBeInTheDocument();
+      for (const span of sheet.querySelectorAll("td:nth-child(2) span")) {
+        expect(span.className).toContain("block");
+        expect(span.className).toContain("whitespace-nowrap");
+      }
+    }
+  });
+
+  it("the number, the quantity, the unit, the price, the VAT, the withholding and the value are on the first piece only; the other cells of a continued piece are empty", () => {
+    const lines = lineTexts(60);
+    measure.mockReturnValue(tallMeasure(lines));
+    render(<SheetPaper {...props({ figures: figuresOf(tallInvoice(lines)) })} />);
+    const rows = sheetsOf("original").flatMap(itemRows);
+    expect(rows).toHaveLength(2);
+    const figuresOnly = (tr: HTMLElement) => cellTexts(tr).filter((_, i) => i !== 1);
+    expect(figuresOnly(rows[0])).toEqual(["1", "3", "เครื่อง", "15,000.00", "", "7 %", "ไม่หัก", "45,000.00"]);
+    expect(figuresOnly(rows[1])).toEqual(["", "", "", "", "", "", "", ""]);
+    // …a continued piece still has all nine cells (the rule under it, the columns where they are).
+    expect(cellTexts(rows[1])).toHaveLength(9);
+    // Once on the paper: the value is in the first sheet's table and in no other.
+    const valueIn = (sheet: HTMLElement) => sheet.querySelector('[data-testid="invoice-paper-items"]')!.textContent!.split("45,000.00").length - 1;
+    expect(sheetsOf("original").slice(0, 2).map(valueIn)).toEqual([1, 0]);
+  });
+
+  it("the copy has the same sheets, the same pieces and the same lines", () => {
+    const lines = lineTexts(60);
+    measure.mockReturnValue(tallMeasure(lines));
+    render(<SheetPaper {...props({ figures: figuresOf(tallInvoice(lines)) })} />);
+    const original = sheetsOf("original");
+    const copy = sheetsOf("duplicate");
+    expect(copy).toHaveLength(original.length);
+    expect(copy.map(linesOn)).toEqual(original.map(linesOn));
+    expect(copy.map((s) => itemRows(s).map(cellTexts))).toEqual(original.map((s) => itemRows(s).map(cellTexts)));
+  });
+
+  it("a row of three sheets: the middle sheet carries a middle piece, and the lines still join up", () => {
+    const lines = lineTexts(100);
+    measure.mockReturnValue(tallMeasure(lines));
+    render(<SheetPaper {...props({ figures: figuresOf(tallInvoice(lines)) })} />);
+    const sheets = sheetsOf("original");
+    expect(sheets.map((s) => linesOn(s).length).slice(0, 3)).toEqual([40, 40, 20]);
+    expect(sheets.flatMap(linesOn)).toEqual(lines);
+  });
+
+  it("the invoice's sub-heading (two invoices) is drawn once — on the first piece, not repeated over the others", () => {
+    const lines = lineTexts(60);
+    const first = { ...INVOICE, id: "i1", docNo: "INV-A", lines: [INVOICE.lines[0]] };
+    const second = tallInvoice(lines, { id: "i2", docNo: "INV-B" });
+    // Unit 0: the first invoice's sub-heading + its row (65.67); unit 1: the second's sub-heading (24) + the tall row.
+    measure.mockReturnValue(tallMeasure(lines, { units: [65.67, rowHeight(60, 24)], tall: { 1: { lines, pitch: PITCH, pad: PAD } } }));
+    render(<SheetPaper {...props({ figures: figuresOf(first, second) })} />);
+    const sheets = sheetsOf("original");
+    expect(sheets.length).toBeGreaterThan(1);
+    const originalCopy = within(document.querySelector('[data-testid="invoice-copy-original"]') as HTMLElement);
+    expect(originalCopy.getAllByText(/ใบแจ้งหนี้ INV-B/)).toHaveLength(1);
+    expect(originalCopy.getAllByText(/ใบแจ้งหนี้ INV-A/)).toHaveLength(1);
+    // The sub-heading is on the sheet where the row begins; the rest of the row follows on the next, with none.
+    expect(within(sheets[0]).getAllByText(/ใบแจ้งหนี้ INV-B/)).toHaveLength(1);
+    expect(sheets[1].querySelector(".bn-subhead")).toBeNull();
+    expect(sheets.flatMap(linesOn)).toEqual(lines);
+    // The lead (the sub-heading and the padding) took two lines off the first sheet.
+    expect(linesOn(sheets[0]).length).toBeLessThan(40);
+  });
+
+  it("an empty line keeps its height: it is drawn as a non-breaking space", () => {
+    const lines = lineTexts(60);
+    lines[5] = "";
+    lines[44] = "";
+    measure.mockReturnValue(tallMeasure(lines));
+    render(<SheetPaper {...props({ figures: figuresOf(tallInvoice(lines)) })} />);
+    const sheets = sheetsOf("original");
+    const spans = (sheet: HTMLElement) => [...sheet.querySelectorAll("td:nth-child(2) span.whitespace-nowrap")];
+    expect(spans(sheets[0])[5].textContent).toBe("\u00a0");
+    expect(spans(sheets[1])[4].textContent).toBe("\u00a0");
+    expect(sheets.flatMap(linesOn)).toEqual(lines);
+  });
+
+  it("the same heights with other words: the new words are drawn, not the old", () => {
+    // The data changed (so the paper measures again) to another description of the same number of lines. Here
+    // the figures stay as they were and only the measure carries the new words — the drawn lines are the measure's.
+    const before = lineTexts(60, "เก่า");
+    const after = lineTexts(60, "ใหม่");
+    measure.mockReturnValue(tallMeasure(before));
+    const figures = figuresOf(tallInvoice(before));
+    const { rerender } = render(<SheetPaper {...props({ figures })} />);
+    expect(sheetsOf("original").flatMap(linesOn)).toEqual(before);
+    measure.mockReturnValue(tallMeasure(after));
+    rerender(<SheetPaper {...props({ figures, note: "ชำระภายใน 31 วัน" })} />);
+    expect(sheetsOf("original").flatMap(linesOn)).toEqual(after);
+    expect(sheetsOf("duplicate").flatMap(linesOn)).toEqual(after);
+    expect(copyText("original")).not.toContain("เก่า");
+    expect(copyText("duplicate")).not.toContain("เก่า");
+  });
+
+  it("the measuring copy always draws the whole row — every cell, the lines as the figures have them, no piece", () => {
+    const lines = lineTexts(60);
+    measure.mockReturnValue(tallMeasure(lines));
+    const { container } = render(<SheetPaper {...props({ figures: figuresOf(tallInvoice(lines)) })} />);
+    const measurer = container.querySelector('[data-testid="invoice-measurer"]') as HTMLElement;
+    expect(measurer.querySelectorAll(".whitespace-nowrap")).toHaveLength(0);
+    const rows = [...measurer.querySelectorAll<HTMLElement>("tr.bn-row")];
+    expect(rows).toHaveLength(1);
+    expect(cellTexts(rows[0]).filter((_, i) => i !== 1)).toEqual(["1", "3", "เครื่อง", "15,000.00", "", "7 %", "ไม่หัก", "45,000.00"]);
+    expect(rows[0].querySelectorAll("td:nth-child(2) span.whitespace-pre-line")).toHaveLength(60);
+  });
+
+  it("without `tall` the items table is exactly what it was: the figures' rows, no nowrap line, no empty cells", () => {
+    // Two rows, each taller than half a sheet: two sheets, but nothing is split.
+    measure.mockReturnValue({ bodyTop: 300, tableHead: 30, units: [450, 450], totals: 200, note: 80 });
+    const { container } = render(<SheetPaper {...props()} />);
+    expect(sheetsOf("original").length).toBeGreaterThan(1);
+    expect(container.querySelector(".whitespace-nowrap")).toBeNull();
+    // Each row is drawn as the measuring copy draws it (whole), markers aside.
+    const measurerRows = [...container.querySelectorAll('[data-testid="invoice-measurer"] tbody tr')].map((tr) => tr.outerHTML.replace(/ data-bn-unit=""/g, ""));
+    const sheetRows = sheetsOf("original").flatMap((s) => [...s.querySelectorAll("tbody tr")].map((tr) => tr.outerHTML));
+    expect(measurerRows).toHaveLength(2);
+    expect(sheetRows).toEqual(measurerRows);
+  });
+
+  it("a row with a description, never split, keeps today's markup: the name, then a block span per detail line", () => {
+    const lines = lineTexts(3);
+    measure.mockReturnValue(tallMeasure(lines, { units: [90], tall: undefined }));
+    const { container } = render(<SheetPaper {...props({ figures: figuresOf(tallInvoice(lines)) })} />);
+    expect(container.querySelector(".whitespace-nowrap")).toBeNull();
+    const td = original().getByTestId("invoice-paper-items").querySelector("tbody tr.bn-row td:nth-child(2)") as HTMLElement;
+    expect([...td.querySelectorAll("span")].map((s) => s.className)).toEqual(["block whitespace-pre-line", "block whitespace-pre-line", "block whitespace-pre-line"]);
+    expect(td.firstChild!.textContent).toBe("เครื่องวัดความหนา");
+  });
+
+  it("a `tall` entry that goes with no unit, or whose lines are empty, is ignored: the whole row is drawn and nothing crashes", () => {
+    const lines = lineTexts(60);
+    const unusable: NonNullable<BillingPaperMeasure["tall"]>[] = [{ 5: { lines, pitch: PITCH, pad: PAD } }, { 0: { lines: [], pitch: PITCH, pad: PAD } }, { 0: { lines, pitch: 0, pad: PAD } }, {}];
+    for (const tall of unusable) {
+      cleanup();
+      measure.mockReturnValue(tallMeasure(lines, { tall }));
+      const { container } = render(<SheetPaper {...props({ figures: figuresOf(tallInvoice(lines)) })} />);
+      expect(container.querySelector(".whitespace-nowrap")).toBeNull();
+      const rows = sheetsOf("original").flatMap(itemRows);
+      expect(rows).toHaveLength(1);
+      expect(cellTexts(rows[0]).filter((_, i) => i !== 1)).toEqual(["1", "3", "เครื่อง", "15,000.00", "", "7 %", "ไม่หัก", "45,000.00"]);
+    }
   });
 });

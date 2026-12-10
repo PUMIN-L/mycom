@@ -15,7 +15,7 @@ import FitToWidth from "../quotation/FitToWidth";
 import { PAPER_PRINT_CSS } from "./paperPrint";
 import { spaceAddressLabels } from "../lib/thaiAddressSpacing";
 import { BILLING_PAPER_CSS, BILLING_SCREEN_MAX_SCALE } from "./billing-notes/billingPaperStyle";
-import { measureBillingPaper, type BillingPaperMeasure } from "./billing-notes/measureBillingPaper";
+import { measureBillingPaper, type BillingPaperMeasure, type TallRow } from "./billing-notes/measureBillingPaper";
 
 /** What the page's print button asks of the paper before `window.print()`. */
 export interface SheetPaperHandle {
@@ -135,12 +135,62 @@ interface PaperContext {
   draft: boolean;
 }
 
+const near = (x: number, y: number) => Math.abs(x - y) < 0.01;
+
+/** The tall rows of two measures are the same: the same units, with the same pitch, padding AND words (the same height with other words is another measure). */
+const sameTall = (a: Record<number, TallRow> | undefined, b: Record<number, TallRow> | undefined) => {
+  if (a === b) return true;
+  const keys = Object.keys(a ?? {});
+  if (!a || !b || keys.length !== Object.keys(b).length) return false;
+  return keys.every((k) => {
+    const x = a[Number(k)];
+    const y = b[Number(k)];
+    return !!y && near(x.pitch, y.pitch) && near(x.pad, y.pad) && x.lines.length === y.lines.length && x.lines.every((line, i) => line === y.lines[i]);
+  });
+};
+
 const sameMeasure = (a: BillingPaperMeasure | null, b: BillingPaperMeasure | null) => {
   if (a === b) return true;
   if (!a || !b || a.units.length !== b.units.length) return false;
-  const near = (x: number, y: number) => Math.abs(x - y) < 0.01;
-  return near(a.bodyTop, b.bodyTop) && near(a.tableHead, b.tableHead) && near(a.totals, b.totals) && near(a.note, b.note) && a.units.every((u, i) => near(u, b.units[i]));
+  return (
+    near(a.bodyTop, b.bodyTop) &&
+    near(a.tableHead, b.tableHead) &&
+    near(a.totals, b.totals) &&
+    near(a.note, b.note) &&
+    a.units.every((u, i) => near(u, b.units[i])) &&
+    sameTall(a.tall, b.tall)
+  );
 };
+
+/** What the paginator needs of a tall row: how many lines it has, not which. */
+const tallCounts = (tall: Record<number, TallRow>) =>
+  Object.fromEntries(Object.entries(tall).map(([i, t]) => [i, { lines: t.lines.length, pitch: t.pitch, pad: t.pad }]));
+
+/** What of a row's text a sheet draws when the row is split: those lines, and whether they continue a row begun on the sheet before. */
+interface Piece {
+  lines: string[];
+  continued: boolean;
+}
+
+/**
+ * The pieces a sheet draws, by the unit's place among the sheet's units: its FIRST unit from `fromLine` and its LAST up to
+ * `toLine` (one row can be both). Nothing for a sheet that holds no piece — and nothing for a row the measure has no lines
+ * for (the whole row is drawn, as it would be unsplit).
+ */
+function piecesOf(page: PaperPage, tall: Record<number, TallRow> | undefined): Record<number, Piece> | undefined {
+  if (!tall || page.to <= page.from) return undefined;
+  const pieces: Record<number, Piece> = {};
+  const add = (unit: number) => {
+    const row = tall[unit];
+    if (!row) return;
+    const start = unit === page.from && page.fromLine !== undefined ? page.fromLine : 0;
+    const end = unit === page.to - 1 && page.toLine !== undefined ? page.toLine : row.lines.length;
+    pieces[unit - page.from] = { lines: row.lines.slice(start, end), continued: start > 0 };
+  };
+  if (page.fromLine !== undefined) add(page.from);
+  if (page.toLine !== undefined) add(page.to - 1);
+  return Object.keys(pieces).length > 0 ? pieces : undefined;
+}
 
 /**
  * The A4 papers in the owner's FlowAccount style — first the billing note
@@ -159,14 +209,19 @@ const sameMeasure = (a: BillingPaperMeasure | null, b: BillingPaperMeasure | nul
  *
  * The paper is a pile of fixed A4 SHEETS. When the items run past one the paper
  * cuts itself (billingPages.ts) the way FlowAccount does: every sheet repeats the
- * whole heading and the table head, rows are never split, the totals stay whole
+ * whole heading and the table head, a row is kept whole — unless it is taller than an
+ * empty sheet (a long description): then its text goes on, line by line, over the next
+ * sheet(s), the figures on the first piece only — the totals stay whole
  * (or move to the next sheet under a repeated head), the note and the signatures
  * close the LAST sheet — or have one to themselves — and each sheet says
  * "หน้าที่ n/N" when there is more than one. The browser can do none of that, so
  * the parts are MEASURED in a hidden copy in the real layout and the real font
  * (measureBillingPaper.ts), again when the data changes, when the font arrives and
- * just before printing. Until there is a measure (the first paint, or no layout
- * engine) the paper is ONE sheet holding everything.
+ * just before printing. For a row taller than a sheet it also reads the row's text
+ * line by line as the browser wrapped it (`tall`), and the sheets draw those lines —
+ * each in a block that cannot wrap again — so the words land where they were measured.
+ * Until there is a measure (the first paint, or no layout engine) the paper is ONE
+ * sheet holding everything.
  *
  * Two papers stand on it: the billing note (purple, BillingNotePaper) and the
  * invoice (blue, InvoicePaper). A paper that is only looked at (`printable`
@@ -230,7 +285,14 @@ export default function SheetPaper({
   const pages: PaperPage[] = useMemo(
     () =>
       usable
-        ? paginateBillingPaper({ ...billingBodyLimits(usable.bodyTop), tableHead: usable.tableHead, units: usable.units, totals: usable.totals, note: usable.note })
+        ? paginateBillingPaper({
+            ...billingBodyLimits(usable.bodyTop),
+            tableHead: usable.tableHead,
+            units: usable.units,
+            totals: usable.totals,
+            note: usable.note,
+            ...(usable.tall ? { tall: tallCounts(usable.tall) } : {}),
+          })
         : [{ from: 0, to: units.length, tableHead: true, totals: true, closing: true }],
     [usable, units.length],
   );
@@ -297,7 +359,7 @@ export default function SheetPaper({
   // The room a closing sheet has above its pinned signatures: a note taller than that is clipped there.
   const closingRoom = usable ? billingBodyLimits(usable.bodyTop).closingLimit : undefined;
   const sheet = (kind: "original" | "duplicate", page: PaperPage, i: number) => (
-    <Sheet key={i} ctx={ctx} kind={kind} page={page} index={i} count={pages.length} flow={!usable} closingRoom={closingRoom} />
+    <Sheet key={i} ctx={ctx} kind={kind} page={page} index={i} count={pages.length} flow={!usable} closingRoom={closingRoom} tall={usable?.tall} />
   );
 
   return (
@@ -333,6 +395,7 @@ function Sheet({
   count,
   flow = false,
   closingRoom,
+  tall,
   measuring = false,
 }: {
   ctx: PaperContext;
@@ -344,6 +407,8 @@ function Sheet({
   flow?: boolean;
   /** How tall the body of a closing sheet may be (the room above the signatures); undefined = not limited. */
   closingRoom?: number;
+  /** The lines of the rows that are split over sheets (from the measure); the measuring copy has none and draws every row whole. */
+  tall?: Record<number, TallRow>;
   /** The measuring copy: no test ids, no stamp, no signatures. */
   measuring?: boolean;
 }) {
@@ -383,7 +448,7 @@ function Sheet({
         style={page.closing && closingRoom !== undefined ? { maxHeight: closingRoom, overflow: "hidden" } : undefined}
         {...mark("data-bn-body")}
       >
-        {page.tableHead && <ItemsTable units={units.slice(page.from, page.to)} idPrefix={idPrefix} ids={ids} measuring={measuring} />}
+        {page.tableHead && <ItemsTable units={units.slice(page.from, page.to)} pieces={piecesOf(page, tall)} idPrefix={idPrefix} ids={ids} measuring={measuring} />}
         {page.totals && <Totals figures={figures} accentStyle={accentStyle} idPrefix={idPrefix} measuring={measuring} ids={ids} />}
         {page.closing && note && (
           <div className="bn-note" {...mark("data-bn-note")}>
@@ -477,8 +542,23 @@ function DetailRows({ rows, accentStyle }: { rows: SheetPaperRow[]; accentStyle:
   );
 }
 
-/** The table: its head, and the units given — each unit's first row is marked for the measuring copy. */
-function ItemsTable({ units, idPrefix, ids, measuring }: { units: TableUnit[]; idPrefix: string; ids: boolean; measuring: boolean }) {
+/**
+ * The table: its head, and the units given — each unit's first row is marked for the measuring copy. `pieces` (by the
+ * unit's place in `units`) are the rows that are split over sheets: only the lines of that piece are drawn.
+ */
+function ItemsTable({
+  units,
+  pieces,
+  idPrefix,
+  ids,
+  measuring,
+}: {
+  units: TableUnit[];
+  pieces?: Record<number, Piece>;
+  idPrefix: string;
+  ids: boolean;
+  measuring: boolean;
+}) {
   const unitMark: Record<string, string> = measuring ? { "data-bn-unit": "" } : {};
   return (
     <table className="bn-items tabular-nums" data-testid={ids ? `${idPrefix}-paper-items` : undefined} {...(measuring ? { "data-bn-table": "" } : {})}>
@@ -497,9 +577,10 @@ function ItemsTable({ units, idPrefix, ids, measuring }: { units: TableUnit[]; i
         </tr>
       </thead>
       <tbody>
-        {units.map((u) => (
+        {units.map((u, k) => (
           <Fragment key={u.key}>
-            {u.subhead && (
+            {/* A row that goes on from the sheet before has its invoice's sub-heading there, not again here. */}
+            {u.subhead && !pieces?.[k]?.continued && (
               <tr className="bn-subhead" {...unitMark}>
                 <td colSpan={COLUMNS.length}>
                   ใบแจ้งหนี้ {u.subhead.docNo} · {formatSlashDate(u.subhead.issueDate)}
@@ -507,7 +588,7 @@ function ItemsTable({ units, idPrefix, ids, measuring }: { units: TableUnit[]; i
                 </td>
               </tr>
             )}
-            {u.row && <ItemRow row={u.row} unitMark={u.subhead ? {} : unitMark} />}
+            {u.row && <ItemRow row={u.row} unitMark={u.subhead ? {} : unitMark} piece={pieces?.[k]} />}
           </Fragment>
         ))}
       </tbody>
@@ -515,7 +596,14 @@ function ItemsTable({ units, idPrefix, ids, measuring }: { units: TableUnit[]; i
   );
 }
 
-function ItemRow({ row: r, unitMark }: { row: PaperRow; unitMark: Record<string, string> }) {
+/** A line of a split row: a block of its own that cannot wrap again; an empty one keeps its height (a non-breaking space). */
+const pieceLine = (line: string, i: number) => (
+  <span key={i} className="block whitespace-nowrap">
+    {/^\s*$/.test(line) ? "\u00a0" : line}
+  </span>
+);
+
+function ItemRow({ row: r, unitMark, piece }: { row: PaperRow; unitMark: Record<string, string>; piece?: Piece }) {
   const cells: ReactNode[] = [
     r.number,
     // The name, then each detail line (a machine's serial numbers…) on a line of its own; with none, the name alone.
@@ -537,6 +625,11 @@ function ItemRow({ row: r, unitMark }: { row: PaperRow; unitMark: Record<string,
     r.whtText,
     formatSatang(r.valueSatang),
   ];
+  if (piece) {
+    // A row split over sheets: this sheet's lines of its text; the figures are on the first piece only.
+    if (piece.continued) cells.fill("");
+    cells[1] = piece.lines.map(pieceLine);
+  }
   return (
     <tr className="bn-row" {...unitMark}>
       {cells.map((c, i) => (

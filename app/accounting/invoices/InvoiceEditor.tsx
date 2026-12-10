@@ -92,6 +92,8 @@ interface LineDraft {
   lineType: LineType;
   productId: string;
   name: string;
+  /** The text printed under the name on the paper ("" = none; v62) — kept as typed here, trimmed when sent. */
+  description: string;
   qty: string;
   unit: string;
   unitPrice: string;
@@ -157,6 +159,7 @@ const emptyLine = (): LineDraft => ({
   lineType: "goods",
   productId: "",
   name: "",
+  description: "",
   qty: "1",
   unit: "",
   unitPrice: "",
@@ -187,6 +190,7 @@ function lineDraftOf(l: DocLineInput): LineDraft {
     lineType: l.lineType,
     productId: l.productId,
     name: l.name,
+    description: l.description ?? "",
     qty: qtyString(l.qty),
     unit: l.unit,
     unitPrice: formatSatang(l.unitPriceSatang),
@@ -342,6 +346,7 @@ function inputOf(d: Draft, billing = false): InvoiceInput {
       lineType: l.lineType,
       productId: l.productId,
       name: l.name.trim(),
+      description: l.description.trim(),
       qty: l.qty.trim() === "" ? NaN : Number(l.qty.replace(/,/g, "")),
       unit: l.unit.trim(),
       unitPriceSatang: money(l.unitPrice, -1),
@@ -1037,6 +1042,11 @@ export default function InvoiceEditor({
                   <input id={id("name")} placeholder="ชื่อรายการที่พิมพ์ในเอกสาร" className={inputClass(!!p.name)} maxLength={INVOICE_LIMITS.name}
                     aria-invalid={!!p.name || undefined} value={line.name} onChange={(e) => setLine(line.key, { name: e.target.value })} />
                   <Problem id={id("name-error")}>{p.name}</Problem>
+                </div>
+                <div>
+                  <label htmlFor={id("description")} className="sr-only">รายละเอียดรายการ {i + 1}</label>
+                  <textarea id={id("description")} rows={2} placeholder="รายละเอียด (พิมพ์ใต้ชื่อในเอกสาร ถ้ามี)" className={`${inputClass()} resize-y`}
+                    maxLength={INVOICE_LIMITS.description} value={line.description} onChange={(e) => setLine(line.key, { description: e.target.value })} />
                 </div>
                 <div className={`grid grid-cols-2 gap-3 ${billing ? "sm:grid-cols-6" : "sm:grid-cols-5"}`}>
                   <div>

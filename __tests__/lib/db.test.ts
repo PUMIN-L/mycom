@@ -40,14 +40,14 @@ process.env.DB_USER = 'tester';
 process.env.DB_PASSWORD = 'pw';
 process.env.DB_NAME = 'testdb';
 
-// A version SELECT result that MATCHES SCHEMA_VERSION (61) → bootstrap fast-path,
+// A version SELECT result that MATCHES SCHEMA_VERSION (62) → bootstrap fast-path,
 // skipping DDL. Value is a string because settings stores VARCHAR values.
 //
 // ⚠️ This constant only ever goes UP, in step with db.ts. The bootstrap's fast
 // path is `stored >= SCHEMA_VERSION`, so a number the live database has already
 // recorded can never trigger a migration again — reusing one silently skips the
 // entire migration in production (that is how v33 was burned).
-const SCHEMA_VERSION = '61';
+const SCHEMA_VERSION = '62';
 const SCHEMA_MATCH: [Array<{ value: string }>, unknown[]] = [[{ value: SCHEMA_VERSION }], []];
 // An empty result → no schema_version row / no admin row → full bootstrap.
 const EMPTY: [unknown[], unknown[]] = [[], []];
@@ -1761,7 +1761,7 @@ describe("v61 — a document line's own withholding rate", () => {
     await expect(db.getDbConnection()).rejects.toBe(fatal);
   });
 
-  it('is stamped as version 61 after the ALTER — and a database already at 60 runs the migration (the fast path is only for >= 61)', async () => {
+  it('is stamped after the ALTER — and a database already at 60 runs the migration (the fast path is only for >= the current version)', async () => {
     const db = await freshImport();
     mockConnection.query.mockResolvedValue(EMPTY);
     await db.getDbConnection();
@@ -1770,7 +1770,7 @@ describe("v61 — a document line's own withholding rate", () => {
     expect(alterAt).toBeGreaterThanOrEqual(0);
     expect(stampAt).toBeGreaterThan(alterAt);
 
-    // At 60 the version SELECT answers 60 — below 61, so the whole DDL (this ALTER included) runs.
+    // At 60 the version SELECT answers 60 — below the current version, so the whole DDL (this ALTER included) runs.
     mockConnection.query.mockClear();
     const db60 = await freshImport();
     mockConnection.query.mockImplementation((sql: string) =>
@@ -1779,11 +1779,90 @@ describe("v61 — a document line's own withholding rate", () => {
     await db60.getDbConnection();
     expect(indexOfSql('ALTER TABLE acc_document_lines ADD COLUMN IF NOT EXISTS whtPercent')).toBeGreaterThanOrEqual(0);
 
-    // At 61 the fast path is taken: nothing is altered.
+    // At the current version the fast path is taken: nothing is altered.
+    mockConnection.query.mockClear();
+    const dbNow = await freshImport();
+    mockConnection.query.mockResolvedValue(SCHEMA_MATCH);
+    await dbNow.getDbConnection();
+    expect(indexOfSql('ALTER TABLE acc_document_lines')).toBe(-1);
+  });
+});
+
+// ── v62: a line's own description, printed under its name (the owner, 2026-12-10) ─────
+// The owner's FlowAccount sample prints a second line under each item's name ("เครื่อง Thickness" / "0.001
+// ความละเอียด"). It is a column of its own — the name (used for the dashboard sale, the machine register and the
+// lists) stays as it is. Added after acc_document_lines exists, and in its CREATE.
+describe("v62 — a document line's description", () => {
+  const COLUMN = "description VARCHAR(1000) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT ''";
+  const ALTER = `ALTER TABLE acc_document_lines ADD COLUMN IF NOT EXISTS ${COLUMN}`;
+
+  it("adds the column — VARCHAR(1000), NOT NULL, empty by default, in the name's charset — after the lines table exists and after the v61 ALTER; the fresh CREATE has it too", async () => {
+    const db = await freshImport();
+    mockConnection.query.mockResolvedValue(EMPTY);
+    await db.getDbConnection();
+    const sql = bootstrapSql().map((s) => s.replace(/\s+/g, ' ').trim());
+    const alter = sql.indexOf(ALTER);
+    const create = sql.findIndex((s) => /CREATE TABLE IF NOT EXISTS acc_document_lines/.test(s));
+    const v61 = sql.indexOf('ALTER TABLE acc_document_lines ADD COLUMN IF NOT EXISTS whtPercent DECIMAL(5,2) DEFAULT NULL');
+    expect(create).toBeGreaterThanOrEqual(0);
+    expect(alter).toBeGreaterThan(create);
+    expect(alter).toBeGreaterThan(v61);
+    expect(sql[create]).toContain(COLUMN);
+  });
+
+  it('is purely additive: the only statement touching it is the ADD COLUMN — no UPDATE of existing lines, no DROP', async () => {
+    const db = await freshImport();
+    mockConnection.query.mockResolvedValue(EMPTY);
+    await db.getDbConnection();
+    const sql = bootstrapSql().map((s) => s.replace(/\s+/g, ' ').trim());
+    const touching = sql.filter((s) => /\bdescription\b/.test(s) && /acc_document_lines/.test(s) && !/^CREATE TABLE/.test(s));
+    expect(touching).toEqual([ALTER]);
+    expect(sql.some((s) => /^UPDATE acc_document_lines/.test(s))).toBe(false);
+  });
+
+  it('a database that already has the column (a benign duplicate-column error) goes on to the version stamp', async () => {
+    const dupColumn = { code: 'ER_DUP_FIELDNAME', message: 'Duplicate column name' };
+    const db = await freshImport();
+    mockConnection.query.mockImplementation((sql: string) =>
+      /ALTER TABLE acc_document_lines ADD COLUMN IF NOT EXISTS description/.test(String(sql)) ? Promise.reject(dupColumn) : Promise.resolve(EMPTY),
+    );
+    await db.getDbConnection();
+    expect(mockConnection.query).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO settings'), [SCHEMA_VERSION]);
+  });
+
+  it('any other error from the ALTER is not swallowed', async () => {
+    const fatal = { code: 'ER_ACCESS_DENIED_ERROR', message: 'denied' };
+    const db = await freshImport();
+    mockConnection.query.mockImplementation((sql: string) =>
+      /ALTER TABLE acc_document_lines ADD COLUMN IF NOT EXISTS description/.test(String(sql)) ? Promise.reject(fatal) : Promise.resolve(EMPTY),
+    );
+    await expect(db.getDbConnection()).rejects.toBe(fatal);
+  });
+
+  it('is stamped as version 62 after the ALTER — and a database already at 61 runs the migration (the fast path is only for >= 62)', async () => {
+    expect(SCHEMA_VERSION).toBe('62');
+    const db = await freshImport();
+    mockConnection.query.mockResolvedValue(EMPTY);
+    await db.getDbConnection();
+    const alterAt = indexOfSql('ALTER TABLE acc_document_lines ADD COLUMN IF NOT EXISTS description');
+    const stampAt = mockConnection.query.mock.calls.findIndex((c) => Array.isArray(c[1]) && c[1][0] === SCHEMA_VERSION);
+    expect(alterAt).toBeGreaterThanOrEqual(0);
+    expect(stampAt).toBeGreaterThan(alterAt);
+
+    // At 61 the version SELECT answers 61 — below 62, so the whole DDL (this ALTER included) runs.
     mockConnection.query.mockClear();
     const db61 = await freshImport();
-    mockConnection.query.mockResolvedValue(SCHEMA_MATCH);
+    mockConnection.query.mockImplementation((sql: string) =>
+      /FROM settings WHERE name = 'schema_version'/.test(String(sql)) ? Promise.resolve([[{ value: '61' }], []]) : Promise.resolve(EMPTY),
+    );
     await db61.getDbConnection();
+    expect(indexOfSql('ALTER TABLE acc_document_lines ADD COLUMN IF NOT EXISTS description')).toBeGreaterThanOrEqual(0);
+
+    // At 62 the fast path is taken: nothing is altered.
+    mockConnection.query.mockClear();
+    const db62 = await freshImport();
+    mockConnection.query.mockResolvedValue(SCHEMA_MATCH);
+    await db62.getDbConnection();
     expect(indexOfSql('ALTER TABLE acc_document_lines')).toBe(-1);
   });
 });

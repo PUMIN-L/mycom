@@ -531,14 +531,14 @@ describe("billingNoteDetail — what the paper needs", () => {
     { documentId: "B", lineType: "goods", name: "สาย", qty: "1.00", unit: "เส้น", unitPriceSatang: 0, discountSatang: 0 },
   ];
   const BN_NEW = { ...BN, creditDays: 30, dueDate: "2026-12-19", salespersonId: "sp1" };
-  function detailDb(o: { salesperson?: unknown[]; paperRows?: unknown[] } = {}) {
+  function detailDb(o: { salesperson?: unknown[]; paperRows?: unknown[]; itemLines?: unknown[] } = {}) {
     vi.mocked(getAccDocument).mockResolvedValue(BN_NEW as never);
     vi.mocked(query).mockImplementation(router([
       [/SELECT invoiceId, amountSatang FROM acc_billing_items WHERE billingNoteId = \?/, () => [{ invoiceId: "A", amountSatang: 107000 }, { invoiceId: "B", amountSatang: 53500 }]],
       [/SELECT id, docNo, status, issueDate, dueDate, isTaxInvoice, totalSatang, vatSatang, vatBaseSatang, paidSatang, creditedSatang, creditedVatSatang\s+FROM acc_documents WHERE id IN/, () => INV_ROWS],
       [/SELECT documentId, lineType, amountSatang FROM acc_document_lines/, () => LINES],
       [/SELECT id, priceMode, vatRate, discountSatang, depositSatang, vatBaseSatang, vatSatang, totalSatang, creditedSatang FROM acc_documents WHERE id IN/, () => o.paperRows ?? PAPER_ROWS],
-      [/SELECT documentId, lineType, name, qty, unit, unitPriceSatang, discountSatang FROM acc_document_lines WHERE documentId IN/, () => ITEM_LINES],
+      [/SELECT documentId, lineType, name, qty, unit, unitPriceSatang, discountSatang, description FROM acc_document_lines WHERE documentId IN/, () => o.itemLines ?? ITEM_LINES],
       [/SELECT name FROM salespeople WHERE id = \?/, () => o.salesperson ?? [{ name: "Pumin Lomwong" }]],
       [/SELECT whtPercent FROM companies/, () => [{ whtPercent: "3.00" }]],
     ]) as never);
@@ -557,6 +557,25 @@ describe("billingNoteDetail — what the paper needs", () => {
     expect(sqls.filter((s) => /FROM acc_document_lines WHERE documentId IN/.test(s) && s.includes("name, qty, unit"))).toHaveLength(1);
     expect(sqls.filter((s) => /priceMode, vatRate/.test(s))).toHaveLength(1);
     expect(sqls.find((s) => s.includes("name, qty, unit"))).toContain("ORDER BY documentId ASC, sortOrder ASC");
+  });
+
+  it("a billed invoice's line description (v62) arrives as the paper's detailLines — the second line under the name; a line with none (or an empty one) has no detailLines at all", async () => {
+    detailDb({
+      itemLines: [
+        { ...ITEM_LINES[0], description: "0.001 ความละเอียด\nรุ่นพิเศษ" },
+        { ...ITEM_LINES[1], description: "" },
+        { ...ITEM_LINES[2], description: null },
+      ],
+    });
+    const [a, b] = (await billingNoteDetail("bn1"))!.invoices;
+    expect(a.paper.lines).toEqual([
+      { lineType: "goods", name: "เครื่อง Thickness", qty: 1, unit: "เครื่อง", unitPriceSatang: 100000, discountSatang: 0, detailLines: ["0.001 ความละเอียด\nรุ่นพิเศษ"] },
+    ]);
+    for (const l of b.paper.lines) expect(l).not.toHaveProperty("detailLines");
+    // Still ONE grouped read of the lines — the description rides on the same SELECT.
+    const sqls = vi.mocked(query).mock.calls.map(([sql]) => String(sql));
+    expect(sqls.filter((x) => /FROM acc_document_lines WHERE documentId IN/.test(x) && x.includes("name, qty, unit"))).toHaveLength(1);
+    expect(sqls.find((x) => x.includes("name, qty, unit"))).toContain("description");
   });
 
   it("the figures are the invoice's own, before its credit notes — what the note's invoice figures already say is net", async () => {
@@ -1032,6 +1051,13 @@ describe("a note of typed items", () => {
       expect(statements().some((s) => s.includes("acc_billing_items"))).toBe(false);
     });
 
+    it("each item's description (v62) is written with its line — and kept when a note's machine, serials and warranty are forced off", async () => {
+      peopleDb();
+      vi.mocked(getAccDocument).mockResolvedValue({ ...BN, lines: [{}] } as never);
+      await createTypedBillingNote({ ...GREEDY, lines: [{ ...GREEDY.lines[0], description: "0.001 ความละเอียด" }, ITEMS[1]] }, actor);
+      expect(lineRows().map((l) => [l.name, l.description, l.isMachine])).toEqual([["เครื่องชั่ง", "0.001 ความละเอียด", 0], ["ติดตั้ง", "", 0]]);
+    });
+
     it("the totals are the server's: a bill discount, a line discount and prices that include VAT", async () => {
       peopleDb();
       vi.mocked(getAccDocument).mockResolvedValue({ ...BN, lines: [{}] } as never);
@@ -1175,8 +1201,8 @@ describe("a note of typed items", () => {
     };
     // As the database gives them back: qty as text, no product as null, the rate as text ("0.00").
     const STORED = [
-      { lineType: "goods", productId: "p1", name: "เครื่องชั่ง", qty: "2.00", unit: "เครื่อง", unitPriceSatang: 100000, discountSatang: 0, whtPercent: "0.00" },
-      { lineType: "service", productId: null, name: "ติดตั้ง", qty: "1.00", unit: "งาน", unitPriceSatang: 50000, discountSatang: 0, whtPercent: "0.00" },
+      { lineType: "goods", productId: "p1", name: "เครื่องชั่ง", description: "", qty: "2.00", unit: "เครื่อง", unitPriceSatang: 100000, discountSatang: 0, whtPercent: "0.00" },
+      { lineType: "service", productId: null, name: "ติดตั้ง", description: "", qty: "1.00", unit: "งาน", unitPriceSatang: 50000, discountSatang: 0, whtPercent: "0.00" },
     ];
     const editDb = (o: { note?: Record<string, unknown>; lines?: unknown[] } = {}) => {
       conn.query.mockImplementation(router([
@@ -1200,7 +1226,7 @@ describe("a note of typed items", () => {
       editDb();
       await updateTypedBillingNote("bn1", TYPED, actor);
       expect(statements()[0]).toMatch(/FROM acc_documents WHERE id = \? FOR UPDATE$/);
-      expect(statements()[1]).toBe("SELECT lineType, productId, name, qty, unit, unitPriceSatang, discountSatang, whtPercent FROM acc_document_lines WHERE documentId = ? ORDER BY sortOrder ASC FOR UPDATE");
+      expect(statements()[1]).toBe("SELECT lineType, productId, name, description, qty, unit, unitPriceSatang, discountSatang, whtPercent FROM acc_document_lines WHERE documentId = ? ORDER BY sortOrder ASC FOR UPDATE");
       expect(conn.query.mock.calls[1][1]).toEqual(["bn1"]);
     });
 
@@ -1253,6 +1279,38 @@ describe("a note of typed items", () => {
       // 3,500.00 + 245.00 VAT.
       expect(updateOf()!.get("totalSatang")).toBe(374500);
       expect(auditDetail()).toBe("แก้ไขใบวางบิล · แก้รายการ · ยอด 2,675.00 → 3,745.00 บาท");
+    });
+
+    describe("each line's description (v62 — printed under its name)", () => {
+      it("a description changed ALONE is a change of the items: they are rewritten whole with it, the row is updated, ONE history line says 'แก้รายการ' — the total unchanged, so no 'ยอด' part", async () => {
+        editDb();
+        await updateTypedBillingNote("bn1", { ...TYPED, lines: [{ ...ITEMS[0], description: "0.001 ความละเอียด" }, ITEMS[1]] }, actor);
+        expect(updateOf()).not.toBeNull();
+        expect(conn.query).toHaveBeenCalledWith("DELETE FROM acc_document_lines WHERE documentId = ?", ["bn1"]);
+        expect(lineRows().map((l) => [l.name, l.description])).toEqual([["เครื่องชั่ง", "0.001 ความละเอียด"], ["ติดตั้ง", ""]]);
+        expect(updateOf()!.get("totalSatang")).toBe(267500);
+        expect(writeAudit).toHaveBeenCalledTimes(1);
+        expect(auditDetail()).toBe("แก้ไขใบวางบิล · แก้รายการ");
+      });
+
+      it("a description removed, or only its line breaks changed, is a change too", async () => {
+        editDb({ lines: [{ ...STORED[0], description: "บรรทัดแรก\nบรรทัดสอง" }, STORED[1]] });
+        await updateTypedBillingNote("bn1", { ...TYPED, lines: [{ ...ITEMS[0], description: "บรรทัดแรก บรรทัดสอง" }, ITEMS[1]] }, actor);
+        expect(lineRows().map((l) => l.description)).toEqual(["บรรทัดแรก บรรทัดสอง", ""]);
+        vi.mocked(writeAudit).mockClear();
+        conn.query.mockClear();
+        editDb({ lines: [{ ...STORED[0], description: "เดิม" }, STORED[1]] });
+        await updateTypedBillingNote("bn1", TYPED, actor);
+        expect(lineRows().map((l) => l.description)).toEqual(["", ""]);
+        expect(auditDetail()).toBe("แก้ไขใบวางบิล · แก้รายการ");
+      });
+
+      it("the same description again — and a stored NULL (a row made before the column) against none — are not a change: nothing written, no line in the history", async () => {
+        editDb({ lines: [{ ...STORED[0], description: "0.001 ความละเอียด\nรุ่นพิเศษ" }, { ...STORED[1], description: null }] });
+        await updateTypedBillingNote("bn1", { ...TYPED, lines: [{ ...ITEMS[0], description: "0.001 ความละเอียด\nรุ่นพิเศษ" }, ITEMS[1]] }, actor);
+        expect(wrote()).toBe(false);
+        expect(writeAudit).not.toHaveBeenCalled();
+      });
     });
 
     describe("each line's withholding rate", () => {
@@ -1456,6 +1514,13 @@ describe("a note of typed items", () => {
       });
     });
 
+    it("billingNoteDetail: a line's description (v62) is its detailLines on the paper — the same second line the invoice prints; a line with none has no detailLines", async () => {
+      readDb({ ...TYPED_NOTE, lines: [{ ...DOC_LINES[0], description: "0.001 ความละเอียด\nรุ่นพิเศษ" }, { ...DOC_LINES[1], description: "" }] });
+      const detail = (await billingNoteDetail("bn1"))!;
+      expect(detail.own!.lines[0]).toMatchObject({ name: "เครื่องชั่ง", detailLines: ["0.001 ความละเอียด\nรุ่นพิเศษ"] });
+      expect(detail.own!.lines[1]).not.toHaveProperty("detailLines");
+    });
+
     it("billingNoteDetail: each line's own withholding rate goes to the paper (NULL — a note made before — as 0), goods or service", async () => {
       readDb({ ...TYPED_NOTE, lines: [{ ...DOC_LINES[0], whtPercent: 3 }, { ...DOC_LINES[1], whtPercent: null }] });
       const detail = (await billingNoteDetail("bn1"))!;
@@ -1624,6 +1689,7 @@ describe("a note of typed items", () => {
           discount: { ...SAME, discountSatang: 10000 },
           items: { ...SAME, lines: [ITEMS_[0], { ...ITEMS_[1], qty: 2 }] },
           rate: { ...SAME, lines: [ITEMS_[0], { ...ITEMS_[1], whtPercent: 3 }] },
+          description: { ...SAME, lines: [ITEMS_[0], { ...ITEMS_[1], description: "รายละเอียดใหม่" }] },
         };
         for (const [what, input] of Object.entries(locked)) {
           editDb(madeRow());

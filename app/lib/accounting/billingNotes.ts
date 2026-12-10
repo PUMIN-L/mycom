@@ -77,6 +77,15 @@ const str = (v: unknown) => (v === null || v === undefined ? "" : String(v));
 const strOrNull = (v: unknown) => (v === null || v === undefined || v === "" ? null : String(v));
 const num = (v: unknown) => Number(v) || 0;
 
+/**
+ * A paper item's description (v62) as the paper's detail lines — printed under the item's name, as the invoice's paper
+ * prints it: one entry (its line breaks kept) when there is some text, nothing at all when it is blank.
+ */
+const descriptionDetail = (description: unknown): { detailLines?: string[] } => {
+  const text = str(description);
+  return text.trim() === "" ? {} : { detailLines: [text] };
+};
+
 type Exec = Pick<PoolConnection, "query"> | null;
 async function run(conn: Exec, sql: string, params: unknown[]): Promise<RowDataPacket[]> {
   const [rows] = conn ? await conn.query<RowDataPacket[]>(sql, params) : await query<RowDataPacket[]>(sql, params);
@@ -577,7 +586,7 @@ export async function updateTypedBillingNote(id: string, rawInput: InvoiceInput,
     // A locking read: what the decision below rests on must be what is committed NOW, not a snapshot.
     const stored = await run(
       conn,
-      "SELECT lineType, productId, name, qty, unit, unitPriceSatang, discountSatang, whtPercent FROM acc_document_lines WHERE documentId = ? ORDER BY sortOrder ASC FOR UPDATE",
+      "SELECT lineType, productId, name, description, qty, unit, unitPriceSatang, discountSatang, whtPercent FROM acc_document_lines WHERE documentId = ? ORDER BY sortOrder ASC FOR UPDATE",
       [id]
     );
     if (stored.length === 0) throw new ApiError(409, "ใบวางบิลนี้วางบิลจากใบแจ้งหนี้ — แก้ได้ที่ฟอร์มใบวางบิลจากใบแจ้งหนี้");
@@ -599,6 +608,7 @@ export async function updateTypedBillingNote(id: string, rawInput: InvoiceInput,
         lineType: str(l.lineType),
         productId: str(l.productId),
         name: str(l.name),
+        description: str(l.description),
         qty: num(l.qty),
         unit: str(l.unit),
         unitPriceSatang: num(l.unitPriceSatang),
@@ -624,6 +634,7 @@ export async function updateTypedBillingNote(id: string, rawInput: InvoiceInput,
         lineType: l.lineType,
         productId: l.productId,
         name: l.name,
+        description: l.description ?? "",
         qty: l.qty,
         unit: l.unit,
         unitPriceSatang: l.unitPriceSatang,
@@ -930,15 +941,17 @@ async function paperOf(invoiceIds: string[]): Promise<Map<string, BillingInvoice
   );
   const lines = await run(
     null,
-    `SELECT documentId, lineType, name, qty, unit, unitPriceSatang, discountSatang FROM acc_document_lines WHERE documentId IN (${marks(invoiceIds.length)}) ORDER BY documentId ASC, sortOrder ASC`,
+    `SELECT documentId, lineType, name, qty, unit, unitPriceSatang, discountSatang, description FROM acc_document_lines WHERE documentId IN (${marks(invoiceIds.length)}) ORDER BY documentId ASC, sortOrder ASC`,
     invoiceIds
   );
   const linesOf = new Map<string, PaperLineIn[]>();
   for (const l of lines) {
     const key = String(l.documentId);
+    // The line's description (v62) is the second line printed under its name — the same one its invoice prints.
+    const detail = descriptionDetail(l.description);
     linesOf.set(key, [
       ...(linesOf.get(key) ?? []),
-      { lineType: str(l.lineType), name: str(l.name), qty: num(l.qty), unit: str(l.unit), unitPriceSatang: num(l.unitPriceSatang), discountSatang: num(l.discountSatang) },
+      { lineType: str(l.lineType), name: str(l.name), qty: num(l.qty), unit: str(l.unit), unitPriceSatang: num(l.unitPriceSatang), discountSatang: num(l.discountSatang), ...detail },
     ]);
   }
   for (const d of docs) {
@@ -979,7 +992,7 @@ async function typedBillingNoteDetail(note: AccDocument): Promise<BillingNoteDet
     // A statement: it bills what it comes to.
     billedSatang: note.totalSatang,
     // Each line has its own withholding rate (none stored — a note made before — is 0, ไม่หัก), and the paper is told so.
-    lines: note.lines.map((l) => ({ lineType: l.lineType, name: l.name, qty: l.qty, unit: l.unit, unitPriceSatang: l.unitPriceSatang, discountSatang: l.discountSatang, whtPercent: l.whtPercent ?? 0 })),
+    lines: note.lines.map((l) => ({ lineType: l.lineType, name: l.name, qty: l.qty, unit: l.unit, unitPriceSatang: l.unitPriceSatang, discountSatang: l.discountSatang, whtPercent: l.whtPercent ?? 0, ...descriptionDetail(l.description) })),
     lineWht: true,
     // The services' share of the base — what the withholding is worked on, on a paper without line rates.
     serviceBaseSatang: serviceBaseSatang({ vatBaseSatang: note.vatBaseSatang, lines: note.lines }),

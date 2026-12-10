@@ -180,6 +180,64 @@ describe("createInvoiceDraft", () => {
   });
 });
 
+describe("a line's description (v62 — the second line printed under its name)", () => {
+  const lineInsert = () => {
+    const call = vi.mocked(conn.query).mock.calls.find(([sql]) => String(sql).startsWith("INSERT INTO acc_document_lines"))!;
+    const cols = String(call[0]).match(/\(([^)]+)\) VALUES/)![1].split(", ");
+    const values = call[1] as unknown[];
+    const perLine = cols.length;
+    return { cols, at: (col: string, line = 0) => values[line * perLine + cols.indexOf(col)] };
+  };
+  const readsBack = () =>
+    vi.mocked(query).mockImplementation(router([
+      [/FROM acc_documents WHERE id/, () => [DOC_ROW]],
+      [/FROM acc_document_lines/, () => [LINE_ROW]],
+    ]) as never);
+
+  it("replaceLines writes it — the column in the INSERT, the line's text as the value; a line without one writes ''", async () => {
+    conn.query.mockResolvedValue([{}, []]);
+    const base = { ...INPUT.lines[0], isMachine: false };
+    await replaceLines(conn as never, "d1", [{ ...base, description: "0.001 ความละเอียด" }, base]);
+    const insert = lineInsert();
+    expect(insert.cols).toContain("description");
+    expect(insert.at("description", 0)).toBe("0.001 ความละเอียด");
+    expect(insert.at("description", 1)).toBe("");
+  });
+
+  it("keeps the line breaks it was given", async () => {
+    conn.query.mockResolvedValue([{}, []]);
+    await replaceLines(conn as never, "d1", [{ ...INPUT.lines[0], description: "บรรทัดแรก\nบรรทัดสอง" }]);
+    expect(lineInsert().at("description")).toBe("บรรทัดแรก\nบรรทัดสอง");
+  });
+
+  it("a draft created with a description stores it on its line", async () => {
+    readsBack();
+    conn.query.mockResolvedValue([{}, []]);
+    await createInvoiceDraft({ ...INPUT, lines: [{ ...INPUT.lines[0], description: "รุ่นพิเศษ" }] }, actor);
+    expect(lineInsert().at("description")).toBe("รุ่นพิเศษ");
+  });
+
+  it("a draft saved over with a changed description rewrites its lines with it — nothing compares the lines first", async () => {
+    readsBack();
+    conn.query.mockImplementation(router([[/FOR UPDATE/, () => [{ status: "draft", updatedAt: "t" }]]]));
+    await updateInvoiceDraft("d1", { ...INPUT, lines: [{ ...INPUT.lines[0], description: "แก้รายละเอียด" }] }, actor, "t");
+    expect(statements().some((s) => s === "DELETE FROM acc_document_lines WHERE documentId = ?")).toBe(true);
+    expect(lineInsert().at("description")).toBe("แก้รายละเอียด");
+  });
+
+  it("reads it back as text: the stored text, and '' for an empty, NULL or missing one (an old line)", async () => {
+    for (const [stored, expected] of [["0.001 ความละเอียด", "0.001 ความละเอียด"], ["บรรทัดแรก\nบรรทัดสอง", "บรรทัดแรก\nบรรทัดสอง"], ["", ""], [null, ""], [undefined, ""]] as const) {
+      vi.mocked(query).mockImplementation(router([
+        [/FROM acc_documents WHERE id/, () => [DOC_ROW]],
+        [/FROM acc_document_lines/, () => [{ ...LINE_ROW, description: stored }]],
+      ]) as never);
+      conn.query.mockResolvedValue([{}, []]);
+      const doc = await createInvoiceDraft(INPUT, actor);
+      expect(doc.lines[0].description).toBe(expected);
+    }
+  });
+});
+
 describe("updateInvoiceDraft", () => {
   it("refuses to change an issued document", async () => {
     conn.query.mockImplementation(router([[/FOR UPDATE/, () => [{ status: "issued", updatedAt: "x" }]]]));

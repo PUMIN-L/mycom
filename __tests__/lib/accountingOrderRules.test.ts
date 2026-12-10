@@ -52,6 +52,11 @@ describe("cleanOrderInput", () => {
     expect(cleaned.storageNote).toBe("แฟ้ม PO ลูกค้า 2569");
   });
 
+  it("keeps each line's description (v62) — the PO's delivery invoices open with it", () => {
+    const cleaned = cleanOrderInput({ ...ORDER, lines: [{ ...ORDER.lines[0], description: "  0.001 ความละเอียด\nรุ่นพิเศษ " }, ORDER.lines[0]] });
+    expect(cleaned.lines.map((l) => l.description)).toEqual(["0.001 ความละเอียด\nรุ่นพิเศษ", ""]);
+  });
+
   it("deducts no deposit — its delivery invoices do", () => {
     expect(cleanOrderInput({ ...ORDER, depositSatang: 500000 }).depositSatang).toBe(0);
   });
@@ -211,6 +216,19 @@ describe("deliveryLinesOf", () => {
     const lines = deliveryLinesOf(order);
     expect(lines).toHaveLength(1);
     expect(lines[0]).toMatchObject({ sourceLineId: "a", qty: 2, isMachine: true, warrantyMonths: 12, serials: "" });
+  });
+
+  it("each delivery line carries its PO line's description (v62), so the invoice prints it under the name; a PO line with none gives ''", () => {
+    const order: OrderForDelivery = {
+      id: "so1", customerPoNo: "PO-1", discountSatang: 0, invoicedDiscountSatang: 0,
+      lines: [
+        line({ id: "a", qty: 2, description: "0.001 ความละเอียด\nรุ่นพิเศษ" }),
+        line({ id: "b", qty: 1 }),
+        line({ id: "c", qty: 1, description: "ไม่ต้องส่ง", deliveredQty: 1 }),
+      ],
+    };
+    const lines = deliveryLinesOf(order);
+    expect(lines.map((l) => [l.sourceLineId, l.description])).toEqual([["a", "0.001 ความละเอียด\nรุ่นพิเศษ"], ["b", ""]]);
   });
 });
 

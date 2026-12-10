@@ -46,7 +46,7 @@ export type InvoicePaperHandle = SheetPaperHandle;
  * owner's FlowAccount sample has it, in blue: the title as the document's kind
  * says it (no spaces round the "/"), the details (เลขที่, วันที่, เครดิต, ครบกำหนด,
  * ผู้ขาย — and, under the box, ชื่องาน and PO ลูกค้า when filled), the items with
- * a serial-number line under a machine, the totals, หมายเหตุ and the two
+ * their description under the name and a serial-number line under a machine, the totals, หมายเหตุ and the two
  * "ในนาม …" signature lines. The sheets themselves — measuring, pagination,
  * the print root, ต้นฉบับ + สำเนา in one print — are the shared SheetPaper's;
  * this file only supplies the words, the figures and the blue.
@@ -99,6 +99,9 @@ export default function InvoicePaper({
     serviceBaseSatang: serviceBaseSatang({ vatBaseSatang: doc.vatBaseSatang, lines: doc.lines }),
     lines: doc.lines.map((l) => {
       const serials = l.isMachine ? splitSerials(l.serials) : [];
+      // Under the name, in this order: the line's description (when there is some), then the machine's serial numbers.
+      const description = l.description ?? "";
+      const detailLines = [...(description.trim() !== "" ? [description] : []), ...(serials.length > 0 ? [`S/N: ${serials.join(", ")}`] : [])];
       return {
         lineType: l.lineType,
         name: l.name,
@@ -106,7 +109,7 @@ export default function InvoicePaper({
         unit: l.unit,
         unitPriceSatang: l.unitPriceSatang,
         discountSatang: l.discountSatang,
-        ...(serials.length > 0 ? { detailLines: [`S/N: ${serials.join(", ")}`] } : {}),
+        ...(detailLines.length > 0 ? { detailLines } : {}),
       };
     }),
   };

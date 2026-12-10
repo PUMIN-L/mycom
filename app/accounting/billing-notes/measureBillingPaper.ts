@@ -15,7 +15,24 @@
  * Markers: `data-bn-sheet`, `data-bn-body`, `data-bn-table`, `data-bn-unit` (the
  * first row of each unit: an invoice's sub-heading, or a plain item), `data-bn-totals`,
  * `data-bn-note`.
+ *
+ * A unit taller than an EMPTY sheet (a long description in a narrow column) is also
+ * read line by line (`tall`, see readLines.ts): the paginator splits it at a line and
+ * the sheets draw the lines of each piece. Only such a unit pays for that reading, so a
+ * normal paper's measure is as it always was and carries no `tall`.
  */
+import { billingBodyLimits, isTallUnit } from "../../lib/accounting/billingPages";
+import { readLines } from "./readLines";
+
+/** The text of a unit's item row, line by line as the browser wrapped it, and what the paginator needs to deal it out. */
+export interface TallRow {
+  /** The text of the row's รายละเอียด cell as the browser wrapped it, one entry per line ("" = an empty line). */
+  lines: string[];
+  /** One line's height, px. */
+  pitch: number;
+  /** What a row takes besides its lines (the cell's padding, the rule), px. */
+  pad: number;
+}
 
 export interface BillingPaperMeasure {
   /** How far down the sheet the table starts (the heading and its gap). */
@@ -28,6 +45,8 @@ export interface BillingPaperMeasure {
   totals: number;
   /** หมายเหตุ + the note, the gap above it included; 0 when there is no note. */
   note: number;
+  /** Only the units taller than an empty sheet's room (index → its text, line by line). Absent when there is none. */
+  tall?: Record<number, TallRow>;
 }
 
 export function measureBillingPaper(root: HTMLElement): BillingPaperMeasure | null {
@@ -45,14 +64,48 @@ export function measureBillingPaper(root: HTMLElement): BillingPaperMeasure | nu
   const totalsBottom = totals.getBoundingClientRect().bottom;
   const noteEl = root.querySelector<HTMLElement>("[data-bn-note]");
 
-  const tops: number[] = [];
-  for (const el of root.querySelectorAll<HTMLElement>("tr[data-bn-unit]")) tops.push(el.getBoundingClientRect().top);
+  const unitEls = [...root.querySelectorAll<HTMLElement>("tr[data-bn-unit]")];
+  const tops = unitEls.map((el) => el.getBoundingClientRect().top);
 
-  return {
-    bodyTop: body.getBoundingClientRect().top - sheetRect.top,
-    tableHead: tops.length ? tops[0] - tableRect.top : tableRect.height,
-    units: tops.map((top, i) => (i + 1 < tops.length ? tops[i + 1] : tableRect.bottom) - top),
+  const bodyTop = body.getBoundingClientRect().top - sheetRect.top;
+  const tableHead = tops.length ? tops[0] - tableRect.top : tableRect.height;
+  const units = tops.map((top, i) => (i + 1 < tops.length ? tops[i + 1] : tableRect.bottom) - top);
+  const measure: BillingPaperMeasure = {
+    bodyTop,
+    tableHead,
+    units,
     totals: totalsBottom - tableRect.bottom,
     note: noteEl ? noteEl.getBoundingClientRect().bottom - totalsBottom : 0,
   };
+
+  // The units that do not fit an empty sheet: their lines are read (slow-ish — a normal paper never gets here).
+  const { bodyLimit } = billingBodyLimits(bodyTop);
+  units.forEach((height, i) => {
+    if (!isTallUnit(tableHead, height, bodyLimit)) return;
+    const row = readTallRow(unitEls[i], i + 1 < tops.length ? tops[i + 1] : tableRect.bottom);
+    if (row) (measure.tall ??= {})[i] = row;
+  });
+  return measure;
+}
+
+/**
+ * The item row of a unit and its lines. The unit's first tr is the row itself, or an invoice's sub-heading — then the item
+ * row is the tr after it. A sub-heading with no row of its own (an invoice with no items: the next tr starts another unit)
+ * has none, and a cell whose line height is no number cannot be told into lines: both give null, and the paginator then
+ * leaves the row whole, as it always did.
+ */
+function readTallRow(unitEl: HTMLElement, unitBottom: number): TallRow | null {
+  let rowEl: Element | null = unitEl;
+  if (unitEl.classList.contains("bn-subhead")) {
+    rowEl = unitEl.nextElementSibling;
+    if (!rowEl || rowEl.tagName !== "TR" || rowEl.hasAttribute("data-bn-unit")) return null;
+  }
+  const cell = rowEl.children[1];
+  if (!(cell instanceof HTMLElement) || cell.tagName !== "TD") return null;
+  const pitch = parseFloat(getComputedStyle(cell).lineHeight);
+  if (!Number.isFinite(pitch) || pitch <= 0) return null;
+  const lines = readLines(cell, pitch);
+  if (lines.length === 0) return null;
+  const pad = Math.max(0, unitBottom - rowEl.getBoundingClientRect().top - lines.length * pitch);
+  return { lines, pitch, pad };
 }

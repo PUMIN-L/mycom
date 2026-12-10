@@ -316,6 +316,11 @@ describe("typedBillingInputOf — what a note of typed items does not carry is f
     ]);
   });
 
+  it("each line's description (v62) is kept — a note prints it under the name as an invoice does", () => {
+    const withDescription = { ...typed, lines: [{ ...typed.lines[0], description: "0.001 ความละเอียด" }, typed.lines[1]] };
+    expect(typedBillingInputOf(withDescription).lines.map((l) => l.description)).toEqual(["0.001 ความละเอียด", undefined]);
+  });
+
   it("does not change what it was given", () => {
     typedBillingInputOf(typed);
     expect(typed.isTaxInvoice).toBe(true);
@@ -366,6 +371,11 @@ describe("cleanTypedBillingInput — a note of typed items as the route reads th
     expect(out).toEqual({ ...expected, lines: expected.lines.map((l, i) => ({ ...l, whtPercent: [3, 5][i] })) });
     expect([out.isTaxInvoice, out.customerPoNo, out.projectName, out.salesOrderId, out.depositSatang]).toEqual([false, "", "", "", 0]);
     expect(out.lines.map((l) => [l.isMachine, l.serials, l.warrantyMonths, l.sourceLineId])).toEqual([[false, "", null, ""], [false, "", null, ""]]);
+  });
+
+  it("each line's description (v62) is read like an invoice's — trimmed at its ends, line breaks kept, cut at 1000, '' when none — and goes on to the note", () => {
+    const out = cleanTypedBillingInput(body([line({ description: "  0.001 ความละเอียด\nรุ่นพิเศษ " }), line(), line({ description: "ก".repeat(1200) })]));
+    expect(out.lines.map((l) => l.description)).toEqual(["0.001 ความละเอียด\nรุ่นพิเศษ", "", "ก".repeat(1000)]);
   });
 
   it("an invoice's own cleaning is unchanged: its lines get NO whtPercent", () => {
@@ -492,7 +502,7 @@ describe("a rate change alone is a change of the note's lines", () => {
   const base = {
     companyId: "co1", customerId: "c1", buyerName: "บริษัท เอ จำกัด", buyerAddress: "1", buyerTaxId: "0107537000114", buyerBranch: "00000",
     issueDate: "2026-12-08", creditDays: 30, salespersonId: "sp1", priceMode: "exclusive" as const, discountSatang: 0, note: "",
-    lines: [{ lineType: "goods", productId: "", name: "ก", qty: 1, unit: "ชิ้น", unitPriceSatang: 100, discountSatang: 0, whtPercent: 0 }],
+    lines: [{ lineType: "goods", productId: "", name: "ก", description: "", qty: 1, unit: "ชิ้น", unitPriceSatang: 100, discountSatang: 0, whtPercent: 0 }],
   };
   const none = { customer: false, issueDate: false, creditDays: false, salesperson: false, priceMode: false, discount: false, lines: false, note: false };
 
@@ -513,8 +523,8 @@ describe("typedBillingNoteChanges — what an edit of a note of typed items chan
     companyId: "co1", customerId: "c1", buyerName: "บริษัท เอ จำกัด", buyerAddress: "1 ถนนงามวงศ์วาน", buyerTaxId: "0107537000114", buyerBranch: "00000",
     issueDate: "2026-12-08", creditDays: 30, salespersonId: "sp1", priceMode: "exclusive", discountSatang: 0, note: "นัดรับเช็ค",
     lines: [
-      { lineType: "goods", productId: "p1", name: "เครื่องชั่ง", qty: 2, unit: "เครื่อง", unitPriceSatang: 100000, discountSatang: 0, whtPercent: 0 },
-      { lineType: "service", productId: "", name: "ติดตั้ง", qty: 1, unit: "งาน", unitPriceSatang: 50000, discountSatang: 0, whtPercent: 3 },
+      { lineType: "goods", productId: "p1", name: "เครื่องชั่ง", description: "", qty: 2, unit: "เครื่อง", unitPriceSatang: 100000, discountSatang: 0, whtPercent: 0 },
+      { lineType: "service", productId: "", name: "ติดตั้ง", description: "", qty: 1, unit: "งาน", unitPriceSatang: 50000, discountSatang: 0, whtPercent: 3 },
     ],
   };
   const none: TypedBillingNoteChanges = { customer: false, issueDate: false, creditDays: false, salesperson: false, priceMode: false, discount: false, lines: false, note: false };
@@ -547,7 +557,7 @@ describe("typedBillingNoteChanges — what an edit of a note of typed items chan
     expect(typedBillingNoteChanges(before, { ...copy(), lines: [before.lines[0]] })).toEqual({ ...none, lines: true });
     expect(typedBillingNoteChanges(before, { ...copy(), lines: [...before.lines, { ...before.lines[0] }] })).toEqual({ ...none, lines: true });
     for (const patch of [
-      { lineType: "goods" }, { productId: "p2" }, { name: "ติดตั้งใหม่" }, { qty: 3 }, { unit: "ชิ้น" }, { unitPriceSatang: 50100 }, { discountSatang: 1 }, { whtPercent: 5 },
+      { lineType: "goods" }, { productId: "p2" }, { name: "ติดตั้งใหม่" }, { description: "รายละเอียดใหม่" }, { qty: 3 }, { unit: "ชิ้น" }, { unitPriceSatang: 50100 }, { discountSatang: 1 }, { whtPercent: 5 },
     ]) {
       const after = copy();
       after.lines[1] = { ...after.lines[1], ...patch };
@@ -557,6 +567,15 @@ describe("typedBillingNoteChanges — what an edit of a note of typed items chan
 
   it("the ORDER of the lines counts — it is the order they print in", () => {
     expect(typedBillingNoteChanges(before, { ...copy(), lines: [before.lines[1], before.lines[0]] })).toEqual({ ...none, lines: true });
+  });
+
+  it("a description (v62) changed ALONE is a change of the lines and of nothing else — added, removed, or only a line break moved", () => {
+    const stored = { ...copy(), lines: [{ ...before.lines[0], description: "บรรทัดแรก\nบรรทัดสอง" }, before.lines[1]] };
+    expect(typedBillingNoteChanges(before, stored)).toEqual({ ...none, lines: true });
+    expect(typedBillingNoteChanges(stored, before)).toEqual({ ...none, lines: true });
+    expect(typedBillingNoteChanges(stored, { ...stored, lines: [{ ...stored.lines[0], description: "บรรทัดแรก บรรทัดสอง" }, stored.lines[1]] })).toEqual({ ...none, lines: true });
+    // The same text again is nothing.
+    expect(typedBillingNoteChanges(stored, { ...stored, lines: stored.lines.map((l) => ({ ...l })) })).toEqual(none);
   });
 
   it("billingEditChanged says whether any one of them changed", () => {

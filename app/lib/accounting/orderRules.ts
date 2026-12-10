@@ -171,6 +171,8 @@ export function deliveryLinesOf(order: OrderForDelivery): DocLineInput[] {
       lineType: l.lineType,
       productId: l.productId,
       name: l.name,
+      // The PO line's description goes on to the delivery invoice, which prints it under the name (v62).
+      description: l.description ?? "",
       qty: remainingQty(l),
       unit: l.unit,
       unitPriceSatang: l.unitPriceSatang,

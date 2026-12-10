@@ -13,7 +13,7 @@ import { repairTruncatedRichText } from "./sanitizeHtml";
 // did not lower the 33 already written to `settings`, so the next change to
 // reuse 33 was skipped entirely and its tables were never created in
 // production. Reverting a migration means moving FORWARD to a new number.
-const SCHEMA_VERSION = 61;
+const SCHEMA_VERSION = 62;
 
 type DbPool = ReturnType<typeof mysql.createPool>;
 
@@ -1943,6 +1943,21 @@ async function bootstrapSchemaOnce(): Promise<void> {
       }
     }
 
+    // ── v62: a line's own description (the owner, 2026-12-10) ──────────────
+    // The second line printed under an item's name on the invoice and the
+    // billing note ("เครื่อง Thickness" / "0.001 ความละเอียด"), as the owner's
+    // FlowAccount sample has it. The name itself — used for the dashboard
+    // sale, the machine register and the lists — stays as it is. '' = none.
+    for (const statement of [
+      "ALTER TABLE acc_document_lines ADD COLUMN IF NOT EXISTS description VARCHAR(1000) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT ''",
+    ]) {
+      try {
+        await connection.query(statement);
+      } catch (error) {
+        if (!isBenignSchemaError(error)) throw error;
+      }
+    }
+
     // ── Seed default admin user ────────────────────────────────────────────
     // Credentials come from the environment, never from source. If
     // ADMIN_PASSWORD is unset we skip the seed instead of creating a weak
@@ -2513,6 +2528,7 @@ async function createAccountingTables(connection: mysql.PoolConnection): Promise
         lineType VARCHAR(10) NOT NULL DEFAULT 'goods',
         productId VARCHAR(255) NOT NULL DEFAULT '',
         name VARCHAR(500) ${TEXT} NOT NULL,
+        description VARCHAR(1000) ${TEXT} NOT NULL DEFAULT '',
         qty DECIMAL(12,2) NOT NULL DEFAULT 1,
         unit VARCHAR(30) ${TEXT} NOT NULL DEFAULT '',
         unitPriceSatang BIGINT NOT NULL DEFAULT 0,

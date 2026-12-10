@@ -41,6 +41,8 @@ interface Actor {
 
 export interface AccDocumentLine extends DocLineInput {
   id: string;
+  /** Always a string here (v62): "" when the line has none. */
+  description: string;
   sortOrder: number;
   amountSatang: number;
   /** A customer PO's line: how much of it issued invoices have delivered (a cache — orderDelivery.ts). */
@@ -146,6 +148,7 @@ function rowToLine(r: RowDataPacket): AccDocumentLine {
     lineType: r.lineType === "service" ? "service" : "goods",
     productId: str(r.productId),
     name: str(r.name),
+    description: str(r.description),
     qty: num(r.qty),
     unit: str(r.unit),
     unitPriceSatang: num(r.unitPriceSatang),
@@ -469,11 +472,11 @@ export async function replaceLines(conn: PoolConnection, documentId: string, lin
   await conn.query("DELETE FROM acc_document_lines WHERE documentId = ?", [documentId]);
   if (lines.length === 0) return;
   const cols = [
-    "id", "documentId", "sortOrder", "lineType", "productId", "name", "qty", "unit",
+    "id", "documentId", "sortOrder", "lineType", "productId", "name", "description", "qty", "unit",
     "unitPriceSatang", "discountSatang", "amountSatang", "isMachine", "serials", "warrantyMonths", "sourceLineId", "whtPercent",
   ];
   const values = lines.flatMap((l, i) => [
-    crypto.randomUUID(), documentId, i, l.lineType, l.productId, l.name, l.qty, l.unit,
+    crypto.randomUUID(), documentId, i, l.lineType, l.productId, l.name, l.description ?? "", l.qty, l.unit,
     l.unitPriceSatang, l.discountSatang, lineAmountSatang(l), l.isMachine ? 1 : 0,
     l.isMachine ? l.serials : "", l.isMachine ? l.warrantyMonths : null, l.sourceLineId || null,
     // Only a billing note of typed items gives a line a rate of its own; every other line is NULL.
@@ -1226,7 +1229,7 @@ export async function recordExternalInvoice(rawInput: InvoiceInput, fields: Exte
   if (taken) throw new ApiError(409, `เลขที่ ${fields.docNo} บันทึกไว้แล้ว`);
 
   const columns = columnsOf(input, totals, vatRate);
-  const lines = input.lines.map((l, i) => ({ ...l, id: "", sortOrder: i, amountSatang: lineAmountSatang(l), deliveredQty: 0, sourceLineId: l.sourceLineId ?? "" }));
+  const lines = input.lines.map((l, i) => ({ ...l, id: "", sortOrder: i, description: l.description ?? "", amountSatang: lineAmountSatang(l), deliveredQty: 0, sourceLineId: l.sourceLineId ?? "" }));
   const asIssued = { ...(columns as unknown as AccDocument), ...input, vatBaseSatang: totals.vatBaseSatang, quotationId: null, lines };
   const prepared = await prepareSaleWithLineItems(saleInputFromInvoice(asIssued, await categoriesOf(input.lines.map((l) => l.productId))));
   const { versionId } = await getSellerProfile();

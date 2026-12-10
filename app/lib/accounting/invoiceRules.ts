@@ -11,6 +11,12 @@ export interface DocLineInput {
   /** A catalog product's id, or "" for a line typed by hand. */
   productId: string;
   name: string;
+  /**
+   * The item's description — printed on its own lines under the name on the invoice and the billing note (the owner's
+   * FlowAccount sample: "เครื่อง Thickness" then "0.001 ความละเอียด"; v62). Plain text, line breaks kept. "" / absent: none.
+   * The name itself (the dashboard sale, the machine register, the lists) is unchanged.
+   */
+  description?: string;
   qty: number;
   unit: string;
   unitPriceSatang: number;
@@ -64,6 +70,7 @@ export interface InvoiceInput {
 export const INVOICE_LIMITS = {
   lines: 100,
   name: 500,
+  description: 1000,
   unit: 30,
   serials: 1000,
   buyerName: 255,
@@ -123,6 +130,7 @@ export function cleanInvoiceInput(raw: unknown): InvoiceInput {
       lineType,
       productId: text(line.productId, 255),
       name: text(line.name, INVOICE_LIMITS.name),
+      description: text(line.description, INVOICE_LIMITS.description),
       qty: Number(line.qty),
       unit: text(line.unit, INVOICE_LIMITS.unit),
       unitPriceSatang: int(line.unitPriceSatang, -1),

@@ -403,6 +403,27 @@ describe("the items table", () => {
     expect(within(table).getByText("สายไฟ").closest("tr")!.textContent).toContain("ไม่หัก");
   });
 
+  it("a line with a description (v62) prints it under the name — as the invoice's paper does — on a line of its own; one without prints the name alone", () => {
+    const inv = {
+      ...SAMPLE_INVOICE,
+      lines: [
+        { ...SAMPLE_INVOICE.lines[0], name: "เครื่อง Thickness", detailLines: ["0.001 ความละเอียด\nรุ่นพิเศษ"] },
+        { ...SAMPLE_INVOICE.lines[0], name: "สายไฟ" },
+      ],
+    };
+    render(paper({ invoices: [inv] }));
+    for (const scope of [original(), duplicate()]) {
+      const rows = [...scope.getByTestId("billing-paper-items").querySelectorAll("tbody tr.bn-row")];
+      const first = rows[0].querySelector("td:nth-child(2)") as HTMLElement;
+      expect(first.firstChild!.textContent).toBe("เครื่อง Thickness");
+      const detail = first.querySelector("span")!;
+      expect(detail.textContent).toBe("0.001 ความละเอียด\nรุ่นพิเศษ");
+      expect(detail.className).toContain("block");
+      expect(detail.className).toContain("whitespace-pre-line");
+      expect((rows[1].querySelector("td:nth-child(2)") as HTMLElement).querySelector("span")).toBeNull();
+    }
+  });
+
   it("the line's own discount is in the ส่วนลด column; a line without one leaves it empty", () => {
     const inv = { ...SAMPLE_INVOICE, vatBaseSatang: 1_450_000, vatSatang: 101_500, totalSatang: 1_551_500, billedSatang: 1_551_500, lines: [{ ...SAMPLE_INVOICE.lines[0], discountSatang: 50_000 }] };
     render(paper({ invoices: [inv] }));

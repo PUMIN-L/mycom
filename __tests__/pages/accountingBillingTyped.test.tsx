@@ -280,11 +280,20 @@ describe("making a note of typed items", () => {
     });
     expect(sent.lines).toEqual([
       // Each line carries its own withholding rate (owner, 2026-12-08) — ไม่หัก (0) until one is chosen.
-      { lineType: "goods", productId: "", name: "เครื่องชั่ง", qty: 2, unit: "เครื่อง", unitPriceSatang: 100000, discountSatang: 0, isMachine: false, serials: "", warrantyMonths: null, sourceLineId: "", whtPercent: 0 },
+      { lineType: "goods", productId: "", name: "เครื่องชั่ง", description: "", qty: 2, unit: "เครื่อง", unitPriceSatang: 100000, discountSatang: 0, isMachine: false, serials: "", warrantyMonths: null, sourceLineId: "", whtPercent: 0 },
     ]);
     // It is made once: no invoice, no draft, no other kind of request.
     expect(calls(NOTES, "POST")).toHaveLength(1);
     expect(calls("/api/accounting/documents", "POST")).toHaveLength(0);
+  });
+
+  it("each item has its รายละเอียด box (v62) under the name — what is typed is sent with the line, trimmed at its ends", async () => {
+    await loaded();
+    fillIn();
+    fireEvent.change(screen.getByLabelText("รายละเอียดรายการ 1"), { target: { value: " 0.001 ความละเอียด\nรุ่นพิเศษ " } });
+    issue();
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/accounting/billing-notes/bn2"));
+    expect(bodyOf(NOTES, "POST").lines[0]).toMatchObject({ name: "เครื่องชั่ง", description: "0.001 ความละเอียด\nรุ่นพิเศษ" });
   });
 
   it("a catalog product fills the name in — and does not make the line a machine to register", async () => {
@@ -465,6 +474,20 @@ describe("editing a note of typed items", () => {
       ["ติดตั้ง", 1, 60000],
       ["สายไฟ", 1, 5000],
     ]);
+  });
+
+  it("opens with each item's stored description in its box (an item with none: empty) — and saving sends them, one changed ALONE included (v62)", async () => {
+    override = (path, init) =>
+      path === NOTE_PATH && !init?.method
+        ? json({ ...DETAIL, note: { ...NOTE, lines: [{ ...NOTE.lines[0], description: "0.001 ความละเอียด\nรุ่นพิเศษ" }, { ...NOTE.lines[1], description: "" }] } })
+        : undefined;
+    await opened();
+    expect(screen.getByLabelText("รายละเอียดรายการ 1")).toHaveValue("0.001 ความละเอียด\nรุ่นพิเศษ");
+    expect(screen.getByLabelText("รายละเอียดรายการ 2")).toHaveValue("");
+    fireEvent.change(screen.getByLabelText("รายละเอียดรายการ 2"), { target: { value: "รวมค่าเดินทาง" } });
+    fireEvent.click(screen.getByRole("button", { name: SAVE }));
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/accounting/billing-notes/bn2"));
+    expect(bodyOf(NOTE_PATH, "PUT").lines.map((l: { description: string }) => l.description)).toEqual(["0.001 ความละเอียด\nรุ่นพิเศษ", "รวมค่าเดินทาง"]);
   });
 
   it("an item taken off goes from the body; nothing left to bill is refused with nothing sent", async () => {
@@ -846,6 +869,21 @@ describe("one note of typed items", () => {
     expect(paper.getByText("นัดรับเช็ควันศุกร์")).toBeInTheDocument();
     // The paper's own number is the note's.
     expect(paper.getAllByText("BN2026120001").length).toBeGreaterThan(0);
+  });
+
+  it("an item's description (v62) is printed under its name on the paper — as the invoice's is", async () => {
+    override = (path) =>
+      path === NOTE_PATH
+        ? json({ ...DETAIL, own: { ...DETAIL.own, lines: [{ ...DETAIL.own.lines[0], detailLines: ["0.001 ความละเอียด"] }, DETAIL.own.lines[1]] } })
+        : undefined;
+    await loaded();
+    for (const id of ["billing-copy-original", "billing-copy-duplicate"]) {
+      const rows = [...within(screen.getByTestId(id)).getByTestId("billing-paper-items").querySelectorAll("tbody tr.bn-row")];
+      const first = rows[0].querySelector("td:nth-child(2)") as HTMLElement;
+      expect(first.firstChild!.textContent).toBe("เครื่องชั่ง AND GR-200");
+      expect(first.querySelector("span")!.textContent).toBe("0.001 ความละเอียด");
+      expect((rows[1].querySelector("td:nth-child(2)") as HTMLElement).querySelector("span")).toBeNull();
+    }
   });
 
   it("a note whose items carry their own rates (lineWht) prints each item's own — goods too — and the total is worked out from them; the customer's usual 3 % is not used", async () => {
