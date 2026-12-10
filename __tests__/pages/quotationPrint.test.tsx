@@ -326,37 +326,49 @@ describe("พิมพ์ / PDF คมชัด while viewing a saved quotation"
 });
 
 // ── The name "Save as PDF" suggests ─────────────────────────────────────────
-// Chrome names the file after document.title, so the title reads Quotation-<number>
-// (what the image download names its file, minus .pdf) for the time of the print.
+// Chrome names the file after document.title, so the title reads {number}_{item}_{company}
+// (what the image download names its file, minus .pdf) for the time of the print. The
+// expected names below are written out from what each test types or loads.
 describe("the file name Save as PDF suggests", () => {
   const docNo = () => (field("เลขที่ (No.)") as HTMLInputElement).value;
+  const company = () => field("บริษัทลูกค้า");
+  const fire = (type: "beforeprint" | "afterprint") => window.dispatchEvent(new Event(type));
+  /** The document title as a print would see it: beforeprint, read, afterprint. */
+  function titleDuringPrint(): string {
+    fire("beforeprint");
+    const title = document.title;
+    fire("afterprint");
+    return title;
+  }
+  /** The saved quotation's name, written out: its number, its one item, its company. */
+  const SAVED_FILE = "QT031126-31_เครื่องชั่ง_บริษัท ทดสอบ";
 
-  it("editing: the title is Quotation-<number> while print() runs, and is put back at afterprint", async () => {
+  it("editing: the title is {number}_{item}_{contact} while print() runs, and is put back at afterprint", async () => {
     await openNew();
-    fillComplete();
+    fillComplete(); // contact คุณลูกค้า, item เครื่องชั่ง, no company
     const no = docNo();
     fireEvent.click(printButton());
     await waitFor(() => expect(printSpy).toHaveBeenCalledTimes(1));
-    expect(titleAtPrint).toEqual([`Quotation-${no}`]);
+    expect(titleAtPrint).toEqual([`${no}_เครื่องชั่ง_คุณลูกค้า`]);
     window.dispatchEvent(new Event("afterprint"));
     expect(document.title).toBe(PAGE_TITLE);
   });
 
-  it("viewing a saved quotation: the same", async () => {
+  it("viewing a saved quotation: the same, with its company", async () => {
     await openViewOnly();
     fireEvent.click(printButton());
-    expect(titleAtPrint).toEqual([`Quotation-${SAVED.docNo}`]);
+    expect(titleAtPrint).toEqual([SAVED_FILE]);
     window.dispatchEvent(new Event("afterprint"));
     expect(document.title).toBe(PAGE_TITLE);
   });
 
-  it("the number is made file-safe, as the image download does", async () => {
+  it("the number is made file-safe: a slash becomes a space", async () => {
     await openNew();
     fillComplete();
     fireEvent.change(field("เลขที่ (No.)"), { target: { value: "QT 12/3" } });
     fireEvent.click(printButton());
     await waitFor(() => expect(printSpy).toHaveBeenCalledTimes(1));
-    expect(titleAtPrint).toEqual(["Quotation-QT_12_3"]);
+    expect(titleAtPrint).toEqual(["QT 12 3_เครื่องชั่ง_คุณลูกค้า"]);
   });
 
   it("plain Ctrl+P (no button): beforeprint sets the title, afterprint puts it back — editing and viewing", async () => {
@@ -364,14 +376,15 @@ describe("the file name Save as PDF suggests", () => {
     const no = docNo();
     expect(document.title).toBe(PAGE_TITLE);
     window.dispatchEvent(new Event("beforeprint"));
-    expect(document.title).toBe(`Quotation-${no}`);
+    // A new quotation with nothing typed yet: only its number.
+    expect(document.title).toBe(no);
     window.dispatchEvent(new Event("afterprint"));
     expect(document.title).toBe(PAGE_TITLE);
     edit.unmount();
 
     await openViewOnly();
     window.dispatchEvent(new Event("beforeprint"));
-    expect(document.title).toBe(`Quotation-${SAVED.docNo}`);
+    expect(document.title).toBe(SAVED_FILE);
     window.dispatchEvent(new Event("afterprint"));
     expect(document.title).toBe(PAGE_TITLE);
   });
@@ -388,17 +401,92 @@ describe("the file name Save as PDF suggests", () => {
     await openNew();
     fireEvent.change(field("เลขที่ (No.)"), { target: { value: "QT-AAA-1" } });
     window.dispatchEvent(new Event("beforeprint"));
-    expect(document.title).toBe("Quotation-QT-AAA-1");
+    expect(document.title).toBe("QT-AAA-1");
     window.dispatchEvent(new Event("afterprint"));
     fireEvent.change(field("เลขที่ (No.)"), { target: { value: "QT-BBB-2" } });
     window.dispatchEvent(new Event("beforeprint"));
-    expect(document.title).toBe("Quotation-QT-BBB-2");
+    expect(document.title).toBe("QT-BBB-2");
+  });
+
+  it("follows the item's name and the company as they are typed — the company wins over the contact, a cleared one gives way to it", async () => {
+    await openNew();
+    fireEvent.change(field("เลขที่ (No.)"), { target: { value: "QT101226-1" } });
+    expect(titleDuringPrint()).toBe("QT101226-1");
+
+    fireEvent.change(nameInput(), { target: { value: "เครื่องวัดความหนา" } });
+    expect(titleDuringPrint()).toBe("QT101226-1_เครื่องวัดความหนา");
+
+    fireEvent.change(field("ชื่อผู้ติดต่อ"), { target: { value: "คุณสมชาย" } });
+    expect(titleDuringPrint()).toBe("QT101226-1_เครื่องวัดความหนา_คุณสมชาย");
+
+    fireEvent.change(company(), { target: { value: "บริษัท เอ จำกัด" } });
+    expect(titleDuringPrint()).toBe("QT101226-1_เครื่องวัดความหนา_บริษัท เอ จำกัด");
+
+    // Retyped item: the name follows.
+    fireEvent.change(nameInput(), { target: { value: "เครื่องชั่ง" } });
+    expect(titleDuringPrint()).toBe("QT101226-1_เครื่องชั่ง_บริษัท เอ จำกัด");
+
+    fireEvent.change(company(), { target: { value: "" } });
+    expect(titleDuringPrint()).toBe("QT101226-1_เครื่องชั่ง_คุณสมชาย");
+    expect(document.title).toBe(PAGE_TITLE);
+  });
+
+  it("several items: the first named one and how many more, and a blank line is not counted", async () => {
+    await openNew();
+    fireEvent.change(field("เลขที่ (No.)"), { target: { value: "QT101226-1" } });
+    fireEvent.change(company(), { target: { value: "บริษัท เอ จำกัด" } });
+    fireEvent.change(nameInput(), { target: { value: "เครื่องวัดความหนา" } });
+    expect(titleDuringPrint()).toBe("QT101226-1_เครื่องวัดความหนา_บริษัท เอ จำกัด");
+
+    const add = () => fireEvent.click(document.getElementById("quote-add-item")!);
+    const names = () => screen.getAllByPlaceholderText("ชื่อเครื่อง / รุ่น") as HTMLInputElement[];
+
+    add(); // a second line, still blank
+    expect(names()).toHaveLength(2);
+    expect(titleDuringPrint()).toBe("QT101226-1_เครื่องวัดความหนา_บริษัท เอ จำกัด");
+
+    fireEvent.change(names()[1], { target: { value: "เครื่องชั่ง" } });
+    expect(titleDuringPrint()).toBe("QT101226-1_เครื่องวัดความหนา และอีก 1 รายการ_บริษัท เอ จำกัด");
+
+    add();
+    add(); // a third and a fourth; only the third gets a name
+    fireEvent.change(names()[2], { target: { value: "ตุ้มน้ำหนัก" } });
+    expect(names()).toHaveLength(4);
+    expect(titleDuringPrint()).toBe("QT101226-1_เครื่องวัดความหนา และอีก 2 รายการ_บริษัท เอ จำกัด");
+  });
+
+  it("a beforeprint fired right after the page appeared already finds the name (no waiting for anything to settle)", async () => {
+    window.history.replaceState(null, "", "/quotation?id=qsaved&view=1");
+    render(<QuotationPage />);
+    await waitFor(() => expect(sheet().textContent).toContain(SAVED.docNo));
+    // No settle(), no extra render: the print comes the moment the paper is there.
+    window.dispatchEvent(new Event("beforeprint"));
+    expect(document.title).toBe(SAVED_FILE);
+    window.dispatchEvent(new Event("afterprint"));
+    expect(document.title).toBe(PAGE_TITLE);
+  });
+
+  it("typing while nothing prints leaves the page's own title alone; a print that is under way while typing is given back whole", async () => {
+    await openNew();
+    fireEvent.change(field("เลขที่ (No.)"), { target: { value: "QT-AAA-1" } });
+    expect(document.title).toBe(PAGE_TITLE);
+    fireEvent.change(nameInput(), { target: { value: "เครื่องชั่ง" } });
+    expect(document.title).toBe(PAGE_TITLE);
+    fireEvent.change(company(), { target: { value: "บริษัท เอ" } });
+    expect(document.title).toBe(PAGE_TITLE);
+
+    window.dispatchEvent(new Event("beforeprint"));
+    expect(document.title).toBe("QT-AAA-1_เครื่องชั่ง_บริษัท เอ");
+    // Typing during the print must not make the changed title the one given back.
+    fireEvent.change(company(), { target: { value: "บริษัท บี" } });
+    window.dispatchEvent(new Event("afterprint"));
+    expect(document.title).toBe(PAGE_TITLE);
   });
 
   it("leaving the page during a print gives the old title back, and the listeners go", async () => {
     const utils = await openViewOnly();
     window.dispatchEvent(new Event("beforeprint"));
-    expect(document.title).toBe(`Quotation-${SAVED.docNo}`);
+    expect(document.title).toBe(SAVED_FILE);
     utils.unmount();
     expect(document.title).toBe(PAGE_TITLE);
     window.dispatchEvent(new Event("beforeprint"));
@@ -411,13 +499,24 @@ describe("the file name Save as PDF suggests", () => {
     expect(document.title).toBe(PAGE_TITLE);
   });
 
-  it("the image download still names its file Quotation-<number>.pdf — the same base", async () => {
+  it("the image download names its file the same — {number}_{item}_{company}.pdf — viewing a saved quotation", async () => {
     await openViewOnly();
     fireEvent.click(screen.getByRole("button", { name: /^ดาวน์โหลด PDF/ }));
     await waitFor(() => expect(pdfSave).toHaveBeenCalledTimes(1));
-    expect(pdfSave.mock.calls[0][0]).toBe(`Quotation-${SAVED.docNo}.pdf`);
+    expect(pdfSave.mock.calls[0][0]).toBe("QT031126-31_เครื่องชั่ง_บริษัท ทดสอบ.pdf");
     // …and that download does not touch the title.
     expect(document.title).toBe(PAGE_TITLE);
+  });
+
+  it("…and editing: บันทึก + ดาวน์โหลด PDF saves the file under the same name as the print would", async () => {
+    await openNew();
+    fillComplete();
+    fireEvent.change(company(), { target: { value: "บริษัท เอ จำกัด" } });
+    const no = docNo();
+    fireEvent.click(downloadButton());
+    await waitFor(() => expect(pdfSave).toHaveBeenCalledTimes(1));
+    expect(pdfSave.mock.calls[0][0]).toBe(`${no}_เครื่องชั่ง_บริษัท เอ จำกัด.pdf`);
+    expect(titleDuringPrint()).toBe(`${no}_เครื่องชั่ง_บริษัท เอ จำกัด`);
   });
 });
 

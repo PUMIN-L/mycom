@@ -1054,12 +1054,29 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
     throw-away download. Viewing a saved quotation: `window.print()` at once,
     nothing saved. Chrome names a "Save as PDF" file after `document.title`,
     so for the time of any print — the button or plain Ctrl+P — the title reads
-    `Quotation-<number>`, the image download's name without ".pdf" (both from
-    `quoteFileBase` in [`quoteFileName.ts`](./app/quotation/quoteFileName.ts)):
-    set on `beforeprint` (and right before the button's own `window.print()`,
-    as some browsers read the title early), put back on `afterprint`. The print
-    stylesheet is in the page's `<style>`, inside `@media print` only, so the
-    screen is untouched:
+    `{number}_{item}_{customer's company}` (owner, 2026-12-10), the image
+    download's name without ".pdf" (both from `quoteFileBase({ docNo, items,
+    customerCompany, customerContact })` in
+    [`quoteFileName.ts`](./app/quotation/quoteFileName.ts)): the number (cut at
+    40; none → "ใบเสนอราคา"), the name of the first line that has one (cut at 60)
+    followed by ` และอีก N รายการ` when more lines are named (N = the OTHER named
+    lines; a blank line is not counted; the suffix is never cut), then the
+    company — the contact's name when there is none, cut at 60; a part with
+    nothing in it is left out, e.g.
+    `QT101226-1_เครื่องวัดความหนา และอีก 2 รายการ_บริษัท เอ จำกัด`. Every part goes
+    through `safeFileNamePart` ([`fileNamePart.ts`](./app/lib/fileNamePart.ts),
+    shared with the billing note's and the invoice's names): Thai kept,
+    `/ \ : * ? " < > |` and control characters → a space, no trailing dot or
+    space, and a cut never leaves half an emoji. An old saved quotation may lack
+    any of the fields or hold a non-array `items` — that reads as "not there".
+    The title is set by the shared
+    [`usePrintFileTitle`](./app/accounting/usePrintFileTitle.ts) on
+    `beforeprint` (and right before the button's own `window.print()`, as some
+    browsers read the title early) and put back on `afterprint`; the hook keeps
+    the name in a ref and registers its listeners once, so typing — which
+    changes the name on every keystroke — does not re-register them or hand the
+    title back. The print stylesheet is in the page's `<style>`, inside
+    `@media print` only, so the screen is untouched:
     - `@page` is A4 with margin 0 (the sheet brings its own 12 / 14 mm, and
       `box-decoration-break: clone` repeats that on every page); everything is
       hidden by `visibility` but `#quote-sheet`; `.no-print` and the form are
@@ -2411,10 +2428,12 @@ see "The old /billing is removed" below). Files:
     prints both; the PDF's name is
     `{our company}_{number}_{customer}` ([`billingFileName.ts`](./app/lib/accounting/billingFileName.ts)),
     set as `document.title` on `beforeprint` and given back on `afterprint`
-    (as the quotation does) by [`usePrintFileTitle`](./app/accounting/usePrintFileTitle.ts) —
+    by [`usePrintFileTitle`](./app/accounting/usePrintFileTitle.ts) —
     listeners registered once on mount, in a LAYOUT effect (a passive one is too late on the
     invoice's page, whose hook mounts in the same commit as the paper), the latest name read
-    from a ref another layout effect keeps current; the invoice's page uses the same hook.
+    from a ref another layout effect keeps current; the invoice's and the quotation's pages
+    use the same hook, and each part of the names goes through `safeFileNamePart`
+    ([`fileNamePart.ts`](./app/lib/fileNamePart.ts)).
   - **A note can be edited after it is made — everything until money is
     received, then only ผู้ขาย and หมายเหตุ** (owner, 2026-12-08: "แก้ได้ทุกอย่าง
     จนกว่าจะรับเงิน"). `PUT /api/accounting/billing-notes/[id]` (`updateBillingNote`;

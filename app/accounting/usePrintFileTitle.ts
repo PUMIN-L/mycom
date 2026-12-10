@@ -4,9 +4,10 @@ import { useCallback, useLayoutEffect, useRef } from "react";
 
 /**
  * The file name "Save as PDF" suggests, for a page that prints one paper
- * (the billing note's, the invoice's). Chrome names that file after
- * document.title, so for the time of a print the title reads `fileBase`
- * (billingFileName.ts) and `afterprint` puts it back — plain Ctrl+P included.
+ * (the billing note's, the invoice's, the quotation's). Chrome names that file
+ * after document.title, so for the time of a print the title reads `fileBase`
+ * (billingFileName.ts, quoteFileName.ts) and `afterprint` puts it back — plain
+ * Ctrl+P included.
  * The FIRST title seen is the one kept, so setting it twice (the button, then
  * the browser's own `beforeprint`) cannot make the changed one the "old" one.
  *

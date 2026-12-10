@@ -73,6 +73,7 @@ import { blankItemFields, isUntouchedItem } from "./untouchedItem";
 import { presetChoices } from "./conditionPresets";
 import { useConditionHistory } from "./useConditionHistory";
 import { quoteFileBase } from "./quoteFileName";
+import { usePrintFileTitle } from "../accounting/usePrintFileTitle";
 
 // ── ใบเสนอราคา (Quotation builder) ──────────────────────────────────────────
 // Admin-only tool: fill the form on the left, see a live A4 sheet on the right,
@@ -1515,6 +1516,10 @@ export default function QuotationPage() {
     trimmedDocNo !== "" &&
     knownDocNos.some((d) => d.docNo === trimmedDocNo && d.id !== q.id);
 
+  // The name the document goes by as a file: the image PDF saves as `<fileBase>.pdf`,
+  // and the print dialog's "Save as PDF" suggests the same (usePrintFileTitle below).
+  const fileBase = quoteFileBase(q);
+
   // Render the A4 sheet to a real .pdf file and download it (no print dialog).
   // Libraries are dynamically imported so they only load on click and never run
   // on the server. html2canvas-pro (vs html2canvas) supports Tailwind v4's oklch
@@ -1658,7 +1663,7 @@ export default function QuotationPage() {
       pdf.addImage(imgData, "JPEG", 0, 0, pageW, pageH);
     }
 
-    pdf.save(`${quoteFileBase(q.docNo)}.pdf`);
+    pdf.save(`${fileBase}.pdf`);
     document.body.removeChild(container);
   }
 
@@ -1834,31 +1839,14 @@ export default function QuotationPage() {
 
   // ── The file name "Save as PDF" suggests ───────────────────────────────────
   // Chrome names that file after document.title. For the time of a print the
-  // title reads Quotation-<number> (the image download's name, minus .pdf —
-  // quoteFileName.ts) and `afterprint` puts it back. The first title seen is the
-  // one kept, so setting it twice (the button, then the browser's own
-  // `beforeprint`) cannot make the changed one the "old" one. Registered for the
-  // page's life, so plain Ctrl+P is covered as well as the button, editing or
-  // viewing.
-  const titleBeforePrintRef = useRef<string | null>(null);
-  const markPrintTitle = useCallback(() => {
-    if (titleBeforePrintRef.current === null) titleBeforePrintRef.current = document.title;
-    document.title = quoteFileBase(q.docNo);
-  }, [q.docNo]);
-  const restorePrintTitle = useCallback(() => {
-    if (titleBeforePrintRef.current === null) return;
-    document.title = titleBeforePrintRef.current;
-    titleBeforePrintRef.current = null;
-  }, []);
-  useEffect(() => {
-    window.addEventListener("beforeprint", markPrintTitle);
-    window.addEventListener("afterprint", restorePrintTitle);
-    return () => {
-      window.removeEventListener("beforeprint", markPrintTitle);
-      window.removeEventListener("afterprint", restorePrintTitle);
-      restorePrintTitle(); // leaving mid-print: the next page keeps its own title
-    };
-  }, [markPrintTitle, restorePrintTitle]);
+  // title reads `fileBase` — {number}_{item}_{company}, the image download's name
+  // minus .pdf (quoteFileName.ts) — and `afterprint` puts it back. The shared
+  // hook keeps the name in a ref and registers its listeners once, for the
+  // page's life: plain Ctrl+P is covered as well as the button, editing or
+  // viewing, and typing in the items or the customer (which changes the name on
+  // every keystroke) does not touch the title or the listeners. It is called
+  // here, above the early return for a page that is still loading.
+  const markPrintTitle = usePrintFileTitle(fileBase);
 
   // ── Print → (while editing) save first → the browser's print dialog ────────
   // The image PDF below is a picture of the sheet; this is the sheet itself, so

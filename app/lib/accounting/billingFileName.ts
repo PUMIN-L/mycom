@@ -6,22 +6,13 @@
  * (เทสรายละเอียด ).pdf"). Chrome names the file after document.title, which the
  * page sets to this for the time of a print.
  *
- * Thai is kept as it is; only what a file name may not hold (/ \ : * ? " < > |
- * and line breaks) becomes a space, squeezed, and no part ends in a dot or a
- * space (Windows would drop it). A part that is empty is left out; a long name
- * is cut, never the number.
+ * Each part is cleaned by `safeFileNamePart` (fileNamePart.ts: Thai kept, what a
+ * file name may not hold becomes a space, no part ends in a dot or a space). A
+ * part that is empty is left out; a long name is cut, never the number.
  */
-const PART_MAX = 60;
+import { safeFileNamePart } from "../fileNamePart";
 
-function safePart(text: string | null | undefined, max: number): string {
-  const clean = String(text ?? "")
-    .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, max)
-    .replace(/[.\s]+$/, "");
-  return clean;
-}
+const PART_MAX = 60;
 
 /**
  * `{our company}_{number}_{customer}_{ชื่องาน}`: a part that is blank is left out
@@ -29,10 +20,10 @@ function safePart(text: string | null | undefined, max: number): string {
  */
 export function paperFileBase(parts: { sellerName: string; docNo: string | null; buyerName: string; projectName?: string | null; fallback: string }): string {
   const name = [
-    safePart(parts.sellerName, PART_MAX),
-    safePart(parts.docNo, 40),
-    safePart(parts.buyerName, PART_MAX),
-    safePart(parts.projectName, PART_MAX),
+    safeFileNamePart(parts.sellerName, PART_MAX),
+    safeFileNamePart(parts.docNo, 40),
+    safeFileNamePart(parts.buyerName, PART_MAX),
+    safeFileNamePart(parts.projectName, PART_MAX),
   ]
     .filter(Boolean)
     .join("_");

@@ -79,7 +79,8 @@ describe("quotation ⬇️ ดาวน์โหลด PDF — saves first, and 
     mockFetch({ status: 200 });
     await clickDownload();
     await waitFor(() => expect(pdfSave).toHaveBeenCalledTimes(1));
-    expect(pdfSave.mock.calls[0][0]).toBe(`Quotation-${DOC_NO}.pdf`);
+    // {number}_{item}_{company} — this record has no item, so the number and the company.
+    expect(pdfSave.mock.calls[0][0]).toBe("QT250926-7_ลูกค้าทดสอบ.pdf");
     expect(await screen.findByText("ดาวน์โหลดเรียบร้อย ✅")).toBeDefined();
   });
 
