@@ -925,15 +925,17 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
   step keeps: the PDF clones and MEASURES `#quote-sheet` (its ids, row
   heights, `offsetWidth`), so the sheet is never `display:none` and never
   transformed itself, and nothing visible is added inside it; no new fields
-  on `QuoteState` (the saved blob, the dirty fingerprint).
+  on `QuoteState` (the saved blob, the dirty fingerprint) — the one exception
+  is step H's optional `noCompany`.
   - **A — the summary bar** ([`QuoteSummaryBar.tsx`](./app/quotation/QuoteSummaryBar.tsx)),
     stuck to the bottom of the FORM: รวม · ส่วนลด · VAT · สุทธิ from
     `computeQuoteTotals`, and "ยังขาด n อย่าง" — `quoteProblems`
-    ([`quoteChecks.ts`](./app/quotation/quoteChecks.ts), pure: customer, no
-    lines, each line's name / qty / price, salesperson, number + date), each a
-    jump that unfolds what hides the field and focuses it. "บันทึก" is never
-    held back; "บันทึก + ดาวน์โหลด PDF" with something lacking asks first
-    (กลับไปแก้ = nothing saved). "เก็บร่างอัตโนมัติ HH:MM" beside the status
+    ([`quoteChecks.ts`](./app/quotation/quoteChecks.ts), pure: the customer's
+    contact name and the company's name (two problems, `missingPartyNames`; step
+    H), no lines, each line's name / qty / price, salesperson, number + date),
+    each a jump that unfolds what hides the field and focuses it. "บันทึก" is
+    never held back — except by those two names (step H); "บันทึก + ดาวน์โหลด
+    PDF" with something else lacking asks first (กลับไปแก้ = nothing saved). "เก็บร่างอัตโนมัติ HH:MM" beside the status
     while there are unsaved edits — only once the browser really kept the draft.
   - **B — one customer search + a summary card**
     ([`partyOptions.ts`](./app/quotation/partyOptions.ts),
@@ -1127,6 +1129,60 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
     whole toolbar is pinned with the tabs inside, as before. Layout cannot be tested
     in jsdom: it was checked by rendering the real DOM in headless Chrome at 1440,
     768 and 390 px.
+  - **H — both customer names are required (owner, 2026-12-10).** The one
+    place where the summary bar's "never stops a save" rule does not hold: with
+    the contact's name OR the company's name empty, nothing is saved, printed or
+    downloaded. Drafts (the autosave) are untouched, and a view-only saved
+    quotation prints and downloads as before. Every other lack (price 0, no
+    salesperson …) still only asks.
+    - **The rule** is `missingPartyNames(q)` in
+      [`quoteChecks.ts`](./app/quotation/quoteChecks.ts): the problems `contact`
+      ("ยังไม่ได้ใส่ชื่อลูกค้า (ผู้ติดต่อ)") and `company` ("ยังไม่ได้ใส่ชื่อบริษัทลูกค้า"),
+      both `target: "customer"`; spaces only is empty; `quoteProblems` starts with
+      them. With `noCompany === true` only the contact is required.
+    - **The tick "ไม่มีบริษัท"** under the company's box is `QuoteState.noCompany?`
+      — optional like the two ids, written as `true` or NOT AT ALL, never `false`:
+      ticking then unticking (`setNoCompany`) gives back the same document, so
+      the dirty fingerprint of a quotation saved before this existed never
+      changes and an old one opens as it was. Ticking empties the company's name
+      AND its id (`companyId: ""`, only if there was one); address, phone and
+      e-mail stay. The tick comes off (`withoutNoCompany` deletes the key) when a
+      company name is typed, when a company is picked (`pickCompany`, or
+      `pickCustomer` with a company), and on เปลี่ยนลูกค้า. `CustomerCard` says
+      "ไม่มีบริษัท" while ticked with no company. The two labels carry a red star
+      (`REQUIRED_STAR` in [`formStyles.ts`](./app/quotation/formStyles.ts)) as a CSS
+      `::after`, not text, so a label's text and the tests' `field(label)` are
+      unchanged; the company's star goes while ticked. The file name needs
+      nothing: with no company `quoteFileBase` already falls back to the contact.
+    - **The pop-up** ([`PartyRequiredDialog.tsx`](./app/quotation/PartyRequiredDialog.tsx),
+      `role="alertdialog"`, `useModalEscape`): "กรอกชื่อลูกค้าให้ครบก่อน", lists only
+      what is missing, buttons ปิด and ไปกรอก (focused on open, the previous focus
+      restored on close). NO "go on anyway". ไปกรอก closes it and `jumpTo("customer",
+      "quote-customer-contact" | "quote-customer-company")` — the first missing
+      one; the bar's problem list jumps to the same two ids.
+    - **The guard** is `partyMissing()` in the page: false while view-only or
+      nothing is missing, otherwise it opens the pop-up and returns true (opening
+      it twice, as Ctrl+S held down does, is one pop-up). `requestDownload` and
+      `requestPrint` call it FIRST, before the softer "ยังขาดข้อมูลบางอย่าง" question,
+      so the two never stack; `handleSave` calls it after the draft-offer and
+      duplicate-number guards and before `savingRef` is set, so the button,
+      Ctrl+S and บันทึกแล้วออก (it then stays on the page) all stop there, and
+      print / download already stopped one step earlier. The pop-up is forgotten as soon
+      as nothing is missing or the document is view-only (reset in render, so it
+      cannot spring open by itself later).
+    - **Plain Ctrl+P cannot be stopped**, so while a name is missing (and not
+      view-only) the page renders `#quote-print-blocked` — "ยังพิมพ์ใบเสนอราคานี้ไม่ได้"
+      and what to do — with its OWN `<style>` holding only an `@media print`
+      block, placed after the main `<style>` (so `PAPER_PRINT_CSS` and the main
+      block stay byte for byte). On screen it is `hidden` and the sheet is never
+      touched (the PDF measures it); on paper `#quote-sheet` is `display:none`
+      and the notice shows at the top with its own margin (`@page` has none). It
+      sits outside `#quote-sheet`, `#quote-edit-pane` and every `.no-print`, and
+      is not rendered at all when nothing is missing.
+    Tests: `__tests__/pages/quotationRequiredNames.test.tsx` (every action × every
+    missing combination, the tick, the pop-up, the print notice) and
+    `__tests__/lib/quoteChecks.test.ts`; any test that saves, prints or
+    downloads must name the customer first (several set-ups changed for that).
 
 **The saved list (`/quotation/saved`)** lists the saved quotations, with a
 search box and a **date range** — it was a tab of the old `/billing/saved` until

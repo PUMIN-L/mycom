@@ -39,9 +39,10 @@ import {
   type DraftContext,
   type QuoteDraft,
 } from "./quoteDraft";
-import { quoteProblems, type QuoteProblem } from "./quoteChecks";
+import { missingPartyNames, quoteProblems, type QuoteProblem } from "./quoteChecks";
 import QuoteSummaryBar from "./QuoteSummaryBar";
 import CustomerCard from "./CustomerCard";
+import PartyRequiredDialog, { type MissingParty } from "./PartyRequiredDialog";
 import FitToWidth from "./FitToWidth";
 import SectionHeading, { SectionBadge } from "./SectionHeading";
 import {
@@ -55,6 +56,7 @@ import {
   NAV_BUTTON,
   PICKER,
   PRIMARY_BUTTON,
+  REQUIRED_STAR,
   SECONDARY_BUTTON,
   SECTION,
   SECTION_HEADING,
@@ -135,6 +137,13 @@ interface QuoteState {
   // moment the name is typed over, so the two can never disagree.
   customerId?: string;
   companyId?: string;
+  // "ไม่มีบริษัท": the customer is a person with no company, so only the
+  // contact's name is required to save, print or download (quoteChecks.ts).
+  // OPTIONAL like the two ids, for the same reason — and written as `true` or
+  // not at all, NEVER `false`: ticking and unticking must give back the same
+  // document, so an untouched quotation saved before this existed is never
+  // "unsaved" and its fingerprint never changes.
+  noCompany?: boolean;
   customerAddress: string;
   customerPhone: string;
   customerEmail: string;
@@ -369,6 +378,15 @@ function migrateQuoteState(state: any): QuoteState {
     state.conditions = conditions.length > 0 ? conditions : emptyState().conditions;
   }
   return state as QuoteState;
+}
+
+/** The document without its "ไม่มีบริษัท" tick — the key goes, it is never
+ *  `false` (see `QuoteState.noCompany`). The same object when there was none. */
+function withoutNoCompany(s: QuoteState): QuoteState {
+  if (!("noCompany" in s)) return s;
+  const next = { ...s };
+  delete next.noCompany;
+  return next;
 }
 
 // A number field that keeps the user's RAW text (so partial values like "0.5"
@@ -645,6 +663,9 @@ export default function QuotationPage() {
   const [incompleteFor, setIncompleteFor] = useState<"download" | "print" | null>(null);
   // "พิมพ์ / PDF คมชัด" is saving the document before it opens the print dialog.
   const [printing, setPrinting] = useState(false);
+  // The pop-up "กรอกชื่อลูกค้าให้ครบก่อน": a save, print or download was tried
+  // while the customer's or the company's name is empty (PartyRequiredDialog).
+  const [showPartyDialog, setShowPartyDialog] = useState(false);
   // When the autosave last kept this document's draft (epoch ms) — shown beside
   // the status chip while the document has unsaved edits.
   const [draftSavedAt, setDraftSavedAt] = useState<number | null>(null);
@@ -1257,7 +1278,19 @@ export default function QuotationPage() {
         return { ...prev, customerContact: next.name, customerId: next.id };
       }
       const next = applyTypedPartyName({ name: prev.customerCompany, id: prev.companyId || "" }, typed);
-      return { ...prev, customerCompany: next.name, companyId: next.id };
+      const typedOver = { ...prev, customerCompany: next.name, companyId: next.id };
+      // A name typed in the company's box is a company: the tick comes off.
+      return next.name.trim() !== "" ? withoutNoCompany(typedOver) : typedOver;
+    });
+
+  /** The tick "ไม่มีบริษัท". Ticking empties the company's name AND its id (the
+   *  address, phone and e-mail stay — they may be the person's own); unticking
+   *  drops the key. The id is only touched when there is one, so a quotation
+   *  that never had the key and is ticked then unticked is the same document. */
+  const setNoCompany = (on: boolean) =>
+    setQ((prev) => {
+      if (!on) return withoutNoCompany(prev);
+      return { ...prev, noCompany: true, customerCompany: "", ...(prev.companyId ? { companyId: "" } : {}) };
     });
 
   // ── Picking from the one customer search ──────────────────────────────────
@@ -1278,16 +1311,21 @@ export default function QuotationPage() {
       selectPartyFromSystem(comp),
       c.companyName || comp?.name || ""
     );
-    setQ((prev) => ({
-      ...prev,
-      customerContact: customer.name,
-      customerId: customer.id,
-      customerCompany: company.name,
-      companyId: company.id,
-      customerAddress: comp ? formatAddress(comp) : prev.customerAddress,
-      customerPhone: c.phone || comp?.phone || prev.customerPhone,
-      customerEmail: c.email || prev.customerEmail,
-    }));
+    setQ((prev) => {
+      const picked = {
+        ...prev,
+        customerContact: customer.name,
+        customerId: customer.id,
+        customerCompany: company.name,
+        companyId: company.id,
+        customerAddress: comp ? formatAddress(comp) : prev.customerAddress,
+        customerPhone: c.phone || comp?.phone || prev.customerPhone,
+        customerEmail: c.email || prev.customerEmail,
+      };
+      // A contact who brings a company takes the tick off; one without a
+      // company leaves it as it is.
+      return company.name.trim() !== "" ? withoutNoCompany(picked) : picked;
+    });
     setPartyUi({ docId: q.id, mode: "card" });
   };
 
@@ -1302,28 +1340,33 @@ export default function QuotationPage() {
     if (currentCust && currentCust.companyId && currentCust.companyId !== comp.id) {
       showToast(`ลูกค้า ${currentCust.name} ไม่ได้อยู่บริษัทนี้`, "error");
       // Clear customer name since user explicitly chose a different company
-      setQ((prev) => ({
+      setQ((prev) =>
+        withoutNoCompany({
+          ...prev,
+          // The name goes, so its id must go with it (task 14.3)
+          // — otherwise the blob would carry a customerId that
+          // no longer matches anything printed on the document.
+          customerContact: "",
+          customerId: "",
+          customerCompany: company.name,
+          companyId: company.id,
+          customerAddress: formatAddress(comp),
+          customerPhone: comp.phone || prev.customerPhone,
+        })
+      );
+      return;
+    }
+
+    // A company was picked, so the customer has one: the tick comes off.
+    setQ((prev) =>
+      withoutNoCompany({
         ...prev,
-        // The name goes, so its id must go with it (task 14.3)
-        // — otherwise the blob would carry a customerId that
-        // no longer matches anything printed on the document.
-        customerContact: "",
-        customerId: "",
         customerCompany: company.name,
         companyId: company.id,
         customerAddress: formatAddress(comp),
         customerPhone: comp.phone || prev.customerPhone,
-      }));
-      return;
-    }
-
-    setQ((prev) => ({
-      ...prev,
-      customerCompany: company.name,
-      companyId: company.id,
-      customerAddress: formatAddress(comp),
-      customerPhone: comp.phone || prev.customerPhone,
-    }));
+      })
+    );
   };
 
   /** The one search's choice: a `customer:<id>` or `company:<id>` value. */
@@ -1339,16 +1382,18 @@ export default function QuotationPage() {
   /** เปลี่ยนลูกค้า: the customer is dropped — its five fields and BOTH ids (an id
    *  left behind would link the document to someone no longer printed on it). */
   const clearParty = () => {
-    setQ((prev) => ({
-      ...prev,
-      customerContact: "",
-      customerCompany: "",
-      customerAddress: "",
-      customerPhone: "",
-      customerEmail: "",
-      customerId: "",
-      companyId: "",
-    }));
+    setQ((prev) =>
+      withoutNoCompany({
+        ...prev,
+        customerContact: "",
+        customerCompany: "",
+        customerAddress: "",
+        customerPhone: "",
+        customerEmail: "",
+        customerId: "",
+        companyId: "",
+      })
+    );
     setPartyUi({ docId: q.id, mode: "fields" });
   };
 
@@ -1497,8 +1542,15 @@ export default function QuotationPage() {
   } = computeQuoteTotals(q);
 
   // What the quotation still lacks — listed in the bar under the form, and asked
-  // about before "บันทึก + ดาวน์โหลด PDF". Never stops a save.
+  // about before "บันทึก + ดาวน์โหลด PDF". It never stops a save — EXCEPT the
+  // customer's two names (the owner, 2026-12-10): with either empty, nothing is
+  // saved, printed or downloaded (`partyMissing`) and the paper itself says so.
   const problems = quoteProblems(q);
+  const missingParty = missingPartyNames(q);
+  // Nothing to say any more (the names are there, or the document is only being
+  // viewed): the pop-up is forgotten, so it cannot spring open by itself the
+  // next time a name goes missing.
+  if (showPartyDialog && (isViewOnly || missingParty.length === 0)) setShowPartyDialog(false);
 
   // Does ANY line actually carry a discount? Drives the whole printed layout:
   // false (every quotation saved before this feature, and every new one where
@@ -1789,10 +1841,15 @@ export default function QuotationPage() {
 
   /** The admin picked a problem in the bar's list. */
   function jumpToProblem(p: QuoteProblem) {
-    // For a line the key names the box: name / qty / price.
+    // For a line the key names the box: name / qty / price. The two customer
+    // names have a box each (the contact's is the section's default).
     const lineBox = p.target.startsWith("item:")
       ? `item-${p.target.slice("item:".length)}-${p.key.split(":")[0]}`
-      : undefined;
+      : p.key === "company"
+        ? "quote-customer-company"
+        : p.key === "contact"
+          ? "quote-customer-contact"
+          : undefined;
     jumpTo(p.target, lineBox);
   }
 
@@ -1816,10 +1873,25 @@ export default function QuotationPage() {
     document.getElementById(`quote-tab-${next}`)?.focus();
   }
 
-  /** "บันทึก + ดาวน์โหลด PDF" while editing: with something lacking, ask first
-   *  (กลับไปแก้ = nothing saved, no PDF); otherwise straight on. Viewing a saved
-   *  quotation is left alone — it is what it is. */
+  /**
+   * The guard in front of every save, print and download made while editing:
+   * the customer's name or the company's name is empty → the pop-up opens and
+   * the caller STOPS (true). No "go on anyway". Viewing a saved quotation is
+   * left alone — it is what it is, and prints and downloads as before. Opening
+   * it again while it is open (Ctrl+S held down) changes nothing.
+   */
+  function partyMissing(): boolean {
+    if (isViewOnly || missingParty.length === 0) return false;
+    setShowPartyDialog(true);
+    return true;
+  }
+
+  /** "บันทึก + ดาวน์โหลด PDF" while editing: a missing name stops it (partyMissing —
+   *  BEFORE the softer question below, so the two never stack); with something else
+   *  lacking, ask first (กลับไปแก้ = nothing saved, no PDF); otherwise straight on.
+   *  Viewing a saved quotation is left alone — it is what it is. */
   function requestDownload() {
+    if (partyMissing()) return;
     if (!isViewOnly && problems.length > 0) {
       setIncompleteFor("download");
       return;
@@ -1827,9 +1899,11 @@ export default function QuotationPage() {
     handleDownload();
   }
 
-  /** "พิมพ์ / PDF คมชัด" while editing: the same question as the download when
-   *  something is lacking (กลับไปแก้ = nothing saved, nothing printed). */
+  /** "พิมพ์ / PDF คมชัด" while editing: a missing name stops it, and the same
+   *  question as the download when something else is lacking (กลับไปแก้ =
+   *  nothing saved, nothing printed). */
   function requestPrint() {
+    if (partyMissing()) return;
     if (!isViewOnly && problems.length > 0) {
       setIncompleteFor("print");
       return;
@@ -2084,6 +2158,9 @@ export default function QuotationPage() {
       showToast("เลขที่ใบเสนอราคานี้ซ้ำกับใบที่บันทึกไว้ กรุณาเปลี่ยนเลขที่ก่อน", "error");
       return false;
     }
+    // A missing customer or company name: the pop-up, and nothing is saved —
+    // from the button, Ctrl+S and บันทึกแล้วออก alike (which then stays here).
+    if (partyMissing()) return false;
     savingRef.current = true;
     setSavingQuote(true);
     try {
@@ -2250,6 +2327,20 @@ export default function QuotationPage() {
         />
       )}
 
+      {/* A save, print or download with the customer's or the company's name
+          empty: nothing is done, and this says which name and takes the admin to
+          it. No "go on anyway" — the one thing here that is never only asked. */}
+      {showPartyDialog && (
+        <PartyRequiredDialog
+          missing={missingParty.map((p) => p.key as MissingParty)}
+          onClose={() => setShowPartyDialog(false)}
+          onGo={(first) => {
+            setShowPartyDialog(false);
+            jumpTo("customer", first === "contact" ? "quote-customer-contact" : "quote-customer-company");
+          }}
+        />
+      )}
+
       {/* Leaving an unsaved new version to edit the original instead (task 6) */}
       {showEditOriginalConfirm && cloneSource && (
         <ConfirmDialog
@@ -2378,6 +2469,31 @@ export default function QuotationPage() {
           #quote-footer { break-after: avoid; }
         }
       `}</style>
+
+      {/* Plain Ctrl+P cannot be stopped, so with the customer's or the company's
+          name empty the PAPER says so instead of the sheet. Rendered — with its
+          own @media print rules — ONLY in that state, and never while viewing a
+          saved quotation. On screen it is `hidden` and the sheet is never
+          touched (the PDF measures it); on paper the sheet is display:none and
+          this shows, at the top of the page with a margin of its own (the page
+          has none). Outside #quote-sheet, #quote-edit-pane and every .no-print. */}
+      {!isViewOnly && missingParty.length > 0 && (
+        <>
+          <style>{`
+            @media print {
+              #quote-sheet { display: none !important; }
+              #quote-print-blocked, #quote-print-blocked * { visibility: visible !important; }
+              #quote-print-blocked { display: block !important; margin: 24mm 20mm !important; }
+            }
+          `}</style>
+          <div id="quote-print-blocked" data-testid="quote-print-blocked" className="hidden text-gray-900">
+            <p className="text-2xl font-bold">ยังพิมพ์ใบเสนอราคานี้ไม่ได้</p>
+            <p className="mt-3 text-lg">
+              กรอกชื่อลูกค้าและชื่อบริษัทให้ครบก่อน (ถ้าลูกค้าไม่มีบริษัท ให้ติ๊ก “ไม่มีบริษัท”) แล้วพิมพ์ใหม่
+            </p>
+          </div>
+        </>
+      )}
 
       {/* ── Toolbar ── three groups: the way back, where the document stands,
           and what can be done with it. Spacing (and one hairline) tells them
@@ -2665,6 +2781,7 @@ export default function QuotationPage() {
               <CustomerCard
                 contact={q.customerContact}
                 company={q.customerCompany}
+                noCompany={q.noCompany === true}
                 address={q.customerAddress}
                 phone={q.customerPhone}
                 email={q.customerEmail}
@@ -2687,12 +2804,25 @@ export default function QuotationPage() {
                 />
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className={LABEL}>ชื่อผู้ติดต่อ</label>
+                    <label htmlFor="quote-customer-contact" className={`${LABEL} ${REQUIRED_STAR}`}>ชื่อผู้ติดต่อ</label>
                     <input id="quote-customer-contact" className={INPUT} value={q.customerContact} onChange={(e) => setParty("customer", e.target.value)} />
                   </div>
                   <div>
-                    <label className={LABEL}>บริษัทลูกค้า</label>
-                    <input className={INPUT} value={q.customerCompany} onChange={(e) => setParty("company", e.target.value)} />
+                    {/* The red star goes while ticked "ไม่มีบริษัท": then no company is wanted. */}
+                    <label htmlFor="quote-customer-company" className={`${LABEL} ${q.noCompany === true ? "" : REQUIRED_STAR}`}>บริษัทลูกค้า</label>
+                    <input id="quote-customer-company" className={INPUT} value={q.customerCompany} onChange={(e) => setParty("company", e.target.value)} />
+                    {/* A person with no company: only the contact's name is then required.
+                        Ticking empties the company's box; typing or picking a company takes it off. */}
+                    <label htmlFor="quote-no-company" className="mt-1.5 flex w-fit items-center gap-2 text-sm text-gray-700 font-medium">
+                      <input
+                        id="quote-no-company"
+                        type="checkbox"
+                        checked={q.noCompany === true}
+                        onChange={(e) => setNoCompany(e.target.checked)}
+                        className={`w-4 h-4 accent-orange-500 rounded ${FOCUS_RING}`}
+                      />
+                      ไม่มีบริษัท
+                    </label>
                   </div>
                   <div className="col-span-2">
                     <label className={LABEL}>ที่อยู่บริษัทลูกค้า</label>

@@ -1,13 +1,20 @@
 // What a quotation still lacks before it can go to a customer. Pure and
 // dependency-free: the builder's summary bar lists these (each a jump to the
 // field), and "บันทึก + ดาวน์โหลด PDF" asks before downloading when there are
-// any. It never blocks anything itself — a draft quotation is saved as it is.
+// any. Only the customer's two names hold anything back — with either blank
+// nothing is saved, printed or downloaded (`missingPartyNames`, the owner,
+// 2026-12-10); everything else is only asked about, and a draft quotation is
+// saved as it is.
 
 /** The fields the checks read. Structural on purpose, so the page's own
  *  `QuoteState` fits without this module knowing about it. */
 export interface QuoteCheckInput {
   customerContact: string;
   customerCompany: string;
+  /** "ไม่มีบริษัท": the customer is a person with no company, so only the
+   *  contact's name is required. OPTIONAL — a quotation saved before it
+   *  existed has no such key — and only `true` counts. */
+  noCompany?: boolean;
   items: { id: string; name: string; qty: number; unitPrice: number }[];
   sellerName: string;
   docNo: string;
@@ -16,7 +23,8 @@ export interface QuoteCheckInput {
 
 export interface QuoteProblem {
   /** Unique within one result (React key). For a line it is `<field>:<line id>`
-   *  with `<field>` one of name / qty / price, so the page knows which box. */
+   *  with `<field>` one of name / qty / price, so the page knows which box. The
+   *  two customer names are `contact` and `company`. */
   key: string;
   /** What the admin reads, in Thai. */
   text: string;
@@ -34,16 +42,31 @@ const isBlank = (v: unknown) => typeof v !== "string" || v.trim() === "";
 const notPositive = (v: unknown) => !(Number(v) > 0);
 
 /**
- * Everything missing, in the order the form is read: customer, lines (each
- * line's name, quantity, price), salesperson, then the document's number and
- * date. Lines are numbered from 1 as the sheet numbers them.
+ * The customer's names a quotation cannot go without: the contact's, then the
+ * company's — unless the quotation says the customer has no company. These two
+ * are the ONLY problems that hold back a save, a print and a download.
+ */
+export function missingPartyNames(
+  q: Pick<QuoteCheckInput, "customerContact" | "customerCompany" | "noCompany">
+): QuoteProblem[] {
+  const out: QuoteProblem[] = [];
+  if (isBlank(q.customerContact)) {
+    out.push({ key: "contact", text: "ยังไม่ได้ใส่ชื่อลูกค้า (ผู้ติดต่อ)", target: "customer" });
+  }
+  if (isBlank(q.customerCompany) && q.noCompany !== true) {
+    out.push({ key: "company", text: "ยังไม่ได้ใส่ชื่อบริษัทลูกค้า", target: "customer" });
+  }
+  return out;
+}
+
+/**
+ * Everything missing, in the order the form is read: the customer's two names,
+ * lines (each line's name, quantity, price), salesperson, then the document's
+ * number and date. Lines are numbered from 1 as the sheet numbers them. The
+ * names come first and are the only ones that hold a save back; the rest never do.
  */
 export function quoteProblems(q: QuoteCheckInput): QuoteProblem[] {
-  const out: QuoteProblem[] = [];
-
-  if (isBlank(q.customerContact) && isBlank(q.customerCompany)) {
-    out.push({ key: "customer", text: "ยังไม่ได้ใส่ชื่อลูกค้าหรือบริษัท", target: "customer" });
-  }
+  const out: QuoteProblem[] = [...missingPartyNames(q)];
 
   const items = Array.isArray(q.items) ? q.items : [];
   if (items.length === 0) {

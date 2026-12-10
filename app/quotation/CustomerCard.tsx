@@ -13,6 +13,7 @@ import { SMALL_SECONDARY_BUTTON } from "./formStyles";
 export default function CustomerCard({
   contact,
   company,
+  noCompany = false,
   address,
   phone,
   email,
@@ -21,6 +22,9 @@ export default function CustomerCard({
 }: {
   contact: string;
   company: string;
+  /** The document is ticked "ไม่มีบริษัท": a grey line says so where the
+   *  company's name would be. */
+  noCompany?: boolean;
   address: string;
   phone: string;
   email: string;
@@ -41,6 +45,7 @@ export default function CustomerCard({
       <div className="space-y-0.5 text-sm text-gray-600 min-w-0">
         {title && <p className="font-bold text-gray-900 break-words">{title}</p>}
         {companyLine && <p className="break-words">{companyLine}</p>}
+        {noCompany && !company.trim() && <p className="text-gray-400">ไม่มีบริษัท</p>}
         {address.trim() && <p className="whitespace-pre-line break-words">{address.trim()}</p>}
         {reach && <p className="break-words">{reach}</p>}
       </div>

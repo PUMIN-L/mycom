@@ -81,9 +81,17 @@ async function openNew() {
   return utils;
 }
 
+/** A quotation is saved, printed or downloaded only with the contact's name AND the company's
+ *  (or the "ไม่มีบริษัท" tick) — see quotationRequiredNames. Tests about everything else name the
+ *  customer first, so that only the rest is lacking. */
+function nameTheCustomer() {
+  fireEvent.change(field("ชื่อผู้ติดต่อ"), { target: { value: "คุณลูกค้า" } });
+  fireEvent.click(screen.getByRole("checkbox", { name: "ไม่มีบริษัท" }));
+}
+
 /** Everything a quotation needs, typed into a new one. */
 function fillComplete() {
-  fireEvent.change(field("ชื่อผู้ติดต่อ"), { target: { value: "คุณลูกค้า" } });
+  nameTheCustomer();
   fireEvent.change(nameInput(), { target: { value: "เครื่องชั่ง" } });
   fireEvent.change(field("ราคา/หน่วย (฿)"), { target: { value: "1000" } });
   fireEvent.change(field("ชื่อเซลล์"), { target: { value: "คุณวิชัย" } });
@@ -197,16 +205,17 @@ describe("the money in the bar", () => {
 
 // ── 2 · what is missing ─────────────────────────────────────────────────────
 describe("ยังขาด n อย่าง", () => {
-  it("a new quotation lacks its customer, its line's price and name, and the salesperson", async () => {
+  it("a new quotation lacks its customer's two names, its line's price and name, and the salesperson", async () => {
     await openNew();
-    const btn = problemsButton(4);
+    const btn = problemsButton(5);
     expect(btn).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("list")).toBeNull();
     fireEvent.click(btn);
     expect(btn).toHaveAttribute("aria-expanded", "true");
     const list = within(bar()).getByRole("list");
     expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
-      "ยังไม่ได้ใส่ชื่อลูกค้าหรือบริษัท",
+      "ยังไม่ได้ใส่ชื่อลูกค้า (ผู้ติดต่อ)",
+      "ยังไม่ได้ใส่ชื่อบริษัทลูกค้า",
       "รายการที่ 1: ยังไม่มีชื่อ",
       "รายการที่ 1: ราคาเป็น 0",
       "ยังไม่ได้ใส่ชื่อพนักงานขาย",
@@ -219,6 +228,8 @@ describe("ยังขาด n อย่าง", () => {
   it("shrinks as things are filled in, and goes when nothing is lacking", async () => {
     await openNew();
     fireEvent.change(field("ชื่อผู้ติดต่อ"), { target: { value: "คุณลูกค้า" } });
+    problemsButton(4);
+    fireEvent.change(field("บริษัทลูกค้า"), { target: { value: "บริษัท ทดสอบ" } });
     problemsButton(3);
     fireEvent.change(nameInput(), { target: { value: "เครื่องชั่ง" } });
     problemsButton(2);
@@ -243,8 +254,8 @@ describe("ยังขาด n อย่าง", () => {
 
   it("a problem scrolls to its field and focuses it (the customer)", async () => {
     await openNew();
-    fireEvent.click(problemsButton(4));
-    fireEvent.click(screen.getByRole("button", { name: "ยังไม่ได้ใส่ชื่อลูกค้าหรือบริษัท" }));
+    fireEvent.click(problemsButton(5));
+    fireEvent.click(screen.getByRole("button", { name: "ยังไม่ได้ใส่ชื่อลูกค้า (ผู้ติดต่อ)" }));
     expect(document.activeElement).toBe(field("ชื่อผู้ติดต่อ"));
     expect(scrolled).toHaveBeenCalled();
     expect(scrolled.mock.contexts.at(-1)).toBe(field("ชื่อผู้ติดต่อ"));
@@ -254,10 +265,10 @@ describe("ยังขาด n อย่าง", () => {
 
   it("…a line's name, and its price", async () => {
     await openNew();
-    fireEvent.click(problemsButton(4));
+    fireEvent.click(problemsButton(5));
     fireEvent.click(screen.getByRole("button", { name: "รายการที่ 1: ราคาเป็น 0" }));
     expect(document.activeElement).toBe(field("ราคา/หน่วย (฿)"));
-    fireEvent.click(problemsButton(4));
+    fireEvent.click(problemsButton(5));
     fireEvent.click(screen.getByRole("button", { name: "รายการที่ 1: ยังไม่มีชื่อ" }));
     expect(document.activeElement).toBe(nameInput());
   });
@@ -356,11 +367,14 @@ describe("บันทึก + ดาวน์โหลด PDF with something la
 
   it("asks first — listing what is lacking — and saves nothing yet", async () => {
     await openNew();
+    // (A missing customer name is not asked about — it stops the download: quotationRequiredNames.)
+    nameTheCustomer();
     fireEvent.click(downloadButton());
     expect(screen.getByText("ยังขาดข้อมูลบางอย่าง")).toBeInTheDocument();
-    const message = screen.getByText(/ยังไม่ได้ใส่ชื่อลูกค้าหรือบริษัท/).textContent!;
+    const message = screen.getByText(/ยังไม่ได้ใส่ชื่อพนักงานขาย/).textContent!;
+    expect(message).not.toContain("ชื่อลูกค้า");
+    expect(message).not.toContain("ชื่อบริษัท");
     for (const t of [
-      "ยังไม่ได้ใส่ชื่อลูกค้าหรือบริษัท",
       "รายการที่ 1: ยังไม่มีชื่อ",
       "รายการที่ 1: ราคาเป็น 0",
       "ยังไม่ได้ใส่ชื่อพนักงานขาย",
@@ -374,13 +388,15 @@ describe("บันทึก + ดาวน์โหลด PDF with something la
 
   it("กลับไปแก้ closes it: nothing saved, no PDF — and asking again works", async () => {
     await openNew();
+    nameTheCustomer();
     fireEvent.click(downloadButton());
     fireEvent.click(screen.getByRole("button", { name: "กลับไปแก้" }));
     expect(screen.queryByText("ยังขาดข้อมูลบางอย่าง")).toBeNull();
     await new Promise((r) => setTimeout(r, 50));
     expect(posts).toHaveLength(0);
     expect(pdfSave).not.toHaveBeenCalled();
-    expect(screen.getByTestId("quote-status").textContent).toBe("ใบใหม่");
+    // Still not saved (the customer was typed, so no longer "ใบใหม่" — an untouched new one).
+    expect(screen.getByTestId("quote-status").textContent).toBe("ยังไม่ได้บันทึก");
 
     fireEvent.click(downloadButton());
     expect(screen.getByText("ยังขาดข้อมูลบางอย่าง")).toBeInTheDocument();
@@ -388,6 +404,7 @@ describe("บันทึก + ดาวน์โหลด PDF with something la
 
   it("ดาวน์โหลดต่อ goes on exactly as before: saves, makes the PDF, asks keep-or-delete", async () => {
     await openNew();
+    nameTheCustomer();
     fireEvent.click(downloadButton());
     fireEvent.click(screen.getByRole("button", { name: "ดาวน์โหลดต่อ" }));
     await waitFor(() => expect(pdfSave).toHaveBeenCalledTimes(1));
@@ -414,8 +431,9 @@ describe("บันทึก + ดาวน์โหลด PDF with something la
     expect(message).not.toContain("รายการที่ 6: ราคาเป็น 0");
   });
 
-  it("บันทึก is never held back by it", async () => {
+  it("บันทึก is never held back by it (only a missing customer name holds it — quotationRequiredNames)", async () => {
     await openNew();
+    nameTheCustomer();
     fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(screen.queryByText("ยังขาดข้อมูลบางอย่าง")).toBeNull();
@@ -424,6 +442,7 @@ describe("บันทึก + ดาวน์โหลด PDF with something la
 
   it("Ctrl+S is never held back either", async () => {
     await openNew();
+    nameTheCustomer();
     act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "s", code: "KeyS", ctrlKey: true })); });
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(screen.queryByText("ยังขาดข้อมูลบางอย่าง")).toBeNull();
@@ -534,6 +553,7 @@ describe("เก็บร่างอัตโนมัติ", () => {
   it("goes when the quotation is saved (it is clean)", async () => {
     await openNew();
     fireEvent.change(field("ชื่อผู้ติดต่อ"), { target: { value: "จะบันทึก" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: "ไม่มีบริษัท" }));
     await waitFor(() => expect(savedAt()).not.toBeNull(), { timeout: 2000 });
     fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
     await waitFor(() => expect(screen.getByTestId("quote-status").textContent).toBe("บันทึกแล้ว"));

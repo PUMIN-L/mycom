@@ -36,7 +36,8 @@ const DOC_NO = "QT250926-7";
 const RECORD = {
   id: "q1",
   docNo: DOC_NO,
-  data: { docNo: DOC_NO, docDate: "2026-09-25", customerCompany: "ลูกค้าทดสอบ", items: [] },
+  // (A quotation is saved only with the contact's name AND the company's — the record has both.)
+  data: { docNo: DOC_NO, docDate: "2026-09-25", customerContact: "คุณทดสอบ", customerCompany: "ลูกค้าทดสอบ", items: [] },
 };
 
 /** `post` answers the POST /api/quotations the download makes. */
@@ -137,7 +138,11 @@ describe("quotation — the arithmetic a document is saved under", () => {
     window.history.replaceState(null, "", "/quotation");
     const fetchMock = mockFetch({ status: 200 });
     render(<QuotationPage />);
-    fireEvent.click(await screen.findByRole("button", { name: "บันทึก" }));
+    const save = await screen.findByRole("button", { name: "บันทึก" });
+    // A new quotation is saved only with the customer's name and the company's (or the tick).
+    fireEvent.change(screen.getByLabelText("ชื่อผู้ติดต่อ"), { target: { value: "คุณลูกค้า" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: "ไม่มีบริษัท" }));
+    fireEvent.click(save);
     await waitFor(() => expect(savedData(fetchMock).totalsVersion).toBe(2));
   });
 

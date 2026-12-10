@@ -116,11 +116,18 @@ async function openNew() {
   await waitFor(() => expect((field("เลขที่ (No.)") as HTMLInputElement).value).not.toBe(""));
   return utils;
 }
+/** A quotation is saved, printed or downloaded only with the contact's name AND the company's
+ *  (or the "ไม่มีบริษัท" tick) — see quotationRequiredNames. The tests here are about other things,
+ *  so the customer is named first: a contact, and the tick for "no company". */
+function nameTheCustomer() {
+  fireEvent.change(field("ชื่อผู้ติดต่อ"), { target: { value: "คุณลูกค้า" } });
+  fireEvent.click(screen.getByRole("checkbox", { name: "ไม่มีบริษัท" }));
+}
 /** Everything a quotation needs typed into the new one on screen (a customer,
  *  one named, priced line, a salesperson) — so "บันทึก + ดาวน์โหลด PDF" goes
  *  straight on instead of first asking about what is missing. */
 function fillCompleteQuotation() {
-  fireEvent.change(field("ชื่อผู้ติดต่อ"), { target: { value: "คุณลูกค้า" } });
+  nameTheCustomer();
   fireEvent.change(screen.getByPlaceholderText("ชื่อเครื่อง / รุ่น"), { target: { value: "เครื่องชั่ง" } });
   fireEvent.change(field("ราคา/หน่วย (฿)"), { target: { value: "1000" } });
   fireEvent.change(field("ชื่อเซลล์"), { target: { value: "คุณวิชัย" } });
@@ -157,6 +164,7 @@ afterEach(() => {
 describe("1 · how long a saved quotation is kept", () => {
   it("says two years after a save, never 30 days", async () => {
     await openNew();
+    nameTheCustomer();
     fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
     expect(await screen.findByText(/เก็บไว้ในระบบ 2 ปี/)).toBeInTheDocument();
     // ("ยืนราคา 30 วัน" on the sheet is the price validity, not this.)
@@ -257,6 +265,7 @@ describe("4 · unsaved work is kept as a draft and offered back", () => {
   it("drops the draft once the quotation is saved", async () => {
     await openNew();
     fireEvent.change(field("ชื่อผู้ติดต่อ"), { target: { value: "จะบันทึก" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: "ไม่มีบริษัท" }));
     await waitFor(() => expect(drafts().new).toBeDefined(), { timeout: 2000 });
     fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
     await waitFor(() => expect(posts).toHaveLength(1));
@@ -390,6 +399,7 @@ describe("8 · after บันทึก the page stays", () => {
   it("stays, is saved, and the URL names the saved quotation", async () => {
     await openNew();
     fireEvent.change(field("ชื่อผู้ติดต่อ"), { target: { value: "คุณลูกค้า" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: "ไม่มีบริษัท" }));
     expect(status()).toBe("ยังไม่ได้บันทึก");
     fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
     await waitFor(() => expect(status()).toBe("บันทึกแล้ว"));
@@ -405,6 +415,7 @@ describe("8 · after บันทึก the page stays", () => {
     postStatus = 500;
     await openNew();
     fireEvent.change(field("ชื่อผู้ติดต่อ"), { target: { value: "x" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: "ไม่มีบริษัท" }));
     fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
     expect(await screen.findByText(/บันทึกไม่สำเร็จ/)).toBeInTheDocument();
     expect(status()).toBe("ยังไม่ได้บันทึก");
@@ -412,6 +423,7 @@ describe("8 · after บันทึก the page stays", () => {
 
   it("saving again updates the same quotation (same id)", async () => {
     await openNew();
+    nameTheCustomer();
     fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
     await waitFor(() => expect(posts).toHaveLength(1));
     fireEvent.change(field("ชื่อผู้ติดต่อ"), { target: { value: "แก้ต่อ" } });
@@ -426,6 +438,7 @@ describe("8 · after บันทึก the page stays", () => {
 describe("9 · Ctrl+S saves", () => {
   it("Ctrl+S and ⌘S save — on a Thai keyboard too", async () => {
     await openNew();
+    nameTheCustomer();
     const e1 = new KeyboardEvent("keydown", { key: "s", code: "KeyS", ctrlKey: true, cancelable: true });
     act(() => { window.dispatchEvent(e1); });
     expect(e1.defaultPrevented).toBe(true);
@@ -456,6 +469,7 @@ describe("9 · Ctrl+S saves", () => {
 
   it("held down, saves once", async () => {
     await openNew();
+    nameTheCustomer();
     // Our company's lines first: arriving DURING the save they rightly make
     // the screen differ from what was saved.
     await waitFor(() => expect(sheet().textContent).toContain("062-012-9895"));
@@ -512,6 +526,7 @@ describe("12 · the last salesperson is remembered", () => {
     openSeller();
     fireEvent.change(field("ชื่อเซลล์"), { target: { value: "คุณวิชัย ยอดขาย" } });
     fireEvent.change(field("โทร (เซลล์)"), { target: { value: "086-111-1111" } });
+    nameTheCustomer();
     fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
     await waitFor(() => expect(posts).toHaveLength(1));
     first.unmount();
@@ -527,6 +542,7 @@ describe("12 · the last salesperson is remembered", () => {
     const first = await openNew();
     openSeller();
     fireEvent.change(field("ชื่อเซลล์"), { target: { value: "คุณไม่ได้บันทึก" } });
+    nameTheCustomer();
     fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
     await screen.findByText(/บันทึกไม่สำเร็จ/);
     first.unmount();
@@ -595,6 +611,7 @@ describe("15 · one way back", () => {
   it("with unsaved edits it asks; บันทึกแล้วออก saves, then goes where the admin was going", async () => {
     await openNew();
     fireEvent.change(field("ชื่อผู้ติดต่อ"), { target: { value: "x" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: "ไม่มีบริษัท" }));
     fireEvent.click(screen.getByRole("link", { name: "กลับหน้าระบบจัดการ" }));
     expect(screen.getByText("มีการเปลี่ยนแปลงที่ยังไม่ได้บันทึก")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "บันทึกแล้วออก" }));
@@ -606,6 +623,7 @@ describe("15 · one way back", () => {
     postStatus = 500;
     await openNew();
     fireEvent.change(field("ชื่อผู้ติดต่อ"), { target: { value: "x" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: "ไม่มีบริษัท" }));
     fireEvent.click(screen.getByRole("link", { name: "กลับหน้าระบบจัดการ" }));
     fireEvent.click(screen.getByRole("button", { name: "บันทึกแล้วออก" }));
     await screen.findByText(/บันทึกไม่สำเร็จ/);
@@ -702,6 +720,7 @@ describe("bug check · round 1", () => {
 
   it("a second message is not cut short by the first one's timer", async () => {
     await openNew();
+    nameTheCustomer();
     vi.useFakeTimers({ shouldAdvanceTime: true });
     fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
     await screen.findByText(/เก็บไว้ในระบบ 2 ปี/);

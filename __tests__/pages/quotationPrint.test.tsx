@@ -110,9 +110,15 @@ async function openViewOnly() {
   await waitFor(() => expect(sheet().textContent).toContain(SAVED.docNo));
   return utils;
 }
+/** A quotation is saved or printed only with the contact's name AND the company's (or the
+ *  "ไม่มีบริษัท" tick) — these tests are about everything else, so a contact with the tick is typed first. */
+function nameTheCustomer() {
+  fireEvent.change(field("ชื่อผู้ติดต่อ"), { target: { value: "คุณลูกค้า" } });
+  fireEvent.click(screen.getByRole("checkbox", { name: "ไม่มีบริษัท" }));
+}
 /** Everything a quotation needs, typed into a new one. */
 function fillComplete() {
-  fireEvent.change(field("ชื่อผู้ติดต่อ"), { target: { value: "คุณลูกค้า" } });
+  nameTheCustomer();
   fireEvent.change(nameInput(), { target: { value: "เครื่องชั่ง" } });
   fireEvent.change(field("ราคา/หน่วย (฿)"), { target: { value: "1000" } });
   fireEvent.change(field("ชื่อเซลล์"), { target: { value: "คุณวิชัย" } });
@@ -202,12 +208,13 @@ describe("พิมพ์ / PDF คมชัด while editing", () => {
 
   it("something lacking: asks first, with พิมพ์ต่อ (not ดาวน์โหลดต่อ), and saves and prints nothing yet", async () => {
     await openNew();
+    nameTheCustomer(); // (a missing customer name is not asked about: it stops the print, see quotationRequiredNames)
     fireEvent.click(printButton());
     expect(screen.getByText("ยังขาดข้อมูลบางอย่าง")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "พิมพ์ต่อ" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "ดาวน์โหลดต่อ" })).toBeNull();
     expect(screen.getByRole("button", { name: "กลับไปแก้" })).toBeInTheDocument();
-    const message = screen.getByText(/ยังไม่ได้ใส่ชื่อลูกค้าหรือบริษัท/).textContent!;
+    const message = screen.getByText(/ยังไม่ได้ใส่ชื่อพนักงานขาย/).textContent!;
     expect(message).toContain("จะพิมพ์ต่อเลยก็ได้");
     expect(message).not.toContain("ดาวน์โหลด");
     expect(posts).toHaveLength(0);
@@ -216,19 +223,22 @@ describe("พิมพ์ / PDF คมชัด while editing", () => {
 
   it("กลับไปแก้: nothing saved, nothing printed — and asking again works", async () => {
     await openNew();
+    nameTheCustomer();
     fireEvent.click(printButton());
     fireEvent.click(screen.getByRole("button", { name: "กลับไปแก้" }));
     expect(screen.queryByText("ยังขาดข้อมูลบางอย่าง")).toBeNull();
     await settle();
     expect(posts).toHaveLength(0);
     expect(printSpy).not.toHaveBeenCalled();
-    expect(screen.getByTestId("quote-status").textContent).toBe("ใบใหม่");
+    // Still not saved (the customer was typed, so no longer "ใบใหม่" — an untouched new one).
+    expect(screen.getByTestId("quote-status").textContent).toBe("ยังไม่ได้บันทึก");
     fireEvent.click(printButton());
     expect(screen.getByText("ยังขาดข้อมูลบางอย่าง")).toBeInTheDocument();
   });
 
   it("พิมพ์ต่อ: saves, then prints — still no image PDF and no keep-or-delete question", async () => {
     await openNew();
+    nameTheCustomer();
     fireEvent.click(printButton());
     fireEvent.click(screen.getByRole("button", { name: "พิมพ์ต่อ" }));
     await waitFor(() => expect(printSpy).toHaveBeenCalledTimes(1));
@@ -241,6 +251,7 @@ describe("พิมพ์ / PDF คมชัด while editing", () => {
 
   it("the download's own question is unchanged: still ดาวน์โหลดต่อ, still the image PDF", async () => {
     await openNew();
+    nameTheCustomer();
     fireEvent.click(downloadButton());
     expect(screen.getByRole("button", { name: "ดาวน์โหลดต่อ" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "พิมพ์ต่อ" })).toBeNull();
@@ -554,6 +565,9 @@ function ruleFor(selector: string): string {
 describe("the print stylesheet", () => {
   it("is inside @media print only — the screen's rules for the sheet and its pane are not touched", async () => {
     await openNew();
+    // With a customer's name missing the page adds its own print rules (the paper then says it cannot
+    // be printed — quotationRequiredNames); this is about the sheet's stylesheet, so the customer is named.
+    nameTheCustomer();
     const css = styleText();
     const outside = css.slice(0, css.indexOf("@media print"));
     expect(outside).not.toContain("#quote-sheet");

@@ -94,6 +94,8 @@ async function openViewOnly() {
 }
 function fillComplete() {
   fireEvent.change(field("ชื่อผู้ติดต่อ"), { target: { value: "คุณลูกค้า" } });
+  // A quotation is saved only with the contact's name AND the company's (or this tick).
+  fireEvent.click(screen.getByRole("checkbox", { name: "ไม่มีบริษัท" }));
   fireEvent.change(nameInput(), { target: { value: "เครื่องชั่ง" } });
   fireEvent.change(field("ราคา/หน่วย (฿)"), { target: { value: "1000" } });
   fireEvent.change(field("ชื่อเซลล์"), { target: { value: "คุณวิชัย" } });
@@ -609,7 +611,7 @@ describe("a click on the sheet jumps to the field", () => {
     fireEvent.click(screen.getByRole("button", { name: "รายการที่ 1: ราคาเป็น 0" }));
     expect(document.activeElement).toBe(field("ราคา/หน่วย (฿)"));
     fireEvent.click(screen.getByRole("button", { name: /ยังขาด \d+ อย่าง/ }));
-    fireEvent.click(screen.getByRole("button", { name: "ยังไม่ได้ใส่ชื่อลูกค้าหรือบริษัท" }));
+    fireEvent.click(screen.getByRole("button", { name: "ยังไม่ได้ใส่ชื่อลูกค้า (ผู้ติดต่อ)" }));
     expect(document.activeElement).toBe(field("ชื่อผู้ติดต่อ"));
   });
 });

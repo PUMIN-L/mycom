@@ -28,6 +28,10 @@ export const SECTION_HEADING = "text-base font-bold text-gray-900";
 export const SUBHEADING = "text-sm font-bold text-gray-800";
 /** The label over a field. */
 export const LABEL = "block text-xs font-semibold text-gray-600 mb-1";
+/** A red " *" after a label for a field that cannot be left empty. A CSS
+ *  `::after`, not a character in the label: the label's text stays exactly its
+ *  words (its accessible name, and what the tests find it by). */
+export const REQUIRED_STAR = "after:ml-0.5 after:text-red-500 after:content-['*']";
 /** A line of small print under or beside a field. */
 export const HINT = "text-xs text-gray-500";
 

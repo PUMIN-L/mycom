@@ -2,9 +2,11 @@
  * What a quotation still lacks before it can go to a customer
  * (app/quotation/quoteChecks.ts). Pure: the builder's summary bar lists these,
  * and "บันทึก + ดาวน์โหลด PDF" asks before downloading when there are any.
+ * The customer's two names are the exception (the owner, 2026-12-10): with either
+ * blank nothing is saved, printed or downloaded — `missingPartyNames`.
  */
 import { describe, it, expect } from "vitest";
-import { quoteProblems, type QuoteCheckInput } from "@/app/quotation/quoteChecks";
+import { missingPartyNames, quoteProblems, type QuoteCheckInput } from "@/app/quotation/quoteChecks";
 
 /** A quotation with nothing missing. */
 function complete(): QuoteCheckInput {
@@ -25,22 +27,89 @@ describe("quoteProblems — a complete quotation", () => {
     expect(quoteProblems(complete())).toEqual([]);
   });
 
-  it("is fine with only a contact, or only a company", () => {
-    expect(quoteProblems({ ...complete(), customerCompany: "" })).toEqual([]);
-    expect(quoteProblems({ ...complete(), customerContact: "" })).toEqual([]);
+  it("the rule 'one name is enough' is REPLACED: only a contact, or only a company, is no longer complete", () => {
+    expect(texts({ ...complete(), customerCompany: "" })).toEqual(["ยังไม่ได้ใส่ชื่อบริษัทลูกค้า"]);
+    expect(texts({ ...complete(), customerContact: "" })).toEqual(["ยังไม่ได้ใส่ชื่อลูกค้า (ผู้ติดต่อ)"]);
+  });
+
+  it("a contact with the 'ไม่มีบริษัท' tick is complete", () => {
+    expect(quoteProblems({ ...complete(), customerCompany: "", noCompany: true })).toEqual([]);
   });
 });
 
-describe("quoteProblems — the customer", () => {
-  it("is missing only when contact AND company are both empty", () => {
+describe("quoteProblems — the customer's two names (the old single 'customer' problem is replaced)", () => {
+  it("both empty: two problems, the contact first, both aimed at the customer section", () => {
     const p = quoteProblems({ ...complete(), customerContact: "", customerCompany: "" });
-    expect(p).toEqual([{ key: "customer", text: "ยังไม่ได้ใส่ชื่อลูกค้าหรือบริษัท", target: "customer" }]);
+    expect(p).toEqual([
+      { key: "contact", text: "ยังไม่ได้ใส่ชื่อลูกค้า (ผู้ติดต่อ)", target: "customer" },
+      { key: "company", text: "ยังไม่ได้ใส่ชื่อบริษัทลูกค้า", target: "customer" },
+    ]);
+  });
+
+  it("only the contact missing, or only the company missing: that one alone", () => {
+    expect(quoteProblems({ ...complete(), customerContact: "" })).toEqual([
+      { key: "contact", text: "ยังไม่ได้ใส่ชื่อลูกค้า (ผู้ติดต่อ)", target: "customer" },
+    ]);
+    expect(quoteProblems({ ...complete(), customerCompany: "" })).toEqual([
+      { key: "company", text: "ยังไม่ได้ใส่ชื่อบริษัทลูกค้า", target: "customer" },
+    ]);
   });
 
   it("counts spaces-only names as empty", () => {
     expect(texts({ ...complete(), customerContact: "   ", customerCompany: "\t \n" })).toEqual([
-      "ยังไม่ได้ใส่ชื่อลูกค้าหรือบริษัท",
+      "ยังไม่ได้ใส่ชื่อลูกค้า (ผู้ติดต่อ)",
+      "ยังไม่ได้ใส่ชื่อบริษัทลูกค้า",
     ]);
+  });
+
+  it("the tick takes only the company's problem away — the contact is still wanted", () => {
+    expect(texts({ ...complete(), customerContact: "", customerCompany: "", noCompany: true })).toEqual([
+      "ยังไม่ได้ใส่ชื่อลูกค้า (ผู้ติดต่อ)",
+    ]);
+    expect(texts({ ...complete(), customerContact: " ", customerCompany: "", noCompany: true })).toEqual([
+      "ยังไม่ได้ใส่ชื่อลูกค้า (ผู้ติดต่อ)",
+    ]);
+  });
+
+  it("only a ticked box (true) counts: false or anything else is the same as no key", () => {
+    for (const noCompany of [false, undefined, "true" as never, 1 as never, null as never]) {
+      expect(texts({ ...complete(), customerCompany: "", noCompany })).toEqual(["ยังไม่ได้ใส่ชื่อบริษัทลูกค้า"]);
+    }
+  });
+
+  it("a tick with a company typed anyway changes nothing — the company is there", () => {
+    expect(quoteProblems({ ...complete(), noCompany: true })).toEqual([]);
+  });
+
+  it("an old saved quotation lacking the fields altogether reads as blank names, without an error", () => {
+    const old = { items: [], sellerName: "x", docNo: "QT1", docDate: "2026-01-01" } as unknown as QuoteCheckInput;
+    expect(quoteProblems(old).map((p) => p.key)).toEqual(["contact", "company", "items"]);
+    expect(missingPartyNames(old).map((p) => p.key)).toEqual(["contact", "company"]);
+  });
+});
+
+describe("missingPartyNames", () => {
+  it("is the two name problems alone — nothing about lines, salesperson or number", () => {
+    const bare = { customerContact: "", customerCompany: "", items: [], sellerName: "", docNo: "", docDate: "" };
+    expect(missingPartyNames(bare).map((p) => p.key)).toEqual(["contact", "company"]);
+    expect(missingPartyNames(complete())).toEqual([]);
+  });
+
+  it("is exactly what quoteProblems starts with", () => {
+    const q = { ...complete(), customerContact: "", customerCompany: "", items: [], sellerName: "" };
+    expect(quoteProblems(q).slice(0, 2)).toEqual(missingPartyNames(q));
+  });
+
+  it("accepts just the three fields it reads", () => {
+    expect(missingPartyNames({ customerContact: "ก", customerCompany: "", noCompany: true })).toEqual([]);
+    expect(missingPartyNames({ customerContact: "ก", customerCompany: "" }).map((p) => p.key)).toEqual(["company"]);
+  });
+
+  it("does not change what it is given", () => {
+    const q = { customerContact: "", customerCompany: "", noCompany: true as boolean | undefined };
+    const before = JSON.stringify(q);
+    missingPartyNames(q);
+    expect(JSON.stringify(q)).toBe(before);
   });
 });
 
@@ -111,7 +180,7 @@ describe("quoteProblems — the items", () => {
       ],
     };
     const keys = quoteProblems(q).map((p) => p.key);
-    expect(keys.length).toBe(9);
+    expect(keys.length).toBe(10);
     expect(new Set(keys).size).toBe(keys.length);
   });
 });
@@ -132,7 +201,7 @@ describe("quoteProblems — the salesperson and the document", () => {
 });
 
 describe("quoteProblems — order", () => {
-  it("customer, items, each line, salesperson, document", () => {
+  it("the contact, the company, items, each line, salesperson, document", () => {
     const q: QuoteCheckInput = {
       customerContact: "",
       customerCompany: "",
@@ -142,13 +211,15 @@ describe("quoteProblems — order", () => {
       docDate: "",
     };
     expect(texts(q)).toEqual([
-      "ยังไม่ได้ใส่ชื่อลูกค้าหรือบริษัท",
+      "ยังไม่ได้ใส่ชื่อลูกค้า (ผู้ติดต่อ)",
+      "ยังไม่ได้ใส่ชื่อบริษัทลูกค้า",
       "รายการที่ 1: ยังไม่มีชื่อ",
       "ยังไม่ได้ใส่ชื่อพนักงานขาย",
       "ยังไม่มีเลขที่หรือวันที่",
     ]);
     expect(texts({ ...q, items: [] })).toEqual([
-      "ยังไม่ได้ใส่ชื่อลูกค้าหรือบริษัท",
+      "ยังไม่ได้ใส่ชื่อลูกค้า (ผู้ติดต่อ)",
+      "ยังไม่ได้ใส่ชื่อบริษัทลูกค้า",
       "ยังไม่มีรายการสินค้า",
       "ยังไม่ได้ใส่ชื่อพนักงานขาย",
       "ยังไม่มีเลขที่หรือวันที่",

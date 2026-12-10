@@ -99,6 +99,10 @@ async function openOn25Oct2026() {
   await waitFor(() =>
     expect(docnosUrls.some((u) => u.includes(`base=${CURRENT_PREFIX}`))).toBe(true)
   );
+  // A quotation is saved only with the customer's name and the company's (or the
+  // "ไม่มีบริษัท" tick): these tests are about the number, so the customer is named.
+  fireEvent.change(fieldInput('ชื่อผู้ติดต่อ'), { target: { value: 'คุณลูกค้า' } });
+  fireEvent.click(screen.getByRole('checkbox', { name: 'ไม่มีบริษัท' }));
 }
 
 beforeEach(() => {

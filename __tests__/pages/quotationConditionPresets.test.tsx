@@ -118,8 +118,17 @@ function typeCondition(index: number, c: { label: string; value: string }) {
   fireEvent.change(inputs[index], { target: { value: c.label } });
   fireEvent.change(inputs[index].parentElement!.querySelector("textarea")!, { target: { value: c.value } });
 }
+/** A quotation is saved only with the customer's name and the company's (or the
+ *  "ไม่มีบริษัท" tick): these tests are about the conditions, so what is missing is filled first. */
+function nameTheCustomer() {
+  const contact = field("ชื่อผู้ติดต่อ");
+  if (contact.value === "") fireEvent.change(contact, { target: { value: "คุณลูกค้า" } });
+  const tick = screen.getByRole("checkbox", { name: "ไม่มีบริษัท" }) as HTMLInputElement;
+  if (field("บริษัทลูกค้า").value === "" && !tick.checked) fireEvent.click(tick);
+}
 async function save() {
   const before = posts.length;
+  nameTheCustomer();
   fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
   await waitFor(() => expect(posts.length).toBe(before + 1));
 }
@@ -330,7 +339,7 @@ describe("what is remembered", () => {
 
   it("บันทึก + ดาวน์โหลด PDF remembers them too", async () => {
     await openNew();
-    fireEvent.change(field("ชื่อผู้ติดต่อ"), { target: { value: "คุณลูกค้า" } });
+    nameTheCustomer();
     fireEvent.change(screen.getByPlaceholderText("ชื่อเครื่อง / รุ่น"), { target: { value: "เครื่องชั่ง" } });
     fireEvent.change(field("ราคา/หน่วย (฿)"), { target: { value: "1000" } });
     fireEvent.change(field("ชื่อเซลล์"), { target: { value: "คุณวิชัย" } });
@@ -344,6 +353,7 @@ describe("what is remembered", () => {
     postStatus = 500;
     const first = await openNew();
     typeCondition(0, INSTALL);
+    nameTheCustomer();
     fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
     expect(await screen.findByText(/บันทึกไม่สำเร็จ/)).toBeInTheDocument();
     expect(window.localStorage.getItem(KEY)).toBeNull();

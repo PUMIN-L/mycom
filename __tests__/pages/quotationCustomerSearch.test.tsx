@@ -146,6 +146,14 @@ async function saveAndRead() {
   return posts[posts.length - 1].body.data;
 }
 
+/** What the page holds, read from its autosaved draft — for a document that cannot be SAVED
+ *  yet because a name is still missing (a quotation needs both the contact's name and the
+ *  company's; the draft keeps unfinished work as it is). */
+async function draftState() {
+  await waitFor(() => expect(drafts().new).toBeDefined(), { timeout: 2000 });
+  return drafts().new.state as Record<string, unknown>;
+}
+
 beforeEach(() => {
   window.localStorage.clear();
   customers = CUSTOMERS;
@@ -371,7 +379,7 @@ describe("picking a company", () => {
     expect(c.getByText(ADDRESS_K2)).toBeInTheDocument();
     expect(card().textContent).toContain("โทร 043-222-3333");
 
-    const data = await saveAndRead();
+    const data = await draftState();
     expect(data).toMatchObject({
       customerContact: "",
       customerCompany: "บริษัท บี จำกัด",
@@ -389,7 +397,7 @@ describe("picking a company", () => {
     await pickCompany("บริษัท บี จำกัด");
 
     expect(await screen.findByText(/ลูกค้า คุณสมชาย ใจดี ไม่ได้อยู่บริษัทนี้/)).toBeInTheDocument();
-    const data = await saveAndRead();
+    const data = await draftState();
     expect(data).toMatchObject({
       customerContact: "",
       customerId: "",
@@ -463,7 +471,7 @@ describe("the card's buttons", () => {
     // The sheet no longer carries the old customer.
     expect(sheet().textContent).not.toContain("คุณสมชาย ใจดี");
 
-    const data = await saveAndRead();
+    const data = await draftState();
     expect(data).toMatchObject({
       customerContact: "", customerId: "",
       customerCompany: "", companyId: "",
@@ -568,8 +576,8 @@ describe("the summary bar's 'customer' jump when the card is showing", () => {
     expect(card()).toBeInTheDocument();
     expect(card().textContent).toContain("โทร 090-000-0000");
 
-    fireEvent.click(screen.getByRole("button", { name: "ยังขาด 4 อย่าง" }));
-    fireEvent.click(screen.getByRole("button", { name: "ยังไม่ได้ใส่ชื่อลูกค้าหรือบริษัท" }));
+    fireEvent.click(screen.getByRole("button", { name: "ยังขาด 5 อย่าง" }));
+    fireEvent.click(screen.getByRole("button", { name: "ยังไม่ได้ใส่ชื่อลูกค้า (ผู้ติดต่อ)" }));
     expect(cardOrNull()).toBeNull();
     expect(document.activeElement).toBe(field("ชื่อผู้ติดต่อ"));
     expect(field("โทร").value).toBe("090-000-0000");
@@ -577,14 +585,14 @@ describe("the summary bar's 'customer' jump when the card is showing", () => {
 
   it("with the fields showing it is the same as ever", async () => {
     await openNew();
-    fireEvent.click(screen.getByRole("button", { name: "ยังขาด 4 อย่าง" }));
-    fireEvent.click(screen.getByRole("button", { name: "ยังไม่ได้ใส่ชื่อลูกค้าหรือบริษัท" }));
+    fireEvent.click(screen.getByRole("button", { name: "ยังขาด 5 อย่าง" }));
+    fireEvent.click(screen.getByRole("button", { name: "ยังไม่ได้ใส่ชื่อลูกค้า (ผู้ติดต่อ)" }));
     expect(document.activeElement).toBe(field("ชื่อผู้ติดต่อ"));
   });
 
   it("a picked customer is no longer lacking", async () => {
     await openNew();
-    expect(screen.getByRole("button", { name: "ยังขาด 4 อย่าง" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "ยังขาด 5 อย่าง" })).toBeInTheDocument();
     await pickContact("คุณสมชาย ใจดี");
     expect(screen.getByRole("button", { name: "ยังขาด 3 อย่าง" })).toBeInTheDocument();
   });

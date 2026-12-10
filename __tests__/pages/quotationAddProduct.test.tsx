@@ -87,6 +87,12 @@ async function openNew() {
   await waitFor(() => expect((field("เลขที่ (No.)") as HTMLInputElement).value).not.toBe(""));
   return utils;
 }
+/** A quotation cannot be saved without the customer's name and the company's (or the
+ *  "ไม่มีบริษัท" tick): these tests are about the lines, so the customer is named first. */
+function nameTheCustomer() {
+  fireEvent.change(field("ชื่อผู้ติดต่อ"), { target: { value: "คุณลูกค้า" } });
+  fireEvent.click(screen.getByRole("checkbox", { name: "ไม่มีบริษัท" }));
+}
 /** Open a picker's list and wait until the catalog is in it. */
 async function openList(trigger: HTMLElement) {
   fireEvent.click(trigger);
@@ -318,6 +324,7 @@ describe("+ เพิ่มสินค้าจากระบบ — a catalog
     fireEvent.click(rows().find((r) => rowLabel(r) === NAME_P1)!);
     // Line 2: appended by the picker under the list.
     await pickFromSystem(NAME_P1);
+    nameTheCustomer();
     fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
     await waitFor(() => expect(posts).toHaveLength(1));
     const [viaCard, viaList] = posts[0].body.data.items;
@@ -395,6 +402,7 @@ describe("+ รายการพิมพ์เอง — a line typed by hand"
     await openNew();
     fireEvent.click(screen.getAllByRole("button", { name: ADD_BY_HAND })[1]);
     fireEvent.change(within(cards()[1]).getByPlaceholderText("ชื่อเครื่อง / รุ่น"), { target: { value: "ค่าบริการ" } });
+    nameTheCustomer();
     fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
     await waitFor(() => expect(posts).toHaveLength(1));
     const item = posts[0].body.data.items[1];
@@ -543,6 +551,7 @@ describe("unit chips under the quantity / unit / price boxes", () => {
   it("a unit chosen by a chip is what is saved", async () => {
     await openNew();
     fireEvent.click(chip(cards()[0], "งาน"));
+    nameTheCustomer();
     fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0].body.data.items[0]).toMatchObject({ unit: "งาน" });

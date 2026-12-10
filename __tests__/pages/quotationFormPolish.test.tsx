@@ -412,7 +412,13 @@ describe("the same look for the same thing", () => {
     await openSaved();
     const labels = Array.from(form().querySelectorAll("label")).filter((l) => !l.querySelector('input[type="checkbox"]'));
     expect(labels.length).toBeGreaterThan(20);
-    for (const l of labels) expect(cls(l), l.textContent ?? "").toBe("block text-xs font-semibold text-gray-600 mb-1");
+    // The one label class — plus the red star (a CSS ::after) on the two names a quotation cannot go without.
+    const base = "block text-xs font-semibold text-gray-600 mb-1";
+    const star = "after:ml-0.5 after:text-red-500 after:content-['*']";
+    const required = ["ชื่อผู้ติดต่อ", "บริษัทลูกค้า"];
+    for (const l of labels) {
+      expect(cls(l), l.textContent ?? "").toBe(required.includes(l.textContent?.trim() ?? "") ? `${base} ${star}` : base);
+    }
   });
 
   it("every text box and text area has the one input class: 38 px high, rounded-lg, the same border and padding", async () => {
