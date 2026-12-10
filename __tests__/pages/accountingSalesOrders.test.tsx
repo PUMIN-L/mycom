@@ -740,7 +740,7 @@ describe("the invoice paper with a deposit", () => {
         doc={{
           docNo: "INV2026110009", isTaxInvoice: true, issueDate: "2026-11-19", dueDate: null, creditDays: 0,
           buyerName: "บริษัท เอ จำกัด", buyerAddress: "1 ถนนงามวงศ์วาน", buyerTaxId: "0107537000114", buyerBranch: "00000",
-          customerPoNo: "PO-6611", projectName: "", note: "", priceMode: "inclusive", vatRate: 7,
+          projectName: "", note: "", priceMode: "inclusive", vatRate: 7,
           subtotalSatang: 107000, discountSatang: 0, depositSatang: 30000, vatBaseSatang: 70000, vatSatang: 4900, totalSatang: 74900,
           lines: [{ lineType: "goods", productId: "", name: "ปั๊มน้ำ", qty: 1, unit: "ชิ้น", unitPriceSatang: 107000, discountSatang: 0, isMachine: false, serials: "", warrantyMonths: null, amountSatang: 107000 }],
         }}

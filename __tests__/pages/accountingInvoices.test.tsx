@@ -24,6 +24,8 @@ vi.mock("next/navigation", () => ({
 import InvoiceListPage from "@/app/accounting/invoices/page";
 import NewInvoicePage from "@/app/accounting/invoices/new/page";
 import InvoiceDocumentPage from "@/app/accounting/invoices/[id]/page";
+import RecordExternalInvoicePage from "@/app/accounting/invoices/record-external/page";
+import NewSalesOrderPage from "@/app/accounting/sales-orders/new/page";
 
 const SELLER = { name: "บริษัท โปรฟิน แล็บ จำกัด", address: "93 นนทบุรี", taxId: "0107537000114", branchCode: "00000", phone: "", email: "" };
 const SETTINGS = { seller: SELLER, sellerVersionId: "v1", vatRate: 7, creditDays: 30, bankAccounts: [] };
@@ -415,6 +417,47 @@ describe("a new invoice", () => {
   });
 });
 
+// The field "เลขที่ PO ลูกค้า" says, on an invoice's form only, that the number is not printed (the owner, 2026-12-10).
+// The customer-PO form (it IS the PO) and the form for an invoice issued elsewhere have no such hint.
+describe("the 'เลขที่ PO ลูกค้า' field — (ไม่แสดงในเอกสาร) on the invoice form only", () => {
+  const HINT = "(ไม่แสดงในเอกสาร)";
+
+  it("a new invoice: the hint is under the input — a small grey line of its own, outside the label", async () => {
+    render(<NewInvoicePage />);
+    await screen.findByLabelText(/ชื่อลูกค้าที่พิมพ์ในเอกสาร/);
+    const input = document.getElementById("inv-customerPoNo") as HTMLInputElement;
+    const hint = screen.getByText(HINT);
+    expect(hint.tagName).toBe("P");
+    expect(hint.className).toContain("mt-1");
+    expect(hint.className).toContain("text-xs");
+    expect(hint.className).toContain("text-gray-500");
+    // Beside the input, in the field's own block, AFTER the input — and the label keeps its words.
+    expect(hint.parentElement).toBe(input.parentElement);
+    expect(input.compareDocumentPosition(hint) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const label = document.querySelector('label[for="inv-customerPoNo"]') as HTMLElement;
+    expect(label.textContent).toBe("เลขที่ PO ลูกค้า");
+    expect(label.contains(hint)).toBe(false);
+    expect(screen.getByLabelText("เลขที่ PO ลูกค้า")).toBe(input);
+    // Only the one field says it.
+    expect(screen.getAllByText(HINT)).toHaveLength(1);
+  });
+
+  it("the customer-PO form (it IS the PO): no hint — the number is asked for, with its star", async () => {
+    render(<NewSalesOrderPage />);
+    await screen.findByLabelText(/เลขที่ PO ลูกค้า/);
+    expect(document.getElementById("inv-customerPoNo")).not.toBeNull();
+    expect(screen.queryByText(HINT)).toBeNull();
+    expect(document.querySelector('label[for="inv-customerPoNo"]')!.textContent).toBe("เลขที่ PO ลูกค้า *");
+  });
+
+  it("the form that records an invoice issued elsewhere: no hint", async () => {
+    render(<RecordExternalInvoicePage />);
+    await screen.findByLabelText(/เลขที่ตามเอกสารจริง/);
+    expect(document.getElementById("inv-customerPoNo")).not.toBeNull();
+    expect(screen.queryByText(HINT)).toBeNull();
+  });
+});
+
 // ดูตัวอย่างเอกสาร — the invoice's paper as a draft, drawn while the form is still half typed. The new paper works the
 // services' share of the VAT base out (serviceBaseSatang → allocateProportionally) — which must never break on what a
 // form holds mid-typing: no line filled, an empty quantity or price, zero amounts, a discount bigger than the bill.
@@ -496,7 +539,7 @@ describe("a new invoice — the preview (ดูตัวอย่างเอก
     expect(total("รวมเป็นเงิน")).toBe("0.00");
   });
 
-  it("shows what the issued paper will: ผู้ขาย from the salespeople, the customer's usual withholding rate on a service, ชื่องาน and PO", async () => {
+  it("shows what the issued paper will: ผู้ขาย from the salespeople, the customer's usual withholding rate on a service, and ชื่องาน — but NOT the customer's PO (the owner, 2026-12-10)", async () => {
     override = (path) => {
       if (path === "/api/companies") return json([{ id: "co1", name: "บริษัท เอ จำกัด", taxId: "0107537000114", branchCode: "00000", whtPercent: "3.00" }]);
       if (path === "/api/salespeople") return json([{ id: "sp1", name: "Pumin Lomwong" }]);
@@ -516,7 +559,11 @@ describe("a new invoice — the preview (ดูตัวอย่างเอก
     expect(await screen.findByTestId("invoice-paper")).toBeInTheDocument();
     expect(original().getByText("ผู้ขาย", { selector: "dt" }).nextElementSibling).toHaveTextContent("Pumin Lomwong");
     expect(original().getByText("ชื่องาน", { selector: "dt" }).nextElementSibling).toHaveTextContent("เทสโปรเจค");
-    expect(original().getByText("PO ลูกค้า", { selector: "dt" }).nextElementSibling).toHaveTextContent("PO-6611");
+    // The number is typed in the form, yet the paper has no PO row and no PO number anywhere.
+    expect((document.getElementById("inv-customerPoNo") as HTMLInputElement).value).toBe("PO-6611");
+    expect(original().queryByText("PO ลูกค้า")).toBeNull();
+    expect(screen.getByTestId("invoice-paper").textContent).not.toContain("PO-6611");
+    expect(screen.getByTestId("invoice-paper").textContent).not.toContain("PO ลูกค้า");
     expect(original().getByTestId("invoice-paper-items").querySelector("tbody tr.bn-row td:nth-child(8)")!.textContent).toBe("3 %");
     expect(total("จำนวนเงินรวมทั้งสิ้น")).toBe("5,350.00");
     expect(total("หักภาษี ณ ที่จ่ายทั้งสิ้น")).toBe("150.00");
@@ -613,6 +660,84 @@ describe("an issued invoice", () => {
   it("links to its sale on the dashboard", async () => {
     render(<InvoiceDocumentPage />);
     expect(await screen.findByRole("link", { name: /เปิดรายการขายใน dashboard/ })).toHaveAttribute("href", "/dashboard?edit=sale-9");
+  });
+});
+
+// The customer's PO number is on the SCREEN only (the invoice page's right-hand panel), never on the paper — the owner, 2026-12-10.
+describe("an issued invoice — the customer's PO number (screen only)", () => {
+  let doc: Record<string, unknown>;
+  beforeEach(() => {
+    params = { id: "d3" };
+    doc = { ...ISSUED_DOC, customerPoNo: "PO-6611" };
+    override = (path, init) => (path === "/api/accounting/documents/d3" && !init?.method ? json({ document: doc, seller: SELLER, impact: IMPACT }) : undefined);
+  });
+  /** The panel's first card is the one with the number, the totals and ครบกำหนด. */
+  const panelRow = () => screen.queryByTestId("invoice-customer-po");
+
+  it("the panel shows PO ลูกค้า and the number, with (ไม่แสดงในเอกสาร) under it — after ครบกำหนด", async () => {
+    render(<InvoiceDocumentPage />);
+    await screen.findByTestId("invoice-paper");
+    const dd = panelRow()!;
+    expect(dd.tagName).toBe("DD");
+    expect(dd.firstChild!.textContent).toBe("PO-6611");
+    const note = within(dd).getByText("(ไม่แสดงในเอกสาร)");
+    expect(note.tagName).toBe("SPAN");
+    expect(note.className).toContain("block");
+    expect(note.className).toContain("text-xs");
+    expect(dd.className).toContain("text-right");
+    // A long number must not push the panel wider than it is.
+    expect(dd.className).toContain("wrap-anywhere");
+    const dt = dd.previousElementSibling as HTMLElement;
+    expect(dt.tagName).toBe("DT");
+    expect(dt.textContent).toBe("PO ลูกค้า");
+    // In the same list, right after ครบกำหนด.
+    const due = within(dd.closest("dl") as HTMLElement).getByText("ครบกำหนด", { selector: "dt" });
+    expect(due.nextElementSibling!.nextElementSibling).toBe(dt);
+  });
+
+  it("the paper does NOT have it — not in the original, the copy or the measuring copy", async () => {
+    render(<InvoiceDocumentPage />);
+    await screen.findByTestId("invoice-paper");
+    expect(panelRow()).not.toBeNull();
+    const paper = screen.getByTestId("invoice-paper");
+    expect(paper.textContent).not.toContain("PO-6611");
+    expect(paper.textContent).not.toContain("PO ลูกค้า");
+    for (const id of ["invoice-copy-original", "invoice-copy-duplicate"]) {
+      expect(within(screen.getByTestId(id)).queryByText(/PO-6611|PO ลูกค้า/)).toBeNull();
+    }
+  });
+
+  it("no row at all when the number is blank (or only spaces)", async () => {
+    for (const customerPoNo of ["", "   "]) {
+      doc = { ...ISSUED_DOC, customerPoNo };
+      const { unmount } = render(<InvoiceDocumentPage />);
+      await screen.findByTestId("invoice-paper");
+      expect(panelRow()).toBeNull();
+      expect(screen.queryByText("PO ลูกค้า", { selector: "dt" })).toBeNull();
+      expect(screen.queryByText("(ไม่แสดงในเอกสาร)")).toBeNull();
+      unmount();
+    }
+  });
+
+  it("an invoice issued elsewhere shows the number WITHOUT the bracket — we do not know what its original says", async () => {
+    doc = { ...ISSUED_DOC, source: "external", externalNote: "แฟ้มใบกำกับ 2569 ตู้ 2", customerPoNo: "PO-6611" };
+    render(<InvoiceDocumentPage />);
+    await screen.findByTestId("external-banner");
+    const dd = panelRow()!;
+    expect(dd.textContent).toBe("PO-6611");
+    expect(dd.previousElementSibling!.textContent).toBe("PO ลูกค้า");
+    expect(screen.queryByText("(ไม่แสดงในเอกสาร)")).toBeNull();
+    // Its paper does not print it either.
+    expect(screen.getByTestId("invoice-paper").textContent).not.toContain("PO-6611");
+  });
+
+  it("the card 'ส่งของจาก PO ลูกค้า … →' is still there for a delivery, besides the panel's row", async () => {
+    doc = { ...ISSUED_DOC, customerPoNo: "PO-6611", salesOrderId: "so1" };
+    render(<InvoiceDocumentPage />);
+    const link = await screen.findByRole("link", { name: "ส่งของจาก PO ลูกค้า PO-6611 →" });
+    expect(link).toHaveAttribute("href", "/accounting/sales-orders/so1");
+    expect(panelRow()).not.toBeNull();
+    expect(screen.getByTestId("invoice-paper").textContent).not.toContain("PO-6611");
   });
 });
 

@@ -2,8 +2,9 @@
  * The invoice / tax invoice paper (InvoicePaper.tsx) in the owner's FlowAccount style — blue, on the shared A4 SheetPaper:
  * the title "ใบส่งสินค้า/ใบแจ้งหนี้/ใบกำกับภาษี" (the sample's, no spaces round the "/"), one print = ต้นฉบับ then สำเนา
  * (the copy's small triangle at the bottom right, in the blue), the details box (เลขที่, วันที่, เครดิต, ครบกำหนด, ผู้ขาย)
- * with ชื่องาน and PO ลูกค้า under it, the nine columns, the totals with the customer's usual withholding, the amount in
- * words and the two signature pairs. The sample's data is used throughout (INV202612080001, คุณสมใจ, "เครื่อง Thickness" ×2).
+ * with ชื่องาน under it (the customer's PO number is NOT on the paper — the owner, 2026-12-10), the nine columns, the totals
+ * with the customer's usual withholding, the amount in words and the two signature pairs. The sample's data is used
+ * throughout (INV202612080001, คุณสมใจ, "เครื่อง Thickness" ×2).
  *
  * The sheet machinery itself (measuring, pagination, the options) is guarded in accountingSheetPaper.test.tsx.
  */
@@ -39,7 +40,6 @@ const DOC: PaperDocument = {
   buyerAddress: "157,159 ซอยเอกชัย 85 แขวงท่าข้าม เขตบางขุนเทียน กรุงเทพมหานคร 10150",
   buyerTaxId: "0105551132071",
   buyerBranch: "",
-  customerPoNo: "",
   projectName: "เทสโปรเจค (เทสรายละเอียด )",
   note: "เทสหมายเหตุ",
   priceMode: "exclusive",
@@ -218,25 +218,39 @@ describe("the details", () => {
     expect(original().queryByText("PO ลูกค้า")).toBeNull();
   });
 
-  it("PO ลูกค้า is there only when it is filled — after ชื่องาน", () => {
-    render(paper({ doc: { customerPoNo: "PO-6611" } }));
+  // The page hands the paper the WHOLE document, which still carries the customer's PO number (an extra key the paper's own
+  // type no longer has) — so the paper is fed such an object, the way the page does, and must not print it (the owner, 2026-12-10).
+  it("the customer's PO number is NOT on the paper — not in the original, the copy or the measuring copy — though the document carries it", () => {
+    const withPo = { ...DOC, customerPoNo: "PO-6611" };
+    const { container } = render(<InvoicePaper printable seller={SELLER} doc={withPo} />);
+    for (const copy of [original(), duplicate()]) {
+      expect(copy.queryByText("PO ลูกค้า")).toBeNull();
+      expect(copy.queryByText(/PO-6611/)).toBeNull();
+    }
+    expect(container.textContent).not.toContain("PO ลูกค้า");
+    expect(container.textContent).not.toContain("PO-6611");
+    expect(container.innerHTML).not.toContain("PO-6611");
+    // ชื่องาน is the one row under the box.
     const after = original().getByText("ชื่องาน", { selector: "dt" }).closest("dl")!;
     expect([...after.querySelectorAll("dt")].map((dt) => [dt.textContent, dt.nextElementSibling!.textContent])).toEqual([
       ["ชื่องาน", "เทสโปรเจค (เทสรายละเอียด )"],
-      ["PO ลูกค้า", "PO-6611"],
     ]);
   });
 
-  it("PO ลูกค้า alone, when there is no project", () => {
-    render(paper({ doc: { projectName: "", customerPoNo: "PO-6611" } }));
-    expect(original().queryByText("ชื่องาน")).toBeNull();
-    expect(detail("PO ลูกค้า")).toHaveTextContent("PO-6611");
+  it("a PO number and no project (blank or only spaces): no block under the box at all — nowhere on the paper", () => {
+    for (const projectName of ["", "  "]) {
+      cleanup();
+      const withPo = { ...DOC, projectName, customerPoNo: "PO-6611" };
+      const { container } = render(<InvoicePaper printable seller={SELLER} doc={withPo} />);
+      expect(container.querySelector(".bn-details-after")).toBeNull();
+      expect(container.textContent).not.toContain("PO-6611");
+      expect(container.textContent).not.toContain("PO ลูกค้า");
+    }
   });
 
-  it("neither row when both are blank (or only spaces) — no empty block under the box", () => {
-    const { container } = render(paper({ doc: { projectName: "  ", customerPoNo: "" } }));
+  it("no ชื่องาน row when it is blank (or only spaces) — no empty block under the box", () => {
+    const { container } = render(paper({ doc: { projectName: "  " } }));
     expect(original().queryByText("ชื่องาน")).toBeNull();
-    expect(original().queryByText("PO ลูกค้า")).toBeNull();
     expect(container.querySelector(".bn-details-after")).toBeNull();
   });
 
@@ -500,7 +514,7 @@ describe("the note and the signatures", () => {
 
 describe("what is never on the paper", () => {
   it("nothing names FlowAccount — no footer, no credit — in any case", () => {
-    const { container } = render(paper({ voided: false, doc: { customerPoNo: "PO-1" } }));
+    const { container } = render(paper({ voided: false }));
     expect(container.innerHTML).not.toMatch(/flowaccount/i);
     expect(container.textContent).not.toMatch(/flowaccount/i);
     expect(container.textContent).not.toContain("เราใช้");

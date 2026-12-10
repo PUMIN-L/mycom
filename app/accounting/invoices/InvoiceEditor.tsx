@@ -931,6 +931,8 @@ export default function InvoiceEditor({
                 aria-invalid={!!shown.fields.customerPoNo || undefined} readOnly={!ordering && !!draft.salesOrderId}
                 value={draft.customerPoNo} onChange={(e) => set({ customerPoNo: e.target.value })} />
               <Problem id="inv-customerPoNo-error">{shown.fields.customerPoNo}</Problem>
+              {/* The number is kept (list, search, link to the PO) but not printed — the owner, 2026-12-10. Not on the PO form (it IS the PO) nor an outside invoice. */}
+              {!ordering && !external && <p className="mt-1 text-xs text-gray-500">(ไม่แสดงในเอกสาร)</p>}
             </div>
           )}
           {billing ? (

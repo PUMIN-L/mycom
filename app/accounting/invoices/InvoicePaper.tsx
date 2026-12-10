@@ -21,7 +21,6 @@ export interface PaperDocument {
   buyerAddress: string;
   buyerTaxId: string;
   buyerBranch: string;
-  customerPoNo: string;
   projectName: string;
   note: string;
   priceMode: "exclusive" | "inclusive";
@@ -45,9 +44,10 @@ export type InvoicePaperHandle = SheetPaperHandle;
  * The invoice / tax invoice (ใบส่งสินค้า/ใบแจ้งหนี้/ใบกำกับภาษี) on A4, as the
  * owner's FlowAccount sample has it, in blue: the title as the document's kind
  * says it (no spaces round the "/"), the details (เลขที่, วันที่, เครดิต, ครบกำหนด,
- * ผู้ขาย — and, under the box, ชื่องาน and PO ลูกค้า when filled), the items with
+ * ผู้ขาย — and, under the box, ชื่องาน when filled), the items with
  * their description under the name and a serial-number line under a machine, the totals, หมายเหตุ and the two
- * "ในนาม …" signature lines. The sheets themselves — measuring, pagination,
+ * "ในนาม …" signature lines. The customer's PO number is NOT on the paper — it is on the page only, in its
+ * side panel (the owner, 2026-12-10). The sheets themselves — measuring, pagination,
  * the print root, ต้นฉบับ + สำเนา in one print — are the shared SheetPaper's;
  * this file only supplies the words, the figures and the blue.
  *
@@ -120,7 +120,6 @@ export default function InvoicePaper({
   const credit = billingCreditOf({ issueDate: doc.issueDate, dueDate: doc.dueDate, creditDays: doc.creditDays });
   const detailsAfter: SheetPaperRow[] = [];
   if (doc.projectName.trim()) detailsAfter.push({ label: "ชื่องาน", value: doc.projectName.trim() });
-  if (doc.customerPoNo.trim()) detailsAfter.push({ label: "PO ลูกค้า", value: doc.customerPoNo.trim() });
 
   return (
     <SheetPaper

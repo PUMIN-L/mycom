@@ -44,7 +44,7 @@ const PAPERS: [string, () => ReactElement][] = [
         seller={SELLER}
         doc={{
           docNo: "INV2026110001", isTaxInvoice: true, issueDate: "2026-11-19", dueDate: "2026-12-19", creditDays: 30, ...BUYER,
-          customerPoNo: "v v v v", projectName: "", note: "", priceMode: "exclusive", vatRate: 7,
+          projectName: "", note: "", priceMode: "exclusive", vatRate: 7,
           subtotalSatang: 4900000, discountSatang: 0, depositSatang: 0, vatBaseSatang: 4900000, vatSatang: 343000, totalSatang: 5243000,
           lines: [LINE],
         }}

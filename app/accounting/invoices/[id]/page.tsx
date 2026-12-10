@@ -382,6 +382,8 @@ function IssuedView({
   onChanged: () => void;
 }) {
   const external = doc.source === "external";
+  // The customer's PO number is on this page only — never on the paper (the owner, 2026-12-10).
+  const customerPoNo = (doc.customerPoNo || "").trim();
   const [editingReference, setEditingReference] = useState(false);
   const paperRef = useRef<InvoicePaperHandle>(null);
   const [audit, setAudit] = useState<AuditEntry[] | null>(null);
@@ -488,6 +490,16 @@ function IssuedView({
               <>
                 <dt className="text-gray-500">ครบกำหนด</dt>
                 <dd className={`text-right ${status === "overdue" ? "text-red-600 font-semibold" : ""}`}>{formatDisplayDate(doc.dueDate)}</dd>
+              </>
+            )}
+            {customerPoNo && (
+              <>
+                <dt className="text-gray-500">PO ลูกค้า</dt>
+                <dd className="text-right wrap-anywhere" data-testid="invoice-customer-po">
+                  {customerPoNo}
+                  {/* An outside document: we do not know what its original says, so only its own papers are said not to print it. */}
+                  {!external && <span className="block text-xs text-gray-500">(ไม่แสดงในเอกสาร)</span>}
+                </dd>
               </>
             )}
           </dl>

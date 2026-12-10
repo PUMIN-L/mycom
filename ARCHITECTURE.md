@@ -1793,7 +1793,12 @@ see "The old /billing is removed" below). Files:
     else the large 21 pt); under it the copy word "ต้นฉบับ (เอกสารออกเป็นชุด)" /
     "สำเนา (เอกสารออกเป็นชุด)"; the ruled box says เลขที่ ("(ได้เลขตอนออกเอกสาร)" on a draft),
     วันที่, เครดิต, ครบกำหนด (`billingCreditOf`) and ผู้ขาย, and **under** the box
-    ชื่องาน and PO ลูกค้า when filled (`detailsAfter`); the nine columns, an item's
+    ชื่องาน alone when filled (`detailsAfter`) — **the customer's PO number is NOT on the paper**
+    (owner's decision, 2026-12-10): it shows on the page only, in the issued page's side panel as "PO ลูกค้า"
+    (`invoice-customer-po`) with "(ไม่แสดงในเอกสาร)" under it — without that bracket on an outside
+    document — and the editor's field says "(ไม่แสดงในเอกสาร)" under it on an invoice form (not the PO
+    form, not the outside-invoice form); the field, list, search, link to the PO and the Excel files keep it;
+    the nine columns, an item's
     description (schema v62, below) and then a machine's serial numbers as an "S/N: A1, A2"
     line under its name (`detailLines`; the S/N only for a line ticked as a machine), the totals, หมายเหตุ and the signatures "ในนาม {customer}" /
     ผู้รับสินค้า / บริการ and "ในนาม {us}" / ผู้อนุมัติ. The money is

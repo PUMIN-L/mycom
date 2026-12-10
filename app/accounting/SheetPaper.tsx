@@ -59,7 +59,7 @@ export interface SheetPaperProps {
   copyWords: { original: string; duplicate: string } | null;
   /** The rows of the ruled box under the title, in order (label in the accent colour, value in black). */
   details: SheetPaperRow[];
-  /** Rows UNDER the ruled box, in the same label / value columns and with no rules (the invoice's ชื่องาน and PO ลูกค้า). */
+  /** Rows UNDER the ruled box, in the same label / value columns and with no rules (the invoice's ชื่องาน). */
   detailsAfter?: SheetPaperRow[];
   seller: SellerProfile;
   buyer: { name: string; address: string; taxId: string; branch: string };

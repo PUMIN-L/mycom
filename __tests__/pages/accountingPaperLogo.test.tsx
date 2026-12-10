@@ -38,7 +38,7 @@ describe("the company logo on the accounting papers", () => {
         seller={SELLER}
         doc={{
           docNo: "INV2026110009", isTaxInvoice: true, issueDate: "2026-11-19", dueDate: null, creditDays: 0, ...BUYER,
-          customerPoNo: "", projectName: "", note: "", priceMode: "exclusive", vatRate: 7,
+          projectName: "", note: "", priceMode: "exclusive", vatRate: 7,
           subtotalSatang: 100000, discountSatang: 0, depositSatang: 0, vatBaseSatang: 100000, vatSatang: 7000, totalSatang: 107000,
           lines: [{ lineType: "goods", productId: "", name: "ปั๊มน้ำ", qty: 1, unit: "ชิ้น", unitPriceSatang: 100000, discountSatang: 0, isMachine: false, serials: "", warrantyMonths: null, amountSatang: 100000 }],
         }}
