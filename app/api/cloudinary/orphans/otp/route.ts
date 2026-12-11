@@ -1,6 +1,7 @@
 import { randomInt } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { requireAuth, withRoute } from "../../../../lib/apiHelpers";
+import { ApiError, requireAuth, withRoute } from "../../../../lib/apiHelpers";
+import { CLOUDINARY_DELETE_BLOCKED, cloudinaryDeletesAllowed } from "../../../../lib/cloudinaryDeleteGuard";
 import { getContactEmail, setSetting } from "../../../../lib/settingsStore";
 import { isMailConfigured, sendOrphanDeleteOtpEmail } from "../../../../lib/mailer";
 import { claimOtpIssue, otpIssueRefused, resetOtpAttempts } from "../../../../lib/otpAttempts";
@@ -13,16 +14,18 @@ function generateOtp(): string {
 }
 
 /**
- * POST /api/cloudinary/orphans/otp  (admin only)
+ * POST /api/cloudinary/orphans/otp  (admin only, the live site only)
  *
  * Sends a 6-digit OTP to the configured contact email to authorize
- * deletion of orphaned Cloudinary images.
+ * deletion of orphaned Cloudinary images. 403 anywhere but the live site
+ * (nothing could be deleted with the code), before anything else is done.
  * Body: { imageCount: number }
  */
 export const POST = withRoute(
   "ไม่สามารถส่งรหัสยืนยันได้",
   async (request: NextRequest) => {
     await requireAuth();
+    if (!cloudinaryDeletesAllowed()) throw new ApiError(403, CLOUDINARY_DELETE_BLOCKED);
 
     if (!isMailConfigured()) {
       return NextResponse.json(

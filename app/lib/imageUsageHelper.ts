@@ -1,6 +1,7 @@
 import { query } from "./db";
 import { RowDataPacket } from "mysql2";
 import { deleteCloudinaryImage, extractPublicId } from "./cloudinaryHelper";
+import { unreadableImageDataMessage } from "./orphanDelete";
 
 export type ExcludeSource = {
   type: "product" | "content" | "document" | "quotation";
@@ -113,32 +114,78 @@ export async function safeDeleteCloudinaryImages(
 const QUOTATION_PAGE = 100;
 
 /**
+ * A row that may hold pictures could not be read. The scan that lists "unused"
+ * files stops on it instead of skipping the row: a skipped row's pictures look
+ * unused, and "unused" is what the scanner offers to delete. `place` says
+ * where, e.g. `contents c1`, `quotations q1`.
+ */
+export class UnreadableImageDataError extends Error {
+  readonly place: string;
+  constructor(place: string) {
+    super(unreadableImageDataMessage(place));
+    this.name = "UnreadableImageDataError";
+    this.place = place;
+  }
+}
+
+// A file on Cloudinary inside a longer text (a link in a rich-text block, an
+// <img> in its HTML). ASCII only — a Cloudinary address is — so a Thai word
+// written straight after it is not taken along.
+const CLOUDINARY_ADDRESS = /https:\/\/res\.cloudinary\.com\/[A-Za-z0-9\-._~:/?#@!$&*+,;=%]+/g;
+const TRAILING_PUNCTUATION = /[.,;:!?]+$/;
+
+/** Add every Cloudinary address in `text`: the text itself when it is one bare address, and each one inside it. */
+function addCloudinaryAddresses(text: string, urls: Set<string>): void {
+  if (!text.includes("cloudinary.com")) return;
+  if (!/[\s"'<>]/.test(text)) urls.add(text); // one bare address, whatever its form
+  for (const [address] of text.matchAll(CLOUDINARY_ADDRESS)) {
+    urls.add(address);
+    // "…see https://res.cloudinary.com/x/a.jpg." — keep the address without the
+    // sentence's full stop too. Counting one too many as used is the safe side.
+    const trimmed = address.replace(TRAILING_PUNCTUATION, "");
+    if (trimmed !== address) urls.add(trimmed);
+  }
+}
+
+/**
+ * Every Cloudinary address anywhere inside a JSON value, of any shape — an
+ * object where a list was expected, a null block, a field added later. For
+ * every blob whose shape is the client's (a content's blocks, a quotation's
+ * `data`).
+ */
+function collectCloudinaryUrls(value: unknown, urls: Set<string>): void {
+  if (typeof value === "string") {
+    addCloudinaryAddresses(value, urls);
+  } else if (Array.isArray(value)) {
+    for (const v of value) collectCloudinaryUrls(v, urls);
+  } else if (value && typeof value === "object") {
+    for (const v of Object.values(value as Record<string, unknown>)) collectCloudinaryUrls(v, urls);
+  }
+}
+
+/**
+ * A JSON column's value: already parsed (mysql2 parses JSON columns), or JSON
+ * text. NULL holds no pictures. Text that is not JSON is unreadable (`place`).
+ */
+function readJson(value: unknown, place: string): unknown {
+  if (typeof value !== "string") return value;
+  try {
+    return JSON.parse(value);
+  } catch {
+    throw new UnreadableImageDataError(place);
+  }
+}
+
+/**
  * Collect every Cloudinary URL currently referenced anywhere in the database
  * (products, documents, contents, quotations). Returns a
  * Set for O(1) lookup.
+ *
+ * Throws {@link UnreadableImageDataError} when a content's blocks or a
+ * quotation's data cannot be read — see there.
  */
 export async function getAllUsedImageUrls(): Promise<Set<string>> {
   const urls = new Set<string>();
-
-  // Every Cloudinary URL anywhere inside a JSON value — for the blobs whose
-  // shape is the client's (a quotation's `data`).
-  const collectCloudinaryUrls = (value: unknown): void => {
-    if (typeof value === "string") {
-      if (value.includes("cloudinary.com")) urls.add(value);
-      return;
-    }
-    if (Array.isArray(value)) {
-      for (const v of value) collectCloudinaryUrls(v);
-      return;
-    }
-    if (value && typeof value === "object") {
-      for (const v of Object.values(value as Record<string, unknown>)) collectCloudinaryUrls(v);
-    }
-  };
-  const parsedJson = (value: unknown): unknown => {
-    if (typeof value !== "string") return value;
-    try { return JSON.parse(value); } catch { return null; /* skip malformed */ }
-  };
 
   // 1. Product thumbnails
   const [productRows] = await query<RowDataPacket[]>(
@@ -157,27 +204,14 @@ export async function getAllUsedImageUrls(): Promise<Set<string>> {
     if (row.coverUrl && row.coverUrl.includes("cloudinary.com")) urls.add(row.coverUrl);
   }
 
-  // 3. Content block images (imageUrl + imageUrls[] inside JSON blocks)
+  // 3. Content blocks — the same deep walk as the quotations: a block's
+  // `imageUrl` / `imageUrls[]`, but also any other field, and a link inside a
+  // text block.
   const [contentRows] = await query<RowDataPacket[]>(
-    "SELECT blocks FROM contents WHERE blocks IS NOT NULL"
+    "SELECT id, blocks FROM contents WHERE blocks IS NOT NULL"
   );
   for (const row of contentRows) {
-    let blocks: any[] = [];
-    if (typeof row.blocks === "string") {
-      try { blocks = JSON.parse(row.blocks); } catch { /* skip malformed */ }
-    } else if (Array.isArray(row.blocks)) {
-      blocks = row.blocks;
-    }
-    for (const b of blocks) {
-      if (typeof b.imageUrl === "string" && b.imageUrl.includes("cloudinary.com")) {
-        urls.add(b.imageUrl);
-      }
-      if (Array.isArray(b.imageUrls)) {
-        for (const u of b.imageUrls) {
-          if (typeof u === "string" && u.includes("cloudinary.com")) urls.add(u);
-        }
-      }
-    }
+    collectCloudinaryUrls(readJson(row.blocks, `contents ${row.id}`), urls);
   }
 
   // 4. Quotations: the images uploaded for the quote (`uploadedImages`) AND
@@ -191,9 +225,9 @@ export async function getAllUsedImageUrls(): Promise<Set<string>> {
       [after, QUOTATION_PAGE]
     );
     for (const row of quotRows) {
-      const imgs = parsedJson(row.uploadedImages);
-      if (Array.isArray(imgs)) collectCloudinaryUrls(imgs.filter((u) => typeof u === "string"));
-      collectCloudinaryUrls(parsedJson(row.data));
+      const place = `quotations ${row.id}`;
+      collectCloudinaryUrls(readJson(row.uploadedImages, place), urls);
+      collectCloudinaryUrls(readJson(row.data, place), urls);
     }
     if (quotRows.length < QUOTATION_PAGE) break;
     after = String(quotRows[quotRows.length - 1].id);

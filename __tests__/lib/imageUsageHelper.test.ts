@@ -19,6 +19,7 @@ import {
   safeDeleteCloudinaryImage,
   safeDeleteCloudinaryImages,
   getAllUsedImageUrls,
+  UnreadableImageDataError,
 } from '@/app/lib/imageUsageHelper';
 
 const URL_A = 'https://res.cloudinary.com/demo/image/upload/v1/a.jpg';
@@ -214,15 +215,148 @@ describe('getAllUsedImageUrls', () => {
     expect(urls.has('https://res.cloudinary.com/x/parsed-quote.jpg')).toBe(true);
   });
 
-  it('does not crash on malformed JSON — degrades to skipping that row', async () => {
+  // Skipping a row whose JSON cannot be read made THAT page's pictures look
+  // unused — and "unused" is what the scanner offers to delete. So it stops.
+  it('STOPS on a content whose blocks cannot be read — naming the place', async () => {
     vi.mocked(query)
-      .mockResolvedValueOnce([[]] as any)
-      .mockResolvedValueOnce([[]] as any)
-      .mockResolvedValueOnce([[{ blocks: 'not-valid-json{' }]] as any)
-      .mockResolvedValueOnce([[{ id: 'q', uploadedImages: 'not-valid-json{', data: 'not-valid-json{' }]] as any);
+      .mockResolvedValueOnce([[]] as never)
+      .mockResolvedValueOnce([[]] as never)
+      .mockResolvedValueOnce([[{ id: 'c1', blocks: 'not-valid-json{' }]] as never);
 
+    const error = await getAllUsedImageUrls().catch((e) => e);
+    expect(error).toBeInstanceOf(UnreadableImageDataError);
+    expect(error.place).toBe('contents c1');
+  });
+
+  it('STOPS on a quotation whose data or uploadedImages cannot be read — naming the place', async () => {
+    const run = async (row: Record<string, unknown>) => {
+      vi.mocked(query)
+        .mockResolvedValueOnce([[]] as never)
+        .mockResolvedValueOnce([[]] as never)
+        .mockResolvedValueOnce([[]] as never)
+        .mockResolvedValueOnce([[row]] as never);
+      return getAllUsedImageUrls().catch((e) => e);
+    };
+    const badData = await run({ id: 'q1', uploadedImages: '[]', data: 'not-valid-json{' });
+    expect(badData).toBeInstanceOf(UnreadableImageDataError);
+    expect(badData.place).toBe('quotations q1');
+    const badUploads = await run({ id: 'q2', uploadedImages: 'not-valid-json{', data: '{}' });
+    expect(badUploads).toBeInstanceOf(UnreadableImageDataError);
+    expect(badUploads.place).toBe('quotations q2');
+  });
+
+  it('the error says which place, in Thai', async () => {
+    const error = new UnreadableImageDataError('contents c1');
+    expect(error).toBeInstanceOf(Error);
+    expect(error.place).toBe('contents c1');
+    expect(error.message).toContain('contents c1');
+    expect(error.message).toMatch(/[฀-๿]/);
+  });
+
+  it('NULL is not unreadable — it simply holds no pictures', async () => {
+    vi.mocked(query)
+      .mockResolvedValueOnce([[]] as never)
+      .mockResolvedValueOnce([[]] as never)
+      .mockResolvedValueOnce([[{ id: 'c-null', blocks: null }]] as never)
+      .mockResolvedValueOnce([[{ id: 'q-null', uploadedImages: null, data: null }]] as never);
+    expect((await getAllUsedImageUrls()).size).toBe(0);
+  });
+
+  it('reads the content\'s id with its blocks (so an unreadable one can be named)', async () => {
+    vi.mocked(query).mockResolvedValue([[]] as never);
+    await getAllUsedImageUrls();
+    const contentSql = vi.mocked(query).mock.calls.map((c) => String(c[0])).find((s) => s.includes('FROM contents'))!;
+    expect(contentSql).toMatch(/SELECT\s+id\s*,\s*blocks/);
+  });
+
+  // The blocks of a content are read with the same deep walk the quotations
+  // use — whatever shape a block has, and whatever field is added later.
+  it('contents: finds a picture in ANY field of ANY block, not only imageUrl / imageUrls', async () => {
+    vi.mocked(query)
+      .mockResolvedValueOnce([[]] as never)
+      .mockResolvedValueOnce([[]] as never)
+      .mockResolvedValueOnce([
+        [
+          {
+            id: 'c1',
+            blocks: [
+              null,
+              'a stray string',
+              7,
+              { type: 'video', poster: 'https://res.cloudinary.com/x/image/upload/v1/poster.jpg' },
+              { type: 'carousel', slides: [{ pic: { src: 'https://res.cloudinary.com/x/image/upload/v1/slide.jpg' } }] },
+            ],
+          },
+        ],
+      ] as never)
+      .mockResolvedValueOnce([[]] as never);
     const urls = await getAllUsedImageUrls();
-    expect(urls.size).toBe(0);
+    expect([...urls].sort()).toEqual([
+      'https://res.cloudinary.com/x/image/upload/v1/poster.jpg',
+      'https://res.cloudinary.com/x/image/upload/v1/slide.jpg',
+    ]);
+  });
+
+  it('contents: blocks that are an object instead of a list are still walked', async () => {
+    vi.mocked(query)
+      .mockResolvedValueOnce([[]] as never)
+      .mockResolvedValueOnce([[]] as never)
+      .mockResolvedValueOnce([
+        [{ id: 'c1', blocks: JSON.stringify({ hero: { imageUrl: 'https://res.cloudinary.com/x/image/upload/v1/hero.jpg' } }) }],
+      ] as never)
+      .mockResolvedValueOnce([[]] as never);
+    expect([...(await getAllUsedImageUrls())]).toEqual(['https://res.cloudinary.com/x/image/upload/v1/hero.jpg']);
+  });
+
+  it('a link inside a longer text (a rich-text block) is found — not only a string that is a whole address', async () => {
+    vi.mocked(query)
+      .mockResolvedValueOnce([[]] as never)
+      .mockResolvedValueOnce([[]] as never)
+      .mockResolvedValueOnce([
+        [
+          {
+            id: 'c1',
+            blocks: [
+              {
+                type: 'text',
+                content:
+                  '<p>ดูรูปที่ https://res.cloudinary.com/x/image/upload/v1/in-text.jpg นะครับ</p>' +
+                  '<img src="https://res.cloudinary.com/x/image/upload/v1/inline.png" alt="x"/>',
+              },
+            ],
+          },
+        ],
+      ] as never)
+      .mockResolvedValueOnce([
+        [{ id: 'q1', uploadedImages: '[]', data: JSON.stringify({ note: 'Photo: https://res.cloudinary.com/x/image/upload/v1/in-quote.jpg, see it.' }) }],
+      ] as never);
+    const urls = await getAllUsedImageUrls();
+    expect(urls.has('https://res.cloudinary.com/x/image/upload/v1/in-text.jpg')).toBe(true);
+    expect(urls.has('https://res.cloudinary.com/x/image/upload/v1/inline.png')).toBe(true);
+    expect(urls.has('https://res.cloudinary.com/x/image/upload/v1/in-quote.jpg')).toBe(true);
+    // The whole sentence is not stored as if it were an address.
+    expect([...urls].every((u) => u.startsWith('https://res.cloudinary.com/') && !/\s/.test(u))).toBe(true);
+  });
+
+  it('a link at the end of a sentence is kept both with and without the full stop', async () => {
+    vi.mocked(query)
+      .mockResolvedValueOnce([[]] as never)
+      .mockResolvedValueOnce([[]] as never)
+      .mockResolvedValueOnce([
+        [{ id: 'c1', blocks: [{ type: 'text', content: 'See https://res.cloudinary.com/x/image/upload/v1/end.jpg.' }] }],
+      ] as never)
+      .mockResolvedValueOnce([[]] as never);
+    const urls = await getAllUsedImageUrls();
+    expect(urls.has('https://res.cloudinary.com/x/image/upload/v1/end.jpg')).toBe(true);
+  });
+
+  it('text that merely mentions cloudinary.com, with no address, adds nothing', async () => {
+    vi.mocked(query)
+      .mockResolvedValueOnce([[]] as never)
+      .mockResolvedValueOnce([[]] as never)
+      .mockResolvedValueOnce([[{ id: 'c1', blocks: [{ type: 'text', content: 'ไฟล์เก็บที่ cloudinary.com ครับ' }] }]] as never)
+      .mockResolvedValueOnce([[]] as never);
+    expect((await getAllUsedImageUrls()).size).toBe(0);
   });
 
   it('collects the catalog image a quotation line item carries in data, not just uploadedImages', async () => {
@@ -266,20 +400,21 @@ describe('getAllUsedImageUrls', () => {
     for (const [, params] of pages) expect((params as unknown[])[1]).toBe(100);
   });
 
-  it('a quotation with malformed data is skipped, not fatal', async () => {
+  it('a quotation with malformed data stops the read — it is not skipped', async () => {
     vi.mocked(query)
       .mockResolvedValueOnce([[]] as never)
       .mockResolvedValueOnce([[]] as never)
       .mockResolvedValueOnce([[]] as never)
       .mockResolvedValueOnce([
         [
-          { id: 'quo-bad', uploadedImages: 'not-json{', data: 'not-json{' },
           { id: 'quo-ok', uploadedImages: '["https://res.cloudinary.com/x/ok.jpg"]', data: '{}' },
+          { id: 'quo-bad', uploadedImages: 'not-json{', data: 'not-json{' },
         ],
       ] as never);
 
-    const urls = await getAllUsedImageUrls();
-    expect([...urls]).toEqual(['https://res.cloudinary.com/x/ok.jpg']);
+    const error = await getAllUsedImageUrls().catch((e) => e);
+    expect(error).toBeInstanceOf(UnreadableImageDataError);
+    expect(error.place).toBe('quotations quo-bad');
   });
 
   it('ignores non-Cloudinary URLs everywhere', async () => {

@@ -1,8 +1,9 @@
 // @vitest-environment node
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { NextRequest } from 'next/server';
 import { POST } from '@/app/api/upload/route';
 import { DELETE } from '@/app/api/upload/delete/route';
+import { CLOUDINARY_DELETE_BLOCKED } from '@/app/lib/cloudinaryDeleteGuard';
 
 // Both routes go through cloudinaryHelper — keep Cloudinary inert.
 vi.mock('@/app/lib/cloudinaryHelper', () => ({
@@ -129,6 +130,44 @@ describe('Upload API Route', () => {
   });
 
   describe('DELETE /api/upload/delete', () => {
+    // Only the live site deletes from Cloudinary (lib/cloudinaryDeleteGuard.ts).
+    beforeEach(() => {
+      vi.stubEnv('VERCEL_ENV', 'production');
+    });
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    describe('guard 1 — not on the live site', () => {
+      it.each(['preview', 'development', '', undefined])(
+        '403 with the Thai reason, and nothing is checked or deleted (VERCEL_ENV=%j)',
+        async (env) => {
+          vi.stubEnv('VERCEL_ENV', env);
+          vi.mocked(getSession).mockResolvedValue(adminSession);
+          vi.mocked(safeDeleteCloudinaryImage).mockResolvedValue(true);
+
+          const res = await DELETE(deleteRequest({ imageUrl: 'https://res.cloudinary.com/demo/image/upload/v1/pic.png' }));
+          expect(res.status).toBe(403);
+          expect((await res.json()).error).toBe(CLOUDINARY_DELETE_BLOCKED);
+          expect(safeDeleteCloudinaryImage).not.toHaveBeenCalled();
+        }
+      );
+
+      it('comes before the body is read: even a request with no imageUrl is 403, not 400', async () => {
+        vi.stubEnv('VERCEL_ENV', 'preview');
+        vi.mocked(getSession).mockResolvedValue(adminSession);
+        expect((await DELETE(deleteRequest({}))).status).toBe(403);
+      });
+
+      it('a visitor who is not logged in is told 401, not 403', async () => {
+        vi.stubEnv('VERCEL_ENV', 'preview');
+        vi.mocked(getSession).mockResolvedValue(null);
+        const res = await DELETE(deleteRequest({ imageUrl: 'https://res.cloudinary.com/x.png' }));
+        expect(res.status).toBe(401);
+        expect((await res.json()).error).toBe('Unauthorized');
+      });
+    });
+
     it('rejects anonymous callers with 401 (real requireAuth path)', async () => {
       vi.mocked(getSession).mockResolvedValue(null);
 

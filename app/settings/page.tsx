@@ -10,7 +10,7 @@ import TwoFactorSettings from "../components/TwoFactorSettings";
 import PasswordSettings from "../components/PasswordSettings";
 import LoginHistorySettings from "../components/LoginHistorySettings";
 import MissingImagesScanner from "../components/MissingImagesScanner";
-import { ORPHAN_DELETE_MAX } from "../lib/orphanDelete";
+import { ORPHAN_DELETE_MAX, ORPHAN_MIN_AGE_DAYS } from "../lib/orphanDelete";
 
 interface OrphanAsset {
   publicId: string;
@@ -352,7 +352,16 @@ export default function SettingsPage() {
 
   // Orphan Scanner State
   const [orphans, setOrphans] = useState<OrphanAsset[]>([]);
-  const [orphanStats, setOrphanStats] = useState<{ total: number; inUse: number; orphanCount: number } | null>(null);
+  const [orphanStats, setOrphanStats] = useState<{
+    total: number;
+    inUse: number;
+    orphanCount: number;
+    /** Unused-looking files uploaded less than ORPHAN_MIN_AGE_DAYS ago — counted, never listed. */
+    recentCount: number;
+  } | null>(null);
+  // Why the server refused the scan (not the live site, most files look unused,
+  // a row of the database unreadable) — shown in a box, with no numbers at all.
+  const [orphanScanError, setOrphanScanError] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
   const [scanned, setScanned] = useState(false);
   const [selectedOrphans, setSelectedOrphans] = useState<Set<string>>(new Set());
@@ -367,13 +376,30 @@ export default function SettingsPage() {
     setScanned(false);
     setOrphans([]);
     setOrphanStats(null);
+    setOrphanScanError(null);
     setSelectedOrphans(new Set());
     try {
       const res = await fetch("/api/cloudinary/orphans");
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) {
+        // A refusal the server explains (403 not the live site, 409 most files
+        // look unused / unreadable data) is shown in full, in a box. A lapsed
+        // session (401) or an answer without a reason is the usual toast.
+        const refused = await res.json().catch(() => null);
+        if (res.status !== 401 && typeof refused?.error === "string" && refused.error) {
+          setOrphanScanError(refused.error);
+          showToast(refused.error, "error");
+          return;
+        }
+        throw new Error(`HTTP ${res.status}`);
+      }
       const data = await res.json();
       setOrphans(data.orphans ?? []);
-      setOrphanStats({ total: data.total, inUse: data.inUse, orphanCount: data.orphanCount });
+      setOrphanStats({
+        total: data.total,
+        inUse: data.inUse,
+        orphanCount: data.orphanCount,
+        recentCount: Number(data.recentCount) || 0,
+      });
       setScanned(true);
     } catch {
       showToast("สแกนไม่สำเร็จ กรุณาลองใหม่", "error");
@@ -464,6 +490,7 @@ export default function SettingsPage() {
       setOrphanStats((prev) =>
         prev
           ? {
+              ...prev,
               total: prev.total - deletedIds.length,
               inUse: prev.inUse + skippedIds.length,
               orphanCount: prev.orphanCount - settled.size,
@@ -923,22 +950,40 @@ export default function SettingsPage() {
             )}
           </button>
 
+          {/* The server refused the scan — its reason, in full, and nothing else */}
+          {orphanScanError && (
+            <div
+              role="alert"
+              data-testid="orphan-scan-error"
+              className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2"
+            >
+              {orphanScanError}
+            </div>
+          )}
+
           {/* Stats */}
           {orphanStats && scanned && (
-            <div className="grid grid-cols-3 gap-3 text-center">
-              <div className="p-3 bg-gray-50 rounded-lg">
-                <div className="text-2xl font-bold text-gray-800">{orphanStats.total}</div>
-                <div className="text-xs text-gray-500">ทั้งหมดใน Cloudinary</div>
+            <>
+              <div className="grid grid-cols-3 gap-3 text-center">
+                <div className="p-3 bg-gray-50 rounded-lg">
+                  <div className="text-2xl font-bold text-gray-800">{orphanStats.total}</div>
+                  <div className="text-xs text-gray-500">ทั้งหมดใน Cloudinary</div>
+                </div>
+                <div className="p-3 bg-green-50 rounded-lg">
+                  <div className="text-2xl font-bold text-green-700">{orphanStats.inUse}</div>
+                  <div className="text-xs text-green-600">ใช้งานอยู่</div>
+                </div>
+                <div className="p-3 bg-red-50 rounded-lg">
+                  <div className="text-2xl font-bold text-red-700">{orphanStats.orphanCount}</div>
+                  <div className="text-xs text-red-600">ไม่ได้ใช้งาน</div>
+                </div>
               </div>
-              <div className="p-3 bg-green-50 rounded-lg">
-                <div className="text-2xl font-bold text-green-700">{orphanStats.inUse}</div>
-                <div className="text-xs text-green-600">ใช้งานอยู่</div>
-              </div>
-              <div className="p-3 bg-red-50 rounded-lg">
-                <div className="text-2xl font-bold text-red-700">{orphanStats.orphanCount}</div>
-                <div className="text-xs text-red-600">ไม่ได้ใช้งาน</div>
-              </div>
-            </div>
+              {orphanStats.recentCount > 0 && (
+                <p className="text-xs text-gray-500 text-center">
+                  {`อัปโหลดไม่ถึง ${ORPHAN_MIN_AGE_DAYS} วัน: ${orphanStats.recentCount} ไฟล์ (ยังไม่นับว่าไม่ได้ใช้)`}
+                </p>
+              )}
+            </>
           )}
 
           {/* No orphans */}

@@ -1,5 +1,7 @@
 import { v2 as cloudinary } from "cloudinary";
 import type { ContentData } from "./types";
+import { CLOUDINARY_DELETE_BLOCKED, cloudinaryDeletesAllowed } from "./cloudinaryDeleteGuard";
+import { UPLOAD_FOLDER } from "./uploadLimits";
 
 cloudinary.config({
   cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
@@ -13,7 +15,7 @@ cloudinary.config({
  */
 export function uploadImage(
   buffer: Buffer,
-  folder = "samples/mycom",
+  folder = UPLOAD_FOLDER,
   resourceType: "auto" | "image" | "raw" | "video" = "auto",
   publicId?: string
 ): Promise<string> {
@@ -125,22 +127,41 @@ export async function missingCloudinaryImages(imageUrls: string[]): Promise<stri
 }
 
 /**
+ * The ONE place that sends a delete to Cloudinary — every other deleter (a
+ * showcase page, a product, a quotation, the unused-picture scanner) comes
+ * through here, so the guard below cannot be walked round.
+ * __tests__/cloudinaryDeleteSource.test.ts fails when a second one appears.
+ *
+ * It THROWS, sending nothing, when this deployment may not delete from
+ * Cloudinary (anything but the live site — lib/cloudinaryDeleteGuard.ts). On
+ * success it answers Cloudinary's own result word: "ok", "not found", …
+ */
+export async function destroyCloudinaryAsset(publicId: string, resourceType: string): Promise<string> {
+  if (!cloudinaryDeletesAllowed()) throw new Error(CLOUDINARY_DELETE_BLOCKED);
+  const result = await cloudinary.uploader.destroy(publicId, { resource_type: resourceType });
+  return String(result?.result ?? "unknown");
+}
+
+/**
  * Delete a single asset from Cloudinary by its URL.
- * Returns true if deleted (or already gone), false otherwise.
+ * Returns true if deleted (or already gone), false otherwise — and false, with
+ * nothing sent, anywhere but the live site.
  */
 export async function deleteCloudinaryImage(imageUrl: string): Promise<boolean> {
   const resourceType = detectResourceType(imageUrl);
   // Raw assets (e.g. PDFs) store the extension as part of the public_id, so it
   // must be preserved; images store the public_id without an extension. The
-  // destroy call must also target the correct resource_type, otherwise the
+  // delete call must also target the correct resource_type, otherwise the
   // asset is never actually removed.
   const publicId = extractPublicId(imageUrl, resourceType === "raw");
   if (!publicId) return false;
+  if (!cloudinaryDeletesAllowed()) {
+    console.warn(`Cloudinary delete skipped (${publicId}): ${CLOUDINARY_DELETE_BLOCKED}`);
+    return false;
+  }
   try {
-    const result = await cloudinary.uploader.destroy(publicId, {
-      resource_type: resourceType,
-    });
-    return result.result === "ok" || result.result === "not found";
+    const result = await destroyCloudinaryAsset(publicId, resourceType);
+    return result === "ok" || result === "not found";
   } catch (err) {
     console.error("Cloudinary delete error:", err);
     return false;
@@ -201,7 +222,7 @@ export interface CloudinaryAsset {
  * Scans both `image` and `raw` resource types so PDFs are included.
  */
 export async function listAllCloudinaryAssets(
-  folder = "samples/mycom"
+  folder = UPLOAD_FOLDER
 ): Promise<CloudinaryAsset[]> {
   const assets: CloudinaryAsset[] = [];
 

@@ -23,11 +23,13 @@ import {
   extractPublicId,
   deleteCloudinaryImage,
   deleteCloudinaryImages,
+  destroyCloudinaryAsset,
   collectContentImageUrls,
   getPdfCoverUrl,
   isCloudinaryImageMissing,
   missingCloudinaryImages,
 } from '@/app/lib/cloudinaryHelper';
+import { CLOUDINARY_DELETE_BLOCKED } from '@/app/lib/cloudinaryDeleteGuard';
 import type { ContentData } from '@/app/lib/types';
 
 const uploadStreamMock = cloudinary.uploader.upload_stream as unknown as Mock;
@@ -49,6 +51,12 @@ function stubUploadStream(error: unknown, result: unknown) {
 describe('cloudinaryHelper', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // Only the live site deletes from Cloudinary (lib/cloudinaryDeleteGuard.ts);
+    // the blocked cases below say so themselves.
+    vi.stubEnv('VERCEL_ENV', 'production');
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
   });
 
   describe('extractPublicId', () => {
@@ -315,6 +323,72 @@ describe('cloudinaryHelper', () => {
     it('resolves and calls nothing for an empty array', async () => {
       await expect(deleteCloudinaryImages([])).resolves.toBeUndefined();
       expect(destroyMock).not.toHaveBeenCalled();
+    });
+  });
+
+  // The one place that talks to Cloudinary's delete. Everything that deletes —
+  // a showcase page, a product, the unused-picture scanner — goes through it.
+  describe('destroyCloudinaryAsset', () => {
+    it('sends one destroy call and answers Cloudinary\'s own result word', async () => {
+      destroyMock.mockResolvedValue({ result: 'ok' });
+      expect(await destroyCloudinaryAsset('samples/mycom/a', 'image')).toBe('ok');
+      expect(destroyMock).toHaveBeenCalledTimes(1);
+      expect(destroyMock).toHaveBeenCalledWith('samples/mycom/a', { resource_type: 'image' });
+
+      destroyMock.mockResolvedValue({ result: 'not found' });
+      expect(await destroyCloudinaryAsset('samples/mycom/b.pdf', 'raw')).toBe('not found');
+      expect(destroyMock).toHaveBeenLastCalledWith('samples/mycom/b.pdf', { resource_type: 'raw' });
+    });
+
+    it('lets Cloudinary\'s failure through', async () => {
+      destroyMock.mockRejectedValue(new Error('network down'));
+      await expect(destroyCloudinaryAsset('a', 'image')).rejects.toThrow('network down');
+    });
+
+    it.each(['preview', 'development', '', undefined])(
+      'THROWS and sends nothing when deletes are not allowed (VERCEL_ENV=%j)',
+      async (env) => {
+        vi.stubEnv('VERCEL_ENV', env);
+        await expect(destroyCloudinaryAsset('samples/mycom/a', 'image')).rejects.toThrow(CLOUDINARY_DELETE_BLOCKED);
+        expect(destroyMock).not.toHaveBeenCalled();
+      }
+    );
+  });
+
+  describe('deleteCloudinaryImage — where deletes are not allowed', () => {
+    const URL = 'https://res.cloudinary.com/demo/image/upload/v1/samples/mycom/pic.jpg';
+
+    it.each(['preview', 'development', undefined])(
+      'answers false, sends nothing and warns once (VERCEL_ENV=%j)',
+      async (env) => {
+        vi.stubEnv('VERCEL_ENV', env);
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+        expect(await deleteCloudinaryImage(URL)).toBe(false);
+
+        expect(destroyMock).not.toHaveBeenCalled();
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(String(warn.mock.calls[0].join(' '))).toContain(CLOUDINARY_DELETE_BLOCKED);
+        expect(error).not.toHaveBeenCalled(); // a refusal is not a crash
+        warn.mockRestore();
+        error.mockRestore();
+      }
+    );
+
+    it('deleteCloudinaryImages sends nothing for any of them', async () => {
+      vi.stubEnv('VERCEL_ENV', 'preview');
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      await deleteCloudinaryImages([URL, URL.replace('pic', 'pic2')]);
+      expect(destroyMock).not.toHaveBeenCalled();
+      warn.mockRestore();
+    });
+
+    it('on the live site it deletes exactly as before', async () => {
+      vi.stubEnv('VERCEL_ENV', 'production');
+      destroyMock.mockResolvedValue({ result: 'ok' });
+      expect(await deleteCloudinaryImage(URL)).toBe(true);
+      expect(destroyMock).toHaveBeenCalledWith('samples/mycom/pic', { resource_type: 'image' });
     });
   });
 });

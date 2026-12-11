@@ -81,6 +81,8 @@ app/
 │   ├── session.ts        JWT encrypt/decrypt + cookie helpers (server-only).
 │   ├── apiHelpers.ts     ⭐ withRoute / requireAuth / jsonError / ApiError + CSRF guard.
 │   ├── cloudinaryHelper.ts  upload / delete / collect-image-urls / pdf-cover.
+│   ├── cloudinaryDeleteGuard.ts  cloudinaryDeletesAllowed() — only VERCEL_ENV=production deletes (§7).
+│   ├── orphanScan.ts     scanOrphans() — the unused-picture scan + its guards (§7).
 │   ├── sanitizeHtml.ts   ⭐ sanitizeRichText — pure-JS HTML sanitizer (see §5).
 │   ├── mailer.ts         SMTP send (contact + recipient-change), isMailConfigured.
 │   ├── localize.ts       Pick `field_<lang>` with fallback.
@@ -752,7 +754,10 @@ All in [`app/lib/cloudinaryHelper.ts`](./app/lib/cloudinaryHelper.ts):
 - `uploadImage(buffer)` — upload, returns the secure URL. PDFs are uploaded twice
   in the upload route: once as `image` (for cover previews) and once as `raw`
   (for the actual document).
-- `deleteCloudinaryImage(url)` / `deleteCloudinaryImages(urls)`.
+- `deleteCloudinaryImage(url)` / `deleteCloudinaryImages(urls)` — both end in
+  `destroyCloudinaryAsset(publicId, resourceType)`, **the one function in the
+  whole app that sends a delete to Cloudinary** (see "Mass-deletion guards"
+  below).
 - `getPdfCoverUrl(pdfUrl)` — derive a `.jpg` cover from a PDF URL.
 - `collectContentImageUrls(content)` — collects **both** a block's singular
   `imageUrl` (`image` / `text-image` blocks) **and** its `imageUrls[]` array
@@ -784,30 +789,82 @@ catalog carries a **copy** of the product's image URL in `quotations.data`
 (`imageUrl: p.image, imageUploaded: false`), and `uploadedImages` does not
 list it. So `isCloudinaryImageInUse` searches both quotation columns, and
 `getAllUsedImageUrls` collects every URL inside `data`, reading a page of
-quotations at a time. (The old billing documents were covered the same way
-until they went, schema v55.) Anything new that stores an image URL
+quotations at a time — and a content's `blocks` are read with that same deep
+walk (any shape: an object, a null block, a field added later; a
+`https://res.cloudinary.com/…` link inside a longer text, e.g. a rich-text
+block, is taken out of it). (The old billing documents were covered the same
+way until they went, schema v55.) Anything new that stores an image URL
 has to be added to both functions in `app/lib/imageUsageHelper.ts` — and to
 `listImageReferences` below (`__tests__/lib/imageReferences.test.ts` fails when
 the two disagree).
 
 **Orphan scanner (/settings → "Cloudinary Orphan Scanner")** lists the files
 on Cloudinary that `getAllUsedImageUrls` finds nowhere and deletes a selection
-with an emailed code. One delete takes at most `ORPHAN_DELETE_MAX` (50,
+with an emailed code. The scan itself is ONE function,
+[`lib/orphanScan.ts`](./app/lib/orphanScan.ts) `scanOrphans()` — it lists
+Cloudinary FIRST, then reads the database (a picture saved in between is then
+seen as used), matches by `secure_url` / public id (with and without its
+extension), and applies the guards below. `GET /api/cloudinary/orphans` answers
+`{ total, inUse, recentCount, orphanCount, orphans }` (`inUse` = total − unused;
+a file under 7 days old is neither); `DELETE` runs `scanOrphans()` again after
+the emailed code is accepted: a file in use or under 7 days old → `skippedIds`;
+among the unused → destroyed, with the resource type **Cloudinary lists** (the
+request's is ignored); no longer on Cloudinary → counted as deleted without a
+call, but only for an id inside `samples/mycom/` (`UPLOAD_FOLDER`) — any other
+id is an error `"…: ไม่ใช่ไฟล์ของเว็บนี้"` and nothing is sent. Both handlers
+`maxDuration = 60`. One delete takes at most `ORPHAN_DELETE_MAX` (50,
 [`lib/orphanDelete.ts`](./app/lib/orphanDelete.ts)). The route **refuses** a
 longer list (400) before comparing or using up the code. It used to take the
 first 50 and answer "deleted 50", while the screen dropped every selected file
 from its list — the rest stayed on Cloudinary unseen. The answer names
-`deletedIds`, `skippedIds` (in use again) and `errors`, and the screen removes
-only the first two; "เลือกทั้งหมด" selects the first 50.
+`deletedIds`, `skippedIds` (in use again, or too new) and `errors`, and the
+screen removes only the first two; "เลือกทั้งหมด" selects the first 50.
+
+**Mass-deletion guards** (2026-12-10 — so the loss below cannot repeat; guards
+only, no recovery, no daily check):
+1. **Only the live site deletes** —
+   [`lib/cloudinaryDeleteGuard.ts`](./app/lib/cloudinaryDeleteGuard.ts)
+   `cloudinaryDeletesAllowed()` is `process.env.VERCEL_ENV === "production"`,
+   read at call time (a preview, a local run, a test and an unset variable all
+   say no). "Unused" is judged against whichever database the app is connected
+   to, and a test site on a test database with the same Cloudinary keys sees
+   every live picture as unused. `destroyCloudinaryAsset` THROWS (nothing sent)
+   when it says no; `deleteCloudinaryImage` answers false with one
+   `console.warn`; `DELETE /api/upload/delete`, `GET`/`DELETE
+   /api/cloudinary/orphans` and `POST /api/cloudinary/orphans/otp` answer 403
+   `CLOUDINARY_DELETE_BLOCKED` straight after `requireAuth()`. (A product or
+   page deleted on a preview therefore leaves its pictures on Cloudinary.)
+2. **An abnormal share looks unused → refuse** — `tooManyUnused(total,
+   unused)` is `unused * 2 > total` (exactly half is fine; no files is not
+   abnormal), recent files counted as unused. Scan and delete answer 409.
+3. **Unreadable data → stop** — `getAllUsedImageUrls` throws
+   `UnreadableImageDataError(place)` (`contents c1`, `quotations q1`) instead
+   of skipping a row whose JSON it cannot parse (a skipped row's pictures look
+   unused). NULL is not unreadable. `listImageReferences` (which deletes
+   nothing) keeps skipping.
+4. **A file under 7 days old is never "unused"** — `ORPHAN_MIN_AGE_DAYS`,
+   `isRecentUpload(createdAt, now)` (a missing or unreadable date counts as
+   recent): a picture uploaded on a form not saved yet is in no database.
+- **Do not add another delete.** `__tests__/cloudinaryDeleteSource.test.ts`
+  reads `app/` and fails on a second `uploader.destroy(`, on any
+  `delete_resources` / `delete_folder` / `delete_all_resources`, or on another
+  file importing the `cloudinary` package — a bypass would walk round all four.
 
 **Missing-image scan (/settings → "ตรวจหารูปที่หาย")** — which pages show a
-picture or PDF whose file is gone from Cloudinary. ⚠️ Why it exists: until
-2026-08-12 the showcase editor deleted a file the moment ✕ or "replace" was
-pressed — before the page was saved and without checking anything else used
-it (Aug 10–12 it checked, but excluded the page being edited). A cancelled edit
-kept pointing at a file that no longer existed; Cloudinary answers such a URL
-with 404 `x-cld-error: Resource not found`. Those files cannot come back from
-the app; the scan finds the pages to re-upload them on.
+picture or PDF whose file is gone from Cloudinary. ⚠️ Why it exists: pictures
+on public pages were found gone from Cloudinary. Two causes, one proven and
+one not. (1) Until 2026-08-12 the showcase editor deleted a file the moment ✕
+or "replace" was pressed — before the page was saved and without checking
+anything else used it (Aug 10–12 it checked, but excluded the page being
+edited); a cancelled edit kept pointing at a file that no longer existed.
+(2) The three pages that still show broken pictures come from a sweep on
+**2026-07-25, 00:51–01:07 Thai time**: every picture on the public pages
+uploaded before then (10 of 10) was deleted from Cloudinary in one go, while
+all 426 uploaded later are there. Nothing in git could delete in bulk at that
+time, so it was most likely done by hand in Cloudinary's console — **not
+proven**. Cloudinary answers such a URL with 404 `x-cld-error: Resource not
+found`. Those files cannot come back from the app; the scan finds the pages to
+re-upload them on.
 - [`lib/imageReferences.ts`](./app/lib/imageReferences.ts) `listImageReferences()`
   — every Cloudinary URL the site SHOWS, with its page: content blocks (`imageUrl`,
   `imageUrls[]`), product pictures, catalog covers and PDFs, and what quotations
@@ -3809,6 +3866,12 @@ ADMIN_USERNAME=admin     ADMIN_PASSWORD=
 
 # Cloudinary
 CLOUDINARY_CLOUD_NAME=   CLOUDINARY_API_KEY=   CLOUDINARY_API_SECRET=
+
+# Set by Vercel itself (production | preview | development), never by hand.
+# Two things hang on it: only "production" may delete from Cloudinary (§7,
+# lib/cloudinaryDeleteGuard.ts — unset, as in local dev and tests, is "no"), and
+# on "preview" the database bootstrap is skipped (Database section).
+VERCEL_ENV=
 
 # Email (contact form) — Gmail App Password by default; host/port optional.
 SMTP_USER=        SMTP_PASS=       SMTP_HOST=smtp.gmail.com   SMTP_PORT=465
