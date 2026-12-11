@@ -15,8 +15,11 @@ import {
   firstPaymentProblem,
   groupReceivables,
   methodLabel,
+  methodUsesAccount,
   netReceivedSatang,
+  PAYMENT_METHODS,
   paymentProblems,
+  REFUND_METHODS,
   receiptTitle,
   receiptVatSatang,
   serviceBaseSatang,
@@ -42,6 +45,12 @@ describe("cleanPaymentInput", () => {
     const p = cleanPaymentInput({ method: "bitcoin" });
     expect(p.method).toBe("transfer");
     expect(p.amountSatang).toBe(-1);
+  });
+
+  it("'none' (ไม่ระบุ) is kept as it is and goes into no account, as cash does; a transfer and a cheque keep theirs", () => {
+    expect(cleanPaymentInput({ method: "none", bankAccountId: "b1" })).toMatchObject({ method: "none", bankAccountId: "" });
+    expect(cleanPaymentInput({ method: "transfer", bankAccountId: "b1" })).toMatchObject({ method: "transfer", bankAccountId: "b1" });
+    expect(cleanPaymentInput({ method: "cheque", bankAccountId: "b1" })).toMatchObject({ method: "cheque", bankAccountId: "b1" });
   });
 
   it("no withholding means no rate and no certificate", () => {
@@ -100,6 +109,33 @@ describe("money of a payment", () => {
   it("labels the methods in Thai", () => {
     expect(methodLabel("transfer")).toBe("โอนเงิน");
     expect(methodLabel("cheque")).toBe("เช็ค");
+    expect(methodLabel("cash")).toBe("เงินสด");
+    expect(methodLabel("none")).toBe("ไม่ระบุ");
+  });
+
+  it("money received offers ไม่ระบุ first, then โอนเงิน, เงินสด, เช็ค", () => {
+    expect(PAYMENT_METHODS).toEqual([
+      { value: "none", label: "ไม่ระบุ" },
+      { value: "transfer", label: "โอนเงิน" },
+      { value: "cash", label: "เงินสด" },
+      { value: "cheque", label: "เช็ค" },
+    ]);
+  });
+
+  it("a refund keeps the old three methods — no ไม่ระบุ", () => {
+    expect(REFUND_METHODS).toEqual([
+      { value: "transfer", label: "โอนเงิน" },
+      { value: "cash", label: "เงินสด" },
+      { value: "cheque", label: "เช็ค" },
+    ]);
+    expect(REFUND_METHODS.some((m) => (m.value as string) === "none")).toBe(false);
+  });
+
+  it("only a transfer and a cheque go into one of our accounts", () => {
+    expect(methodUsesAccount("transfer")).toBe(true);
+    expect(methodUsesAccount("cheque")).toBe(true);
+    expect(methodUsesAccount("cash")).toBe(false);
+    expect(methodUsesAccount("none")).toBe(false);
   });
 
   it("the service base: the services' share of the VAT base (the bill discount shared over the lines)", () => {

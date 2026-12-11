@@ -105,6 +105,18 @@ describe("/api/accounting/documents/[id]/payments", () => {
       actor
     );
   });
+
+  it("'none' (ไม่ระบุ) is recorded as 'none' and goes into no account either", async () => {
+    const res = await pay(
+      req("/api/accounting/documents/inv1/payments", {
+        method: "POST",
+        body: { paidDate: "2026-11-18", method: "none", bankAccountId: "b1", amountSatang: "2033000" },
+      }),
+      ctx("inv1")
+    );
+    expect(res.status).toBe(201);
+    expect(payments.recordPayment).toHaveBeenCalledWith("inv1", expect.objectContaining({ method: "none", bankAccountId: "" }), actor);
+  });
 });
 
 describe("POST /api/accounting/payments/[id]/void", () => {

@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { withRoute } from "../../../../../lib/apiHelpers";
 import { noStoreJson, requireAccountingUser } from "../../../../../lib/accounting/guard";
 import { recordRefund } from "../../../../../lib/accounting/creditNotes";
-import { PAYMENT_METHODS, type PaymentMethod } from "../../../../../lib/accounting/paymentRules";
+import { REFUND_METHODS, type RefundMethod } from "../../../../../lib/accounting/paymentRules";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -14,7 +14,8 @@ export const POST = withRoute("บันทึกคืนเงินไม่�
   const { id } = await params;
   const b = (await request.json().catch(() => ({}))) as Record<string, unknown>;
   const text = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
-  const method: PaymentMethod = PAYMENT_METHODS.some((m) => m.value === b.method) ? (b.method as PaymentMethod) : "transfer";
+  // ไม่ระบุ ("none") is for money received only — here it is an unknown method, a transfer.
+  const method: RefundMethod = REFUND_METHODS.some((m) => m.value === b.method) ? (b.method as RefundMethod) : "transfer";
   const amount = Number(b.amountSatang);
   await recordRefund(
     id,

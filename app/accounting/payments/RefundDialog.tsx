@@ -7,7 +7,7 @@ import { useModalEscape } from "../../components/useModalEscape";
 import { errorMessageOf } from "../../lib/apiErrorMessage";
 import { bangkokDateString, formatDisplayDate, isValidDateString } from "../../lib/dateFormat";
 import { formatSatang, parseBahtToSatang } from "../../lib/accounting/money";
-import { PAYMENT_LIMITS, PAYMENT_METHODS, type PaymentMethod } from "../../lib/accounting/paymentRules";
+import { PAYMENT_LIMITS, REFUND_METHODS, type RefundMethod } from "../../lib/accounting/paymentRules";
 import type { BankAccount } from "../../lib/accounting/types";
 
 const LABEL = "block text-sm font-semibold text-gray-700 mb-1";
@@ -25,7 +25,7 @@ interface RefundProblems {
 
 /** What is wrong with a refund, field by field — the server checks the same again. */
 export function refundProblems(
-  input: { paidDate: string; amountSatang: number; method: PaymentMethod; bankAccountId: string },
+  input: { paidDate: string; amountSatang: number; method: RefundMethod; bankAccountId: string },
   opts: { today: string; refundDueSatang: number; hasAccounts: boolean }
 ): RefundProblems {
   const p: RefundProblems = {};
@@ -59,7 +59,7 @@ export default function RefundDialog({
   const activeAccounts = useMemo(() => bankAccounts.filter((b) => b.isActive), [bankAccounts]);
   const [paidDate, setPaidDate] = useState(today);
   const [amount, setAmount] = useState(formatSatang(refundDueSatang));
-  const [method, setMethod] = useState<PaymentMethod>("transfer");
+  const [method, setMethod] = useState<RefundMethod>("transfer");
   const [bankAccountId, setBankAccountId] = useState(activeAccounts[0]?.id ?? "");
   const [note, setNote] = useState("");
   const [checked, setChecked] = useState(false);
@@ -134,7 +134,7 @@ export default function RefundDialog({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label htmlFor="refund-method" className={LABEL}>วิธีคืนเงิน</label>
-              <SearchableDropdown id="refund-method" value={method} onChange={(v) => setMethod(v as PaymentMethod)} options={PAYMENT_METHODS} searchable={false} />
+              <SearchableDropdown id="refund-method" value={method} onChange={(v) => setMethod(v as RefundMethod)} options={REFUND_METHODS} searchable={false} />
             </div>
             {method !== "cash" && (
               <div>

@@ -26,6 +26,7 @@ import InvoiceDocumentPage from "@/app/accounting/invoices/[id]/page";
 import ReceiptDocumentPage from "@/app/accounting/receipts/[id]/page";
 import ReceiptListPage from "@/app/accounting/receipts/page";
 import ReceivablesPage from "@/app/accounting/receivables/page";
+import PaymentDialog from "@/app/accounting/payments/PaymentDialog";
 import { bangkokDateString } from "@/app/lib/dateFormat";
 
 const SELLER = { name: "บริษัท โปรฟิน แล็บ จำกัด", address: "93 นนทบุรี", taxId: "0107537000114", branchCode: "00000", phone: "", email: "" };
@@ -129,6 +130,8 @@ describe("รับชำระเงิน on an invoice", () => {
         ? json({ payment: PAYMENT, receipt: { id: "re1", docNo: "RE2026110001", title: "ใบเสร็จรับเงิน/ใบกำกับภาษี" }, paidSatang: 2033000 }, 201)
         : undefined;
     const dialog = await openDialog();
+    // The dialog starts on ไม่ระบุ (no account) — a transfer is chosen on purpose here, to send the account too.
+    choose("pay-method", "โอนเงิน");
     fireEvent.click(within(dialog).getByLabelText(/ได้รับหนังสือรับรองการหักภาษี/));
     fireEvent.change(within(dialog).getByLabelText("เก็บ 50 ทวิ ไว้ที่"), { target: { value: "แฟ้ม 50 ทวิ 2569" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "บันทึกรับชำระ" }));
@@ -217,11 +220,84 @@ describe("รับชำระเงิน on an invoice", () => {
     override = (path, init) =>
       path === "/api/accounting/documents/inv1/payments" && init?.method === "POST" ? json({ payment: PAYMENT, receipt: null, paidSatang: 2033000 }, 201) : undefined;
     const dialog = await openDialog();
+    // The dialog starts on ไม่ระบุ, which has no account either — so bring the account field up first, then see cash take it away.
+    choose("pay-method", "โอนเงิน");
+    expect(within(dialog).getByText("เข้าบัญชี")).toBeInTheDocument();
     choose("pay-method", "เงินสด");
     expect(within(dialog).queryByText("เข้าบัญชี")).toBeNull();
     fireEvent.click(within(dialog).getByRole("button", { name: "บันทึกรับชำระ" }));
     await waitFor(() => expect(calls("/api/accounting/documents/inv1/payments", "POST")).toHaveLength(1));
     expect(bodyOf("/api/accounting/documents/inv1/payments", "POST")).toMatchObject({ method: "cash", bankAccountId: "" });
+  });
+
+  describe("วิธีรับเงิน: ไม่ระบุ", () => {
+    const methodTrigger = () => document.getElementById("pay-method") as HTMLElement;
+
+    it("starts on ไม่ระบุ, the first of four choices — no เข้าบัญชี field, though an account is on file", async () => {
+      const dialog = await openDialog();
+      expect(methodTrigger()).toHaveTextContent("ไม่ระบุ");
+      expect(within(dialog).queryByText("เข้าบัญชี")).toBeNull();
+      expect(document.getElementById("pay-bank")).toBeNull();
+      fireEvent.click(methodTrigger());
+      const panel = within(document.querySelector("[data-dropdown-panel]") as HTMLElement);
+      expect(panel.getAllByRole("button").map((o) => o.textContent)).toEqual(["ไม่ระบุ", "โอนเงิน", "เงินสด", "เช็ค"]);
+    });
+
+    it("saves with method 'none' and no account — nothing asked of the account, and the request says so", async () => {
+      override = (path, init) =>
+        path === "/api/accounting/documents/inv1/payments" && init?.method === "POST" ? json({ payment: PAYMENT, receipt: null, paidSatang: 2033000 }, 201) : undefined;
+      const dialog = await openDialog();
+      fireEvent.click(within(dialog).getByRole("button", { name: "บันทึกรับชำระ" }));
+      await waitFor(() => expect(calls("/api/accounting/documents/inv1/payments", "POST")).toHaveLength(1));
+      expect(within(dialog).queryByText("กรุณาเลือกบัญชีที่รับเงิน")).toBeNull();
+      expect(bodyOf("/api/accounting/documents/inv1/payments", "POST")).toMatchObject({ method: "none", bankAccountId: "", amountSatang: 2033000 });
+    });
+
+    it("choosing โอนเงิน brings the เข้าบัญชี field back (the account on file chosen) and the request carries it; ไม่ระบุ again takes it away and sends none", async () => {
+      override = (path, init) =>
+        path === "/api/accounting/documents/inv1/payments" && init?.method === "POST" ? json({ payment: PAYMENT, receipt: null, paidSatang: 2033000 }, 201) : undefined;
+      const dialog = await openDialog();
+      choose("pay-method", "โอนเงิน");
+      expect(within(dialog).getByText("เข้าบัญชี")).toBeInTheDocument();
+      expect(document.getElementById("pay-bank")).toHaveTextContent("กสิกรไทย 123-4-56789-0");
+      choose("pay-method", "เช็ค");
+      expect(within(dialog).getByText("เข้าบัญชี")).toBeInTheDocument();
+      choose("pay-method", "ไม่ระบุ");
+      expect(within(dialog).queryByText("เข้าบัญชี")).toBeNull();
+      choose("pay-method", "โอนเงิน");
+      fireEvent.click(within(dialog).getByRole("button", { name: "บันทึกรับชำระ" }));
+      await waitFor(() => expect(calls("/api/accounting/documents/inv1/payments", "POST")).toHaveLength(1));
+      expect(bodyOf("/api/accounting/documents/inv1/payments", "POST")).toMatchObject({ method: "transfer", bankAccountId: "b1" });
+    });
+  });
+});
+
+// The dialog itself: an account picked for a transfer is still demanded; ไม่ระบุ needs none.
+describe("PaymentDialog — the account check follows the method", () => {
+  const CTX = { outstandingSatang: 2033000, serviceBaseSatang: 0, defaultWhtPercent: 0, receiptIsTaxInvoice: false };
+  const noop = () => {};
+  const open = (bankAccounts: (typeof BANK)[]) =>
+    render(
+      <PaymentDialog invoice={{ id: "inv1", docNo: "INV2026110001", issueDate: "2026-11-10", totalSatang: 2033000 }} context={CTX} bankAccounts={bankAccounts as never} onCancel={noop} onRecorded={noop} />
+    );
+
+  it("a transfer with accounts on file but none chosen is refused under เข้าบัญชี — ไม่ระบุ with the same state is not, and sends", async () => {
+    // The dialog opened before the accounts arrived: it holds no account while the list now has one.
+    const view = open([]);
+    view.rerender(
+      <PaymentDialog invoice={{ id: "inv1", docNo: "INV2026110001", issueDate: "2026-11-10", totalSatang: 2033000 }} context={CTX} bankAccounts={[BANK] as never} onCancel={noop} onRecorded={noop} />
+    );
+    const dialog = screen.getByRole("dialog", { name: "รับชำระเงิน" });
+    choose("pay-method", "โอนเงิน");
+    fireEvent.click(within(dialog).getByRole("button", { name: "บันทึกรับชำระ" }));
+    expect(within(dialog).getByText("กรุณาเลือกบัญชีที่รับเงิน", { selector: "[data-field-error]" })).toBeInTheDocument();
+    expect(calls("/api/accounting/documents/inv1/payments", "POST")).toHaveLength(0);
+
+    choose("pay-method", "ไม่ระบุ");
+    expect(within(dialog).queryByText("กรุณาเลือกบัญชีที่รับเงิน")).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "บันทึกรับชำระ" }));
+    await waitFor(() => expect(calls("/api/accounting/documents/inv1/payments", "POST")).toHaveLength(1));
+    expect(bodyOf("/api/accounting/documents/inv1/payments", "POST")).toMatchObject({ method: "none", bankAccountId: "" });
   });
 });
 

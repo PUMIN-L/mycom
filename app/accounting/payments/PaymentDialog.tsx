@@ -13,6 +13,7 @@ import {
   WHT_RATES,
   cleanPaymentInput,
   firstPaymentProblem,
+  methodUsesAccount,
   paymentProblems,
   receiptTitle,
   suggestedWhtSatang,
@@ -103,7 +104,8 @@ export default function PaymentDialog({
   const [amount, setAmount] = useState(
     initialAmountSatang !== null ? formatSatang(Math.min(initialAmountSatang, context.outstandingSatang)) : deposit ? "" : formatSatang(context.outstandingSatang)
   );
-  const [method, setMethod] = useState<PaymentMethod>("transfer");
+  // Starts on ไม่ระบุ: the way it came is only named when it is known — and then it goes into no account.
+  const [method, setMethod] = useState<PaymentMethod>("none");
   const [bankAccountId, setBankAccountId] = useState(activeAccounts[0]?.id ?? "");
   const [whtPercent, setWhtPercent] = useState(hasServices ? String(context.defaultWhtPercent || 0) : "0");
   const [whtText, setWhtText] = useState<string | null>(null); // null = worked out from the rate
@@ -156,7 +158,7 @@ export default function PaymentDialog({
     cleanPaymentInput({
       paidDate,
       method,
-      bankAccountId: method === "cash" ? "" : bankAccountId,
+      bankAccountId: methodUsesAccount(method) ? bankAccountId : "",
       amountSatang,
       whtPercent: Number(whtPercent),
       whtSatang,
@@ -169,7 +171,7 @@ export default function PaymentDialog({
   const checks = (): PaymentProblems => {
     const p = paymentProblems(input(), { outstandingSatang: context.outstandingSatang, today, deposit });
     if (!issuing && !externalReceiptNo.trim()) p.externalReceiptNo = "กรุณากรอกเลขที่ใบเสร็จที่ออกจากที่อื่น";
-    if (method !== "cash" && activeAccounts.length > 0 && !bankAccountId) p.bankAccountId = "กรุณาเลือกบัญชีที่รับเงิน";
+    if (methodUsesAccount(method) && activeAccounts.length > 0 && !bankAccountId) p.bankAccountId = "กรุณาเลือกบัญชีที่รับเงิน";
     return p;
   };
   // Shown once save was pressed, then kept up to date as the fields change.
@@ -252,7 +254,7 @@ export default function PaymentDialog({
               <label htmlFor="pay-method" className={LABEL}>วิธีรับเงิน</label>
               <SearchableDropdown id="pay-method" value={method} onChange={(v) => setMethod(v as PaymentMethod)} options={PAYMENT_METHODS} searchable={false} />
             </div>
-            {method !== "cash" && (
+            {methodUsesAccount(method) && (
               <div>
                 <label htmlFor="pay-bank" className={LABEL}>เข้าบัญชี</label>
                 {activeAccounts.length > 0 ? (

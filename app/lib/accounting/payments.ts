@@ -17,6 +17,7 @@ import { vatInsideSatang } from "./depositRules";
 import type { ReceiptPaysRef } from "./receiptPaperTotals";
 import {
   PAYMENT_LIMITS,
+  PAYMENT_METHODS,
   firstPaymentProblem,
   groupReceivables,
   methodLabel,
@@ -64,7 +65,7 @@ export interface AccPayment {
   paidDate: string;
   method: PaymentMethod;
   bankAccountId: string | null;
-  /** "กสิกรไทย 123-4-56789-0" — empty for cash, or an account since removed. */
+  /** "กสิกรไทย 123-4-56789-0" — empty for cash or ไม่ระบุ, or an account since removed. */
   bankLabel: string;
   amountSatang: number;
   whtPercent: number;
@@ -114,7 +115,8 @@ function rowToPayment(r: RowDataPacket): AccPayment {
     receiptNo: strOrNull(r.receiptNo),
     receiptStatus: strOrNull(r.receiptStatus),
     paidDate: str(r.paidDate),
-    method: (["transfer", "cash", "cheque"].includes(String(r.method)) ? String(r.method) : "transfer") as PaymentMethod,
+    // A stored "none" (ไม่ระบุ) stays "none"; anything else unknown is read as a transfer, as ever.
+    method: (PAYMENT_METHODS.some((m) => m.value === String(r.method)) ? String(r.method) : "transfer") as PaymentMethod,
     bankAccountId: strOrNull(r.bankAccountId),
     bankLabel: r.bankName ? `${str(r.bankName)} ${str(r.accountNo)}`.trim() : "",
     amountSatang: amount,

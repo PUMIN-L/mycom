@@ -303,6 +303,18 @@ describe("an invoice a credit note lowered", () => {
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "บันทึกคืนเงินลูกค้า" })).not.toBeInTheDocument());
   });
 
+  it("the refund keeps its three ways to pay back — no ไม่ระบุ — and starts on โอนเงิน, with its account", async () => {
+    render(<InvoiceDocumentPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "บันทึกคืนเงินลูกค้า" }));
+    const dialog = screen.getByRole("dialog", { name: "บันทึกคืนเงินลูกค้า" });
+    const trigger = document.getElementById("refund-method") as HTMLElement;
+    expect(trigger).toHaveTextContent("โอนเงิน");
+    expect(within(dialog).getByText("จากบัญชี")).toBeInTheDocument();
+    fireEvent.click(trigger);
+    const panel = within(document.querySelector("[data-dropdown-panel]") as HTMLElement);
+    expect(panel.getAllByRole("button").map((o) => o.textContent)).toEqual(["โอนเงิน", "เงินสด", "เช็ค"]);
+  });
+
   it("shows a refund among the payments as money handed back", async () => {
     override = ((base) => (path: string, init?: RequestInit) =>
       path === "/api/accounting/documents/inv1/payments"

@@ -149,4 +149,9 @@ describe("/api/accounting/documents/[id]/refunds", () => {
     await refund(post("/api/accounting/documents/inv1/refunds", { paidDate: "2026-11-19", method: "cash", bankAccountId: "bank1", amountSatang: 5000 }), ctx("inv1"));
     expect(vi.mocked(credits.recordRefund).mock.calls[1][1]).toMatchObject({ method: "cash", bankAccountId: "" });
   });
+
+  it("'none' (ไม่ระบุ) is for money received only: a refund takes it as an unknown method — a transfer, its account kept", async () => {
+    await refund(post("/api/accounting/documents/inv1/refunds", { paidDate: "2026-11-19", method: "none", bankAccountId: "bank1", amountSatang: 5000 }), ctx("inv1"));
+    expect(vi.mocked(credits.recordRefund).mock.calls[0][1]).toMatchObject({ method: "transfer", bankAccountId: "bank1" });
+  });
 });

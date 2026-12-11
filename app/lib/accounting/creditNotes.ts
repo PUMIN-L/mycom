@@ -14,7 +14,7 @@ import { recomputePaidSatang } from "./paymentLedger";
 import { creditedOf, recomputeCreditedTx } from "./creditLedger";
 import { assertBankAccountUsable, insertPaymentTx } from "./payments";
 import { creditNoteProblems, creditReturnsGoods, creditTotals, refundDueSatang, type CreditInvoice, type CreditNoteInput, CREDIT_LIMITS } from "./creditRules";
-import { methodLabel, PAYMENT_LIMITS, type PaymentMethod } from "./paymentRules";
+import { methodLabel, PAYMENT_LIMITS, type RefundMethod } from "./paymentRules";
 
 // Credit notes (ใบลดหนี้, docType CN) and refunds — step 8, ARCHITECTURE.md §8g.
 //
@@ -323,7 +323,7 @@ export async function listCreditNotes(opts: { from?: string; to?: string; q?: st
 
 export interface RefundInput {
   paidDate: string;
-  method: PaymentMethod;
+  method: RefundMethod;
   bankAccountId: string;
   amountSatang: number;
   note: string;

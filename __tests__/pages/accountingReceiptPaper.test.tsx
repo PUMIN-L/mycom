@@ -516,6 +516,20 @@ describe("the payment row — pinned above the signatures, on both copies", () =
       expect(document.body.textContent).not.toContain("123-4-56789-0");
     });
 
+    it("ไม่ระบุ ('none'): no box ticked, ธนาคาร and เลขที่ blank (even with an account on the record), the date and the amount still filled", () => {
+      render(paper({ payment: { method: "none" } }));
+      for (const copy of [original(), duplicate()]) {
+        const row = paymentRow(copy);
+        expect(row.ticked).toEqual([]);
+        expect(row.block.querySelector('[data-checked="true"]')).toBeNull();
+        expect(row.block.querySelector("svg path")).toBeNull();
+        expect([row.bank, row.no, row.date, row.amount]).toEqual(["", "", "10/12/2026", "32,100.00"]);
+      }
+      for (const key of ["cash", "cheque", "transfer", "card"]) {
+        expect(document.querySelector(`[data-testid="receipt-pay-box-${key}"]`)).toHaveAttribute("data-checked", "false");
+      }
+    });
+
     it("บัตรเครดิต is a box only — the system has no such method — and is never ticked; an unknown method ticks nothing", () => {
       for (const method of ["transfer", "cash", "cheque", "other"]) {
         cleanup();

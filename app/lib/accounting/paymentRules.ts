@@ -9,13 +9,27 @@
 import { daysBetweenDateStrings, isValidDateString } from "../dateFormat";
 import { MAX_AMOUNT_SATANG, allocateProportionally, mulDivRound } from "./money";
 
-export type PaymentMethod = "transfer" | "cash" | "cheque";
+/** "none" = ไม่ระบุ: the way the money came was not said — it goes into no account of ours. */
+export type PaymentMethod = "none" | "transfer" | "cash" | "cheque";
+/** What handing money BACK can be: the three real ways (a refund is never "not said"). */
+export type RefundMethod = Exclude<PaymentMethod, "none">;
+
+/** What the receiving dialog offers, in order — ไม่ระบุ first, and the dialog starts on it. */
 export const PAYMENT_METHODS: { value: PaymentMethod; label: string }[] = [
+  { value: "none", label: "ไม่ระบุ" },
+  { value: "transfer", label: "โอนเงิน" },
+  { value: "cash", label: "เงินสด" },
+  { value: "cheque", label: "เช็ค" },
+];
+/** What the refund dialog offers — the three it always had. */
+export const REFUND_METHODS: { value: RefundMethod; label: string }[] = [
   { value: "transfer", label: "โอนเงิน" },
   { value: "cash", label: "เงินสด" },
   { value: "cheque", label: "เช็ค" },
 ];
 export const methodLabel = (method: string) => PAYMENT_METHODS.find((m) => m.value === method)?.label ?? method;
+/** Only a transfer and a cheque pass through one of our bank accounts — cash and ไม่ระบุ name none. */
+export const methodUsesAccount = (method: PaymentMethod) => method === "transfer" || method === "cheque";
 
 /** The rates the dialog offers (a customer's usual one is set on the customer). */
 export const WHT_RATES = [0, 1, 2, 3, 5] as const;
@@ -23,7 +37,7 @@ export const WHT_RATES = [0, 1, 2, 3, 5] as const;
 export interface PaymentInput {
   paidDate: string;
   method: PaymentMethod;
-  /** Which of our accounts it went into — none for cash. */
+  /** Which of our accounts it went into — none for cash and for ไม่ระบุ. */
   bankAccountId: string;
   amountSatang: number;
   whtPercent: number;
@@ -50,7 +64,7 @@ const int = (v: unknown, fallback: number) => {
 
 /**
  * What the browser sent, made safe to check: unknown methods become a
- * transfer, cash goes into no account, and a text one past its limit is kept
+ * transfer, cash and ไม่ระบุ go into no account, and a text one past its limit is kept
  * that long so the check can say "too long" instead of cutting it silently.
  * No withholding means no rate and no certificate.
  */
@@ -64,7 +78,7 @@ export function cleanPaymentInput(raw: unknown): PaymentInput {
   return {
     paidDate: text(b.paidDate, 10),
     method,
-    bankAccountId: method === "cash" ? "" : text(b.bankAccountId, 36),
+    bankAccountId: methodUsesAccount(method) ? text(b.bankAccountId, 36) : "",
     amountSatang: int(b.amountSatang, -1),
     whtPercent: !withheld ? 0 : Number.isFinite(pct) ? Math.round(pct * 100) / 100 : -1,
     whtSatang,

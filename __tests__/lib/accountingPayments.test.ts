@@ -709,6 +709,14 @@ describe("receiptDetail — pays, the documents a receipt pays (for its paper)",
     expect(p).not.toHaveProperty("accountNo");
     expect(p.bankLabel).toBe("กสิกรไทย 123-4-56789-0");
   });
+
+  it("a stored 'none' (ไม่ระบุ) is read back as 'none' — the other methods as they are, an unknown one still as a transfer", async () => {
+    for (const [stored, read] of [["none", "none"], ["transfer", "transfer"], ["cash", "cash"], ["cheque", "cheque"], ["bitcoin", "transfer"], ["", "transfer"]] as const) {
+      vi.mocked(query).mockImplementation(router([[/FROM acc_payments p/, () => [{ ...PAYMENT_ROW, method: stored }]]]) as never);
+      const [p] = await listPayments("inv1");
+      expect(p.method).toBe(read);
+    }
+  });
 });
 
 // Step 8 — what credit notes took off an invoice, as its payments see it.

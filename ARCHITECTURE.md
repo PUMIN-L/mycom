@@ -2003,6 +2003,11 @@ see "The old /billing is removed" below). Files:
     by the customer; `feeSatang` kept by the bank; what arrived = amount − wht
     − fee. More than is owed is refused — checked again under the invoice's
     lock. A future date is refused; one before the invoice is only warned of.
+    **วิธีรับเงิน** (`acc_payments.method`, VARCHAR(10), no schema change): "ไม่ระบุ" (`none`) is the FIRST choice and
+    the dialog's default for money received (all three: payment, billing note, deposit) — it goes into no account
+    (`bankAccountId` "", no เข้าบัญชี field), like cash (`methodUsesAccount`: only transfer and cheque use one); the
+    receipt paper ticks no box for it. Refunds keep three methods (`REFUND_METHODS`, default โอนเงิน; "none" there is
+    read as a transfer).
   - **Its receipt is issued in the same transaction**: an `RE` document (our
     next RE number in the month of the payment date), `relatedDocId` = the
     invoice, the buyer copied as printed, **no lines stored** — the paper
