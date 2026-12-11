@@ -66,7 +66,8 @@ export const RECEIPT_COLUMN_WIDTHS: number[] = RECEIPT_COLUMN_ENDS_PT.map((end, 
  * block's top-left corner (its left is the sheet's text margin), converted from the sample's pt:
  *  · the block's top is the boxes' top, 658.3 pt = 877.7 px — kept at 877.6 (the brief's figure): the boxes sit 0.13 px under it;
  *  · the sentence and the boxes' words share the baseline 667.0 pt, the second line's words 688.1 pt, its rules 688.0 pt;
- *  · a value is written 4 pt after its rule's start and about 2 pt above it (its baseline), on one line.
+ *  · a value is written 4 pt after its rule's start and 5 pt above it (its baseline), on one line — the owner asked for more room
+ *    between a value and its rule (the sample's 2 pt sat right on it).
  */
 const PAY_TOP_PX = 877.6;
 const payX = (xPt: number) => round2((xPt - MARGIN_PT) * PT);
@@ -100,9 +101,9 @@ export const RECEIPT_PAY = {
   labelTop: round2(688.1 * PT - BASELINE_PX - PAY_TOP_PX),
   /** The rule is a 1 px line centred on 688.0 pt. */
   ruleTop: round2(688.0 * PT - PAY_TOP_PX - 0.5),
-  /** A value starts 4 pt into its rule and its baseline is 2 pt above it. */
+  /** A value starts 4 pt into its rule and its baseline is 5 pt above it (the owner asked for more room; the sample's 2 pt sat on it). */
   valuePadLeft: round2(4 * PT),
-  valueTop: round2(688.0 * PT - 2 * PT - BASELINE_PX - PAY_TOP_PX),
+  valueTop: round2(688.0 * PT - 5 * PT - BASELINE_PX - PAY_TOP_PX),
 } as const;
 
 /** A4's height: the copy's corner is placed from the paper's bottom edge (a sheet starts at the paper's top). */

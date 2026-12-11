@@ -15,7 +15,7 @@ import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import ReceiptPaper, { type ReceiptPaperDocument, type ReceiptPaperPayment } from "@/app/accounting/receipts/ReceiptPaper";
 import type { SheetPaperHandle } from "@/app/accounting/SheetPaper";
 import { measureBillingPaper } from "@/app/accounting/billing-notes/measureBillingPaper";
-import { BILLING_PAPER_CSS, BILLING_PURPLE, INVOICE_BLUE, RECEIPT_GREEN } from "@/app/accounting/billing-notes/billingPaperStyle";
+import { BILLING_PAPER_CSS, BILLING_PURPLE, INVOICE_BLUE, RECEIPT_GREEN, RECEIPT_PAY } from "@/app/accounting/billing-notes/billingPaperStyle";
 import { PAPER_PRINT_CSS } from "@/app/accounting/paperPrint";
 import type { ReceiptPaysRef } from "@/app/lib/accounting/receiptPaperTotals";
 
@@ -473,6 +473,31 @@ describe("the payment row — pinned above the signatures, on both copies", () =
       expect(rect.getAttribute("fill")).toBe("none");
       expect(box.querySelector("svg")!.getAttribute("width")).toBe("16");
       expect(box.querySelector("svg")!.getAttribute("height")).toBe("16");
+    }
+  });
+
+  it("the values sit 5 pt above their rules — clear of them, and still under the boxes", () => {
+    render(paper());
+    const px = (el: HTMLElement) => parseFloat(el.style.top);
+    expect(RECEIPT_PAY.valueTop).toBe(22.27);
+    const fields = [["bank", "ธนาคาร"], ["no", "เลขที่"], ["date", "วันที่"], ["amount", "จำนวนเงิน"]] as const;
+    for (const copy of [original(), duplicate()]) {
+      const block = copy.getByTestId("receipt-closing-block");
+      const boxBottom = px(block.querySelector('[data-testid="receipt-pay-box-cash"]') as HTMLElement) + 16;
+      expect(boxBottom).toBeCloseTo(16.13, 2);
+      for (const [key, word] of fields) {
+        const value = block.querySelector(`[data-testid="receipt-pay-field-${key}"]`) as HTMLElement;
+        const rule = value.previousElementSibling as HTMLElement;
+        const label = within(block).getByText(word, { selector: ".bn-pay-text" });
+        expect(value.style.top, `${key} value`).toBe("22.27px");
+        expect(rule.className, `${key} rule`).toContain("bn-pay-rule");
+        expect(rule.style.top, `${key} rule`).toBe("39.23px");
+        expect(label.style.top, `${key} label`).toBe("29.07px");
+        // The value's baseline (its top + 10.8 px) is 5 pt = 6.67 px above the centre line of its 1 px rule.
+        expect(px(rule) + 0.5 - (px(value) + 10.8), `${key} gap`).toBeCloseTo(5 * (4 / 3), 1);
+        // Raised, but never as far as the boxes above.
+        expect(px(value), `${key} under the boxes`).toBeGreaterThan(boxBottom);
+      }
     }
   });
 
