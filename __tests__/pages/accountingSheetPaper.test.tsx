@@ -6,10 +6,11 @@
  *
  * The billing note on top of it is guarded by its own tests (accountingBillingPaper / Pages / …), unchanged.
  */
+import crypto from "node:crypto";
 import { createRef } from "react";
 import { render, within, cleanup } from "@testing-library/react";
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
-import SheetPaper, { type SheetPaperHandle, type SheetPaperProps } from "@/app/accounting/SheetPaper";
+import SheetPaper, { type SheetPaperHandle, type SheetPaperProps, type SheetPaperTable, type SheetPaperTableRow } from "@/app/accounting/SheetPaper";
 import { measureBillingPaper, type BillingPaperMeasure } from "@/app/accounting/billing-notes/measureBillingPaper";
 import { billingPaperFigures, type PaperInvoiceIn } from "@/app/lib/accounting/billingPaperTotals";
 import { BILLING_PAPER_CSS } from "@/app/accounting/billing-notes/billingPaperStyle";
@@ -586,5 +587,405 @@ describe("SheetPaper — a row taller than a sheet goes on over the next sheet",
       expect(rows).toHaveLength(1);
       expect(cellTexts(rows[0]).filter((_, i) => i !== 1)).toEqual(["1", "3", "เครื่อง", "15,000.00", "", "7 %", "ไม่หัก", "45,000.00"]);
     }
+  });
+});
+
+// ══ The receipt's paper (the owner's FlowAccount receipt sample, 2026-12-10) asked for THREE small openings ══════════
+//  1. `table` — another table than the items' one: the documents a receipt pays (+ detail lines under each);
+//  2. totals rows that carry a TEXT instead of an amount, and a light rule before a row;
+//  3. `closingBlock` — something pinned above the signatures, on the closing sheet only.
+// Without them the sheets are exactly what they were: the billing note's and the invoice's HTML is byte for byte.
+
+describe("SheetPaper — without the three new options the sheets are byte for byte what they were", () => {
+  // The fixtures of the baseline taken from the code BEFORE the openings were made: a sha-256 of the paper's whole MARKUP (both
+  // copies and the measuring copy — the stylesheet text aside, which the new classes extend: it is guarded below), so any byte
+  // that moves in the billing note's or the invoice's markup fails here.
+  const sha = (html: string) => crypto.createHash("sha256").update(html.replace(/<style>[\s\S]*?<\/style>/g, ""), "utf8").digest("hex");
+  const inv1: PaperInvoiceIn = {
+    id: "i1", docNo: "INV202612090001", issueDate: "2026-12-09", priceMode: "exclusive", vatRate: 7, discountSatang: 0, depositSatang: 0,
+    vatBaseSatang: 2_000_000, vatSatang: 140_000, totalSatang: 2_140_000, creditedSatang: 0, billedSatang: 2_140_000, serviceBaseSatang: 500_000,
+    lines: [
+      { lineType: "goods", name: "เครื่องวัดความหนา", qty: 1, unit: "เครื่อง", unitPriceSatang: 1_500_000, discountSatang: 0 },
+      { lineType: "service", name: "ค่าติดตั้ง", qty: 1, unit: "งาน", unitPriceSatang: 500_000, discountSatang: 0, detailLines: ["S/N: A1"] },
+    ],
+  };
+  const inv2: PaperInvoiceIn = {
+    ...inv1, id: "i2", docNo: "INV202612090002", priceMode: "inclusive", discountSatang: 10_000, depositSatang: 30_000, creditedSatang: 5_000, billedSatang: 1_000_000,
+    vatBaseSatang: 900_000, vatSatang: 63_000, totalSatang: 963_000,
+  };
+  const baseline = (over: Partial<SheetPaperProps> = {}): SheetPaperProps => ({
+    idPrefix: "invoice", accent: "#2c97ce", title: "ใบแจ้งหนี้/ใบกำกับภาษี", titleSize: "small",
+    copyWords: { original: "ต้นฉบับ", duplicate: "สำเนา" },
+    details: [{ label: "เลขที่", value: "INV202612090001" }, { label: "วันที่", value: "09/12/2026" }], detailsAfter: [{ label: "ชื่องาน", value: "งาน A" }],
+    seller: SELLER, buyer: { name: "คุณสมใจ", address: "157,159 ซอยเอกชัย 85", taxId: "0105551132071", branch: "" },
+    figures: billingPaperFigures([inv1], 3), note: "ชำระภายใน 30 วัน",
+    signatures: [{ party: "ในนาม คุณสมใจ", role: "ผู้รับสินค้า" }, { party: "ในนาม บริษัท", role: "ผู้ส่งสินค้า" }], voided: false,
+    ...over,
+  });
+
+  it("an invoice paper: both copies and the measuring copy", () => {
+    const { container } = render(<SheetPaper {...baseline()} />);
+    expect(sha(container.innerHTML)).toBe("82880c6ec6d7dd3cf70ab1f46c79513be3f2d04e6a51bd60ec19d372b310ba7d");
+  });
+
+  it("a billing note paper: two invoices (a sub-heading each, a discount, a deposit, a credit, an earlier payment), cancelled", () => {
+    const { container } = render(<SheetPaper {...baseline({ idPrefix: "billing", figures: billingPaperFigures([inv1, inv2], 3), voided: true })} />);
+    expect(sha(container.innerHTML)).toBe("c2a88d0825ba4d0f8c3df2d838d01e5c1849d24f48eae09dbcbdbf1813aa660e");
+  });
+
+  it("a paper only looked at: a draft, no copy word, no note", () => {
+    const { container } = render(<SheetPaper {...baseline({ printable: false, draft: true, copyWords: null, figures: billingPaperFigures([inv2], 0), note: "" })} />);
+    expect(sha(container.innerHTML)).toBe("fd203f27e7b20f8bf02388acb8f2cf475d341b64895d3ef0edf1d6d43a7f1630");
+  });
+
+  it("none of the new elements, classes or ids are there when the options are not used", () => {
+    const { container } = render(<SheetPaper {...baseline()} />);
+    const markup = container.innerHTML.replace(/<style>[\s\S]*?<\/style>/g, "");
+    for (const marker of ["bn-docs", "bn-docrow", "bn-detailrow", "bn-ruled", "bn-trow-text", "bn-trule-light", "bn-ttext", "bn-closing", "-closing-block", "-paper-docs", "-totals-rule-light"]) {
+      expect(markup, marker).not.toContain(marker);
+    }
+  });
+
+  it("the stylesheet's EXISTING rules are untouched: take the new classes' lines out and what is left is the old stylesheet, byte for byte", () => {
+    const old = BILLING_PAPER_CSS.split("\n").filter((line) => !/\.bn-(docs|trow-text|trule-light|closing|pay-)/.test(line)).join("\n");
+    expect(crypto.createHash("sha256").update(old, "utf8").digest("hex")).toBe("ce2af1fe86992313125546ba8051c99baa40644c81562aa9be3a206d0ea6240a");
+  });
+});
+
+describe("SheetPaper — `table`: another table than the items' (the receipt's documents)", () => {
+  const COLUMNS: SheetPaperTable["columns"] = [
+    { label: "#", width: 6.3, headAlign: "center", cellAlign: "center" },
+    { label: "เลขที่เอกสาร", width: 19, headAlign: "center", cellAlign: "left" },
+    { label: "เอกสารวันที่", width: 14, headAlign: "left", cellAlign: "left" },
+    { label: "วันครบกำหนด", width: 14, headAlign: "left", cellAlign: "left" },
+    { label: "ยอดก่อนหัก ณ ที่จ่าย", width: 18.7, headAlign: "right", cellAlign: "right" },
+    { label: "หัก ณ ที่จ่าย", width: 9.3, headAlign: "right", cellAlign: "right" },
+    { label: "ยอดชำระ", width: 18.7, headAlign: "right", cellAlign: "right" },
+  ];
+  const docRow = (n: number, ruleAfter = true): SheetPaperTableRow => ({ key: `d${n}`, cells: [String(n), `INV${n}`, "08/12/2026", "07/01/2027", "32,100.00", "0.00", "32,100.00"], ruleAfter });
+  const detailRow = (key: string, detail: string, ruleAfter: boolean): SheetPaperTableRow => ({ key, detail, ruleAfter });
+  const tableOf = (rows: SheetPaperTableRow[]): SheetPaperTable => ({ className: "bn-docs tabular-nums", columns: COLUMNS, rows });
+  const tableProps = (rows: SheetPaperTableRow[], over: Partial<SheetPaperProps> = {}) => props({ table: tableOf(rows), ...over });
+
+  type Copy = "original" | "duplicate";
+  const sheetsOf = (copy: Copy) => [...document.querySelectorAll<HTMLElement>(`[data-testid="invoice-copy-${copy}"] [data-testid="invoice-sheet"]`)];
+  const trsOf = (root: ParentNode) => [...root.querySelectorAll<HTMLElement>('[data-testid="invoice-paper-docs"] tbody tr')];
+  const tableEl = () => original().getByTestId("invoice-paper-docs");
+
+  it("is drawn in place of the items' table: its own test id, its own class, no item row, no items table", () => {
+    render(<SheetPaper {...tableProps([docRow(1)])} />);
+    expect(tableEl().tagName).toBe("TABLE");
+    expect(tableEl().className).toBe("bn-docs tabular-nums");
+    expect(document.querySelector('[data-testid="invoice-paper-items"]')).toBeNull();
+    expect(document.querySelector(".bn-items")).toBeNull();
+    // `figures.groups` is NOT used: the invoice's items (กำหนดไว้ใน figures) are nowhere on the paper.
+    expect(document.body.textContent).not.toContain("เครื่องวัดความหนา");
+    expect(document.body.textContent).not.toContain("ค่าติดตั้ง");
+  });
+
+  it("its head: one heading per column, aligned as the column says, over a <colgroup> of the given widths (in %)", () => {
+    render(<SheetPaper {...tableProps([docRow(1)])} />);
+    const ths = [...tableEl().querySelectorAll("thead th")];
+    expect(ths.map((th) => th.textContent)).toEqual(COLUMNS.map((c) => c.label));
+    expect(ths.map((th) => th.className)).toEqual(["text-center", "text-center", "text-left", "text-left", "text-right", "text-right", "text-right"]);
+    expect([...tableEl().querySelectorAll("col")].map((c) => (c as HTMLElement).style.width)).toEqual(["6.3%", "19%", "14%", "14%", "18.7%", "9.3%", "18.7%"]);
+  });
+
+  it("a document's row: one cell per column, aligned as the column says", () => {
+    render(<SheetPaper {...tableProps([docRow(1)])} />);
+    const [tr] = trsOf(original().getByTestId("invoice-sheet"));
+    const tds = [...tr.querySelectorAll("td")];
+    expect(tds.map((td) => td.textContent)).toEqual(["1", "INV1", "08/12/2026", "07/01/2027", "32,100.00", "0.00", "32,100.00"]);
+    expect(tds.map((td) => td.className)).toEqual(["text-center", "text-left", "text-left", "text-left", "text-right", "text-right", "text-right"]);
+    expect(tr.className).toContain("bn-docrow");
+  });
+
+  it("a detail line: its first cell empty, the text in ONE cell that spans from the second column to the end", () => {
+    render(<SheetPaper {...tableProps([docRow(1, false), detailRow("d1-0", "ชำระบางส่วน จากยอด 100.00 บาท", true)])} />);
+    const rows = trsOf(original().getByTestId("invoice-sheet"));
+    const tds = [...rows[1].querySelectorAll("td")];
+    expect(tds).toHaveLength(2);
+    expect(tds[0].textContent).toBe("");
+    expect(tds[1].textContent).toBe("ชำระบางส่วน จากยอด 100.00 บาท");
+    expect(tds[1].getAttribute("colspan")).toBe("6");
+    expect(tds[1].className).toContain("text-left");
+    expect(rows[1].className).toContain("bn-detailrow");
+  });
+
+  it("the rule is drawn only under the LAST row of a document — a document and its details read as one block", () => {
+    render(<SheetPaper {...tableProps([docRow(1, false), detailRow("a", "บรรทัดแรก", false), detailRow("b", "บรรทัดสอง", true), docRow(2, true)])} />);
+    const rows = trsOf(original().getByTestId("invoice-sheet"));
+    expect(rows.map((r) => r.classList.contains("bn-ruled"))).toEqual([false, false, true, true]);
+  });
+
+  it("the copy has the same table as the original", () => {
+    render(<SheetPaper {...tableProps([docRow(1, false), detailRow("a", "บรรทัดแรก", true), docRow(2)])} />);
+    const textOf = (copy: Copy) => trsOf(document.querySelector(`[data-testid="invoice-copy-${copy}"]`)!).map((r) => r.outerHTML);
+    expect(textOf("duplicate")).toEqual(textOf("original"));
+    expect(textOf("original")).toHaveLength(3);
+  });
+
+  it("the measuring copy marks the table and EVERY row — a document's and each detail line — as a unit of its own", () => {
+    const { container } = render(<SheetPaper {...tableProps([docRow(1, false), detailRow("a", "บรรทัดแรก", false), detailRow("b", "บรรทัดสอง", true), docRow(2)])} />);
+    const measurer = container.querySelector('[data-testid="invoice-measurer"]') as HTMLElement;
+    const table = measurer.querySelector("table")!;
+    expect(table.hasAttribute("data-bn-table")).toBe(true);
+    const trs = [...table.querySelectorAll("tbody tr")];
+    expect(trs).toHaveLength(4);
+    for (const tr of trs) expect(tr.hasAttribute("data-bn-unit"), tr.textContent!).toBe(true);
+    // …and only the measuring copy does: the printed sheets carry no marker.
+    expect(document.querySelector('[data-testid="invoice-sheet"] [data-bn-unit]')).toBeNull();
+    expect(document.querySelector('[data-testid="invoice-sheet"] [data-bn-table]')).toBeNull();
+  });
+
+  it("the totals box carries the table's modifier class (the receipt's first line sits a little lower)", () => {
+    render(<SheetPaper {...tableProps([docRow(1)])} />);
+    expect(original().getByTestId("invoice-paper-totals").className).toBe("bn-totals tabular-nums bn-docs-totals");
+  });
+
+  describe("paginated: each row — a document's, each detail line — is ONE unit of the paginator", () => {
+    // bodyTop 300 leaves 750.7 px; the head takes 24, so 30 rows of 24.15 fit (724.5) and a 31st does not.
+    const ROW_H = 24.15;
+    const manyRows = (n: number): SheetPaperTableRow[] => Array.from({ length: n }, (_, i) => docRow(i + 1));
+    const measureOf = (units: number[], over: Partial<BillingPaperMeasure> = {}): BillingPaperMeasure => ({ bodyTop: 300, tableHead: 24, units, totals: 200, note: 0, ...over });
+
+    it("40 rows: 30 on the first sheet, 10 on the second, the head repeated, the totals on the last — in both copies", () => {
+      measure.mockReturnValue(measureOf(Array(40).fill(ROW_H)));
+      render(<SheetPaper {...tableProps(manyRows(40))} />);
+      for (const copy of ["original", "duplicate"] as const) {
+        const sheets = sheetsOf(copy);
+        expect(sheets, copy).toHaveLength(2);
+        expect(sheets.map((s) => trsOf(s).length)).toEqual([30, 10]);
+        expect(sheets.map((s) => s.querySelector("thead th")!.textContent)).toEqual(["#", "#"]);
+        expect(sheets.map((s) => !!s.querySelector('[data-testid="invoice-paper-totals"]'))).toEqual([false, true]);
+        // In order, nothing lost, nothing twice.
+        expect(sheets.flatMap((s) => trsOf(s).map((r) => r.querySelector("td")!.textContent))).toEqual(Array.from({ length: 40 }, (_, i) => String(i + 1)));
+      }
+      expect(original().getAllByTestId("invoice-page-number").map((p) => p.textContent)).toEqual(["หน้าที่ 1/2", "หน้าที่ 2/2"]);
+    });
+
+    it("a document and its detail lines are ONE block: when they do not fit what is left of the sheet they begin the next one — row and lines together", () => {
+      // 28 documents of one row each, then document 29 with ten detail lines: 11 rows — the first two fit the sheet, the other nine do not,
+      // and the whole block fits an empty sheet (24 + 11 × 24.15), so it moves to sheet 2 instead of being cut.
+      const rows: SheetPaperTableRow[] = [...manyRows(28), docRow(29, false), ...Array.from({ length: 10 }, (_, i) => detailRow(`x${i}`, `รายการที่ ${i + 1}`, i === 9))];
+      measure.mockReturnValue(measureOf(Array(rows.length).fill(ROW_H)));
+      render(<SheetPaper {...tableProps(rows)} />);
+      for (const copy of ["original", "duplicate"] as const) {
+        const sheets = sheetsOf(copy);
+        expect(sheets, copy).toHaveLength(2);
+        expect(sheets.map((s) => trsOf(s).length), copy).toEqual([28, 11]);
+        // Sheet 1 ends with document 28; sheet 2 begins with document 29 itself, under the repeated head, then its ten lines.
+        expect(trsOf(sheets[0]).at(-1)!.querySelector("td")!.textContent, copy).toBe("28");
+        expect(trsOf(sheets[1])[0].querySelector("td")!.textContent, copy).toBe("29");
+        expect(trsOf(sheets[1])[1].textContent, copy).toBe("รายการที่ 1");
+        expect(trsOf(sheets[1]).map((r) => r.classList.contains("bn-ruled")), copy).toEqual([...Array(10).fill(false), true]);
+        expect(sheets.map((s) => s.querySelector("thead th")!.textContent), copy).toEqual(["#", "#"]);
+      }
+    });
+
+    it("a block taller than an empty sheet still flows by itself: it begins under the rows before it and is broken between its rows", () => {
+      // 28 documents, then document 29 with 40 detail lines: 41 rows (990 px) — more than an empty sheet holds (30 rows).
+      const rows: SheetPaperTableRow[] = [...manyRows(28), docRow(29, false), ...Array.from({ length: 40 }, (_, i) => detailRow(`x${i}`, `รายการที่ ${i + 1}`, i === 39))];
+      measure.mockReturnValue(measureOf(Array(rows.length).fill(ROW_H)));
+      render(<SheetPaper {...tableProps(rows)} />);
+      const sheets = sheetsOf("original");
+      expect(sheets.map((s) => trsOf(s).length)).toEqual([30, 30, 9]);
+      // The document's row and its first line end sheet 1; the lines that did not fit begin sheet 2 — under the repeated head.
+      expect(trsOf(sheets[0]).at(-2)!.querySelector("td")!.textContent).toBe("29");
+      expect(trsOf(sheets[1])[0].textContent).toBe("รายการที่ 2");
+      expect(trsOf(sheets[2]).map((r) => r.classList.contains("bn-ruled"))).toEqual([...Array(8).fill(false), true]);
+      expect(sheets.flatMap((s) => trsOf(s)).filter((r) => r.classList.contains("bn-detailrow"))).toHaveLength(40);
+    });
+
+    it("the measure of a different number of rows is not believed: one sheet holds everything", () => {
+      measure.mockReturnValue(measureOf(Array(2).fill(ROW_H)));
+      render(<SheetPaper {...tableProps(manyRows(40))} />);
+      expect(sheetsOf("original")).toHaveLength(1);
+      expect(trsOf(sheetsOf("original")[0])).toHaveLength(40);
+    });
+
+    it("`tall` (a row taller than a sheet) is not given to the paginator for this table: no row is split, no nowrap line", () => {
+      measure.mockReturnValue(measureOf([ROW_H, 900], { tall: { 1: { lines: Array.from({ length: 60 }, (_, i) => `บรรทัด ${i + 1}`), pitch: 17.475, pad: 6.7 } } }));
+      const { container } = render(<SheetPaper {...tableProps([docRow(1), docRow(2)])} />);
+      expect(container.querySelector(".whitespace-nowrap")).toBeNull();
+      // The second row is whole on a sheet (the first sheet's room, then the next) — and drawn once per copy.
+      const all = sheetsOf("original").flatMap(trsOf);
+      expect(all).toHaveLength(2);
+      expect(all.map((r) => r.querySelectorAll("td").length)).toEqual([7, 7]);
+    });
+
+    it("no row at all: the head alone, and the totals", () => {
+      measure.mockReturnValue(measureOf([]));
+      render(<SheetPaper {...tableProps([])} />);
+      expect(sheetsOf("original")).toHaveLength(1);
+      expect(tableEl().querySelectorAll("tbody tr")).toHaveLength(0);
+      expect(original().getByTestId("invoice-paper-totals")).toBeInTheDocument();
+    });
+  });
+});
+
+describe("SheetPaper — totals: a row with a TEXT instead of an amount, and a light rule before a row", () => {
+  const base = billingPaperFigures([INVOICE], 0);
+  const figuresWith = (rows: SheetPaperProps["figures"]["rows"]): SheetPaperProps["figures"] => ({ ...base, rows });
+  const withText = figuresWith([
+    { key: "count", label: "จำนวนรวม", amountSatang: 0, text: "1 รายการ" },
+    { key: "subtotal", label: "รวมเป็นเงิน", amountSatang: 2_000_000 },
+    { key: "exempt", label: "มูลค่าที่ไม่มี/ยกเว้นภาษี", amountSatang: 0, ruleBefore: true },
+    { key: "taxable", label: "มูลค่าที่คำนวณภาษี", amountSatang: 2_000_000 },
+    { key: "vat", label: "ภาษีมูลค่าเพิ่ม 7%", amountSatang: 140_000 },
+    { key: "grand", label: "จำนวนเงินรวมทั้งสิ้น", amountSatang: 2_140_000 },
+    { key: "wht", label: "หักภาษี ณ ที่จ่ายทั้งสิ้น", amountSatang: 0 },
+    { key: "payable", label: "ยอดชำระ", amountSatang: 2_140_000 },
+  ]);
+  const rowOf = (key: string) => original().getByTestId("invoice-paper-totals").querySelector(`[data-row="${key}"]`) as HTMLElement;
+
+  it("the text row: the label, then the text — in the amount's place, spanning the amount and บาท columns — and no บาท of its own", () => {
+    render(<SheetPaper {...props({ figures: withText })} />);
+    const count = rowOf("count");
+    expect(count.className).toBe("bn-trow bn-trow-text");
+    const spans = [...count.children];
+    expect(spans.map((s) => s.textContent)).toEqual(["", "จำนวนรวม", "1 รายการ"]);
+    expect(spans[1].className).toContain("bn-tl");
+    expect(spans[2].hasAttribute("data-amount")).toBe(true);
+    expect(spans[2].className).toContain("bn-ttext");
+    expect(spans[2].className).toContain("text-right");
+    expect(count.textContent).not.toContain("บาท");
+  });
+
+  it("an ordinary row is as ever: label, amount, บาท", () => {
+    render(<SheetPaper {...props({ figures: withText })} />);
+    expect(rowOf("subtotal").className).toBe("bn-trow");
+    expect([...rowOf("subtotal").children].map((s) => s.textContent)).toEqual(["", "รวมเป็นเงิน", "20,000.00", "บาท"]);
+  });
+
+  it("the light rule stands right before the row that asks for it — and that row has no looser gap of its own (the rule's margins are the whole gap)", () => {
+    render(<SheetPaper {...props({ figures: withText })} />);
+    const exempt = rowOf("exempt");
+    const rule = exempt.previousElementSibling as HTMLElement;
+    expect(rule.className).toBe("bn-trule-light");
+    expect(rule.getAttribute("aria-hidden")).toBe("true");
+    expect(rule.getAttribute("data-testid")).toBe("invoice-totals-rule-light");
+    expect(exempt.className).toBe("bn-trow");
+    // The rows after it are the usual tax group.
+    expect(rowOf("taxable").className).toBe("bn-trow bn-trow-b");
+    // Exactly one light rule, and the heavy one after the grand total is still there, once.
+    expect(document.querySelectorAll('[data-testid="invoice-copy-original"] .bn-trule-light')).toHaveLength(1);
+    expect(document.querySelectorAll('[data-testid="invoice-copy-original"] .bn-trule')).toHaveLength(1);
+    expect(rowOf("grand").nextElementSibling!.className).toBe("bn-trule");
+  });
+
+  it("the copy and the measuring copy have them too (the measure must see the same height)", () => {
+    const { container } = render(<SheetPaper {...props({ figures: withText })} />);
+    expect(container.querySelectorAll(".bn-trule-light")).toHaveLength(3);
+    expect(container.querySelectorAll(".bn-trow-text")).toHaveLength(3);
+  });
+
+  it("the baht text is still under the grand total's row, on the left", () => {
+    render(<SheetPaper {...props({ figures: withText })} />);
+    expect(rowOf("grand").firstElementChild).toHaveAttribute("data-testid", "invoice-baht-text");
+    expect(original().getByTestId("invoice-baht-text")).toHaveTextContent("สองหมื่นหนึ่งพันสี่ร้อยบาทถ้วน");
+  });
+});
+
+describe("SheetPaper — closingBlock: something pinned above the signatures, on the closing sheet only", () => {
+  const block = (topPx = 877.6) => ({ topPx, content: <p data-testid="the-block">การชำระเงิน</p> });
+  const sheetsOf = (copy: "original" | "duplicate") => [...document.querySelectorAll<HTMLElement>(`[data-testid="invoice-copy-${copy}"] [data-testid="invoice-sheet"]`)];
+
+  it("is drawn on the closing sheet of each copy, pinned from the sheet's top at the asked place", () => {
+    render(<SheetPaper {...props({ closingBlock: block() })} />);
+    for (const copy of ["original", "duplicate"] as const) {
+      const el = within(document.querySelector(`[data-testid="invoice-copy-${copy}"]`) as HTMLElement).getByTestId("invoice-closing-block");
+      expect(el.className).toBe("bn-closing");
+      expect(el.style.top).toBe("877.6px");
+      expect(within(el).getByTestId("the-block")).toHaveTextContent("การชำระเงิน");
+    }
+  });
+
+  it("is on the LAST sheet only, with the signatures", () => {
+    // Two rows, each taller than half a sheet: the totals and the closing unit end up on the second sheet.
+    measure.mockReturnValue({ bodyTop: 300, tableHead: 30, units: [450, 450], totals: 200, note: 0 });
+    render(<SheetPaper {...props({ closingBlock: block() })} />);
+    const sheets = sheetsOf("original");
+    expect(sheets.length).toBeGreaterThan(1);
+    const has = (s: HTMLElement) => !!s.querySelector('[data-testid="invoice-closing-block"]');
+    expect(sheets.map(has)).toEqual([...Array(sheets.length - 1).fill(false), true]);
+    expect(sheets.map((s) => !!s.querySelector('[data-testid="invoice-signatures"]'))).toEqual(sheets.map(has));
+    expect(document.querySelectorAll('[data-testid="the-block"]')).toHaveLength(2);
+  });
+
+  it("is not on the measuring copy", () => {
+    const { container } = render(<SheetPaper {...props({ closingBlock: block() })} />);
+    expect(container.querySelector('[data-testid="invoice-measurer"] [data-testid="the-block"]')).toBeNull();
+    expect(container.querySelector('[data-testid="invoice-measurer"] .bn-closing')).toBeNull();
+  });
+
+  it("moves the closing room up: a note that fits above the signatures but not above the block gets its closing sheet to itself", () => {
+    // used = 30 + 100 + 100 + 150 = 380; + a 160 px note = 540. Above the signatures the room is 944.5 − 48 − 300 = 596.5; above the block 877.6 − 48 − 300 = 529.6.
+    measure.mockReturnValue({ bodyTop: 300, tableHead: 30, units: [100, 100], totals: 150, note: 160 });
+    const { rerender } = render(<SheetPaper {...props()} />);
+    expect(sheetsOf("original")).toHaveLength(1);
+    rerender(<SheetPaper {...props({ closingBlock: block() })} />);
+    const sheets = sheetsOf("original");
+    expect(sheets).toHaveLength(2);
+    // The second sheet is the closing unit alone: no table, no totals; the block and the signatures are on it.
+    expect(sheets[1].querySelector('[data-testid="invoice-paper-items"]')).toBeNull();
+    expect(sheets[1].querySelector('[data-testid="invoice-closing-block"]')).not.toBeNull();
+    expect(sheets[1].querySelector('[data-testid="invoice-signatures"]')).not.toBeNull();
+    expect(sheets[0].querySelector('[data-testid="invoice-closing-block"]')).toBeNull();
+  });
+
+  it("the closing sheet's body is clipped at the block, not at the signatures (a long note never prints over the block)", () => {
+    measure.mockReturnValue({ bodyTop: 300, tableHead: 30, units: [100, 100], totals: 150, note: 60 });
+    const { rerender } = render(<SheetPaper {...props()} />);
+    const clip = () => parseFloat((sheetsOf("original").at(-1)!.querySelector(".bn-body") as HTMLElement).style.maxHeight);
+    expect(clip()).toBeCloseTo(944.5 - 48 - 300, 5);
+    rerender(<SheetPaper {...props({ closingBlock: block() })} />);
+    expect(clip()).toBeCloseTo(877.6 - 48 - 300, 5);
+  });
+
+  it("sits in the DOM after the body and before the signatures", () => {
+    render(<SheetPaper {...props({ closingBlock: block() })} />);
+    const sheet = sheetsOf("original")[0];
+    const kids = [...sheet.children].map((c) => c.getAttribute("data-testid") ?? c.className);
+    expect(kids.indexOf("bn-body")).toBeLessThan(kids.indexOf("invoice-closing-block"));
+    expect(kids.indexOf("invoice-closing-block")).toBeLessThan(kids.indexOf("invoice-signatures"));
+  });
+});
+
+describe("BILLING_PAPER_CSS — the new classes are styled, inside the rules the whole stylesheet keeps", () => {
+  const rulesOf = (cls: string) => BILLING_PAPER_CSS.split("\n").filter((line) => line.includes(`.${cls}`));
+
+  it.each(["bn-docs", "bn-docrow", "bn-detailrow", "bn-ruled", "bn-docs-totals", "bn-trow-text", "bn-ttext", "bn-trule-light", "bn-closing"])("`.%s` has a rule, scoped to the paper", (cls) => {
+    const rules = rulesOf(cls);
+    expect(rules.length, cls).toBeGreaterThan(0);
+    for (const rule of rules) expect(rule, rule).toMatch(/\.billing-paper|\.bn-/);
+  });
+
+  it("the documents' table uses the same one rule colour — #d5d5d5 — and only rules above or below, never beside", () => {
+    const rules = ["bn-docs", "bn-docrow", "bn-detailrow", "bn-ruled", "bn-trule-light"].flatMap(rulesOf).join("\n");
+    const colours = rules.match(/#[0-9a-fA-F]{3,8}\b/g) ?? [];
+    expect(colours.length).toBeGreaterThan(0);
+    for (const c of colours) expect(c.toLowerCase()).toBe("#d5d5d5");
+    expect(rules).not.toMatch(/border-(left|right)/);
+  });
+
+  it("the new rules add no font size, no weight but 400 and no further print-color-adjust", () => {
+    const rules = ["bn-docs", "bn-docrow", "bn-detailrow", "bn-ruled", "bn-docs-totals", "bn-trow-text", "bn-ttext", "bn-trule-light", "bn-closing"].flatMap(rulesOf).join("\n");
+    expect(rules).not.toContain("font-size");
+    expect(rules).not.toContain("print-color-adjust");
+    for (const w of rules.match(/font-weight:\s*\d+/g) ?? []) expect(w).toMatch(/400$/);
+  });
+
+  // Measured in Chrome against the owner's receipt sample (2026-12-11): the first totals line sat 2 px low, and "N รายการ" ended 2.1 pt past the figures under it.
+  it("the totals sit 17.4 px under the documents' table, and the text row's words end 2.67 px in from the right edge — the figures' own inset", () => {
+    expect(rulesOf("bn-docs-totals")).toEqual([".billing-paper .bn-docs-totals { margin-top: 17.4px; }"]);
+    expect(rulesOf("bn-ttext").filter((l) => l.includes(".bn-trow-text .bn-ttext"))).toEqual([".billing-paper .bn-trow-text .bn-ttext { grid-column: span 2; padding-right: 2.67px; }"]);
+  });
+
+  it("the closing block is pinned from the sheet's top, like the signatures", () => {
+    const rule = rulesOf("bn-closing").find((l) => l.includes("position: absolute"));
+    expect(rule).toBeDefined();
+    expect(rule).toContain("left:");
+    expect(rule).toContain("right:");
   });
 });

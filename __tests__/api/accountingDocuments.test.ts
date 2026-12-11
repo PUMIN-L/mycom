@@ -154,13 +154,26 @@ describe("GET /api/accounting/documents/[id] — the invoice's paper extras", ()
     expect(body.paper).toEqual({ salespersonName: "", whtPercent: 0 });
   });
 
-  it("a receipt, a credit note and a customer PO answer no paper, and nothing is read for one", async () => {
-    for (const docType of ["RE", "CN", "SO"]) {
+  it("a credit note and a customer PO answer no paper, and nothing is read for one", async () => {
+    for (const docType of ["CN", "SO"]) {
       vi.mocked(docs.invoicePaperExtras).mockClear();
       const body = await read({ id: "x1", docType, status: "issued", salespersonId: "sp1", companyId: "co1", relatedDocId: null });
       expect(body, docType).not.toHaveProperty("paper");
       expect(docs.invoicePaperExtras, docType).not.toHaveBeenCalled();
     }
+  });
+
+  // The receipt's paper (the owner's FlowAccount receipt sample, 2026-12-10) prints ผู้ขาย too — the name only.
+  it("a receipt answers it too: ผู้ขาย for its paper, read for the receipt's own salesperson and company", async () => {
+    vi.mocked(docs.invoicePaperExtras).mockResolvedValueOnce({ salespersonName: "Pumin Lomwong", whtPercent: 3 });
+    const body = await read({ id: "re1", docType: "RE", status: "issued", salespersonId: "sp1", companyId: "co1", relatedDocId: "inv1", totalSatang: 2033000 });
+    expect(docs.invoicePaperExtras).toHaveBeenCalledWith(expect.objectContaining({ salespersonId: "sp1", companyId: "co1" }));
+    expect(body.paper).toEqual({ salespersonName: "Pumin Lomwong", whtPercent: 3 });
+  });
+
+  it("a receipt still brings its payment part as before", async () => {
+    const body = await read({ id: "re1", docType: "RE", status: "issued", salespersonId: "", companyId: "", relatedDocId: "inv1", totalSatang: 2033000 });
+    expect(body).toHaveProperty("receipt");
   });
 });
 

@@ -6,10 +6,11 @@
  *  • an amount over what is owed, or an outside receipt with no number, is
  *    refused under its field, sending nothing;
  *  • a payment voids with a reason and the password;
- *  • the receipt prints as ใบเสร็จรับเงิน/ใบกำกับภาษี with the invoice it pays;
+ *  • the receipt prints as ใบเสร็จรับเงิน/ใบกำกับภาษี on the owner's FlowAccount receipt paper (green): the documents it pays in a table,
+ *    one print button for ต้นฉบับ + สำเนา, and a switch that blanks the payment row;
  *  • receivables by age; a 50 ทวิ ticked off when it arrives; the receipts list.
  */
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within, act, cleanup } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const router = { push: vi.fn(), replace: vi.fn(), prefetch: vi.fn(), back: vi.fn() };
@@ -272,28 +273,210 @@ describe("the receipt's page", () => {
     customerPoNo: "", projectName: "", vatRate: 7, vatBaseSatang: 1900000, vatSatang: 133000, totalSatang: 2033000,
     relatedDocId: "inv1", voidReason: null,
   };
+  /** What `receiptDetail` brings for the paper: the payment (with the bank's name and the account number apart) and the documents it pays. */
+  const RECEIPT_PAYMENT = { ...PAYMENT, bankName: "กสิกรไทย", accountNo: "123-4-56789-0" };
+  const PAYS = [
+    { id: "inv1", docType: "INV", docNo: "INV2026110001", customerPoNo: "", issueDate: "2026-11-10", dueDate: "2026-12-10", vatRate: 7, totalSatang: 2033000, amountSatang: 2033000, whtSatang: 57000, lines: [{ name: "สอบเทียบเครื่องชั่ง", qty: 1, unit: "งาน" }] },
+  ];
+  let answer: Record<string, unknown>;
   beforeEach(() => {
     params = { id: "re1" };
-    override = (path) =>
-      path === "/api/accounting/documents/re1"
-        ? json({
-            document: RECEIPT,
-            seller: SELLER,
-            impact: { ...IMPACT, docNo: "RE2026110001", receiptPayment: { amountSatang: 2033000, voided: false, invoiceId: "inv1", invoiceNo: "INV2026110001" } },
-            receipt: { payment: PAYMENT, invoice: { id: "inv1", docNo: "INV2026110001", issueDate: "2026-11-10", totalSatang: 2033000, paidSatang: 2033000, lines: [{ name: "สอบเทียบเครื่องชั่ง", qty: 1, unit: "งาน", lineType: "service" }] } },
-          })
-        : undefined;
+    answer = {
+      document: RECEIPT,
+      seller: SELLER,
+      impact: { ...IMPACT, docNo: "RE2026110001", receiptPayment: { amountSatang: 2033000, voided: false, invoiceId: "inv1", invoiceNo: "INV2026110001" } },
+      receipt: {
+        payment: RECEIPT_PAYMENT,
+        invoice: { id: "inv1", docNo: "INV2026110001", issueDate: "2026-11-10", totalSatang: 2033000, paidSatang: 2033000, lines: [{ name: "สอบเทียบเครื่องชั่ง", qty: 1, unit: "งาน", lineType: "service" }] },
+        pays: PAYS,
+      },
+      paper: { salespersonName: "Pumin Lomwong", whtPercent: 3 },
+    };
+    override = (path) => (path === "/api/accounting/documents/re1" ? json(answer) : undefined);
   });
+  const original = () => within(screen.getByTestId("receipt-copy-original"));
 
-  it("prints as the tax invoice, naming the invoice it pays and its items, with the VAT and the withholding", async () => {
+  it("prints as the tax invoice on the receipt paper: the invoice it pays in a table with its services under it, the VAT, the withholding, ผู้ขาย and the payment row", async () => {
     render(<ReceiptDocumentPage />);
     expect((await screen.findAllByText("ใบเสร็จรับเงิน/ใบกำกับภาษี")).length).toBeGreaterThan(0);
-    expect(screen.getByText(/ชำระตามใบแจ้งหนี้ เลขที่ INV2026110001/)).toBeInTheDocument();
-    expect(screen.getByText(/สอบเทียบเครื่องชั่ง 1 งาน/)).toBeInTheDocument();
-    expect(screen.getByText("ภาษีมูลค่าเพิ่ม 7%")).toBeInTheDocument();
-    expect(screen.getByTestId("receipt-payment")).toHaveTextContent("ภาษีหัก ณ ที่จ่าย 3% 570.00 บาท");
-    expect(screen.getByTestId("receipt-payment")).toHaveTextContent("เข้าบัญชี กสิกรไทย 123-4-56789-0");
+    const rows = [...original().getByTestId("receipt-paper-docs").querySelectorAll("tbody tr")];
+    expect([...rows[0].querySelectorAll("td")].map((td) => td.textContent)).toEqual(["1", "INV2026110001", "10/11/2026", "10/12/2026", "20,330.00", "570.00", "19,760.00"]);
+    expect(rows[1].textContent).toBe("สอบเทียบเครื่องชั่ง 1 งาน");
+    expect(original().getByText("ภาษีมูลค่าเพิ่ม 7%")).toBeInTheDocument();
+    expect(original().getByText("หักภาษี ณ ที่จ่ายทั้งสิ้น").closest("[data-row]")!.querySelector("[data-amount]")).toHaveTextContent("570.00");
+    expect(original().getByText("ผู้ขาย", { selector: "dt" }).nextElementSibling).toHaveTextContent("Pumin Lomwong");
+    const block = original().getByTestId("receipt-closing-block");
+    expect(block.querySelector('[data-testid="receipt-pay-box-transfer"]')).toHaveAttribute("data-checked", "true");
+    expect(block.querySelector('[data-testid="receipt-pay-field-bank"]')).toHaveTextContent("กสิกรไทย");
+    expect(block.querySelector('[data-testid="receipt-pay-field-no"]')).toHaveTextContent("123-4-56789-0");
+    expect(block.querySelector('[data-testid="receipt-pay-field-date"]')).toHaveTextContent("18/11/2026");
+    expect(block.querySelector('[data-testid="receipt-pay-field-amount"]')).toHaveTextContent("19,760.00");
+    // The old paper's frame is gone, and the side panel still links to the invoice.
+    expect(screen.queryByTestId("receipt-payment")).toBeNull();
     expect(screen.getByRole("link", { name: /ใบแจ้งหนี้ INV2026110001/ })).toHaveAttribute("href", "/accounting/invoices/inv1");
+  });
+
+  it("an answer without a paper or pays (an older one): ผู้ขาย — and an empty table, the totals still the receipt's own", async () => {
+    answer = { ...answer, paper: undefined, receipt: { payment: RECEIPT_PAYMENT, invoice: null } };
+    render(<ReceiptDocumentPage />);
+    await screen.findByTestId("receipt-copy-original");
+    expect(original().getByText("ผู้ขาย", { selector: "dt" }).nextElementSibling).toHaveTextContent("—");
+    expect(original().getByTestId("receipt-paper-docs").querySelectorAll("tbody tr")).toHaveLength(0);
+    expect(original().getByText("0 รายการ")).toBeInTheDocument();
+    expect(original().getByText("จำนวนเงินรวมทั้งสิ้น").closest("[data-row]")!.querySelector("[data-amount]")).toHaveTextContent("20,330.00");
+  });
+
+  it("a billing note's receipt: the note's number and date under the first invoice (from the answer's billing)", async () => {
+    answer = {
+      ...answer,
+      receipt: {
+        payment: RECEIPT_PAYMENT, invoice: null, pays: PAYS,
+        billing: { id: "bn1", docNo: "BN2026110001", issueDate: "2026-11-17", invoices: [{ id: "inv1", docNo: "INV2026110001", issueDate: "2026-11-10", amountSatang: 2033000 }] },
+      },
+    };
+    render(<ReceiptDocumentPage />);
+    await screen.findByTestId("receipt-copy-original");
+    expect(original().getByText("ตามใบวางบิล เลขที่ BN2026110001 ลงวันที่ 17/11/2026")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /ใบวางบิล BN2026110001/ })).toHaveAttribute("href", "/accounting/billing-notes/bn1");
+  });
+
+  // Printing: ONE button, both copies in one file, named {us}_{RE no.}_{customer}_{ชื่องาน}; and a switch that blanks the payment row.
+  describe("printing", () => {
+    const PAGE_TITLE = "หน้าใบเสร็จ";
+    const FILE = "บริษัท โปรฟิน แล็บ จำกัด_RE2026110001_บริษัท เอ จำกัด";
+    let titleAtPrint: string[];
+    let printSpy: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => {
+      document.title = PAGE_TITLE;
+      titleAtPrint = [];
+      printSpy = vi.spyOn(window, "print").mockImplementation(() => { titleAtPrint.push(document.title); });
+    });
+    afterEach(() => {
+      printSpy.mockRestore();
+    });
+    const printButton = () => screen.findByRole("button", { name: "พิมพ์ / บันทึก PDF" });
+    const ticked = () =>
+      ["cash", "cheque", "transfer", "card"].filter((k) => original().getByTestId("receipt-closing-block").querySelector(`[data-testid="receipt-pay-box-${k}"]`)!.getAttribute("data-checked") === "true");
+
+    it("ONE button — พิมพ์ / บันทึก PDF, saying ต้นฉบับ + สำเนา come in one file — replaces the two (พิมพ์ต้นฉบับ / พิมพ์สำเนา); the paper holds both copies", async () => {
+      render(<ReceiptDocumentPage />);
+      const button = await printButton();
+      expect(button).toHaveAttribute("title", "ต้นฉบับ + สำเนา ในไฟล์เดียว");
+      expect(button.className).toContain("w-full");
+      expect(screen.queryByRole("button", { name: "พิมพ์ต้นฉบับ" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "พิมพ์สำเนา" })).not.toBeInTheDocument();
+      expect(screen.getAllByRole("button", { name: /พิมพ์/ })).toHaveLength(1);
+      expect(screen.getByText("ได้ต้นฉบับ + สำเนาในไฟล์เดียว — เลือกเครื่องพิมพ์ «Save as PDF» เพื่อบันทึกเป็นไฟล์ PDF").className).toContain("text-xs");
+      expect(screen.queryByText("เลือกเครื่องพิมพ์ «Save as PDF» เพื่อบันทึกเป็นไฟล์ PDF")).not.toBeInTheDocument();
+      expect(screen.getByTestId("receipt-copy-original")).toBeInTheDocument();
+      expect(screen.getByTestId("receipt-copy-duplicate")).toBeInTheDocument();
+      expect(screen.getAllByTestId("receipt-paper")).toHaveLength(1);
+    });
+
+    it("prints once; the file is named {our company}_{RE number}_{customer}_{ชื่องาน} while print() runs, and put back at afterprint", async () => {
+      render(<ReceiptDocumentPage />);
+      fireEvent.click(await printButton());
+      expect(printSpy).toHaveBeenCalledTimes(1);
+      expect(titleAtPrint).toEqual([FILE]);
+      window.dispatchEvent(new Event("afterprint"));
+      expect(document.title).toBe(PAGE_TITLE);
+    });
+
+    it("a filled-in ชื่องาน is in the name, after the customer", async () => {
+      answer = { ...answer, document: { ...RECEIPT, projectName: "เทสโปรเจค (เทสรายละเอียด )" } };
+      render(<ReceiptDocumentPage />);
+      fireEvent.click(await printButton());
+      expect(titleAtPrint).toEqual([`${FILE}_เทสโปรเจค (เทสรายละเอียด )`]);
+    });
+
+    it("plain Ctrl+P (no button): beforeprint sets the name, afterprint gives the title back", async () => {
+      render(<ReceiptDocumentPage />);
+      await printButton();
+      window.dispatchEvent(new Event("beforeprint"));
+      expect(document.title).toBe(FILE);
+      window.dispatchEvent(new Event("afterprint"));
+      expect(document.title).toBe(PAGE_TITLE);
+    });
+
+    it("the paper's font still arriving: the button waits for it, THEN prints — once, the file already named", async () => {
+      render(<ReceiptDocumentPage />);
+      const button = await printButton();
+      let arrive!: () => void;
+      const ready = new Promise<void>((resolve) => { arrive = resolve; });
+      Object.defineProperty(document, "fonts", { configurable: true, value: { status: "loading", ready, addEventListener: () => {}, removeEventListener: () => {} } });
+      try {
+        fireEvent.click(button);
+        expect(printSpy).not.toHaveBeenCalled();
+        expect(document.title).toBe(FILE);
+        arrive();
+        await act(async () => { await ready; });
+        await waitFor(() => expect(printSpy).toHaveBeenCalledTimes(1));
+        expect(titleAtPrint).toEqual([FILE]);
+      } finally {
+        delete (document as unknown as { fonts?: unknown }).fonts;
+      }
+    });
+
+    it("the switch 'เติมวิธีชำระเงินที่บันทึกไว้ในใบเสร็จ' is beside the button, ticked, with its hint — the payment row is filled", async () => {
+      render(<ReceiptDocumentPage />);
+      await printButton();
+      const box = screen.getByRole("checkbox", { name: "เติมวิธีชำระเงินที่บันทึกไว้ในใบเสร็จ" });
+      expect(box).toBeChecked();
+      expect(screen.getByText("เอาออก = เว้นว่างไว้เขียนเอง")).toBeInTheDocument();
+      expect(ticked()).toEqual(["transfer"]);
+    });
+
+    it("taken off: the whole payment row is blank — the boxes, the bank, the number, the date, the amount — in both copies; the rest of the paper is as it was; put back: filled again", async () => {
+      render(<ReceiptDocumentPage />);
+      await printButton();
+      const box = screen.getByRole("checkbox", { name: "เติมวิธีชำระเงินที่บันทึกไว้ในใบเสร็จ" });
+      fireEvent.click(box);
+      expect(box).not.toBeChecked();
+      for (const copyId of ["receipt-copy-original", "receipt-copy-duplicate"]) {
+        const block = within(screen.getByTestId(copyId)).getByTestId("receipt-closing-block");
+        expect(block.querySelectorAll('[data-checked="true"]')).toHaveLength(0);
+        for (const k of ["bank", "no", "date", "amount"]) expect(block.querySelector(`[data-testid="receipt-pay-field-${k}"]`)!.textContent).toBe("");
+      }
+      expect(original().getByText("หักภาษี ณ ที่จ่ายทั้งสิ้น").closest("[data-row]")!.querySelector("[data-amount]")).toHaveTextContent("570.00");
+      fireEvent.click(box);
+      expect(box).toBeChecked();
+      expect(ticked()).toEqual(["transfer"]);
+    });
+
+    it("the choice is for that print only — nothing is sent to the server and nothing is stored in the browser", async () => {
+      const setItem = vi.spyOn(Storage.prototype, "setItem");
+      try {
+        render(<ReceiptDocumentPage />);
+        await printButton();
+        const writes = () => fetchMock.mock.calls.filter(([, i]) => ["POST", "PUT", "PATCH", "DELETE"].includes(String((i as RequestInit | undefined)?.method ?? "GET").toUpperCase()));
+        fireEvent.click(screen.getByRole("checkbox", { name: "เติมวิธีชำระเงินที่บันทึกไว้ในใบเสร็จ" }));
+        fireEvent.click(await printButton());
+        expect(writes()).toHaveLength(0);
+        expect(setItem).not.toHaveBeenCalled();
+      } finally {
+        setItem.mockRestore();
+      }
+      // A fresh page starts with it on again.
+      cleanup();
+      render(<ReceiptDocumentPage />);
+      await printButton();
+      expect(screen.getByRole("checkbox", { name: "เติมวิธีชำระเงินที่บันทึกไว้ในใบเสร็จ" })).toBeChecked();
+    });
+
+    it("no payment (an old receipt): no switch — there is nothing to fill — and the row is blank", async () => {
+      answer = { ...answer, receipt: { payment: null, invoice: null, pays: PAYS } };
+      render(<ReceiptDocumentPage />);
+      await printButton();
+      expect(screen.queryByRole("checkbox", { name: "เติมวิธีชำระเงินที่บันทึกไว้ในใบเสร็จ" })).not.toBeInTheDocument();
+      expect(ticked()).toEqual([]);
+    });
+
+    it("a cancelled receipt's paper wears the ยกเลิก stamp (it can still be printed, never as a live one)", async () => {
+      answer = { ...answer, document: { ...RECEIPT, status: "void", voidReason: "บันทึกยอดผิด" } };
+      render(<ReceiptDocumentPage />);
+      await printButton();
+      expect(original().getByTestId("receipt-void-mark")).toBeInTheDocument();
+    });
   });
 
   it("deleting it says the payment goes with it — and to void it instead if the customer has it", async () => {

@@ -51,9 +51,8 @@ describe("the company logo on the accounting papers", () => {
     render(
       <ReceiptPaper
         seller={SELLER}
-        copyLabel={null}
         payment={null}
-        invoice={null}
+        pays={[]}
         doc={{
           docNo: "RE2026110006", status: "issued", isTaxInvoice: true, issueDate: "2026-11-12", ...BUYER,
           customerPoNo: "", projectName: "", vatRate: 7, vatBaseSatang: 46729, vatSatang: 3271, totalSatang: 50000,

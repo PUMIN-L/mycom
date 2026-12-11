@@ -1896,7 +1896,7 @@ see "The old /billing is removed" below). Files:
     receipt, billing note, credit note) puts the website's own logo in front of
     our company's name ([`SellerLogo.tsx`](./app/accounting/SellerLogo.tsx) — a
     plain `<img>`, 11 mm wide, as on the quotation's paper). All four print with
-    ONE stylesheet, [`paperPrint.ts`](./app/accounting/paperPrint.ts) (the invoice and the billing
+    ONE stylesheet, [`paperPrint.ts`](./app/accounting/paperPrint.ts) (the invoice, the receipt and the billing
     note add their sheet rules after it, `BILLING_PAPER_CSS`): the PAGE has
     no margin, so the browser has nowhere to print its date, time and page title
     (the owner, 2026-11-23); the paper keeps its 10 mm inside itself
@@ -1949,7 +1949,7 @@ see "The old /billing is removed" below). Files:
   - **Its receipt is issued in the same transaction**: an `RE` document (our
     next RE number in the month of the payment date), `relatedDocId` = the
     invoice, the buyer copied as printed, **no lines stored** — the paper
-    prints the invoice's items as the description. `isTaxInvoice` = NOT the
+    lists the document it pays (and, on a tax-invoice receipt, its items — see below). `isTaxInvoice` = NOT the
     invoice's: services → "ใบเสร็จรับเงิน/ใบกำกับภาษี" (VAT falls due on
     payment); goods → a plain ใบเสร็จรับเงิน (the invoice was the tax
     invoice). The receipt's VAT is its share of the invoice's, and the payment
@@ -1958,6 +1958,41 @@ see "The old /billing is removed" below). Files:
     2^53, so these ratios are BigInt-exact). With "ออกใบเสร็จจากที่อื่นแล้ว"
     the outside number is kept (`externalReceiptNo`) and no RE is issued.
     (Step 9: only REs with `isTaxInvoice = 1` and not void go in ภาษีขาย.)
+  - **The receipt paper is the owner's FlowAccount receipt sample (2026-12-10) — the same sheet
+    as the invoice's, in green** (`RECEIPT_GREEN` = **#56af31**,
+    [`billingPaperStyle.ts`](./app/accounting/billing-notes/billingPaperStyle.ts)), on the shared
+    [`SheetPaper`](./app/accounting/SheetPaper.tsx) (§8g, "The sheet machinery is shared");
+    [`receipts/ReceiptPaper.tsx`](./app/accounting/receipts/ReceiptPaper.tsx) only supplies the
+    words, the figures and the green (`idPrefix="receipt"`); every receipt — the ones issued
+    already too — prints so. Title `receiptTitle` (large) with "ต้นฉบับ" / "สำเนา", or "… (เอกสารออกเป็นชุด)" on one
+    that is the tax invoice; the box says เลขที่, วันที่, ผู้ขาย (the receipt's own salesperson —
+    `GET /api/accounting/documents/[id]` answers `paper` for an RE as for an INV; the receipt uses the
+    name only), ชื่องาน under it. **The customer's PO number is not on the paper** — except on a
+    deposit's receipt, where the PO is the document paid ("PO {no}"; a number that already begins with PO prints as it stands). Instead of items it has a **table of
+    the documents it pays** (`SheetPaper`'s `table`): # | เลขที่เอกสาร | เอกสารวันที่ | วันครบกำหนด |
+    ยอดก่อนหัก ณ ที่จ่าย | หัก ณ ที่จ่าย | ยอดชำระ (the sample's "ยอดรวมก่อนภาษี" held a VAT-inclusive
+    amount, so ours says what it is), with lines under a row: "ตามใบวางบิล …" (first invoice of a billing
+    note's receipt), "ชำระบางส่วน จากยอด … บาท", a deposit's "เงินมัดจำ ตาม PO ลูกค้า …", and — only on a
+    receipt that is the tax invoice — each item ("{name} {qty} {unit}"). The documents come from
+    `receiptDetail` ([`payments.ts`](./app/lib/accounting/payments.ts)): besides `payment` / `invoice` /
+    `billing` it answers `pays: ReceiptPaysRef[]` — one entry for an invoice or a PO, one per invoice of a
+    billing note (the invoices and their items in ONE query each) — and `payment` is now always the receipt's
+    payments added up (with `bankName` / `accountNo` apart), so the table and the payment row cannot
+    disagree. The figures are pure, [`receiptPaperTotals.ts`](./app/lib/accounting/receiptPaperTotals.ts)
+    (`receiptPaperFigures`): จำนวนรวม "{n} รายการ" (a text row), รวมเป็นเงิน, a light rule, มูลค่าที่ไม่มี/ยกเว้นภาษี
+    (the documents without VAT, never more than the base), มูลค่าที่คำนวณภาษี, ภาษีมูลค่าเพิ่ม {rate}%,
+    จำนวนเงินรวมทั้งสิ้น (exempt + taxed + VAT = the total, to the satang), the heavy rule, หักภาษี ณ ที่จ่ายทั้งสิ้น
+    (**the sum of the rows' own column — ONE figure**; the payment's is read only when there is no row) and ยอดชำระ;
+    the bank's fee is not on the paper. Pinned above the signatures (`closingBlock`, top 877.6 px) is the
+    **payment row**: "การชำระเงินจะสมบูรณ์เมื่อบริษัทได้รับเงินเรียบร้อยแล้ว", boxes เงินสด · เช็ค · โอนเงิน · บัตรเครดิต
+    (a box only — the system has no such method) drawn as an inline SVG (the stylesheet keeps one rule colour,
+    #d5d5d5; the boxes are #999999) and ธนาคาร / เลขที่ / วันที่ / จำนวนเงิน on rules. It is **filled** from the
+    payment (the method's box ticked, วันที่, จำนวนเงิน = amount − withholding; ธนาคาร and เลขที่ for a TRANSFER
+    only — a cheque's are the customer's) unless the page's switch "เติมวิธีชำระเงินที่บันทึกไว้ในใบเสร็จ"
+    (on by default, hidden when there is no payment) is off: then the whole row is blank for handwriting — a choice
+    for that print, never stored. The receipt's page is `wide` with ONE button "พิมพ์ / บันทึก PDF"
+    (ต้นฉบับ + สำเนา in one file, named `{us}_{RE no.}_{customer}_{ชื่องาน}` through `paperFileBase` +
+    `usePrintFileTitle`, as the invoice's); the credit note's paper alone still has the old two buttons.
   - **Withholding (หัก ณ ที่จ่าย)** is worked out on the SERVICES before VAT
     only (`serviceBaseSatang`: the services' share of the VAT base), in
     proportion to what is paid, at the customer's usual rate
@@ -2274,17 +2309,27 @@ see "The old /billing is removed" below). Files:
     the fixed A4 sheets, the measuring copy, the pagination, ต้นฉบับ + สำเนา in one
     print root, the copy's corner and the screen scale all live there, given the
     words, the details rows, the signatures, the figures and ONE accent colour
-    (`idPrefix` makes every `data-testid`: "billing" gives `billing-paper` …). Two papers
+    (`idPrefix` makes every `data-testid`: "billing" gives `billing-paper` …). Three papers
     stand on it: the billing note in purple,
-    [`BillingNotePaper.tsx`](./app/accounting/billing-notes/BillingNotePaper.tsx), and the
+    [`BillingNotePaper.tsx`](./app/accounting/billing-notes/BillingNotePaper.tsx), the
     invoice in blue, [`InvoicePaper.tsx`](./app/accounting/invoices/InvoicePaper.tsx) (§8g,
-    "Printing") — thin wrappers that only supply those; the CSS classes (`billing-paper`,
+    "Printing"), and the receipt in green, [`ReceiptPaper.tsx`](./app/accounting/receipts/ReceiptPaper.tsx)
+    (§8g, step 4) — thin wrappers that only supply those; the CSS classes (`billing-paper`,
     `bn-…`) and `data-bn-…` markers keep their names for both. Options beyond the
     billing note's: `copyWords` may be null (no word under the title), `printable` false (no print
     root / print stylesheet / copy — the original's sheets only), `draft` (a grey "ร่าง" stamp on
     every sheet, `{prefix}-draft-mark`; the cancelled stamp is `{prefix}-void-mark`),
     `titleSize` "small" (17 pt on a 24 px line, `.bn-title-small`), `detailsAfter` (rows under the ruled box,
-    `.bn-details-after`) and an item's `detailLines` (lines under its name). What follows
+    `.bn-details-after`) and an item's `detailLines` (lines under its name). The receipt added three more,
+    each unused (and so byte-for-byte invisible) by the other two papers — a test hashes their markup and the
+    old stylesheet: `table` (another table than the items' — `{ className, columns, rows }`, a row being a
+    document's cells or a detail line spanning from the 2nd column; every row is one unit of the paginator, the rule
+    only under the LAST row of a document, no `tall` split, `figures.groups` unused; a document's lines are kept on its sheet —
+    `keepWithPrevious` makes a row and the detail rows under it one block that starts the next sheet whole when it does not
+    fit what is left, and only a block taller than an empty sheet is broken, between its rows), totals rows with a `text`
+    ("1 รายการ" in the amount's place, no บาท) and a `ruleBefore` (the sample's light rule), and `closingBlock`
+    (`{ topPx, content }` pinned above the signatures on the closing sheet only — never on the measuring copy;
+    `billingBodyLimits(bodyTop, closingTopPx = signTopPx)` ends the closing room `signGapPx` above it). What follows
     describes the billing note's paper itself.
   - **The paper** ([`BillingNotePaper.tsx`](./app/accounting/billing-notes/BillingNotePaper.tsx),
     the owner's FlowAccount sample, 2026-12-07; no FlowAccount branding):

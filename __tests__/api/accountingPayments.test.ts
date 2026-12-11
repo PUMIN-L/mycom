@@ -27,6 +27,8 @@ import * as payments from "@/app/lib/accounting/payments";
 vi.mock("@/app/lib/accounting/documents", () => ({
   getAccDocument: vi.fn(),
   deletionImpact: vi.fn(async () => ({ status: "issued" })),
+  // A receipt's paper prints ผู้ขาย too: the route reads it for a receipt as for an invoice.
+  invoicePaperExtras: vi.fn(async () => ({ salespersonName: "Pumin Lomwong", whtPercent: 3 })),
 }));
 import * as docs from "@/app/lib/accounting/documents";
 vi.mock("@/app/lib/accounting/settings", () => ({
@@ -153,10 +155,13 @@ describe("GET /api/accounting/receivables", () => {
 
 describe("GET /api/accounting/documents/[id] — a receipt", () => {
   it("brings the payment it records and the invoice it pays", async () => {
-    vi.mocked(docs.getAccDocument).mockResolvedValue({ id: "re1", docType: "RE", sellerVersionId: "v1", relatedDocId: "inv1" } as never);
+    vi.mocked(docs.getAccDocument).mockResolvedValue({ id: "re1", docType: "RE", sellerVersionId: "v1", relatedDocId: "inv1", totalSatang: 2033000 } as never);
     const body = await (await getOne(req("/api/accounting/documents/re1"), ctx("re1"))).json();
-    expect(payments.receiptDetail).toHaveBeenCalledWith("re1", "inv1");
+    // The receipt's own total goes along: what its paper says it paid when no payment row is found.
+    expect(payments.receiptDetail).toHaveBeenCalledWith("re1", "inv1", 2033000);
     expect(body.receipt).toEqual({ payment: { id: "p1" }, invoice: { id: "inv1" } });
+    // …and the salesperson's name for its paper.
+    expect(body.paper).toEqual({ salespersonName: "Pumin Lomwong", whtPercent: 3 });
   });
 
   it("an invoice brings no receipt part", async () => {

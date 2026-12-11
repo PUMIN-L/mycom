@@ -2,31 +2,44 @@
 
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import AccountingFrame from "../../AccountingFrame";
 import StatusBadge from "../../StatusBadge";
 import DocumentDeleteDialog, { type DeletionImpactView } from "../../DocumentDeleteDialog";
-import ReceiptPaper, { type ReceiptPaperBilling, type ReceiptPaperDocument, type ReceiptPaperInvoice } from "../ReceiptPaper";
+import ReceiptPaper, { type ReceiptPaperBilling, type ReceiptPaperDocument, type ReceiptPaperHandle } from "../ReceiptPaper";
+import { usePrintFileTitle } from "../../usePrintFileTitle";
 import { VoidPaymentDialog, type PaymentView } from "../../payments/PaymentsPanel";
 import Spinner from "../../../components/Spinner";
 import { errorMessageOf } from "../../../lib/apiErrorMessage";
 import { formatDisplayDate, formatDisplayDateTime } from "../../../lib/dateFormat";
 import { formatSatang } from "../../../lib/accounting/money";
 import { methodLabel, receiptTitle } from "../../../lib/accounting/paymentRules";
+import { paperFileBase } from "../../../lib/accounting/billingFileName";
+import type { ReceiptPaysRef } from "../../../lib/accounting/receiptPaperTotals";
 import type { AuditEntry, SellerProfile } from "../../../lib/accounting/types";
 
 interface LoadedReceipt {
   document: ReceiptPaperDocument & { id: string; docType: string; relatedDocId: string | null; voidReason: string | null };
   seller: SellerProfile | null;
   impact: DeletionImpactView;
-  receipt?: { payment: PaymentView | null; invoice: (ReceiptPaperInvoice & { id: string }) | null; billing?: (ReceiptPaperBilling & { id: string }) | null };
+  receipt?: {
+    /** The receipt's payments added up — with the bank's name and the account number apart, for the paper's payment row. */
+    payment: (PaymentView & { bankName?: string; accountNo?: string }) | null;
+    /** What the side panel links to: the invoice it pays, or the customer PO of a deposit. */
+    invoice: { id: string; docType: string; docNo: string | null; issueDate: string } | null;
+    billing?: (ReceiptPaperBilling & { id: string; invoices: { id: string; docNo: string | null; issueDate: string; amountSatang: number }[] }) | null;
+    /** The documents the receipt pays — the paper's table (absent in an older answer). */
+    pays?: ReceiptPaysRef[];
+  };
+  /** ผู้ขาย for the paper (absent in an older answer). */
+  paper?: { salespersonName?: string };
 }
 
 export default function ReceiptDocumentPage() {
   const { id } = useParams<{ id: string }>();
   const [title, setTitle] = useState("ใบเสร็จรับเงิน");
   return (
-    <AccountingFrame tab="receipts" title={title}>
+    <AccountingFrame tab="receipts" title={title} wide>
       <ReceiptDocument id={String(id)} onTitle={setTitle} />
     </AccountingFrame>
   );
@@ -38,8 +51,17 @@ function ReceiptDocument({ id, onTitle }: { id: string; onTitle: (title: string)
   const [reload, setReload] = useState(0);
   const [deleting, setDeleting] = useState(false);
   const [voiding, setVoiding] = useState(false);
-  const [copyLabel, setCopyLabel] = useState<"ต้นฉบับ" | "สำเนา">("ต้นฉบับ");
   const [audit, setAudit] = useState<AuditEntry[] | null>(null);
+  // The payment row of the paper is filled from the recorded payment — unless it is switched off, for a form to write on.
+  // A choice for the print in hand: not stored, not sent anywhere.
+  const [fillPayment, setFillPayment] = useState(true);
+  const paperRef = useRef<ReceiptPaperHandle>(null);
+  // The file "Save as PDF" suggests: {us}_{RE number}_{customer}_{ชื่องาน} — Chrome names it after document.title (see usePrintFileTitle).
+  const fileBase =
+    state.status === "ok"
+      ? paperFileBase({ sellerName: state.seller?.name ?? "", docNo: state.document.docNo, buyerName: state.document.buyerName, projectName: state.document.projectName, fallback: "ใบเสร็จรับเงิน" })
+      : "";
+  const markPrintTitle = usePrintFileTitle(fileBase);
 
   useEffect(() => {
     let cancelled = false;
@@ -96,9 +118,14 @@ function ReceiptDocument({ id, onTitle }: { id: string; onTitle: (title: string)
   const invoice = state.receipt?.invoice ?? null;
   const billing = state.receipt?.billing ?? null;
   const voided = doc.status === "void";
-  const printAs = (label: "ต้นฉบับ" | "สำเนา") => {
-    setCopyLabel(label);
-    setTimeout(() => window.print(), 50);
+  const pays = state.receipt?.pays ?? [];
+  const print = () => {
+    markPrintTitle(); // some browsers read the title before `beforeprint` has run
+    // The paper cuts itself into sheets from what it measured in the real font: make sure that is done
+    // (usually it is, and this is synchronous) — if the font is still arriving, wait for it, then print.
+    const ready = paperRef.current?.prepareForPrint();
+    if (ready) void ready.then(() => window.print(), () => window.print());
+    else window.print();
   };
 
   return (
@@ -111,12 +138,14 @@ function ReceiptDocument({ id, onTitle }: { id: string; onTitle: (title: string)
           </div>
         )}
         <ReceiptPaper
+          ref={paperRef}
           doc={doc}
           seller={seller ?? { name: "", address: "", taxId: "", branchCode: "", phone: "", email: "" }}
           payment={payment}
-          invoice={invoice}
+          pays={pays}
           billing={billing}
-          copyLabel={copyLabel}
+          salespersonName={state.paper?.salespersonName ?? ""}
+          fillPayment={fillPayment}
         />
       </div>
 
@@ -158,15 +187,21 @@ function ReceiptDocument({ id, onTitle }: { id: string; onTitle: (title: string)
               ← ใบแจ้งหนี้ {invoice.docNo} ({formatDisplayDate(invoice.issueDate)})
             </Link>
           ) : null}
-          <div className="grid grid-cols-2 gap-2 pt-1">
-            <button type="button" onClick={() => printAs("ต้นฉบับ")} className="px-3 py-2.5 rounded-xl bg-sky-600 text-white font-semibold hover:bg-sky-700">
-              พิมพ์ต้นฉบับ
+          <div className="space-y-2 pt-1">
+            <button type="button" onClick={print} title="ต้นฉบับ + สำเนา ในไฟล์เดียว" className="w-full px-3 py-2.5 rounded-xl bg-sky-600 text-white font-semibold hover:bg-sky-700">
+              พิมพ์ / บันทึก PDF
             </button>
-            <button type="button" onClick={() => printAs("สำเนา")} className="px-3 py-2.5 rounded-xl border border-sky-200 text-sky-700 font-semibold hover:bg-sky-50">
-              พิมพ์สำเนา
-            </button>
+            <p className="text-xs text-gray-500">ได้ต้นฉบับ + สำเนาในไฟล์เดียว — เลือกเครื่องพิมพ์ «Save as PDF» เพื่อบันทึกเป็นไฟล์ PDF</p>
+            {payment && (
+              <div>
+                <label className="flex items-center gap-2 text-sm font-medium text-gray-800">
+                  <input type="checkbox" checked={fillPayment} onChange={(e) => setFillPayment(e.target.checked)} className="h-4 w-4 accent-sky-600" />
+                  เติมวิธีชำระเงินที่บันทึกไว้ในใบเสร็จ
+                </label>
+                <p className="text-xs text-gray-500 pl-6">เอาออก = เว้นว่างไว้เขียนเอง</p>
+              </div>
+            )}
           </div>
-          <p className="text-xs text-gray-500">เลือกเครื่องพิมพ์ «Save as PDF» เพื่อบันทึกเป็นไฟล์ PDF</p>
         </div>
 
         <div className="bg-white rounded-2xl border border-gray-200 p-5">

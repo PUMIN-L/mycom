@@ -14,6 +14,7 @@ import { assertDepositNotDeductedTx } from "./depositLedger";
 import { creditedOf } from "./creditLedger";
 import { effectiveInvoice, owedSatang, refundDueSatang } from "./creditRules";
 import { vatInsideSatang } from "./depositRules";
+import type { ReceiptPaysRef } from "./receiptPaperTotals";
 import {
   PAYMENT_LIMITS,
   firstPaymentProblem,
@@ -575,25 +576,76 @@ export interface ReceiptBillingRef {
   invoices: { id: string; docNo: string | null; issueDate: string; amountSatang: number }[];
 }
 
+/** The payment the receipt's paper gets: the receipt's payments added up, with the bank's name and the account number apart (the paper's payment row). */
+export interface ReceiptPayment extends AccPayment {
+  /** "" for cash, or an account since removed. */
+  bankName: string;
+  accountNo: string;
+}
+
+export type { ReceiptPaysRef };
+
 /**
  * The payment a receipt is for and the invoice it pays — the receipt prints
  * both. A billing note's receipt covers several invoices: its payment is their
  * shares added up, and `billing` lists them.
+ *
+ * `payment` is ALWAYS the receipt's payments added up (one payment — the usual — is itself), and `pays` is the same
+ * payments laid out per document, so the paper's table and its payment row can never disagree: an invoice or a
+ * customer PO (a deposit) is one entry; a billing note has one per invoice paid, each with ITS OWN figures and items
+ * (the invoices in one query and their items in one — never one query per invoice). `receiptTotalSatang` — the
+ * receipt's own total, which the caller has — stands in for what it settles when no payment row is found.
  */
 export async function receiptDetail(
   receiptId: string,
-  relatedDocId: string | null
-): Promise<{ payment: AccPayment | null; invoice: ReceiptInvoiceRef | null; billing?: ReceiptBillingRef }> {
-  const rows = (await run(null, `${PAYMENT_SELECT} WHERE p.receiptId = ? ORDER BY p.createdAt ASC`, [receiptId])).map(rowToPayment);
+  relatedDocId: string | null,
+  receiptTotalSatang = 0
+): Promise<{ payment: ReceiptPayment | null; invoice: ReceiptInvoiceRef | null; billing?: ReceiptBillingRef; pays: ReceiptPaysRef[] }> {
+  const raw = await run(null, `${PAYMENT_SELECT} WHERE p.receiptId = ? ORDER BY p.createdAt ASC`, [receiptId]);
+  const rows = raw.map(rowToPayment);
+  const sum = (k: "amountSatang" | "whtSatang" | "feeSatang" | "netSatang", of: AccPayment[] = rows) => of.reduce((s, p) => s + p[k], 0);
+  const payment: ReceiptPayment | null = rows[0]
+    ? {
+        ...rows[0],
+        amountSatang: sum("amountSatang"),
+        whtSatang: sum("whtSatang"),
+        feeSatang: sum("feeSatang"),
+        netSatang: sum("netSatang"),
+        bankName: str(raw[0].bankName),
+        accountNo: str(raw[0].accountNo),
+      }
+    : null;
   const invoice = relatedDocId ? await getAccDocument(relatedDocId) : null;
   if (invoice?.docType === "BN") {
     const ids = [...new Set(rows.map((p) => p.documentId))];
-    const docs = ids.length ? await run(null, `SELECT id, docNo, issueDate FROM acc_documents WHERE id IN (${ids.map(() => "?").join(", ")})`, ids) : [];
+    const marks = ids.map(() => "?").join(", ");
+    const docs = ids.length
+      ? await run(null, `SELECT id, docType, docNo, customerPoNo, issueDate, dueDate, vatRate, totalSatang FROM acc_documents WHERE id IN (${marks})`, ids)
+      : [];
+    const items = ids.length ? await run(null, `SELECT documentId, name, qty, unit FROM acc_document_lines WHERE documentId IN (${marks}) ORDER BY sortOrder ASC`, ids) : [];
     const byId = new Map(docs.map((d) => [String(d.id), d]));
-    const first = rows[0] ?? null;
-    const sum = (k: "amountSatang" | "whtSatang" | "feeSatang" | "netSatang") => rows.reduce((s, p) => s + p[k], 0);
+    const pays: ReceiptPaysRef[] = ids.flatMap((id) => {
+      const d = byId.get(id);
+      if (!d) return [];
+      const own = rows.filter((p) => p.documentId === id);
+      return [
+        {
+          id,
+          docType: str(d.docType),
+          docNo: strOrNull(d.docNo),
+          customerPoNo: str(d.customerPoNo),
+          issueDate: str(d.issueDate),
+          dueDate: strOrNull(d.dueDate),
+          vatRate: num(d.vatRate),
+          totalSatang: num(d.totalSatang),
+          amountSatang: sum("amountSatang", own),
+          whtSatang: sum("whtSatang", own),
+          lines: items.filter((l) => String(l.documentId) === id).map((l) => ({ name: str(l.name), qty: num(l.qty), unit: str(l.unit) })),
+        },
+      ];
+    });
     return {
-      payment: first ? { ...first, amountSatang: sum("amountSatang"), whtSatang: sum("whtSatang"), feeSatang: sum("feeSatang"), netSatang: sum("netSatang") } : null,
+      payment,
       invoice: null,
       billing: {
         id: invoice.id,
@@ -603,14 +655,14 @@ export async function receiptDetail(
           id,
           docNo: strOrNull(byId.get(id)?.docNo),
           issueDate: str(byId.get(id)?.issueDate),
-          amountSatang: rows.filter((p) => p.documentId === id).reduce((s, p) => s + p.amountSatang, 0),
+          amountSatang: sum("amountSatang", rows.filter((p) => p.documentId === id)),
         })),
       },
+      pays,
     };
   }
-  const row = rows[0];
   return {
-    payment: row ?? null,
+    payment,
     invoice: invoice
       ? {
           id: invoice.id,
@@ -622,6 +674,23 @@ export async function receiptDetail(
           lines: invoice.lines.map((l) => ({ name: l.name, qty: l.qty, unit: l.unit, lineType: l.lineType })),
         }
       : null,
+    pays: invoice
+      ? [
+          {
+            id: invoice.id,
+            docType: invoice.docType,
+            docNo: invoice.docNo,
+            customerPoNo: invoice.customerPoNo,
+            issueDate: invoice.issueDate,
+            dueDate: invoice.dueDate,
+            vatRate: Number(invoice.vatRate),
+            totalSatang: invoice.totalSatang,
+            amountSatang: payment ? payment.amountSatang : Math.round(receiptTotalSatang) || 0,
+            whtSatang: payment ? payment.whtSatang : 0,
+            lines: invoice.lines.map((l) => ({ name: l.name, qty: l.qty, unit: l.unit })),
+          },
+        ]
+      : [],
   };
 }
 

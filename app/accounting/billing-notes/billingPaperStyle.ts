@@ -24,6 +24,12 @@ export const BILLING_PURPLE = "#754595";
  */
 export const INVOICE_BLUE = "#2c97ce";
 
+/**
+ * The green of the owner's FlowAccount receipt sample (2026-12-10; rgb 86 175 49, read off its PDF): the same sheet as the
+ * billing note's and the invoice's, in this colour — the title, the copy word, every label and the copy's triangle. One constant.
+ */
+export const RECEIPT_GREEN = "#56af31";
+
 /** The sample's one rule colour: the right-hand block, the table, the totals, the signature lines. */
 export const BILLING_LINE = "#d5d5d5";
 
@@ -34,6 +40,70 @@ export const BILLING_LINE = "#d5d5d5";
  * Printing takes the scale off (`[data-fit]` in the print rules), so the PDF is the same.
  */
 export const BILLING_SCREEN_MAX_SCALE = 1.5;
+
+/** 1 pt = 4/3 px; every receipt figure below was read off the sample's PDF in pt and is kept here in px. */
+const PT = 4 / 3;
+const round2 = (n: number) => Math.round(n * 100) / 100;
+/** The sheet's text starts 36 pt in (the 12.7 mm margin). */
+const MARGIN_PT = 36;
+/** A text line's baseline sits this far under its box's top, with this font at 15 px (signTopPx 944.5 <-> baseline 716.5 pt). */
+const BASELINE_PX = 10.8;
+
+/**
+ * The receipt's table of documents (the owner's FlowAccount receipt sample): the columns END at these x (pt, from the
+ * sheet's left; the table starts at 36 pt) — # | เลขที่เอกสาร | เอกสารวันที่ | วันครบกำหนด | ยอดก่อนหัก ณ ที่จ่าย | หัก ณ ที่จ่าย | ยอดชำระ.
+ */
+const RECEIPT_COLUMN_ENDS_PT = [69, 168.6, 241.6, 314.6, 412.6, 461.3, 559.3];
+/** …and so their widths, in % of the table (the table is 523.3 pt wide). */
+export const RECEIPT_COLUMN_WIDTHS: number[] = RECEIPT_COLUMN_ENDS_PT.map((end, i) =>
+  Math.round(((end - (i === 0 ? MARGIN_PT : RECEIPT_COLUMN_ENDS_PT[i - 1])) / (RECEIPT_COLUMN_ENDS_PT[RECEIPT_COLUMN_ENDS_PT.length - 1] - MARGIN_PT)) * 100000) / 1000,
+);
+
+/**
+ * The receipt's payment row — pinned above the signatures on the closing sheet (`SheetPaper`'s `closingBlock`): the sentence
+ * "การชำระเงินจะสมบูรณ์เมื่อบริษัทได้รับเงินเรียบร้อยแล้ว", four 12-pt boxes (เงินสด · เช็ค · โอนเงิน · บัตรเครดิต, each with its
+ * word) and, under them, ธนาคาร / เลขที่ / วันที่ / จำนวนเงิน, each followed by a rule to write on. Every place is in px from the
+ * block's top-left corner (its left is the sheet's text margin), converted from the sample's pt:
+ *  · the block's top is the boxes' top, 658.3 pt = 877.7 px — kept at 877.6 (the brief's figure): the boxes sit 0.13 px under it;
+ *  · the sentence and the boxes' words share the baseline 667.0 pt, the second line's words 688.1 pt, its rules 688.0 pt;
+ *  · a value is written 4 pt after its rule's start and about 2 pt above it (its baseline), on one line.
+ */
+const PAY_TOP_PX = 877.6;
+const payX = (xPt: number) => round2((xPt - MARGIN_PT) * PT);
+const payY = (yPt: number) => round2(yPt * PT - PAY_TOP_PX);
+export const RECEIPT_PAY = {
+  /** The block's top, px from the sheet's top: the closing room ends `signGapPx` above it. */
+  topPx: PAY_TOP_PX,
+  /** A box is 12 pt square. */
+  boxPx: 16,
+  /** Box corner radius ~2 pt. */
+  boxRadiusPx: 2.67,
+  /** The box line's colour — a CSS border could not be: the stylesheet keeps ONE rule colour (#d5d5d5). */
+  boxColor: "#999999",
+  sentence: { left: payX(35), top: round2(667.0 * PT - BASELINE_PX - PAY_TOP_PX) },
+  /** The boxes, in this order; `wordLeft` is where its word starts (15 pt after the box). */
+  methods: [
+    { key: "cash", label: "เงินสด", boxLeft: payX(229.3), wordLeft: payX(244.3) },
+    { key: "cheque", label: "เช็ค", boxLeft: payX(275.5), wordLeft: payX(290.5) },
+    { key: "transfer", label: "โอนเงิน", boxLeft: payX(312.8), wordLeft: payX(327.8) },
+    { key: "card", label: "บัตรเครดิต", boxLeft: payX(362.6), wordLeft: payX(377.6) },
+  ] as const,
+  boxTop: payY(658.3),
+  wordTop: round2(667.0 * PT - BASELINE_PX - PAY_TOP_PX),
+  /** The second line: each label, then the rule to write on. */
+  fields: [
+    { key: "bank", label: "ธนาคาร", labelLeft: payX(35), ruleLeft: payX(61.5), ruleWidth: round2((195.3 - 61.5) * PT) },
+    { key: "no", label: "เลขที่", labelLeft: payX(195.3), ruleLeft: payX(212.9), ruleWidth: round2((335.3 - 212.9) * PT) },
+    { key: "date", label: "วันที่", labelLeft: payX(335.3), ruleLeft: payX(350.1), ruleWidth: round2((425.3 - 350.1) * PT) },
+    { key: "amount", label: "จำนวนเงิน", labelLeft: payX(425.3), ruleLeft: payX(459.6), ruleWidth: round2((555.3 - 459.6) * PT) },
+  ] as const,
+  labelTop: round2(688.1 * PT - BASELINE_PX - PAY_TOP_PX),
+  /** The rule is a 1 px line centred on 688.0 pt. */
+  ruleTop: round2(688.0 * PT - PAY_TOP_PX - 0.5),
+  /** A value starts 4 pt into its rule and its baseline is 2 pt above it. */
+  valuePadLeft: round2(4 * PT),
+  valueTop: round2(688.0 * PT - 2 * PT - BASELINE_PX - PAY_TOP_PX),
+} as const;
 
 /** A4's height: the copy's corner is placed from the paper's bottom edge (a sheet starts at the paper's top). */
 const A4_HEIGHT_MM = 297;
@@ -141,6 +211,24 @@ export const BILLING_PAPER_CSS = `
 .billing-paper .bn-sig-box p { margin-top: 4.7px; text-align: center; }
 .billing-paper .bn-sig-right { display: flex; flex-direction: column; align-items: flex-end; padding-right: 6.67px; }
 .billing-paper .bn-sig-right .bn-sig-box:last-child { width: 120px; }
+.billing-paper .bn-docs { width: 100%; table-layout: fixed; border-collapse: collapse; }
+.billing-paper .bn-docs th { font-weight: 400; white-space: nowrap; padding: 3.7px 5.33px 1.9px; }
+.billing-paper .bn-docs th:first-child, .billing-paper .bn-docs td:first-child { padding-left: 0; padding-right: 0; }
+.billing-paper .bn-docs thead tr { border-top: 1px solid ${BILLING_LINE}; border-bottom: 1px solid ${BILLING_LINE}; }
+.billing-paper .bn-docs td { vertical-align: top; padding: 0 5.33px; overflow-wrap: anywhere; }
+.billing-paper .bn-docs .bn-docrow td { padding-top: 3.7px; }
+.billing-paper .bn-docs .bn-detailrow td { padding-top: 0; }
+.billing-paper .bn-docs .bn-ruled td { padding-bottom: 2px; }
+.billing-paper .bn-docs .bn-ruled { border-bottom: 1px solid ${BILLING_LINE}; }
+.billing-paper .bn-docs-totals { margin-top: 17.4px; }
+.billing-paper .bn-trow-text .bn-ttext { grid-column: span 2; padding-right: 2.67px; }
+.billing-paper .bn-trow-text + .bn-trow { margin-top: 5.33px; }
+.billing-paper .bn-trule-light { width: 301.33px; margin: 12.83px 2.67px 16.97px auto; border-top: 1px solid ${BILLING_LINE}; }
+.billing-paper .bn-closing { position: absolute; left: ${BILLING_SHEET.sideMarginMm}mm; right: ${BILLING_SHEET.sideMarginMm}mm; height: 0; }
+.billing-paper .bn-pay-text { position: absolute; white-space: nowrap; }
+.billing-paper .bn-pay-box { position: absolute; width: ${RECEIPT_PAY.boxPx}px; height: ${RECEIPT_PAY.boxPx}px; line-height: 0; }
+.billing-paper .bn-pay-rule { position: absolute; height: 0; border-top: 1px solid ${BILLING_LINE}; }
+.billing-paper .bn-pay-value { position: absolute; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bn-copy-2 { display: none; }
 @media print {
   [data-print-root].billing-paper { padding: 0 !important; }

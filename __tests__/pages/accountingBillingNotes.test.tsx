@@ -600,12 +600,16 @@ describe("a billing note's receipt", () => {
               payment: { id: "p1", paidDate: "2026-11-19", method: "cheque", bankLabel: "", amountSatang: 107000, whtPercent: 0, whtSatang: 0, feeSatang: 0, netSatang: 107000, note: "" },
               invoice: null,
               billing: { id: "bn1", docNo: "BN2026110001", issueDate: "2026-11-19", invoices: [{ id: "A", docNo: "INV2026110001", issueDate: "2026-11-01", amountSatang: 107000 }] },
+              // The receipt's paper (the owner's FlowAccount receipt sample, 2026-12-10) lists the documents it pays in a table.
+              pays: [{ id: "A", docType: "INV", docNo: "INV2026110001", customerPoNo: "", issueDate: "2026-11-01", dueDate: "2026-12-01", vatRate: 7, totalSatang: 107000, amountSatang: 107000, whtSatang: 0, lines: [] }],
             },
           })
         : undefined;
     render(<ReceiptDocumentPage />);
-    expect(await screen.findByText(/ชำระใบแจ้งหนี้ เลขที่ INV2026110001/)).toBeInTheDocument();
-    expect(screen.getByText(/ตามใบวางบิล เลขที่ BN2026110001/)).toBeInTheDocument();
+    const original = within(await screen.findByTestId("receipt-copy-original"));
+    const rows = [...original.getByTestId("receipt-paper-docs").querySelectorAll("tbody tr")];
+    expect([...rows[0].querySelectorAll("td")].map((td) => td.textContent)).toEqual(["1", "INV2026110001", "01/11/2026", "01/12/2026", "1,070.00", "0.00", "1,070.00"]);
+    expect(original.getByText("ตามใบวางบิล เลขที่ BN2026110001 ลงวันที่ 19/11/2026")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /ใบวางบิล BN2026110001/ })).toHaveAttribute("href", "/accounting/billing-notes/bn1");
   });
 });

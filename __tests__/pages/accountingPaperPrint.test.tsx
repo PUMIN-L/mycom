@@ -56,9 +56,8 @@ const PAPERS: [string, () => ReactElement][] = [
     () => (
       <ReceiptPaper
         seller={SELLER}
-        copyLabel="ต้นฉบับ"
         payment={null}
-        invoice={null}
+        pays={[]}
         doc={{ docNo: "RE2026110001", status: "issued", isTaxInvoice: true, issueDate: "2026-11-20", ...BUYER, customerPoNo: "", projectName: "", vatRate: 7, vatBaseSatang: 4900000, vatSatang: 343000, totalSatang: 5243000 }}
       />
     ),
@@ -94,22 +93,22 @@ const PAPERS: [string, () => ReactElement][] = [
 afterEach(cleanup);
 
 /**
- * The papers that stand on the shared A4 sheets (SheetPaper) — the billing note and, since the owner's FlowAccount invoice
- * sample (2026-12-09), the invoice: the address breaks to a new line at the district, and the sheets' own rules ride after the
- * shared print stylesheet.
+ * The papers that stand on the shared A4 sheets (SheetPaper) — the billing note, since the owner's FlowAccount invoice
+ * sample (2026-12-09) the invoice, and since the owner's FlowAccount receipt sample (2026-12-10) the receipt: the address
+ * breaks to a new line at the district, and the sheets' own rules ride after the shared print stylesheet.
  */
-const ON_SHEETS = new Set(["invoice / tax invoice", "billing note"]);
+const ON_SHEETS = new Set(["invoice / tax invoice", "receipt", "billing note"]);
 
 describe("the addresses on the papers: a space after each label word", () => {
   it.each(PAPERS)("%s — ours and the customer's", (name, paper) => {
     const { container } = render(paper());
     const text = container.textContent ?? "";
     if (ON_SHEETS.has(name)) {
-      // The billing note (round 3, 2026-12-08) and the invoice break the address to a new line at the district; the words and spaces are the same.
+      // The billing note (round 3, 2026-12-08), the invoice and the receipt break the address to a new line at the district; the words and spaces are the same.
       expect(text).toContain("93 ถนน งามวงศ์วาน ตำบล บางเขน\nอำเภอ เมืองนนทบุรี จ. นนทบุรี 11000");
       expect(text).toContain("เลขที่ 88 หมู่ 8 ซอย 8 ถนน วงเวียนกลาง ตำบล บนบก\nอำเภอ มีไก่ จังหวัด นอนมา 88888");
     } else {
-      // The receipt and the credit note keep their address on its own lines, as before.
+      // The credit note keeps its address on its own lines, as before.
       expect(text).toContain(OURS);
       expect(text).toContain(THEIRS);
     }

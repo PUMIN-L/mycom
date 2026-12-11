@@ -1,14 +1,13 @@
 "use client";
 
-import { bahtText } from "../../lib/bahtText";
-import { formatDisplayDate } from "../../lib/dateFormat";
-import { branchLabel, formatTaxId } from "../../lib/thaiTaxId";
-import { formatSatang, satangToBaht } from "../../lib/accounting/money";
-import { methodLabel, receiptTitle } from "../../lib/accounting/paymentRules";
+import { Fragment, type Ref } from "react";
+import { formatSlashDate } from "../../lib/dateFormat";
+import { formatSatang } from "../../lib/accounting/money";
+import { receiptTitle } from "../../lib/accounting/paymentRules";
+import { receiptPaperFigures, type ReceiptPaysRef } from "../../lib/accounting/receiptPaperTotals";
 import type { SellerProfile } from "../../lib/accounting/types";
-import SellerLogo from "../SellerLogo";
-import { PAPER_PRINT_CSS } from "../paperPrint";
-import { spaceAddressLabels } from "../../lib/thaiAddressSpacing";
+import SheetPaper, { type SheetPaperHandle, type SheetPaperRow, type SheetPaperTable, type SheetPaperTableColumn, type SheetPaperTableRow } from "../SheetPaper";
+import { RECEIPT_COLUMN_WIDTHS, RECEIPT_GREEN, RECEIPT_PAY } from "../billing-notes/billingPaperStyle";
 
 export interface ReceiptPaperDocument {
   docNo: string | null;
@@ -19,233 +18,187 @@ export interface ReceiptPaperDocument {
   buyerAddress: string;
   buyerTaxId: string;
   buyerBranch: string;
+  /** The customer's PO number — NOT printed on the paper (the owner, 2026-12-10), except as the document a deposit's receipt pays (`pays`). */
   customerPoNo: string;
   projectName: string;
+  /** The document's own note (หมายเหตุ); blank / absent: the payment's note is used. */
+  note?: string;
   vatRate: number;
   vatBaseSatang: number;
   vatSatang: number;
   totalSatang: number;
 }
 
+/** The payment the receipt records (a billing note's: its payments added up) — what the paper's payment row is filled from. */
 export interface ReceiptPaperPayment {
   paidDate: string;
   method: string;
   bankLabel: string;
+  /** The bank's name and the account number apart, for a transfer's row. */
+  bankName?: string;
+  accountNo?: string;
   amountSatang: number;
   whtPercent: number;
   whtSatang: number;
   note: string;
 }
 
-export interface ReceiptPaperInvoice {
-  /** "SO": the receipt is for a deposit on a customer PO (step 6). */
-  docType?: string;
-  docNo: string | null;
-  issueDate: string;
-  totalSatang: number;
-  lines: { name: string; qty: number; unit: string }[];
-}
-
-/** A billing note's receipt (step 7): the note it is for, and each invoice it pays with how much of it. */
+/** The billing note a billing note's receipt is for — named under the first invoice it pays. */
 export interface ReceiptPaperBilling {
   docNo: string | null;
   issueDate: string;
-  invoices: { id: string; docNo: string | null; issueDate: string; amountSatang: number }[];
 }
 
+/** What the page's print button asks of the paper before `window.print()`. */
+export type ReceiptPaperHandle = SheetPaperHandle;
+
+/** The sample's seven columns; # centred, the document's number's heading centred and its cell left, the dates left, the three amounts right. */
+const COLUMN_DEFS: Omit<SheetPaperTableColumn, "width">[] = [
+  { label: "#", headAlign: "center", cellAlign: "center" },
+  { label: "เลขที่เอกสาร", headAlign: "center", cellAlign: "left" },
+  { label: "เอกสารวันที่", headAlign: "left", cellAlign: "left" },
+  { label: "วันครบกำหนด", headAlign: "left", cellAlign: "left" },
+  // The sample's heading here is "ยอดรวมก่อนภาษี", yet its figure includes the VAT: ours says what it is.
+  { label: "ยอดก่อนหัก ณ ที่จ่าย", headAlign: "right", cellAlign: "right" },
+  { label: "หัก ณ ที่จ่าย", headAlign: "right", cellAlign: "right" },
+  { label: "ยอดชำระ", headAlign: "right", cellAlign: "right" },
+];
+const COLUMNS: SheetPaperTableColumn[] = COLUMN_DEFS.map((c, i) => ({ ...c, width: RECEIPT_COLUMN_WIDTHS[i] }));
+
 /**
- * The receipt on A4 — ใบเสร็จรับเงิน, or ใบเสร็จรับเงิน/ใบกำกับภาษี when it is
- * the tax invoice (services). It pays an invoice, which it names, with that
- * invoice's items as the description (no copy of them is stored). Printing
- * hides everything else on the page, as the invoice does.
+ * The receipt on A4 — ใบเสร็จรับเงิน, or ใบเสร็จรับเงิน/ใบกำกับภาษี when it is the tax invoice (services) — as the owner's
+ * FlowAccount receipt sample has it, in green, on the shared SheetPaper (the sheets, the measuring, the pagination, ต้นฉบับ +
+ * สำเนา in one print are its; this file supplies the words, the figures and the green).
+ *
+ * It lists the DOCUMENTS it pays — one invoice, the invoices of a billing note, or the customer PO of a deposit — each with
+ * what the receipt settles of it, what the customer withheld and what arrives, and (on a receipt that is the tax invoice)
+ * the services it is for; then the totals, the amount in words, หมายเหตุ, and — pinned above the signatures — the payment row:
+ * the four boxes and ธนาคาร / เลขที่ / วันที่ / จำนวนเงิน, FILLED from the recorded payment (`fillPayment`, on by default) or
+ * left blank for handwriting. The customer's PO number is not on the paper — only on a deposit's, where the PO is the document paid.
+ *
+ * Always printable (the receipt's page prints it): the print root, with the copy after the original.
  */
 export default function ReceiptPaper({
   doc,
   seller,
   payment,
-  invoice,
-  copyLabel,
+  pays,
   billing = null,
+  salespersonName = "",
+  fillPayment = true,
+  ref,
 }: {
   doc: ReceiptPaperDocument;
   seller: SellerProfile;
+  /** null: no payment on record — the payment row is blank. */
   payment: ReceiptPaperPayment | null;
-  invoice: ReceiptPaperInvoice | null;
-  copyLabel: string | null;
+  /** The documents the receipt pays, in the order the payments were made (what `receiptDetail` brings as `pays`). */
+  pays: readonly ReceiptPaysRef[];
+  /** A billing note's receipt: the note, named under the first invoice. */
   billing?: ReceiptPaperBilling | null;
+  /** ผู้ขาย — the salesperson's name; absent / "" prints —. */
+  salespersonName?: string;
+  /** Fill the payment row from the recorded payment (default); false: the whole row blank, for handwriting. */
+  fillPayment?: boolean;
+  ref?: Ref<ReceiptPaperHandle>;
 }) {
-  const voided = doc.status === "void";
-  const deposit = invoice?.docType === "SO";
-  const partial = invoice !== null && !deposit && doc.totalSatang < invoice.totalSatang;
+  const figures = receiptPaperFigures({ doc, pays, payment, billing });
+
+  const rows: SheetPaperTableRow[] = figures.documents.flatMap((d) => [
+    {
+      key: d.key,
+      cells: [String(d.number), d.reference, d.date, d.dueDate, formatSatang(d.amountSatang), formatSatang(d.whtSatang), formatSatang(d.paidSatang)],
+      // A document with lines under it is one block: the rule comes under its last line.
+      ruleAfter: d.details.length === 0,
+    },
+    ...d.details.map((detail, i) => ({ key: `${d.key}-${i}`, detail, ruleAfter: i === d.details.length - 1 })),
+  ]);
+  const table: SheetPaperTable = { className: "bn-docs tabular-nums", columns: COLUMNS, rows };
+
+  const detailsAfter: SheetPaperRow[] = [];
+  if (doc.projectName.trim()) detailsAfter.push({ label: "ชื่องาน", value: doc.projectName.trim() });
+  const note = (doc.note ?? "").trim() ? (doc.note as string) : (payment?.note ?? "").trim() ? (payment?.note as string) : "";
+  const title = receiptTitle(doc.isTaxInvoice);
+
   return (
-    <div
-      data-print-root=""
-      className="relative bg-white text-gray-900 border border-gray-200 shadow-sm mx-auto w-full max-w-[210mm] p-6 sm:p-10 text-[13px] leading-relaxed"
-    >
-      <style>{PAPER_PRINT_CSS}</style>
-      {voided && (
-        <div aria-hidden="true" className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden">
-          <span className="text-[90px] font-black text-red-200/80 -rotate-12 select-none">ยกเลิก</span>
-        </div>
-      )}
+    <SheetPaper
+      idPrefix="receipt"
+      accent={RECEIPT_GREEN}
+      title={title}
+      copyWords={doc.isTaxInvoice ? { original: "ต้นฉบับ (เอกสารออกเป็นชุด)", duplicate: "สำเนา (เอกสารออกเป็นชุด)" } : { original: "ต้นฉบับ", duplicate: "สำเนา" }}
+      details={[
+        { label: "เลขที่", value: doc.docNo ?? "—" },
+        { label: "วันที่", value: formatSlashDate(doc.issueDate) },
+        { label: "ผู้ขาย", value: salespersonName || "—" },
+      ]}
+      detailsAfter={detailsAfter}
+      seller={seller}
+      buyer={{ name: doc.buyerName, address: doc.buyerAddress, taxId: doc.buyerTaxId, branch: doc.buyerBranch }}
+      figures={figures}
+      table={table}
+      note={note}
+      closingBlock={{ topPx: RECEIPT_PAY.topPx, content: <PaymentRow payment={fillPayment ? payment : null} receivedSatang={figures.payableSatang} /> }}
+      signatures={[
+        { party: `ในนาม ${doc.buyerName || "—"}`, role: "ผู้จ่ายเงิน" },
+        { party: `ในนาม ${seller.name || "—"}`, role: "ผู้รับเงิน" },
+      ]}
+      voided={doc.status === "void"}
+      ref={ref}
+    />
+  );
+}
 
-      <div className="relative flex flex-col sm:flex-row justify-between gap-4 border-b border-gray-300 pb-4">
-        <div className="min-w-0 flex items-start gap-3">
-          <SellerLogo />
-          <div className="min-w-0">
-            <p className="text-base font-bold">{seller.name || "— ยังไม่ได้ตั้งชื่อบริษัท —"}</p>
-            <p className="whitespace-pre-line text-gray-700">{spaceAddressLabels(seller.address)}</p>
-            <p className="text-gray-700 tabular-nums">
-              เลขประจำตัวผู้เสียภาษี {formatTaxId(seller.taxId) || "—"}
-              {seller.branchCode && <> · {branchLabel(seller.branchCode)}</>}
-            </p>
-            {(seller.phone || seller.email) && (
-              <p className="text-gray-700">{[seller.phone && `โทร ${seller.phone}`, seller.email].filter(Boolean).join(" · ")}</p>
-            )}
-          </div>
-        </div>
-        <div className="sm:text-right shrink-0">
-          <p className="text-lg font-bold">{receiptTitle(doc.isTaxInvoice)}</p>
-          {copyLabel && <p className="font-semibold text-gray-600">({copyLabel})</p>}
-        </div>
-      </div>
-
-      <div className="relative grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-4 py-4 border-b border-gray-300">
-        <div className="min-w-0">
-          <p className="text-gray-500">ได้รับเงินจาก</p>
-          <p className="font-semibold">{doc.buyerName || "—"}</p>
-          {doc.buyerAddress && <p className="whitespace-pre-line text-gray-700">{spaceAddressLabels(doc.buyerAddress)}</p>}
-          {(doc.buyerTaxId || doc.buyerBranch) && (
-            <p className="text-gray-700 tabular-nums">
-              {doc.buyerTaxId && <>เลขประจำตัวผู้เสียภาษี {formatTaxId(doc.buyerTaxId)}</>}
-              {doc.buyerTaxId && doc.buyerBranch && " · "}
-              {branchLabel(doc.buyerBranch)}
-            </p>
-          )}
-        </div>
-        <dl className="grid grid-cols-[auto_auto] gap-x-4 gap-y-0.5 tabular-nums self-start">
-          <dt className="text-gray-500">เลขที่</dt>
-          <dd className="font-semibold">{doc.docNo}</dd>
-          <dt className="text-gray-500">วันที่</dt>
-          <dd>{formatDisplayDate(doc.issueDate)}</dd>
-          {invoice?.docNo && (
-            <>
-              <dt className="text-gray-500">อ้างอิงใบแจ้งหนี้</dt>
-              <dd>{invoice.docNo}</dd>
-            </>
-          )}
-          {doc.customerPoNo && (
-            <>
-              <dt className="text-gray-500">PO ลูกค้า</dt>
-              <dd>{doc.customerPoNo}</dd>
-            </>
-          )}
-          {doc.projectName && (
-            <>
-              <dt className="text-gray-500">โปรเจค</dt>
-              <dd>{doc.projectName}</dd>
-            </>
-          )}
-        </dl>
-      </div>
-
-      <table className="relative w-full mt-4 tabular-nums">
-        <thead>
-          <tr className="border-b border-gray-300 text-gray-600">
-            <th className="py-2 pr-2 text-left font-semibold w-10">ลำดับ</th>
-            <th className="py-2 pr-2 text-left font-semibold">รายการ</th>
-            <th className="py-2 text-right font-semibold">จำนวนเงิน</th>
-          </tr>
-        </thead>
-        <tbody>
-          {billing ? (
-            billing.invoices.map((inv, i) => (
-              <tr key={inv.id} className="border-b border-gray-100 align-top" data-testid="receipt-billed-invoice">
-                <td className="py-2 pr-2">{i + 1}</td>
-                <td className="py-2 pr-2">
-                  ชำระใบแจ้งหนี้ เลขที่ {inv.docNo} ลงวันที่ {formatDisplayDate(inv.issueDate)}
-                  {i === 0 && <span className="block text-xs text-gray-600">ตามใบวางบิล เลขที่ {billing.docNo} ลงวันที่ {formatDisplayDate(billing.issueDate)}</span>}
-                </td>
-                <td className="py-2 text-right">{formatSatang(inv.amountSatang)}</td>
-              </tr>
-            ))
-          ) : (
-          <tr className="border-b border-gray-100 align-top">
-            <td className="py-2 pr-2">1</td>
-            <td className="py-2 pr-2">
-              {invoice ? (
-                <>
-                  {deposit ? (
-                    <>
-                      รับเงินมัดจำ ตาม PO ลูกค้า เลขที่ {doc.customerPoNo} ลงวันที่ {formatDisplayDate(invoice.issueDate)}
-                      <span className="text-gray-600"> (มูลค่า PO {formatSatang(invoice.totalSatang)} บาท)</span>
-                    </>
-                  ) : (
-                    <>ชำระตามใบแจ้งหนี้ เลขที่ {invoice.docNo} ลงวันที่ {formatDisplayDate(invoice.issueDate)}</>
-                  )}
-                  {partial && <span className="text-gray-600"> (ชำระบางส่วน จากยอด {formatSatang(invoice.totalSatang)} บาท)</span>}
-                  {invoice.lines.length > 0 && (
-                    <ul className="text-xs text-gray-600 mt-1 space-y-0.5">
-                      {invoice.lines.map((l, i) => (
-                        <li key={i}>
-                          • {l.name} {l.qty.toLocaleString("en-US", { maximumFractionDigits: 2 })} {l.unit}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </>
-              ) : (
-                "รับชำระเงิน"
-              )}
-            </td>
-            <td className="py-2 text-right">{formatSatang(doc.totalSatang)}</td>
-          </tr>
-          )}
-        </tbody>
-      </table>
-
-      <div className="relative grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-6 mt-4">
-        <div className="min-w-0 space-y-1" data-testid="receipt-payment">
-          {payment && (
-            <>
-              <p>
-                <span className="text-gray-500">ชำระโดย</span> {methodLabel(payment.method)}
-                {payment.bankLabel && <> เข้าบัญชี {payment.bankLabel}</>} · วันที่ {formatDisplayDate(payment.paidDate)}
-              </p>
-              {payment.whtSatang > 0 && (
-                <p className="tabular-nums">
-                  <span className="text-gray-500">ภาษีหัก ณ ที่จ่าย {payment.whtPercent}%</span> {formatSatang(payment.whtSatang)} บาท ·{" "}
-                  <span className="text-gray-500">ยอดชำระสุทธิ</span> {formatSatang(payment.amountSatang - payment.whtSatang)} บาท
-                </p>
-              )}
-              {payment.note && <p className="text-gray-600">{payment.note}</p>}
-            </>
-          )}
-        </div>
-        <dl className="grid grid-cols-[auto_auto] gap-x-6 gap-y-1 tabular-nums self-start min-w-[16rem]">
-          {doc.isTaxInvoice && (
-            <>
-              <dt>มูลค่าก่อนภาษีมูลค่าเพิ่ม</dt>
-              <dd className="text-right">{formatSatang(doc.vatBaseSatang)}</dd>
-              <dt>ภาษีมูลค่าเพิ่ม {doc.vatRate}%</dt>
-              <dd className="text-right">{formatSatang(doc.vatSatang)}</dd>
-            </>
-          )}
-          <dt className="font-bold border-t border-gray-300 pt-1">จำนวนเงินรวมทั้งสิ้น</dt>
-          <dd className="font-bold text-right border-t border-gray-300 pt-1">{formatSatang(doc.totalSatang)}</dd>
-        </dl>
-      </div>
-      <p className="relative text-right font-semibold mt-1">({bahtText(satangToBaht(doc.totalSatang))})</p>
-
-      <div className="relative grid grid-cols-2 gap-10 mt-14 text-center text-gray-600">
-        {["ผู้รับเงิน", "ผู้มีอำนาจลงนาม"].map((role) => (
-          <div key={role}>
-            <div className="border-b border-gray-400 h-10" />
-            <p className="mt-1">{role}</p>
-            <p className="text-xs">วันที่ ____/____/______</p>
-          </div>
-        ))}
-      </div>
-    </div>
+/**
+ * The payment row, in the sample's places (RECEIPT_PAY): the sentence, the four boxes with their words, and the second line's
+ * labels each followed by a rule to write on. `payment` null: nothing ticked and nothing written — the paper is only printed
+ * as a form. Filled: the method's box ticked (a black ✓ in the box — บัตรเครดิต is a box only: the system has no such
+ * method), วันที่ = the day it was paid, จำนวนเงิน = what arrived — the totals' own ยอดชำระ (the receipt's total less the
+ * withholding of its rows), so the paper never says two amounts; ธนาคาร and เลขที่ (the account number) only for a
+ * TRANSFER — a cheque's bank and number are the customer's, which we do not know.
+ */
+function PaymentRow({ payment, receivedSatang }: { payment: ReceiptPaperPayment | null; receivedSatang: number }) {
+  const P = RECEIPT_PAY;
+  const transfer = payment?.method === "transfer";
+  const values: Record<(typeof P.fields)[number]["key"], string> = {
+    bank: transfer ? (payment?.bankName ?? "") : "",
+    no: transfer ? (payment?.accountNo ?? "") : "",
+    date: payment ? formatSlashDate(payment.paidDate) : "",
+    amount: payment ? formatSatang(receivedSatang) : "",
+  };
+  return (
+    <>
+      <span className="bn-pay-text" style={{ left: P.sentence.left, top: P.sentence.top }}>
+        การชำระเงินจะสมบูรณ์เมื่อบริษัทได้รับเงินเรียบร้อยแล้ว
+      </span>
+      {P.methods.map((m) => {
+        const checked = payment?.method === m.key;
+        return (
+          <Fragment key={m.key}>
+            <span data-testid={`receipt-pay-box-${m.key}`} data-checked={checked ? "true" : "false"} className="bn-pay-box" style={{ left: m.boxLeft, top: P.boxTop }}>
+              {/* The box and its tick are drawn in the SVG: the stylesheet keeps one rule colour (#d5d5d5), and the box's line is #999999. */}
+              <svg width={P.boxPx} height={P.boxPx} viewBox={`0 0 ${P.boxPx} ${P.boxPx}`} aria-hidden="true">
+                <rect x="0.5" y="0.5" width={P.boxPx - 1} height={P.boxPx - 1} rx={P.boxRadiusPx} ry={P.boxRadiusPx} fill="none" stroke={P.boxColor} strokeWidth="1" />
+                {checked && <path d="M3.6 8.4 L6.8 11.5 L12.4 4.7" fill="none" stroke="#000000" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />}
+              </svg>
+            </span>
+            <span className="bn-pay-text" style={{ left: m.wordLeft, top: P.wordTop }}>
+              {m.label}
+            </span>
+          </Fragment>
+        );
+      })}
+      {P.fields.map((f) => (
+        <Fragment key={f.key}>
+          <span className="bn-pay-text" style={{ left: f.labelLeft, top: P.labelTop }}>
+            {f.label}
+          </span>
+          <span aria-hidden="true" className="bn-pay-rule" style={{ left: f.ruleLeft, top: P.ruleTop, width: f.ruleWidth }} />
+          {/* On one line, clipped with an ellipsis before it can run into the next word. */}
+          <span data-testid={`receipt-pay-field-${f.key}`} className="bn-pay-value" style={{ left: f.ruleLeft + P.valuePadLeft, top: P.valueTop, width: f.ruleWidth - P.valuePadLeft }}>
+            {values[f.key]}
+          </span>
+        </Fragment>
+      ))}
+    </>
   );
 }

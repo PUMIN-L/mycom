@@ -41,6 +41,29 @@ describe("billingBodyLimits — the room under the heading", () => {
     expect(BILLING_SHEET.signTopPx).toBeLessThan(BILLING_SHEET.bodyBottomPx);
   });
 
+  // The receipt's paper (the owner's FlowAccount receipt sample, 2026-12-10) pins a payment row ABOVE the signatures on its closing sheet.
+  it("another closing top (the receipt's payment row): the closing room ends the same gap above THAT, not above the signatures; the body's room is untouched", () => {
+    const payTop = 877.6;
+    const limits = billingBodyLimits(319.4, payTop);
+    expect(limits.closingLimit).toBeCloseTo(payTop - BILLING_SHEET.signGapPx - 319.4, 5);
+    expect(limits.closingLimit).toBeLessThan(LIMITS.closingLimit);
+    expect(limits.bodyLimit).toBe(LIMITS.bodyLimit);
+    // Given nothing, or the signatures' own top, it is exactly what it always was.
+    expect(billingBodyLimits(319.4, BILLING_SHEET.signTopPx)).toEqual(LIMITS);
+    expect(billingBodyLimits(319.4, undefined)).toEqual(LIMITS);
+  });
+
+  it("a closing room that is not wide enough for the note: the closing unit goes to a sheet of its own, with the payment row's gap respected", () => {
+    const tight = billingBodyLimits(319.4, 877.6);
+    // Under the signatures' closing room this paper fits; under the payment row's it does not: 24 + 6 × 41.67 + 207 = 481 and a 52 px note → 533 > 510.2.
+    const input = { tableHead: 24, units: rows(6), totals: 207, note: 52 };
+    expect(paginateBillingPaper({ ...base, ...input })).toEqual([{ from: 0, to: 6, tableHead: true, totals: true, closing: true }]);
+    expect(paginateBillingPaper({ ...tight, ...input })).toEqual([
+      { from: 0, to: 6, tableHead: true, totals: true, closing: false },
+      closingOnly(6),
+    ]);
+  });
+
   it("the sheet is a hair shorter than A4 (so rounding can never spill a blank page) and keeps the sample's 12.7 mm margin", () => {
     expect(BILLING_SHEET.heightMm).toBeLessThan(297);
     expect(BILLING_SHEET.heightMm).toBeGreaterThan(295);
@@ -479,5 +502,197 @@ describe("paginateBillingPaper — a row taller than an empty sheet is split at 
         }
       }
     }
+  });
+});
+
+// ── Lines that belong to the unit before them stay with it — keepWithPrevious (the receipt's documents' table) ──
+// A receipt lists documents, each with its detail lines under it, ONE unit per table row. A document's row and the rows
+// under it are ONE block for the page break: a block that does not fit in the room left on a sheet starts the next sheet
+// whole — if it fits an EMPTY sheet; a block taller than that is broken between its rows, as rows are broken always.
+
+describe("paginateBillingPaper — keepWithPrevious: a block of rows is not cut between two sheets when it fits one", () => {
+  /** Blocks of `sizes[k]` rows, `h` px each: the first row of a block starts it, the others are glued to the row before. */
+  function blocksOf(sizes: readonly number[], h: number | readonly number[] = ROW) {
+    const units: number[] = [];
+    const keep: boolean[] = [];
+    const starts: number[] = [];
+    for (const n of sizes) {
+      starts.push(units.length);
+      for (let k = 0; k < n; k++) {
+        units.push(typeof h === "number" ? h : h[units.length % h.length]);
+        keep.push(k > 0);
+      }
+    }
+    return { units, keep, starts };
+  }
+  const pageOf = (pages: PaperPage[], u: number) => pages.findIndex((p) => u >= p.from && u < p.to);
+
+  it("(a) a block that would straddle the break moves whole to the next sheet: 14 rows, then a document with 2 lines under it", () => {
+    // 24 + 14 × 41.67 = 607.38 used; the block is 3 × 41.67 = 125.01 → 732.39 > 731.33, yet it fits an empty sheet (149.01).
+    const { units, keep } = blocksOf([1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 3]);
+    expect(units).toHaveLength(17);
+    const pages = paginateBillingPaper({ ...base, units, keepWithPrevious: keep });
+    expect(pages).toEqual([
+      { from: 0, to: 14, tableHead: true, totals: false, closing: false },
+      { from: 14, to: 17, tableHead: true, totals: true, closing: true },
+    ]);
+  });
+
+  it("(b) the SAME units without keepWithPrevious page as today: the row break falls inside the block", () => {
+    const { units } = blocksOf([1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 3]);
+    expect(paginateBillingPaper({ ...base, units })).toEqual([
+      { from: 0, to: 16, tableHead: true, totals: false, closing: false },
+      { from: 16, to: 17, tableHead: true, totals: true, closing: true },
+    ]);
+  });
+
+  it("(c) an all-false array (or an empty one) pages exactly like none — for every number of rows and every mix of heights", () => {
+    for (const n of [0, 1, 5, 16, 17, 33, 40, 80]) {
+      for (const h of [ROW, 30, 55]) {
+        const units = rows(n, h);
+        const today = paginateBillingPaper({ ...base, units });
+        expect(paginateBillingPaper({ ...base, units, keepWithPrevious: units.map(() => false) }), `${n} × ${h}`).toEqual(today);
+        expect(paginateBillingPaper({ ...base, units, keepWithPrevious: [] }), `${n} × ${h} (empty)`).toEqual(today);
+      }
+    }
+    // Mixed heights, with a tall row among them.
+    const units = [...rows(3), rowH(60), ...rows(9, 30)];
+    const tall = { 3: tallOf(60) };
+    expect(paginateBillingPaper({ ...base, units, tall, keepWithPrevious: units.map(() => false) })).toEqual(paginateBillingPaper({ ...base, units, tall }));
+  });
+
+  it("(d) a block that fits EXACTLY (used + block = bodyLimit) stays on the sheet; a hundredth of a pixel more and it moves", () => {
+    const first = LIMITS.bodyLimit - 24 - 250;
+    const keep = [false, false, true];
+    const stays = paginateBillingPaper({ ...base, units: [first, 100, 150], keepWithPrevious: keep });
+    expect(stays[0]).toEqual({ from: 0, to: 3, tableHead: true, totals: false, closing: false });
+    const moves = paginateBillingPaper({ ...base, units: [first + 0.01, 100, 150], keepWithPrevious: keep });
+    expect(moves[0]).toEqual({ from: 0, to: 1, tableHead: true, totals: false, closing: false });
+    expect(moves[1]).toMatchObject({ from: 1, to: 3, tableHead: true });
+    // Without the flag the 150-px row alone would be cut off from the 100-px one.
+    expect(paginateBillingPaper({ ...base, units: [first + 0.01, 100, 150] })[0]).toMatchObject({ from: 0, to: 2 });
+  });
+
+  it("(d) a block that fits an EMPTY sheet exactly (head + block = bodyLimit) is moved there, and fills it", () => {
+    const block = LIMITS.bodyLimit - 24;
+    const pages = paginateBillingPaper({ ...base, units: [100, block / 2, block / 2], keepWithPrevious: [false, false, true] });
+    expect(pages[0]).toEqual({ from: 0, to: 1, tableHead: true, totals: false, closing: false });
+    expect(pages[1]).toMatchObject({ from: 1, to: 3, tableHead: true });
+  });
+
+  it("(e) a block taller than an EMPTY sheet is broken between its rows, as today: every unit once, in order, no sheet without rows (but the closing one)", () => {
+    // 3 single rows, then a document with 19 lines under it: 20 × 41.67 = 833.4 — more than an empty sheet holds (707.3).
+    const { units, keep } = blocksOf([1, 1, 1, 20]);
+    const withFlag = paginateBillingPaper({ ...base, units, keepWithPrevious: keep });
+    expect(withFlag).toEqual(paginateBillingPaper({ ...base, units }));
+    // It starts right under the rows before it (16 rows fit a sheet), and goes on over the next.
+    expect(withFlag.map((p) => [p.from, p.to])).toEqual([[0, 16], [16, 23]]);
+    let next = 0;
+    for (const p of withFlag) {
+      if (p.closing && p.to === p.from) continue;
+      expect(p.from).toBe(next);
+      expect(p.to).toBeGreaterThan(p.from);
+      next = p.to;
+    }
+    expect(next).toBe(units.length);
+  });
+
+  it("(e) a block taller than a sheet that starts a sheet of its own is broken the same way — nothing is pushed away to leave a blank sheet", () => {
+    const { units, keep } = blocksOf([12, 40]);
+    const pages = paginateBillingPaper({ ...base, units, keepWithPrevious: keep });
+    expect(pages).toEqual(paginateBillingPaper({ ...base, units }));
+    for (const p of pages) if (!p.closing || p.to > p.from) expect(p.to - p.from).toBeGreaterThan(0);
+  });
+
+  it("(f) the first block of a sheet is never moved — no empty sheet is made", () => {
+    // The very first block, a hair taller than an empty sheet: it goes on the first sheet, broken between its rows.
+    const tallBlock = blocksOf([17]);
+    const a = paginateBillingPaper({ ...base, units: tallBlock.units, keepWithPrevious: tallBlock.keep });
+    expect(a[0]).toMatchObject({ from: 0, to: 16, tableHead: true });
+    // …and one that fits: the first sheet.
+    const fitting = blocksOf([16]);
+    expect(paginateBillingPaper({ ...base, units: fitting.units, keepWithPrevious: fitting.keep })[0]).toMatchObject({ from: 0, to: 16 });
+    // A block that has just been moved to a new sheet is the first there: it is not moved again.
+    const two = blocksOf([12, 12, 12]);
+    const pages = paginateBillingPaper({ ...base, units: two.units, keepWithPrevious: two.keep });
+    expect(pages.slice(0, 3).map((p) => [p.from, p.to])).toEqual([[0, 12], [12, 24], [24, 36]]);
+  });
+
+  it("(f) any run of blocks, any heights: every row once and in order, no sheet without rows but the totals' / the closing one, a block that fits a sheet is never cut", () => {
+    const runs = [[1, 2, 3], [5, 5, 5, 5], [9, 9, 9], [16, 1, 16], [17, 2, 3], [20, 3], [12, 12, 12, 12, 12], [2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2], [1], [3]];
+    const heights: (number | readonly number[])[] = [ROW, 30, [24, 36, 55], [60, 24, 24, 41.67]];
+    for (const sizes of runs) {
+      for (const h of heights) {
+        const { units, keep, starts } = blocksOf(sizes, h);
+        const label = `${sizes.join(",")} × ${typeof h === "number" ? h : h.join("/")}`;
+        const input = { ...base, units, keepWithPrevious: keep };
+        const pages = paginateBillingPaper(input);
+        // In order, nothing skipped, nothing twice.
+        let next = 0;
+        for (const p of pages) {
+          if (p.to === p.from) {
+            // Only the sheet after the rows (the totals' or the closing one) is without rows.
+            expect(p.from, label).toBe(units.length);
+            continue;
+          }
+          expect(p.from, label).toBe(next);
+          next = p.to;
+          expect(used(p, input), label).toBeLessThanOrEqual(LIMITS.bodyLimit + 1e-6);
+        }
+        expect(next, label).toBe(units.length);
+        expect(pages.filter((p) => p.totals), label).toHaveLength(1);
+        expect(pages.filter((p) => p.closing), label).toHaveLength(1);
+        expect(pages.at(-1)!.closing, label).toBe(true);
+        // A block that fits an empty sheet is whole on one sheet.
+        starts.forEach((s, k) => {
+          const end = k + 1 < starts.length ? starts[k + 1] : units.length;
+          const blockH = units.slice(s, end).reduce((a, b) => a + b, 0);
+          if (24 + blockH <= LIMITS.bodyLimit + 1e-6) expect(pageOf(pages, end - 1), `${label}: block ${k}`).toBe(pageOf(pages, s));
+        });
+      }
+    }
+  });
+
+  it("(g) totals and the closing unit are placed as before: the flag only moves the rows", () => {
+    // Nothing straddles: the very same pages, totals and closing unit included.
+    const calm = blocksOf([1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 3, 2]);
+    expect(paginateBillingPaper({ ...base, units: calm.units, keepWithPrevious: calm.keep })).toEqual(paginateBillingPaper({ ...base, units: calm.units }));
+    // A block of 12 moved to sheet 2: the totals still fit under it (524.04 + 207 = 731.04), the note does not → the closing sheet.
+    const moved = blocksOf([1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 12]);
+    expect(paginateBillingPaper({ ...base, units: moved.units, keepWithPrevious: moved.keep })).toEqual([
+      { from: 0, to: 14, tableHead: true, totals: false, closing: false },
+      { from: 14, to: 26, tableHead: true, totals: true, closing: false },
+      closingOnly(26),
+    ]);
+    // A block of 16 moved to sheet 2 fills it: the totals go to sheet 3, under a repeated head, with the closing unit.
+    const full = blocksOf([1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 16]);
+    expect(paginateBillingPaper({ ...base, units: full.units, keepWithPrevious: full.keep })).toEqual([
+      { from: 0, to: 14, tableHead: true, totals: false, closing: false },
+      { from: 14, to: 30, tableHead: true, totals: false, closing: false },
+      { from: 30, to: 30, tableHead: true, totals: true, closing: true },
+    ]);
+  });
+
+  it("a block that holds a TALL row is taller than an empty sheet: the row is split at its lines as today, the flag changes nothing", () => {
+    const units = [100, rowH(60), 41.67, 41.67];
+    const tall = { 1: tallOf(60) };
+    expect(paginateBillingPaper({ ...base, units, tall, keepWithPrevious: [false, false, true, true] })).toEqual(paginateBillingPaper({ ...base, units, tall }));
+    expect(paginateBillingPaper({ ...base, units, tall, keepWithPrevious: [false, true, true, true] })).toEqual(paginateBillingPaper({ ...base, units, tall }));
+  });
+
+  it("a leading `true`, an entry beyond the units, or an array shorter than the units: harmless (no entry = starts a block)", () => {
+    const units = rows(20);
+    const today = paginateBillingPaper({ ...base, units });
+    expect(paginateBillingPaper({ ...base, units, keepWithPrevious: [true] })).toEqual(today);
+    expect(paginateBillingPaper({ ...base, units, keepWithPrevious: [...units.map(() => false), true, true] })).toEqual(today);
+    expect(paginateBillingPaper({ ...base, units, keepWithPrevious: [false, false] })).toEqual(today);
+  });
+
+  it("is pure: the input, keepWithPrevious included, is left alone, and the same input gives the same pages", () => {
+    const { units, keep } = blocksOf([1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 3]);
+    const input = { ...base, units, keepWithPrevious: keep };
+    const copy = JSON.stringify(input);
+    expect(paginateBillingPaper(input)).toEqual(paginateBillingPaper(input));
+    expect(JSON.stringify(input)).toBe(copy);
   });
 });

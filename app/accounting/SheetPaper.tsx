@@ -7,7 +7,7 @@ import { formatSlashDate } from "../lib/dateFormat";
 import { branchLabel, formatTaxIdPlain } from "../lib/thaiTaxId";
 import { formatSatang, satangToBaht } from "../lib/accounting/money";
 import type { BillingPaperFigures, PaperGroup, PaperRow } from "../lib/accounting/billingPaperTotals";
-import { billingBodyLimits, paginateBillingPaper, type PaperPage } from "../lib/accounting/billingPages";
+import { BILLING_SHEET, billingBodyLimits, paginateBillingPaper, type PaperPage } from "../lib/accounting/billingPages";
 import { breakAtDistrict } from "../lib/accounting/billingAddress";
 import type { SellerProfile } from "../lib/accounting/types";
 import SellerLogo from "./SellerLogo";
@@ -40,6 +40,46 @@ export interface SheetPaperSignature {
   role: string;
 }
 
+/**
+ * Another table than the items' — the documents a receipt pays (the owner's FlowAccount receipt sample, 2026-12-10).
+ * Drawn in place of the items' table (`figures.groups` is then not used at all); each column has its heading and width.
+ */
+export interface SheetPaperTableColumn {
+  label: string;
+  /** In % of the table. */
+  width: number;
+  headAlign: "left" | "center" | "right";
+  cellAlign: "left" | "center" | "right";
+}
+
+/**
+ * A row of that table is either a document's — one cell per column — or a DETAIL line: a text that spans from the
+ * second column to the end (its first cell empty). `ruleAfter`: the rule under it — drawn only under the LAST row of
+ * a document, so a document and its detail lines read as one block. Every row is one unit of the paginator.
+ */
+export interface SheetPaperTableRow {
+  key: string;
+  /** A document's cells (one per column). */
+  cells?: string[];
+  /** A detail line's text (when `cells` is absent). */
+  detail?: string;
+  ruleAfter: boolean;
+}
+
+export interface SheetPaperTable {
+  /** The table's classes, as the stylesheet knows them (`bn-docs …`). */
+  className: string;
+  columns: SheetPaperTableColumn[];
+  rows: SheetPaperTableRow[];
+}
+
+/** Something pinned above the signatures, on the closing sheet only (the receipt's payment row). */
+export interface SheetPaperClosingBlock {
+  /** Its top, in px from the sheet's top — the closing room ends `signGapPx` above it instead of above the signatures. */
+  topPx: number;
+  content: ReactNode;
+}
+
 export interface SheetPaperProps {
   /**
    * Prefix of every data-testid: "billing" gives "billing-paper", "billing-sheet", "billing-copy-original",
@@ -64,7 +104,11 @@ export interface SheetPaperProps {
   seller: SellerProfile;
   buyer: { name: string; address: string; taxId: string; branch: string };
   figures: BillingPaperFigures;
+  /** Another table in place of the items' (the receipt's documents); `figures.groups` is then not used. */
+  table?: SheetPaperTable;
   note: string;
+  /** Something pinned above the signatures on the closing sheet only (not on the measuring copy). */
+  closingBlock?: SheetPaperClosingBlock;
   /** [the customer's (left), ours (right)] — "ในนาม …" over the role / วันที่ lines. */
   signatures: readonly [SheetPaperSignature, SheetPaperSignature];
   voided: boolean;
@@ -129,6 +173,11 @@ interface PaperContext {
   buyer: SheetPaperProps["buyer"];
   figures: BillingPaperFigures;
   units: TableUnit[];
+  /** The documents' table, when the paper has one instead of the items'. */
+  table: SheetPaperTable | undefined;
+  /** How many units the paginator moves: the items', or the documents' table's rows. */
+  unitCount: number;
+  closingBlock: SheetPaperClosingBlock | undefined;
   note: string;
   signatures: readonly [SheetPaperSignature, SheetPaperSignature];
   voided: boolean;
@@ -242,14 +291,19 @@ export default function SheetPaper({
   seller,
   buyer,
   figures,
+  table,
   note,
+  closingBlock,
   signatures,
   voided,
   draft = false,
   printable = true,
   ref,
 }: SheetPaperProps) {
-  const units = useMemo(() => unitsOf(figures.groups), [figures]);
+  const units = useMemo(() => (table ? [] : unitsOf(figures.groups)), [figures, table]);
+  const unitCount = table ? table.rows.length : units.length;
+  const hasTable = table !== undefined;
+  const closingTop = closingBlock ? closingBlock.topPx : BILLING_SHEET.signTopPx;
   const after = detailsAfter ?? NO_ROWS;
   const ctx: PaperContext = {
     idPrefix,
@@ -264,6 +318,9 @@ export default function SheetPaper({
     buyer,
     figures,
     units,
+    table,
+    unitCount,
+    closingBlock,
     note,
     signatures,
     voided,
@@ -281,28 +338,34 @@ export default function SheetPaper({
   }, []);
 
   // A measure that does not match the rows on the page (data just changed, not measured again yet) is not believed.
-  const usable = measured && measured.units.length === units.length && Number.isFinite(measured.bodyTop) ? measured : null;
+  const usable = measured && measured.units.length === unitCount && Number.isFinite(measured.bodyTop) ? measured : null;
+  // The documents' table: which of its rows are detail lines (no cells — see DocsTable), one letter a row. A line is kept on the
+  // sheet of the document above it; as a string, the sheets are dealt again only when this changes, not when the table is rebuilt.
+  const detailRows = table ? table.rows.map((r) => (r.cells ? "-" : "d")).join("") : "";
   const pages: PaperPage[] = useMemo(
     () =>
       usable
         ? paginateBillingPaper({
-            ...billingBodyLimits(usable.bodyTop),
+            ...billingBodyLimits(usable.bodyTop, closingTop),
             tableHead: usable.tableHead,
             units: usable.units,
             totals: usable.totals,
             note: usable.note,
-            ...(usable.tall ? { tall: tallCounts(usable.tall) } : {}),
+            // The documents' table: a row is one line of a document, so none can be taller than a sheet (it is never split
+            // by lines), but a document's row and the detail lines under it are ONE block — kept on one sheet when they fit one.
+            ...(hasTable ? { keepWithPrevious: Array.from(detailRows, (c) => c === "d") } : {}),
+            ...(usable.tall && !hasTable ? { tall: tallCounts(usable.tall) } : {}),
           })
-        : [{ from: 0, to: units.length, tableHead: true, totals: true, closing: true }],
-    [usable, units.length],
+        : [{ from: 0, to: unitCount, tableHead: true, totals: true, closing: true }],
+    [usable, unitCount, closingTop, hasTable, detailRows],
   );
 
   // When the data changes. The key is the CONTENT, so a parent that renders again with new objects but
   // the same note does not measure again. (The figures come from the invoices and the rate, so they change
   // exactly when those do.)
   const dataKey = useMemo(
-    () => JSON.stringify([title, titleSize, copyWords, details, after, seller, buyer, figures, note, signatures]),
-    [title, titleSize, copyWords, details, after, seller, buyer, figures, note, signatures],
+    () => JSON.stringify([title, titleSize, copyWords, details, after, seller, buyer, figures, note, signatures, table]),
+    [title, titleSize, copyWords, details, after, seller, buyer, figures, note, signatures, table],
   );
   useLayoutEffect(() => {
     measureNow();
@@ -357,9 +420,9 @@ export default function SheetPaper({
   );
 
   // The room a closing sheet has above its pinned signatures: a note taller than that is clipped there.
-  const closingRoom = usable ? billingBodyLimits(usable.bodyTop).closingLimit : undefined;
+  const closingRoom = usable ? billingBodyLimits(usable.bodyTop, closingTop).closingLimit : undefined;
   const sheet = (kind: "original" | "duplicate", page: PaperPage, i: number) => (
-    <Sheet key={i} ctx={ctx} kind={kind} page={page} index={i} count={pages.length} flow={!usable} closingRoom={closingRoom} tall={usable?.tall} />
+    <Sheet key={i} ctx={ctx} kind={kind} page={page} index={i} count={pages.length} flow={!usable} closingRoom={closingRoom} tall={table ? undefined : usable?.tall} />
   );
 
   return (
@@ -380,7 +443,7 @@ export default function SheetPaper({
       )}
       {/* The hidden copy the parts are measured on: every row once, the totals, the note. Never printed. */}
       <div ref={measureRef} data-testid={`${idPrefix}-measurer`} aria-hidden="true" className="bn-measure">
-        <Sheet ctx={ctx} kind="original" page={{ from: 0, to: units.length, tableHead: true, totals: true, closing: true }} index={0} count={1} measuring />
+        <Sheet ctx={ctx} kind="original" page={{ from: 0, to: unitCount, tableHead: true, totals: true, closing: true }} index={0} count={1} measuring />
       </div>
     </div>
   );
@@ -412,7 +475,7 @@ function Sheet({
   /** The measuring copy: no test ids, no stamp, no signatures. */
   measuring?: boolean;
 }) {
-  const { idPrefix, accent, accentStyle, figures, units, note, signatures, voided, draft } = ctx;
+  const { idPrefix, accent, accentStyle, figures, units, table, closingBlock, note, signatures, voided, draft } = ctx;
   const ids = !measuring;
   const mark = (name: string) => (measuring ? { [name]: "" } : {});
   return (
@@ -448,8 +511,13 @@ function Sheet({
         style={page.closing && closingRoom !== undefined ? { maxHeight: closingRoom, overflow: "hidden" } : undefined}
         {...mark("data-bn-body")}
       >
-        {page.tableHead && <ItemsTable units={units.slice(page.from, page.to)} pieces={piecesOf(page, tall)} idPrefix={idPrefix} ids={ids} measuring={measuring} />}
-        {page.totals && <Totals figures={figures} accentStyle={accentStyle} idPrefix={idPrefix} measuring={measuring} ids={ids} />}
+        {page.tableHead &&
+          (table ? (
+            <DocsTable table={table} rows={table.rows.slice(page.from, page.to)} idPrefix={idPrefix} ids={ids} measuring={measuring} />
+          ) : (
+            <ItemsTable units={units.slice(page.from, page.to)} pieces={piecesOf(page, tall)} idPrefix={idPrefix} ids={ids} measuring={measuring} />
+          ))}
+        {page.totals && <Totals figures={figures} accentStyle={accentStyle} idPrefix={idPrefix} measuring={measuring} ids={ids} withTable={!!table} />}
         {page.closing && note && (
           <div className="bn-note" {...mark("data-bn-note")}>
             <p style={accentStyle}>หมายเหตุ</p>
@@ -458,6 +526,12 @@ function Sheet({
         )}
       </div>
 
+      {page.closing && closingBlock && !measuring && (
+        // Pinned from the sheet's top, above the signatures (the receipt's payment row).
+        <div data-testid={`${idPrefix}-closing-block`} className="bn-closing" style={{ top: closingBlock.topPx }}>
+          {closingBlock.content}
+        </div>
+      )}
       {page.closing && !measuring && (
         <div data-testid={`${idPrefix}-signatures`} className="bn-sign">
           <Signature party={signatures[0].party} role={signatures[0].role} />
@@ -596,6 +670,53 @@ function ItemsTable({
   );
 }
 
+/**
+ * The documents' table (the receipt's): its head, and the rows given — each row is one unit of the measuring copy.
+ * A document's row has a cell per column; a detail line has an empty first cell and ONE cell from the second column to the end.
+ */
+function DocsTable({ table, rows, idPrefix, ids, measuring }: { table: SheetPaperTable; rows: SheetPaperTableRow[]; idPrefix: string; ids: boolean; measuring: boolean }) {
+  const unitMark: Record<string, string> = measuring ? { "data-bn-unit": "" } : {};
+  const { columns } = table;
+  return (
+    <table className={table.className} data-testid={ids ? `${idPrefix}-paper-docs` : undefined} {...(measuring ? { "data-bn-table": "" } : {})}>
+      <colgroup>
+        {columns.map((c, i) => (
+          <col key={i} style={{ width: `${c.width}%` }} />
+        ))}
+      </colgroup>
+      <thead>
+        <tr>
+          {columns.map((c, i) => (
+            <th key={i} className={`text-${c.headAlign}`}>
+              {c.label}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((r) =>
+          r.cells ? (
+            <tr key={r.key} className={`bn-docrow${r.ruleAfter ? " bn-ruled" : ""}`} {...unitMark}>
+              {columns.map((c, i) => (
+                <td key={i} className={`text-${c.cellAlign}`}>
+                  {r.cells?.[i] ?? ""}
+                </td>
+              ))}
+            </tr>
+          ) : (
+            <tr key={r.key} className={`bn-detailrow${r.ruleAfter ? " bn-ruled" : ""}`} {...unitMark}>
+              <td />
+              <td colSpan={Math.max(1, columns.length - 1)} className="text-left">
+                {r.detail ?? ""}
+              </td>
+            </tr>
+          ),
+        )}
+      </tbody>
+    </table>
+  );
+}
+
 /** A line of a split row: a block of its own that cannot wrap again; an empty one keeps its height (a non-breaking space). */
 const pieceLine = (line: string, i: number) => (
   <span key={i} className="block whitespace-nowrap">
@@ -640,22 +761,49 @@ function ItemRow({ row: r, unitMark, piece }: { row: PaperRow; unitMark: Record<
 }
 
 /** The totals in the sample's three groups, the amount in words on the left, and the "prices include VAT" line. */
-function Totals({ figures, accentStyle, idPrefix, measuring, ids }: { figures: BillingPaperFigures; accentStyle: { color: string }; idPrefix: string; measuring: boolean; ids: boolean }) {
+function Totals({
+  figures,
+  accentStyle,
+  idPrefix,
+  measuring,
+  ids,
+  withTable = false,
+}: {
+  figures: BillingPaperFigures;
+  accentStyle: { color: string };
+  idPrefix: string;
+  measuring: boolean;
+  ids: boolean;
+  /** The paper has the documents' table (its first line sits a little lower). */
+  withTable?: boolean;
+}) {
   return (
     <div {...(measuring ? { "data-bn-totals": "" } : {})}>
-      <div data-testid={ids ? `${idPrefix}-paper-totals` : undefined} className="bn-totals tabular-nums">
+      <div data-testid={ids ? `${idPrefix}-paper-totals` : undefined} className={`bn-totals tabular-nums${withTable ? " bn-docs-totals" : ""}`}>
         {figures.rows.map((r, i) => (
           <Fragment key={r.key}>
             {figures.rows[i - 1]?.key === "grand" && <div data-testid={ids ? `${idPrefix}-totals-rule` : undefined} aria-hidden="true" className="bn-trule" />}
-            <div data-row={r.key} className={`bn-trow${r.key === "exempt" ? " bn-trow-b1" : TAX_GROUP.has(r.key) ? " bn-trow-b" : ""}`}>
+            {/* The sample's lighter rule, right before the row that asks for it — its margins are the whole gap, so that row has none of its own. */}
+            {r.ruleBefore && <div data-testid={ids ? `${idPrefix}-totals-rule-light` : undefined} aria-hidden="true" className="bn-trule-light" />}
+            <div
+              data-row={r.key}
+              className={`bn-trow${r.text !== undefined ? " bn-trow-text" : r.ruleBefore ? "" : r.key === "exempt" ? " bn-trow-b1" : TAX_GROUP.has(r.key) ? " bn-trow-b" : ""}`}
+            >
               {r.key === "grand" ? (
                 <span data-testid={ids ? `${idPrefix}-baht-text` : undefined} className="bn-baht">({bahtText(satangToBaht(figures.grandTotalSatang))})</span>
               ) : (
                 <span />
               )}
               <span className="bn-tl text-right" style={accentStyle}>{r.label}</span>
-              <span data-amount="" className="bn-ta text-right">{formatSatang(r.amountSatang)}</span>
-              <span className="bn-tb">บาท</span>
+              {r.text !== undefined ? (
+                // A text in the amount's place, over the amount and บาท columns (right edge where บาท ends): no บาท of its own.
+                <span data-amount="" className="bn-ta bn-ttext text-right">{r.text}</span>
+              ) : (
+                <>
+                  <span data-amount="" className="bn-ta text-right">{formatSatang(r.amountSatang)}</span>
+                  <span className="bn-tb">บาท</span>
+                </>
+              )}
             </div>
           </Fragment>
         ))}

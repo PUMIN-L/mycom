@@ -13,16 +13,16 @@ type Ctx = { params: Promise<{ id: string }> };
 // GET /api/accounting/documents/[id] — the document, its lines, our company
 // as it prints on it (its own version once issued; the current one on a
 // draft), and what deleting it would do. A receipt also brings the payment it
-// records and the invoice it pays (`receipt`) — it prints both. An invoice also brings `paper`: the
-// salesperson's name and the customer's usual withholding rate, which its paper prints (the document
-// holds neither).
+// records and the invoice it pays (`receipt`, with `pays`: the documents it pays, for its paper's table) — it
+// prints both. An invoice and a receipt also bring `paper`: the salesperson's name and the customer's usual
+// withholding rate, which their papers print (the document holds neither; the receipt's paper uses the name only).
 export const GET = withRoute("โหลดเอกสารไม่สำเร็จ", async (_request: NextRequest, { params }: Ctx) => {
   await requireAccountingUser();
   const { id } = await params;
   const doc = await getAccDocument(id);
   if (!doc) return jsonError("ไม่พบเอกสารนี้", 404);
   const seller = doc.sellerVersionId ? await getSellerVersion(doc.sellerVersionId) : (await getSellerProfile()).seller;
-  const receipt = doc.docType === "RE" ? await receiptDetail(id, doc.relatedDocId) : undefined;
+  const receipt = doc.docType === "RE" ? await receiptDetail(id, doc.relatedDocId, doc.totalSatang) : undefined;
   // An issued invoice: the billing notes it is on (step 7), its credit notes and any money due back (step 8).
   const billingNotes = doc.docType === "INV" && doc.status !== "draft" ? await billingNotesOf(id) : [];
   const credit = doc.docType === "INV" && doc.status !== "draft" ? await creditContext(id, doc) : null;
@@ -30,8 +30,8 @@ export const GET = withRoute("โหลดเอกสารไม่สำเ�
   const creditOf = doc.docType === "CN" && doc.relatedDocId ? await getAccDocument(doc.relatedDocId) : null;
   // An invoice made from a billing note of typed items (a draft too): which note — the page links back to it.
   const madeFrom = doc.docType === "INV" && doc.relatedDocId ? await getAccDocument(doc.relatedDocId) : null;
-  // An invoice's paper: ผู้ขาย and the customer's usual withholding rate.
-  const paper = doc.docType === "INV" ? await invoicePaperExtras(doc) : null;
+  // An invoice's and a receipt's paper: ผู้ขาย and the customer's usual withholding rate.
+  const paper = doc.docType === "INV" || doc.docType === "RE" ? await invoicePaperExtras(doc) : null;
   return noStoreJson({
     document: doc,
     seller,

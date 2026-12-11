@@ -101,12 +101,16 @@ export interface PaperGroup {
   rows: PaperRow[];
 }
 
-export type PaperTotalKey = "subtotal" | "discount" | "deposit" | "exempt" | "taxable" | "vat" | "grand" | "credited" | "earlier" | "wht" | "payable";
+export type PaperTotalKey = "count" | "subtotal" | "discount" | "deposit" | "exempt" | "taxable" | "vat" | "grand" | "credited" | "earlier" | "wht" | "payable";
 
 export interface PaperTotalsRow {
   key: PaperTotalKey;
   label: string;
   amountSatang: number;
+  /** The receipt's paper (receiptPaperTotals.ts): a row that says a TEXT ("1 รายการ") in the amount's place, and no บาท. */
+  text?: string;
+  /** The receipt's paper: the sample's light rule is drawn before this row. */
+  ruleBefore?: boolean;
 }
 
 export interface BillingPaperFigures {

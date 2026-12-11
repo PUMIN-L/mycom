@@ -27,7 +27,7 @@ import { writeAudit } from "@/app/lib/accounting/audit";
 vi.mock("@/app/lib/accounting/numbering", () => ({ allocateDocNo: vi.fn(async () => "RE2026110001") }));
 import { allocateDocNo } from "@/app/lib/accounting/numbering";
 
-import { paymentContext, receiptDetail, receivables, recordPayment, updateCert50, voidPayment } from "@/app/lib/accounting/payments";
+import { listPayments, paymentContext, receiptDetail, receivables, recordPayment, updateCert50, voidPayment } from "@/app/lib/accounting/payments";
 import { recomputePaidSatang, syncSaleReceiptRef } from "@/app/lib/accounting/paymentLedger";
 import type { PaymentInput } from "@/app/lib/accounting/paymentRules";
 
@@ -480,9 +480,9 @@ describe("receiptDetail — a billing note's receipt", () => {
         { ...PAYMENT_ROW, id: "p1", documentId: "A", amountSatang: 107000, whtSatang: 0, groupId: "g1", billingNoteId: "bn1" },
         { ...PAYMENT_ROW, id: "p2", documentId: "B", amountSatang: 53500, whtSatang: 1500, groupId: "g1", billingNoteId: "bn1" },
       ]],
-      [/SELECT id, docNo, issueDate FROM acc_documents WHERE id IN/, () => [
-        { id: "A", docNo: "INV2026110001", issueDate: "2026-11-01" },
-        { id: "B", docNo: "INV2026110002", issueDate: "2026-11-05" },
+      [/FROM acc_documents WHERE id IN/, () => [
+        { id: "A", docType: "INV", docNo: "INV2026110001", customerPoNo: "", issueDate: "2026-11-01", dueDate: "2026-12-01", vatRate: "7.00", totalSatang: 107000 },
+        { id: "B", docType: "INV", docNo: "INV2026110002", customerPoNo: "", issueDate: "2026-11-05", dueDate: null, vatRate: "0.00", totalSatang: 160000 },
       ]],
     ]) as never);
     vi.mocked(getAccDocument).mockResolvedValue({ id: "bn1", docType: "BN", docNo: "BN2026110001", issueDate: "2026-11-19", totalSatang: 160500, paidSatang: 0, lines: [] } as never);
@@ -498,6 +498,216 @@ describe("receiptDetail — a billing note's receipt", () => {
         { id: "B", docNo: "INV2026110002", issueDate: "2026-11-05", amountSatang: 53500 },
       ],
     });
+  });
+});
+
+// The receipt's paper (the owner's FlowAccount receipt sample, 2026-12-10) lists the documents it pays: `pays`.
+describe("receiptDetail — pays, the documents a receipt pays (for its paper)", () => {
+  const BANK = { bankName: "กสิกรไทย", accountNo: "123-4-56789-0" };
+  const sqlCalls = () => vi.mocked(query).mock.calls.map(([sql]) => String(sql));
+
+  /** A billing note's receipt: A (7% VAT, in full) and B (no VAT, 535.00 of 1,600.00 + 15.00 withheld). */
+  function billingReceipt(extra: Record<string, unknown>[] = []) {
+    vi.mocked(query).mockImplementation(router([
+      [/WHERE p\.receiptId = \?/, () => [
+        { ...PAYMENT_ROW, ...BANK, id: "p1", documentId: "A", amountSatang: 107000, whtSatang: 0, groupId: "g1", billingNoteId: "bn1" },
+        { ...PAYMENT_ROW, ...BANK, id: "p2", documentId: "B", amountSatang: 53500, whtSatang: 1500, groupId: "g1", billingNoteId: "bn1" },
+        ...extra,
+      ]],
+      [/FROM acc_documents WHERE id IN/, () => [
+        { id: "A", docType: "INV", docNo: "INV2026110001", customerPoNo: "", issueDate: "2026-11-01", dueDate: "2026-12-01", vatRate: "7.00", totalSatang: 107000 },
+        { id: "B", docType: "INV", docNo: "INV2026110002", customerPoNo: "PO-9", issueDate: "2026-11-05", dueDate: null, vatRate: "0.00", totalSatang: 160000 },
+        { id: "C", docType: "INV", docNo: "INV2026110003", customerPoNo: "", issueDate: "2026-11-06", dueDate: null, vatRate: "7.00", totalSatang: 5000 },
+      ]],
+      [/FROM acc_document_lines WHERE documentId IN/, () => [
+        { documentId: "A", name: "ปั๊มน้ำ", qty: "2.00", unit: "ชิ้น" },
+        { documentId: "B", name: "ค่าขนส่ง", qty: "1.00", unit: "ครั้ง" },
+        { documentId: "A", name: "ท่อ", qty: "10.50", unit: "เมตร" },
+        { documentId: "C", name: "น็อต", qty: "1.00", unit: "ตัว" },
+      ]],
+    ]) as never);
+    vi.mocked(getAccDocument).mockResolvedValue({ id: "bn1", docType: "BN", docNo: "BN2026110001", issueDate: "2026-11-19", totalSatang: 160500, paidSatang: 0, lines: [] } as never);
+  }
+
+  it("a billing note's: one entry per invoice paid, in the order the payments were made, each with ITS OWN figures and items", async () => {
+    billingReceipt();
+    const detail = await receiptDetail("re1", "bn1", 160500);
+    expect(detail.pays).toEqual([
+      {
+        id: "A", docType: "INV", docNo: "INV2026110001", customerPoNo: "", issueDate: "2026-11-01", dueDate: "2026-12-01", vatRate: 7,
+        totalSatang: 107000, amountSatang: 107000, whtSatang: 0,
+        lines: [{ name: "ปั๊มน้ำ", qty: 2, unit: "ชิ้น" }, { name: "ท่อ", qty: 10.5, unit: "เมตร" }],
+      },
+      {
+        id: "B", docType: "INV", docNo: "INV2026110002", customerPoNo: "PO-9", issueDate: "2026-11-05", dueDate: null, vatRate: 0,
+        totalSatang: 160000, amountSatang: 53500, whtSatang: 1500,
+        lines: [{ name: "ค่าขนส่ง", qty: 1, unit: "ครั้ง" }],
+      },
+    ]);
+  });
+
+  it("an invoice paid by two of the receipt's payments is one entry with them added up", async () => {
+    billingReceipt([{ ...PAYMENT_ROW, id: "p3", documentId: "A", amountSatang: 1000, whtSatang: 30, groupId: "g1", billingNoteId: "bn1" }]);
+    const detail = await receiptDetail("re1", "bn1", 161500);
+    expect(detail.pays.map((p) => [p.id, p.amountSatang, p.whtSatang])).toEqual([["A", 108000, 30], ["B", 53500, 1500]]);
+  });
+
+  it("reads the invoices in ONE query and their items in ONE — however many invoices there are — plus the payments (three reads in all)", async () => {
+    billingReceipt([{ ...PAYMENT_ROW, id: "p3", documentId: "C", amountSatang: 5000, whtSatang: 0, groupId: "g1", billingNoteId: "bn1" }]);
+    const detail = await receiptDetail("re1", "bn1", 165500);
+    expect(detail.pays).toHaveLength(3);
+    const sql = sqlCalls();
+    expect(sql).toHaveLength(3);
+    expect(sql.filter((s) => /FROM acc_documents WHERE id IN/.test(s))).toHaveLength(1);
+    expect(sql.filter((s) => /FROM acc_document_lines WHERE documentId IN/.test(s))).toHaveLength(1);
+    // The IN lists carry every invoice, once.
+    const docsCall = vi.mocked(query).mock.calls.find(([s]) => /FROM acc_documents WHERE id IN/.test(String(s)))!;
+    expect(docsCall[1]).toEqual(["A", "B", "C"]);
+    expect(vi.mocked(getAccDocument)).toHaveBeenCalledTimes(1);
+  });
+
+  it("a billing note whose payments are gone has no entries — and reads nothing more", async () => {
+    vi.mocked(query).mockImplementation(router([[/WHERE p\.receiptId = \?/, () => []]]) as never);
+    vi.mocked(getAccDocument).mockResolvedValue({ id: "bn1", docType: "BN", docNo: "BN2026110001", issueDate: "2026-11-19", totalSatang: 0, paidSatang: 0, lines: [] } as never);
+    const detail = await receiptDetail("re1", "bn1", 0);
+    expect(detail.pays).toEqual([]);
+    expect(detail.payment).toBeNull();
+    expect(sqlCalls()).toHaveLength(1);
+  });
+
+  const INV = {
+    id: "inv1", docType: "INV", docNo: "INV2026110001", issueDate: "2026-11-10", dueDate: "2026-12-10", vatRate: 7, customerPoNo: "PO-1",
+    totalSatang: 2033000, paidSatang: 0,
+    lines: [{ name: "สอบเทียบ", qty: 1, unit: "งาน", lineType: "service", amountSatang: 1900000 }, { name: "ค่าเดินทาง", qty: 2, unit: "วัน", lineType: "service", amountSatang: 0 }],
+  };
+
+  it("an invoice's: ONE entry — its own figures and items, what the receipt's payment settles and withholds", async () => {
+    vi.mocked(getAccDocument).mockResolvedValue(INV as never);
+    vi.mocked(query).mockImplementation(router([[/WHERE p\.receiptId = \?/, () => [{ ...PAYMENT_ROW, ...BANK, amountSatang: 1000000, whtSatang: 28500 }]]]) as never);
+    const detail = await receiptDetail("re1", "inv1", 1000000);
+    expect(detail.pays).toEqual([
+      {
+        id: "inv1", docType: "INV", docNo: "INV2026110001", customerPoNo: "PO-1", issueDate: "2026-11-10", dueDate: "2026-12-10", vatRate: 7,
+        totalSatang: 2033000, amountSatang: 1000000, whtSatang: 28500,
+        lines: [{ name: "สอบเทียบ", qty: 1, unit: "งาน" }, { name: "ค่าเดินทาง", qty: 2, unit: "วัน" }],
+      },
+    ]);
+    // Only the payments are read — the invoice came with its items already.
+    expect(sqlCalls()).toHaveLength(1);
+  });
+
+  it("the receipt's payments on it are added up (a receipt can carry more than one payment)", async () => {
+    vi.mocked(getAccDocument).mockResolvedValue(INV as never);
+    vi.mocked(query).mockImplementation(router([[/WHERE p\.receiptId = \?/, () => [
+      { ...PAYMENT_ROW, id: "p1", amountSatang: 1000000, whtSatang: 28500 },
+      { ...PAYMENT_ROW, id: "p2", amountSatang: 500000, whtSatang: 1500 },
+    ]]]) as never);
+    const detail = await receiptDetail("re1", "inv1", 1500000);
+    expect(detail.pays).toHaveLength(1);
+    expect(detail.pays[0]).toMatchObject({ amountSatang: 1500000, whtSatang: 30000 });
+  });
+
+  it("no payment row found: the receipt's own total (given by the caller) and no withholding", async () => {
+    vi.mocked(getAccDocument).mockResolvedValue(INV as never);
+    vi.mocked(query).mockImplementation(router([[/WHERE p\.receiptId = \?/, () => []]]) as never);
+    const detail = await receiptDetail("re1", "inv1", 2033000);
+    expect(detail.payment).toBeNull();
+    expect(detail.pays).toHaveLength(1);
+    expect(detail.pays[0]).toMatchObject({ amountSatang: 2033000, whtSatang: 0, totalSatang: 2033000 });
+    // …and with no total given at all, nothing is invented.
+    const bare = await receiptDetail("re1", "inv1");
+    expect(bare.pays[0]).toMatchObject({ amountSatang: 0, whtSatang: 0 });
+  });
+
+  it("a deposit's (a customer PO): ONE entry typed SO, with the PO's number, items and no due date", async () => {
+    vi.mocked(getAccDocument).mockResolvedValue({
+      id: "so1", docType: "SO", docNo: null, issueDate: "2026-12-05", dueDate: null, vatRate: 7, customerPoNo: "PO-6611", totalSatang: 5350000, paidSatang: 1070000,
+      lines: [{ name: "เครื่องวัดความหนา", qty: 1, unit: "เครื่อง", lineType: "goods", amountSatang: 5000000 }],
+    } as never);
+    vi.mocked(query).mockImplementation(router([[/WHERE p\.receiptId = \?/, () => [{ ...PAYMENT_ROW, documentId: "so1", amountSatang: 1070000, whtSatang: 0 }]]]) as never);
+    const detail = await receiptDetail("re1", "so1", 1070000);
+    expect(detail.pays).toEqual([
+      {
+        id: "so1", docType: "SO", docNo: null, customerPoNo: "PO-6611", issueDate: "2026-12-05", dueDate: null, vatRate: 7,
+        totalSatang: 5350000, amountSatang: 1070000, whtSatang: 0, lines: [{ name: "เครื่องวัดความหนา", qty: 1, unit: "เครื่อง" }],
+      },
+    ]);
+  });
+
+  it("a receipt whose invoice is gone has no entries", async () => {
+    vi.mocked(getAccDocument).mockResolvedValue(null as never);
+    vi.mocked(query).mockImplementation(router([[/WHERE p\.receiptId = \?/, () => [PAYMENT_ROW]]]) as never);
+    expect((await receiptDetail("re1", "gone", 100)).pays).toEqual([]);
+    expect((await receiptDetail("re1", null, 100)).pays).toEqual([]);
+  });
+
+  it("the payment the paper gets carries the bank's NAME and the account NUMBER separately — an invoice's receipt and a billing note's alike", async () => {
+    vi.mocked(getAccDocument).mockResolvedValue(INV as never);
+    vi.mocked(query).mockImplementation(router([[/WHERE p\.receiptId = \?/, () => [{ ...PAYMENT_ROW, ...BANK }]]]) as never);
+    const single = await receiptDetail("re1", "inv1", 1);
+    expect(single.payment).toMatchObject({ bankName: "กสิกรไทย", accountNo: "123-4-56789-0", bankLabel: "กสิกรไทย 123-4-56789-0" });
+
+    billingReceipt();
+    const group = await receiptDetail("re1", "bn1", 160500);
+    expect(group.payment).toMatchObject({ bankName: "กสิกรไทย", accountNo: "123-4-56789-0", amountSatang: 160500, whtSatang: 1500 });
+  });
+
+  it("a cash payment has no bank: both are empty strings, never undefined", async () => {
+    vi.mocked(getAccDocument).mockResolvedValue(INV as never);
+    vi.mocked(query).mockImplementation(router([[/WHERE p\.receiptId = \?/, () => [{ ...PAYMENT_ROW, method: "cash", bankName: null, accountNo: null }]]]) as never);
+    const detail = await receiptDetail("re1", "inv1", 1);
+    expect(detail.payment).toMatchObject({ bankName: "", accountNo: "", bankLabel: "" });
+  });
+
+  // The paper says one withholding: the table's rows and the payment row come from the same payments, to the satang.
+  describe("the payment and the documents agree — what the rows add up to is what the payment says", () => {
+    const sumOf = (pays: { amountSatang: number; whtSatang: number }[]) => ({ amountSatang: pays.reduce((s, p) => s + p.amountSatang, 0), whtSatang: pays.reduce((s, p) => s + p.whtSatang, 0) });
+
+    it("a billing note's (two invoices, a withholding on one)", async () => {
+      billingReceipt();
+      const d = await receiptDetail("re1", "bn1", 160500);
+      expect(sumOf(d.pays)).toEqual({ amountSatang: d.payment!.amountSatang, whtSatang: d.payment!.whtSatang });
+      expect(d.payment).toMatchObject({ amountSatang: 160500, whtSatang: 1500 });
+    });
+
+    it("an invoice's, even when the receipt carries two payments: the payment is their sum, as the one row is", async () => {
+      vi.mocked(getAccDocument).mockResolvedValue(INV as never);
+      vi.mocked(query).mockImplementation(router([[/WHERE p\.receiptId = \?/, () => [
+        { ...PAYMENT_ROW, id: "p1", amountSatang: 1000000, whtSatang: 28500, feeSatang: 100 },
+        { ...PAYMENT_ROW, id: "p2", amountSatang: 500000, whtSatang: 1500, feeSatang: 50 },
+      ]]]) as never);
+      const d = await receiptDetail("re1", "inv1", 1500000);
+      expect(sumOf(d.pays)).toEqual({ amountSatang: 1500000, whtSatang: 30000 });
+      expect(d.payment).toMatchObject({ amountSatang: 1500000, whtSatang: 30000, feeSatang: 150, netSatang: 1500000 - 30000 - 150 });
+      // …and the first row's own identity is kept (the page's links and void button use it).
+      expect(d.payment!.id).toBe("p1");
+    });
+
+    it("a deposit's", async () => {
+      vi.mocked(getAccDocument).mockResolvedValue({
+        id: "so1", docType: "SO", docNo: null, issueDate: "2026-12-05", dueDate: null, vatRate: 7, customerPoNo: "PO-6611", totalSatang: 5350000, paidSatang: 1070000,
+        lines: [{ name: "เครื่องวัดความหนา", qty: 1, unit: "เครื่อง", lineType: "goods", amountSatang: 5000000 }],
+      } as never);
+      vi.mocked(query).mockImplementation(router([[/WHERE p\.receiptId = \?/, () => [{ ...PAYMENT_ROW, documentId: "so1", amountSatang: 1070000, whtSatang: 0 }]]]) as never);
+      const d = await receiptDetail("re1", "so1", 1070000);
+      expect(sumOf(d.pays)).toEqual({ amountSatang: d.payment!.amountSatang, whtSatang: d.payment!.whtSatang });
+    });
+
+    it("no payment row: both say the receipt's own total and nothing withheld (the caller's total only fills the document)", async () => {
+      vi.mocked(getAccDocument).mockResolvedValue(INV as never);
+      vi.mocked(query).mockImplementation(router([[/WHERE p\.receiptId = \?/, () => []]]) as never);
+      const d = await receiptDetail("re1", "inv1", 2033000);
+      expect(d.payment).toBeNull();
+      expect(sumOf(d.pays)).toEqual({ amountSatang: 2033000, whtSatang: 0 });
+    });
+  });
+
+  it("the bank's two fields are added ONLY here: a payment read any other way (the invoice's list) has none", async () => {
+    vi.mocked(query).mockImplementation(router([[/FROM acc_payments p/, () => [{ ...PAYMENT_ROW, ...BANK }]]]) as never);
+    const [p] = await listPayments("inv1");
+    expect(p).not.toHaveProperty("bankName");
+    expect(p).not.toHaveProperty("accountNo");
+    expect(p.bankLabel).toBe("กสิกรไทย 123-4-56789-0");
   });
 });
 

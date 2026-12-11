@@ -13,7 +13,11 @@
  *     only then, it is split at a LINE of its text and goes on, line by line, over
  *     the next sheet(s) under the repeated head, so nothing is lost and nothing is
  *     printed twice (`tall`, `fromLine` / `toLine`). An invoice's sub-heading is
- *     glued to its first row (`glueUnits`), so it never ends a sheet alone.
+ *     glued to its first row (`glueUnits`), so it never ends a sheet alone. Rows
+ *     that belong to the row before them (a receipt's detail lines under their
+ *     document, `keepWithPrevious`) are one BLOCK with it: a block that does not
+ *     fit in the room left on a sheet starts the next sheet whole — unless it is
+ *     taller than an empty sheet, when it is broken between its rows.
  *  3. The totals are never split: if they do not fit under the last rows they go
  *     to the next sheet, under a repeated table head with no rows (sample16).
  *  4. หมายเหตุ, the note and the signatures are ONE closing unit on the LAST
@@ -59,11 +63,15 @@ export const BILLING_SHEET = {
   copyCorner: { insetMm: 4, sizeMm: 6 },
 } as const;
 
-/** The room under a sheet's heading: for the table + totals, and for all that sits above the signatures. */
-export function billingBodyLimits(bodyTopPx: number): { bodyLimit: number; closingLimit: number } {
+/**
+ * The room under a sheet's heading: for the table + totals, and for all that sits above the signatures.
+ * `closingTopPx` is where the closing part's own top is — the signatures' (the default), or, when something is pinned
+ * above them (the receipt's payment row), that thing's top: the closing room ends `signGapPx` above it.
+ */
+export function billingBodyLimits(bodyTopPx: number, closingTopPx: number = BILLING_SHEET.signTopPx): { bodyLimit: number; closingLimit: number } {
   return {
     bodyLimit: BILLING_SHEET.bodyBottomPx - bodyTopPx,
-    closingLimit: BILLING_SHEET.signTopPx - BILLING_SHEET.signGapPx - bodyTopPx,
+    closingLimit: closingTopPx - BILLING_SHEET.signGapPx - bodyTopPx,
   };
 }
 
@@ -86,6 +94,15 @@ export interface PaginatorInput {
    * words. A unit with no entry (or an entry that is no usable measure) is never split.
    */
   tall?: Readonly<Record<number, TallUnit>>;
+  /**
+   * By unit index: `true` = this unit belongs to the unit before it (a detail line under a receipt's document), so the
+   * two are one block for the page break. The units are still measured, and sheets still cut, per unit (`from` / `to`
+   * stay unit indexes). A unit whose entry is `false` or missing starts a block.
+   * A block that does not fit in the room left on a sheet that already has units, but fits an EMPTY sheet (under the
+   * table head), starts a new sheet. A block that does not fit even an empty sheet is not moved: its rows are dealt out one
+   * by one, as always. Absent, or all `false`: the pages are exactly what they are without it.
+   */
+  keepWithPrevious?: readonly boolean[];
 }
 
 export interface TallUnit {
@@ -147,6 +164,7 @@ export function paginateBillingPaper(input: PaginatorInput): PaperPage[] {
   const totals = px(input.totals);
   const note = px(input.note);
   const units = input.units;
+  const keep = input.keepWithPrevious?.some(Boolean) ? input.keepWithPrevious : undefined;
 
   const pages: PaperPage[] = [];
   let page: PaperPage = { from: 0, to: 0, tableHead: true, totals: false, closing: false };
@@ -157,6 +175,21 @@ export function paginateBillingPaper(input: PaginatorInput): PaperPage[] {
   // the measure gave its lines: then it is dealt out line by line (below).
   for (let i = 0; i < units.length; i++) {
     const h = px(units[i]);
+    // A block — this unit and the ones glued to it — that does not fit what is left of this sheet but fits an empty one
+    // starts the next sheet whole. (The first block of a sheet cannot be moved: it is already at the top of it.)
+    if (keep && !keep[i] && page.to > page.from) {
+      let end = i + 1;
+      while (end < units.length && keep[end]) end++;
+      if (end > i + 1) {
+        let blockH = 0;
+        for (let k = i; k < end; k++) blockH += px(units[k]);
+        if (used + blockH > bodyLimit + EPS && tableHead + blockH <= bodyLimit + EPS) {
+          pages.push(page);
+          page = { from: i, to: i, tableHead: true, totals: false, closing: false };
+          used = tableHead;
+        }
+      }
+    }
     const t = isTallUnit(tableHead, h, bodyLimit) ? usableTall(input.tall?.[i]) : null;
     if (t) {
       // `lead` — the sub-heading, if any, and the padding — is spent before the FIRST piece's lines; `t.pad` before every later one's.

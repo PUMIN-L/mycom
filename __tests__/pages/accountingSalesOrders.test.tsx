@@ -764,11 +764,19 @@ describe("a deposit's receipt", () => {
             },
             seller: SELLER,
             impact: { status: "issued", docNo: "RE2026110006", isLatestNumber: true, livePayments: 0, dependentDocs: 0, sale: null, machines: { total: 0, withHistory: 0 } },
-            receipt: { payment: { ...DEPOSIT_ROW }, invoice: { id: "so1", docType: "SO", docNo: null, issueDate: "2026-11-10", totalSatang: 308160, paidSatang: 50000, lines: [] } },
+            receipt: {
+              payment: { ...DEPOSIT_ROW },
+              invoice: { id: "so1", docType: "SO", docNo: null, issueDate: "2026-11-10", totalSatang: 308160, paidSatang: 50000, lines: [] },
+              // The receipt's paper (the owner's FlowAccount receipt sample, 2026-12-10): the PO is the document it pays.
+              pays: [{ id: "so1", docType: "SO", docNo: null, customerPoNo: "PO-6611", issueDate: "2026-11-10", dueDate: null, vatRate: 7, totalSatang: 308160, amountSatang: 50000, whtSatang: 0, lines: [] }],
+            },
           })
         : undefined;
     render(<ReceiptDocumentPage />);
-    expect(await screen.findByText(/รับเงินมัดจำ ตาม PO ลูกค้า เลขที่ PO-6611/)).toBeInTheDocument();
+    const original = within(await screen.findByTestId("receipt-copy-original"));
+    const rows = [...original.getByTestId("receipt-paper-docs").querySelectorAll("tbody tr")];
+    expect([...rows[0].querySelectorAll("td")].map((td) => td.textContent)).toEqual(["1", "PO-6611", "10/11/2026", "", "500.00", "0.00", "500.00"]);
+    expect(rows[1].textContent).toBe("เงินมัดจำ ตาม PO ลูกค้า ลงวันที่ 10/11/2026 (มูลค่า PO 3,081.60 บาท)");
     expect(screen.getByRole("link", { name: /มัดจำของ PO ลูกค้า PO-6611/ })).toHaveAttribute("href", "/accounting/sales-orders/so1");
   });
 });
