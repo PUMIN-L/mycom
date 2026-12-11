@@ -15,6 +15,7 @@ import { useLeaveGuard, LeaveGuardModal } from "../components/LeaveGuard";
 import YoutubeEmbed from "../components/YoutubeEmbed";
 import type { ContentBlock } from "../lib/types";
 import { uploadFormData } from "../lib/uploadClient";
+import { smallPictureSize, smallPictureWarning, type PictureSize } from "../lib/pictureSize";
 
 interface ProductCategory {
   id: number;
@@ -73,7 +74,7 @@ function CreateContentInner() {
   const [galleryUploadingId, setGalleryUploadingId] = useState<string | null>(null);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadingBlockId, setUploadingBlockId] = useState<string | null>(null);
-  const [toast, setToast] = useState<{ message: string; type: "success" | "error" } | null>(null);
+  const [toast, setToast] = useState<{ message: string; type: "success" | "error" | "warning" } | null>(null);
   const [errorModal, setErrorModal] = useState<{ isOpen: boolean; title?: string; message: string }>({
     isOpen: false,
     message: ""
@@ -178,12 +179,19 @@ function CreateContentInner() {
   };
 
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  function showToast(message: string, type: "success" | "error") {
+  function showToast(message: string, type: "success" | "error" | "warning") {
     setToast({ message, type });
     // Clear the previous auto-dismiss so an earlier toast's timer can't hide a
-    // newer toast fired within the 3s window.
+    // newer toast fired within the 3s window. A warning (a small picture) stays
+    // for 8 seconds: it is a sentence to read.
     if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToast(null), 3000);
+    toastTimer.current = setTimeout(() => setToast(null), type === "warning" ? 8000 : 3000);
+  }
+
+  /** The amber warning for the pictures just uploaded (one entry per file), if any is small. */
+  function warnIfSmall(sizes: (PictureSize | null)[]) {
+    const warning = smallPictureWarning(sizes);
+    if (warning) showToast(warning, "warning");
   }
 
   const addImageBlock = () => {
@@ -234,6 +242,8 @@ function CreateContentInner() {
     setIsUploading(true);
     const formData = new FormData();
     formData.append("file", file);
+    // Measured while the file uploads (never rejects, never holds the upload up).
+    const sizeCheck = smallPictureSize(file);
 
     try {
       const response = await uploadFormData(formData);
@@ -250,6 +260,7 @@ function CreateContentInner() {
       };
       setBlocks((prev) => [...prev, newBlock]);
       scrollToBlock(newBlock.id);
+      warnIfSmall([await sizeCheck]);
     } catch (error) {
       showToast("Error uploading image. Please try again.", "error");
       console.error(error);
@@ -268,12 +279,14 @@ function CreateContentInner() {
     setUploadingBlockId(replacingBlockId);
     const formData = new FormData();
     formData.append("file", file);
+    const sizeCheck = smallPictureSize(file);
 
     try {
       const response = await uploadFormData(formData);
       if (!response.ok) throw new Error("Failed to upload image");
       const data = await response.json();
       updateBlock(replacingBlockId, { imageUrl: data.url });
+      warnIfSmall([await sizeCheck]);
     } catch (error) {
       showToast("Error uploading image", "error");
       console.error(error);
@@ -302,6 +315,7 @@ function CreateContentInner() {
     }
 
     setUploadingBlockId(galleryUploadingId);
+    const sizeChecks = filesArray.map((file) => smallPictureSize(file));
 
     try {
       const uploadPromises = filesArray.map(async (file) => {
@@ -324,6 +338,7 @@ function CreateContentInner() {
         }
         return b;
       }));
+      warnIfSmall(await Promise.all(sizeChecks));
     } catch (error) {
       showToast("Error uploading images", "error");
       console.error(error);

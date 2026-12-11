@@ -22,6 +22,19 @@ describe("cloudinaryResized", () => {
     expect(cloudinaryResized(`${BASE}/c_fill,h_200,w_200/x.jpg`, 800)).toBeNull();
   });
 
+  it("takes the quality as an optional third argument — q_auto when it is left out", () => {
+    expect(cloudinaryResized(`${BASE}/v1/x.jpg`, 800, "q_auto")).toBe(`${BASE}/f_auto,q_auto,c_limit,w_800/v1/x.jpg`);
+    // The full-screen viewer asks for the picture at (nearly) its own size, at the best quality.
+    expect(cloudinaryResized(`${BASE}/v1/x.jpg`, 4000, "q_auto:best")).toBe(
+      `${BASE}/f_auto,q_auto:best,c_limit,w_4000/v1/x.jpg`
+    );
+  });
+
+  it("still leaves a transformed URL, or another host, alone whatever the quality", () => {
+    expect(cloudinaryResized(`${BASE}/w_800,f_jpg/v1/x.jpg`, 4000, "q_auto:best")).toBeNull();
+    expect(cloudinaryResized("https://example.com/demo/image/upload/v1/x.jpg", 4000, "q_auto:best")).toBeNull();
+  });
+
   it("only touches images on Cloudinary", () => {
     expect(cloudinaryResized("https://res.cloudinary.com/demo/raw/upload/v1/doc.pdf", 800)).toBeNull();
     expect(cloudinaryResized("/images/hero-bg.jpg", 800)).toBeNull();

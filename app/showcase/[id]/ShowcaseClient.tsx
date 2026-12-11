@@ -23,6 +23,12 @@ import type { SearchableDropdownOption } from "../../components/SearchableDropdo
 import YoutubeEmbed from "../../components/YoutubeEmbed";
 import ResponsiveImage from "../../components/ResponsiveImage";
 import { uploadFormData } from "../../lib/uploadClient";
+import { browserSavesData } from "../../lib/browserSavesData";
+import { smallPictureSize, smallPictureWarning, type PictureSize } from "../../lib/pictureSize";
+
+// The full-screen viewer is loaded only when a picture's "ขยายภาพ" is pressed,
+// so no visitor downloads it (or its pointer / zoom code) before then.
+const PictureViewer = dynamic(() => import("../../components/PictureViewer"), { ssr: false });
 
 // These are only ever rendered inside admin-only states (isEditing,
 // showDeleteContentConfirm, pendingDeleteBlock, orphanedImages) that stay
@@ -156,11 +162,12 @@ function columnSizes(small: string, px: (column: number) => number): string {
   return `${small}, (max-width: 1279px) ${at(COLUMN_PX.lg)}, (max-width: 1535px) ${at(COLUMN_PX.xl)}, ${at(COLUMN_PX.xxl)}`;
 }
 
-/** The browser asks sites to save data (Save-Data / Lite mode). */
-function browserSavesData(): boolean {
-  if (typeof navigator === "undefined") return false;
-  return (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData === true;
-}
+/** A picture's own "ขยายภาพ" button, the same look on every picture: round, icon only. */
+const ENLARGE_ICON = (
+  <svg aria-hidden="true" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+    <path strokeLinecap="round" strokeLinejoin="round" d="M4 8V4h4M20 8V4h-4M4 16v4h4M20 16v4h-4" />
+  </svg>
+);
 
 function GalleryViewer({
   block,
@@ -227,17 +234,39 @@ function GalleryViewer({
   const [initialIndex] = useState(activeIndex);
   const mainSizes = columnSizes("(max-width: 1023px) 100vw", (column) => column - 32);
 
+  // The full-screen viewer. Not in edit mode: there the picture is being worked on.
+  // It is rendered at the foot of this component, beside the big box and not
+  // inside it — React events bubble through its portal to the box's own click.
+  const t = useT();
+  const [viewerOpen, setViewerOpen] = useState(false);
+  const enlargeLabel = t(translations.pictureViewer.enlarge);
+  const canEnlarge = !isEditing && images.length > 0;
+
   return (
     <div className="flex flex-col items-center gap-4 w-full">
       {/* Main Image */}
-      <div className="w-full flex items-center justify-center bg-gray-50 rounded-lg p-4 min-h-[300px] border border-gray-200">
+      <div className="relative w-full flex items-center justify-center bg-gray-50 rounded-lg p-4 min-h-[300px] border border-gray-200">
+        {canEnlarge && (
+          <button
+            type="button"
+            data-testid="enlarge-picture"
+            onPointerEnter={warmUp}
+            onTouchStart={warmUp}
+            onClick={() => setViewerOpen(true)}
+            className="absolute top-2 right-2 z-10 inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-white/90 px-3 text-sm font-semibold text-gray-800 shadow-md backdrop-blur-sm transition hover:bg-white"
+          >
+            {ENLARGE_ICON}
+            {enlargeLabel}
+          </button>
+        )}
         {images.length > 0 ? (
           // Shorter on a phone (400px was most of its screen), taller on a
           // wide one, where the column is too.
           <div
-            className="relative w-full h-72 sm:h-100 xl:h-128"
+            className={`relative w-full h-72 sm:h-100 xl:h-128 ${canEnlarge ? "cursor-zoom-in" : ""}`}
             onPointerEnter={warmUp}
             onTouchStart={warmUp}
+            onClick={canEnlarge ? () => setViewerOpen(true) : undefined}
           >
             {images.map((url, idx) => {
               const active = idx === activeIndex;
@@ -345,6 +374,19 @@ function GalleryViewer({
           )}
         </button>
       )}
+
+      {viewerOpen && canEnlarge && (
+        <PictureViewer
+          images={images}
+          startIndex={activeIndex}
+          alt={imageAlt}
+          onClose={(lastIndex) => {
+            setViewerOpen(false);
+            // The gallery shows the picture last looked at.
+            setLocalIndex(Math.min(Math.max(lastIndex, 0), Math.max(images.length - 1, 0)));
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -449,7 +491,13 @@ export default function ShowcaseClient({
   const [pendingDeleteBlock, setPendingDeleteBlock] = useState<ContentBlock | null>(null);
 
   // Toast
-  const [toast, setToast] = useState<{ message: string; type: "success" | "error" } | null>(null);
+  const [toast, setToast] = useState<{ message: string; type: "success" | "error" | "warning" } | null>(null);
+
+  // The full-screen viewer of an `image` / `text-image` block's picture (a
+  // gallery opens its own, and remembers the picture last looked at). Rendered
+  // at the foot of this component, outside every element with a click of its own.
+  const [viewerPicture, setViewerPicture] = useState<string | null>(null);
+  const enlargeLabel = t(translations.pictureViewer.enlarge);
 
   // Image upload refs
   const fileInputRef = useRef<HTMLInputElement>(null);    // for replacing existing image
@@ -460,9 +508,31 @@ export default function ShowcaseClient({
   const [uploadingBlockId, setUploadingBlockId] = useState<string | null>(null);
   const [addingImage, setAddingImage] = useState(false);
 
-  function showToast(message: string, type: "success" | "error") {
+  // The timer is kept so the NEXT toast can clear it: otherwise an older toast's
+  // timer would take a newer one away early — a warning, kept for 8 seconds,
+  // would vanish at the 3 seconds of the success toast before it.
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  function showToast(message: string, type: "success" | "error" | "warning") {
     setToast({ message, type });
-    setTimeout(() => setToast(null), 3000);
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(null), type === "warning" ? 8000 : 3000);
+  }
+  useEffect(
+    () => () => {
+      if (toastTimer.current) clearTimeout(toastTimer.current);
+    },
+    []
+  );
+
+  /**
+   * The toast after a picture upload was saved: the usual words in green — or,
+   * when a picture just uploaded is small, ONE amber toast with the usual words
+   * and the warning, kept longer. `sizes` is one entry per file uploaded.
+   */
+  function showUploadedToast(done: string, sizes: (PictureSize | null)[]) {
+    const warning = smallPictureWarning(sizes);
+    if (warning) showToast(`${done} — ${warning}`, "warning");
+    else showToast(done, "success");
   }
 
   // The admin's window of the suppliers this product comes from.
@@ -690,6 +760,8 @@ export default function ShowcaseClient({
   // ── Replace image in a block ───────────────────────────────────────────────
   async function handleReplaceImage(blockId: string, file: File) {
     setUploadingBlockId(blockId);
+    // Measured while the file uploads (never rejects, never holds the upload up).
+    const sizeCheck = smallPictureSize(file);
     try {
       // Collect old image for confirmation dialog (don't auto-delete)
       const oldBlock = editBlocksRef.current.find((b) => b.id === blockId);
@@ -721,7 +793,7 @@ export default function ShowcaseClient({
         setEditBlocks(blocksBeforeReplace);
         throw err;
       }
-      showToast("เปลี่ยนรูปสำเร็จ", "success");
+      showUploadedToast("เปลี่ยนรูปสำเร็จ", [await sizeCheck]);
 
       // Show confirmation dialog for old image
       if (oldImageUrl && oldImageUrl.includes("cloudinary.com")) {
@@ -817,6 +889,7 @@ export default function ShowcaseClient({
   // ── Add new image block ────────────────────────────────────────────────────
   async function handleAddImage(file: File) {
     setAddingImage(true);
+    const sizeCheck = smallPictureSize(file);
     try {
       const formData = new FormData();
       formData.append("file", file);
@@ -844,7 +917,7 @@ export default function ShowcaseClient({
         throw err;
       }
       scrollToBlock(newBlock.id);
-      showToast("เพิ่มรูปภาพสำเร็จ", "success");
+      showUploadedToast("เพิ่มรูปภาพสำเร็จ", [await sizeCheck]);
     } catch (err) {
       showToast(
         err instanceof Error && err.message
@@ -873,6 +946,8 @@ export default function ShowcaseClient({
     }
 
     setUploadingBlockId(galleryUploadingId);
+    // Each file measured while they upload (never rejects, never holds an upload up).
+    const sizeChecks = filesArray.map((file) => smallPictureSize(file));
 
     try {
       const uploadPromises = filesArray.map(async (file) => {
@@ -900,7 +975,7 @@ export default function ShowcaseClient({
         setEditBlocks(blocksBeforeGallery);
         throw err;
       }
-      showToast("เพิ่มรูปลงแกลลอรี่สำเร็จ", "success");
+      showUploadedToast("เพิ่มรูปลงแกลลอรี่สำเร็จ", await Promise.all(sizeChecks));
     } catch (err) {
       showToast(
         err instanceof Error && err.message
@@ -1296,19 +1371,44 @@ export default function ShowcaseClient({
                           </svg>
                         </div>
                       ) : block.imageUrl ? (
-                        // Resized by Cloudinary to the width it is shown at:
-                        // imageWidth % of the content column (COLUMN_PX).
-                        <ResponsiveImage
-                          src={block.imageUrl}
-                          alt={imageAlt}
-                          sizes={columnSizes(
-                            `(max-width: 1023px) ${block.imageWidth ?? 100}vw`,
-                            (column) => (column * (block.imageWidth ?? 100)) / 100
-                          )}
-                          loading={blockIndex === 0 ? "eager" : "lazy"}
-                          className="h-auto"
+                        // The wrapper carries the imageWidth % (the picture
+                        // fills it), so the full-screen button sits on the
+                        // PICTURE's own corner, not on the column. Same
+                        // wrapper in edit mode, minus the button and the click.
+                        <div
+                          className={`relative ${isEditing ? "" : "cursor-zoom-in"}`}
                           style={{ width: `${block.imageWidth ?? 100}%` }}
-                        />
+                          onClick={isEditing ? undefined : () => setViewerPicture(block.imageUrl ?? null)}
+                        >
+                          {/* Resized by Cloudinary to the width it is shown at:
+                              imageWidth % of the content column (COLUMN_PX). */}
+                          <ResponsiveImage
+                            src={block.imageUrl}
+                            alt={imageAlt}
+                            sizes={columnSizes(
+                              `(max-width: 1023px) ${block.imageWidth ?? 100}vw`,
+                              (column) => (column * (block.imageWidth ?? 100)) / 100
+                            )}
+                            loading={blockIndex === 0 ? "eager" : "lazy"}
+                            className="h-auto"
+                            style={{ width: "100%" }}
+                          />
+                          {!isEditing && (
+                            <button
+                              type="button"
+                              data-testid="enlarge-picture"
+                              aria-label={enlargeLabel}
+                              title={enlargeLabel}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setViewerPicture(block.imageUrl ?? null);
+                              }}
+                              className="absolute top-2 right-2 z-10 inline-flex h-10 w-10 items-center justify-center rounded-full bg-white/90 text-gray-800 shadow-md backdrop-blur-sm transition hover:bg-white"
+                            >
+                              {ENLARGE_ICON}
+                            </button>
+                          )}
+                        </div>
                       ) : null}
                     </div>
                     {isEditing && (
@@ -1366,18 +1466,43 @@ export default function ShowcaseClient({
                             <span className="text-sm text-gray-500">กำลังอัปโหลด...</span>
                           </div>
                         ) : block.imageUrl ? (
-                          // Half of the content column (less the gap-8) from md.
-                          <ResponsiveImage
-                            src={block.imageUrl}
-                            alt={imageAlt}
-                            sizes={columnSizes(
-                              `(max-width: 767px) ${block.imageWidth ?? 100}vw, (max-width: 1023px) ${(block.imageWidth ?? 100) / 2}vw`,
-                              (column) => (((column - 32) / 2) * (block.imageWidth ?? 100)) / 100
-                            )}
-                            loading={blockIndex === 0 ? "eager" : "lazy"}
-                            className="h-auto object-cover mx-auto"
+                          // The wrapper carries the imageWidth % and the
+                          // centring; the picture fills it. The full-screen
+                          // button sits on the picture's own corner (none, and
+                          // no click, in edit mode).
+                          <div
+                            className={`relative mx-auto ${isEditing ? "" : "cursor-zoom-in"}`}
                             style={{ width: `${block.imageWidth ?? 100}%` }}
-                          />
+                            onClick={isEditing ? undefined : () => setViewerPicture(block.imageUrl ?? null)}
+                          >
+                            {/* Half of the content column (less the gap-8) from md. */}
+                            <ResponsiveImage
+                              src={block.imageUrl}
+                              alt={imageAlt}
+                              sizes={columnSizes(
+                                `(max-width: 767px) ${block.imageWidth ?? 100}vw, (max-width: 1023px) ${(block.imageWidth ?? 100) / 2}vw`,
+                                (column) => (((column - 32) / 2) * (block.imageWidth ?? 100)) / 100
+                              )}
+                              loading={blockIndex === 0 ? "eager" : "lazy"}
+                              className="h-auto object-cover"
+                              style={{ width: "100%" }}
+                            />
+                            {!isEditing && (
+                              <button
+                                type="button"
+                                data-testid="enlarge-picture"
+                                aria-label={enlargeLabel}
+                                title={enlargeLabel}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setViewerPicture(block.imageUrl ?? null);
+                                }}
+                                className="absolute top-2 right-2 z-10 inline-flex h-10 w-10 items-center justify-center rounded-full bg-white/90 text-gray-800 shadow-md backdrop-blur-sm transition hover:bg-white"
+                              >
+                                {ENLARGE_ICON}
+                              </button>
+                            )}
+                          </div>
                         ) : isEditing ? (
                           <button
                             onClick={() => {
@@ -1647,6 +1772,16 @@ export default function ShowcaseClient({
       `}</style>
       </div>
       <Footer email={companyInfo.email} phone={companyInfo.phone} address={companyInfo.address} maintenanceOn={maintenanceOn} />
+
+      {/* Full-screen view of an image / text-image block's picture */}
+      {viewerPicture && !isEditing && (
+        <PictureViewer
+          images={[viewerPicture]}
+          startIndex={0}
+          alt={imageAlt}
+          onClose={() => setViewerPicture(null)}
+        />
+      )}
 
       {/* Image deletion confirmation dialog */}
       {orphanedImages.length > 0 && (

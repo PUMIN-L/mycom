@@ -3357,7 +3357,9 @@ rules in [`lib/passwordRules.ts`](./app/lib/passwordRules.ts)):
   that env var no longer says what the password is.
 
 ### 11. Shared UI components — don't re-implement inline
-[`app/components/`](./app/components/): `ConfirmDialog`, `Toast`, `Spinner`,
+[`app/components/`](./app/components/): `ConfirmDialog`, `Toast` (success /
+error / warning), `PictureViewer` (the full-screen picture viewer of a content
+page — see "A content picture opens full screen" below), `Spinner`,
 `ColorPickerDropdown`, `BlockRangeControl` (image-size / block-spacing slider with
 −/+ steps + live readout), `RichTextEditor`, `PasswordInput` (a password field
 with an eye button that shows what was typed), `Pagination` (a table pager:
@@ -3625,6 +3627,31 @@ write the column).
 re-encodes them from the URL (`lib/cloudinaryUrl.ts`, `f_auto,q_auto,c_limit,w_…`
 + srcset), the stored URL never changes, and if the resized URL fails (an
 account with strict transformations) the image falls back to the original.
+
+**A content picture opens full screen** (`components/PictureViewer.tsx`): a
+gallery picture sits in a box at most 512px high, so an A4 page (text) was too
+small to read. `ShowcaseClient` shows a "ขยายภาพ" button on the gallery's big box
+(and a small round icon on each `image` / `text-image` block's picture — a
+wrapper carries the `imageWidth` %, the picture fills it), plus a click on the
+picture itself; **not in edit mode**. The viewer is loaded with `next/dynamic`
+(`ssr: false`) only when pressed, and is mounted outside every clickable element
+(React events bubble through a portal). It draws the picture at (nearly) its own
+size — `cloudinaryResized(url, 4000, "q_auto:best")`, original URL as the
+fallback — sized by real `width` / `height` and moved with a translate, **never
+`transform: scale` / `will-change`** (the browser would enlarge an already-drawn
+small copy and the text goes blurry). The maths is `lib/pictureZoom.ts` (fit
+≤ 2×, zoom relative to fit up to `max(4, 2 / fit)`, clamped pan); zoom buttons,
+wheel (non-passive), `+ − 0`, pinch, double tap (detected from `pointerup`, one
+path for mouse and touch), drag when zoomed, swipe at fit, ← →. It closes with
+Esc / ✕ and tells the gallery the picture last looked at. Texts are
+`translations.pictureViewer`.
+**A small picture is warned about on upload** (`lib/pictureSize.ts`): the chosen
+file is measured in the browser with `createImageBitmap` while it uploads; a
+longer side under 1000px gives an amber `Toast type="warning"` (8s) —
+"{usual words} — ภาพนี้เล็ก (595×842) ขยายแล้วอาจไม่ชัด" in the showcase editor,
+the warning alone in `/create-content`. The upload and the save never depend on
+it (no `createImageBitmap`, an unreadable file or a stalled browser → no warning).
+Content pictures only.
 
 **The /showcase/[id] column widens with the screen** (`ShowcaseClient.tsx`):
 max-w-4xl, then lg max-w-5xl, xl max-w-6xl, 2xl max-w-7xl (the 1280px of

@@ -16,4 +16,13 @@ describe('Toast', () => {
     expect(toast).toBeInTheDocument();
     expect(toast).toHaveClass('bg-red-500');
   });
+
+  it('renders a warning in amber, with a warning sign', () => {
+    render(<Toast message="ภาพนี้เล็ก (595×842) ขยายแล้วอาจไม่ชัด" type="warning" />);
+    const toast = screen.getByText('⚠️ ภาพนี้เล็ก (595×842) ขยายแล้วอาจไม่ชัด');
+    expect(toast).toBeInTheDocument();
+    expect(toast.className).toMatch(/\bbg-amber-/);
+    expect(toast).not.toHaveClass('bg-green-500');
+    expect(toast).not.toHaveClass('bg-red-500');
+  });
 });

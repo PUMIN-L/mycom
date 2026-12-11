@@ -250,6 +250,20 @@ export const translations = {
     askQuote: { th: "สอบถามราคาและรายละเอียด", en: "Ask for a Quote", zh: "咨询价格与详情" },
   },
 
+  // The full-screen picture viewer (components/PictureViewer.tsx), opened from
+  // a picture on a /showcase content page
+  pictureViewer: {
+    enlarge: { th: "ขยายภาพ", en: "Enlarge picture", zh: "放大图片" },
+    close: { th: "ปิด", en: "Close", zh: "关闭" },
+    zoomIn: { th: "ซูมเข้า", en: "Zoom in", zh: "放大" },
+    zoomOut: { th: "ซูมออก", en: "Zoom out", zh: "缩小" },
+    fit: { th: "พอดีจอ", en: "Fit to screen", zh: "适应屏幕" },
+    previous: { th: "ภาพก่อนหน้า", en: "Previous picture", zh: "上一张" },
+    next: { th: "ภาพถัดไป", en: "Next picture", zh: "下一张" },
+    loading: { th: "กำลังโหลดภาพ...", en: "Loading...", zh: "加载中..." },
+    failed: { th: "โหลดภาพไม่สำเร็จ", en: "Could not load the picture", zh: "图片加载失败" },
+  },
+
   // Service pages (/services/[slug]) — the three services on the home page,
   // each with a page of its own. Keyed by slug (lib/servicePages.ts).
   servicePages: {

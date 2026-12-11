@@ -20,8 +20,10 @@ export const RESPONSIVE_WIDTHS = [480, 800, 1200, 1600] as const;
  * `url` resized to at most `width` pixels wide (never enlarged: c_limit), in
  * the best format the browser accepts — or null when `url` is not an image on
  * Cloudinary, or already carries a transformation (left exactly as it is).
+ * `quality` is the Cloudinary quality parameter: `q_auto` for the page's
+ * pictures, `q_auto:best` for the full-screen viewer, where text must stay crisp.
  */
-export function cloudinaryResized(url: string, width: number): string | null {
+export function cloudinaryResized(url: string, width: number, quality = "q_auto"): string | null {
   let parsed: URL;
   try {
     parsed = new URL(url);
@@ -35,7 +37,7 @@ export function cloudinaryResized(url: string, width: number): string | null {
   const rest = parsed.pathname.slice(at + IMAGE_UPLOAD.length);
   const first = rest.split("/")[0];
   if (first.split(",").every((part) => TRANSFORMATION.test(part))) return null;
-  parsed.pathname = `${head}f_auto,q_auto,c_limit,w_${Math.round(width)}/${rest}`;
+  parsed.pathname = `${head}f_auto,${quality},c_limit,w_${Math.round(width)}/${rest}`;
   return parsed.toString();
 }
 
