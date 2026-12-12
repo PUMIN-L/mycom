@@ -101,7 +101,25 @@ export interface PaperGroup {
   rows: PaperRow[];
 }
 
-export type PaperTotalKey = "count" | "subtotal" | "discount" | "deposit" | "exempt" | "taxable" | "vat" | "grand" | "credited" | "earlier" | "wht" | "payable";
+export type PaperTotalKey =
+  | "count"
+  | "subtotal"
+  | "discount"
+  | "deposit"
+  | "exempt"
+  | "taxable"
+  | "vat"
+  | "grand"
+  | "credited"
+  | "earlier"
+  | "wht"
+  | "payable"
+  // The credit note's paper (adjustmentPaperTotals.ts): the document's value before, what it should be, the difference —
+  // and "gap", an empty row that only keeps one line's height between them and รวมเป็นเงิน.
+  | "original"
+  | "correct"
+  | "difference"
+  | "gap";
 
 export interface PaperTotalsRow {
   key: PaperTotalKey;

@@ -2064,7 +2064,7 @@ see "The old /billing is removed" below). Files:
     (on by default, hidden when there is no payment) is off: then the whole row is blank for handwriting — a choice
     for that print, never stored. The receipt's page is `wide` with ONE button "พิมพ์ / บันทึก PDF"
     (ต้นฉบับ + สำเนา in one file, named `{us}_{RE no.}_{customer}_{ชื่องาน}` through `paperFileBase` +
-    `usePrintFileTitle`, as the invoice's); the credit note's paper alone still has the old two buttons.
+    `usePrintFileTitle`, as the invoice's).
   - **Withholding (หัก ณ ที่จ่าย)** is worked out on the SERVICES before VAT
     only (`serviceBaseSatang`: the services' share of the VAT base), in
     proportion to what is paid, at the customer's usual rate
@@ -2382,13 +2382,15 @@ see "The old /billing is removed" below). Files:
     the fixed A4 sheets, the measuring copy, the pagination, ต้นฉบับ + สำเนา in one
     print root, the copy's corner and the screen scale all live there, given the
     words, the details rows, the signatures, the figures and ONE accent colour
-    (`idPrefix` makes every `data-testid`: "billing" gives `billing-paper` …). Three papers
+    (`idPrefix` makes every `data-testid`: "billing" gives `billing-paper` …). Four papers
     stand on it: the billing note in purple,
     [`BillingNotePaper.tsx`](./app/accounting/billing-notes/BillingNotePaper.tsx), the
     invoice in blue, [`InvoicePaper.tsx`](./app/accounting/invoices/InvoicePaper.tsx) (§8g,
-    "Printing"), and the receipt in green, [`ReceiptPaper.tsx`](./app/accounting/receipts/ReceiptPaper.tsx)
-    (§8g, step 4) — thin wrappers that only supply those; the CSS classes (`billing-paper`,
-    `bn-…`) and `data-bn-…` markers keep their names for both. Options beyond the
+    "Printing"), the receipt in green, [`ReceiptPaper.tsx`](./app/accounting/receipts/ReceiptPaper.tsx)
+    (§8g, step 4), and the credit note in navy (`CREDIT_NOTE_NAVY` = #0b4792),
+    [`CreditNotePaper.tsx`](./app/accounting/credit-notes/CreditNotePaper.tsx) (§8g, step 8) — thin wrappers that
+    only supply those; the CSS classes (`billing-paper`,
+    `bn-…`) and `data-bn-…` markers keep their names for all of them. Options beyond the
     billing note's: `copyWords` may be null (no word under the title), `printable` false (no print
     root / print stylesheet / copy — the original's sheets only), `draft` (a grey "ร่าง" stamp on
     every sheet, `{prefix}-draft-mark`; the cancelled stamp is `{prefix}-void-mark`),
@@ -2715,6 +2717,29 @@ see "The old /billing is removed" below). Files:
     `paper` (ผู้ขาย and the customer's usual WHT rate, as an INV's and an RE's)
     and `creditOf.creditDays` (the invoice's เครดิต — number or null) for the
     paper.
+    **The paper (owner, 2026-12-11: "ทำใบลดหนี้ให้เหมือนตามตัวอย่างที่แนบ")** is the
+    owner's FlowAccount credit-note sample, on the shared `SheetPaper` in navy
+    ([`CreditNotePaper.tsx`](./app/accounting/credit-notes/CreditNotePaper.tsx), `idPrefix` "credit"): the title
+    "ใบลดหนี้/ใบกำกับภาษี" in the LARGE size (just "ใบลดหนี้" when it is not a tax
+    document), ต้นฉบับ + สำเนา in one print, the details box เลขที่ · วันที่ · เครดิต ·
+    ครบกำหนด · ผู้ขาย · **อ้างอิง** (the invoice's number and date, "INV… (dd/mm/yyyy)") with
+    ชื่องาน under it, and the invoice's nine columns with each line's description
+    ([`paperLinesOf`](./app/lib/accounting/paperLines.ts) — the one place that lays an item's
+    description and "S/N: …" out, shared with `InvoicePaper`). **เครดิต / ครบกำหนด are the
+    INVOICE's credit days counted from the credit note's own date** (`billingCreditOf`, the owner's
+    choice), "—" when it has none. The totals open with มูลค่าตามเอกสารเดิม
+    (`refValueSatang`; an old CN with null falls back on its own VAT base) · มูลค่าที่ถูกต้อง ·
+    ผลต่าง and an EMPTY row (`gap`: a non-breaking space — no label, no amount, no บาท — that
+    only keeps a line's height; `SheetPaper`'s `Totals` spaces correct, difference, gap and the
+    รวมเป็นเงิน after the gap a `.bn-trow-b` apart, the sample's 17.1 pt pitch), then รวมเป็นเงิน … ยอดจ่าย
+    exactly as the invoice's paper has them: [`adjustmentPaperFigures`](./app/lib/accounting/adjustmentPaperTotals.ts)
+    takes the CN as ONE invoice through `billingPaperFigures` (so the withholding is the invoice paper's
+    rule — the customer's usual rate on the services' share — and an inclusive-price CN says so), and puts
+    the three values on top as given (the debit note will reuse it with correct = original + difference).
+    หมายเหตุ is "สาเหตุ: {reason}", then — only when the CN's `remark` is not blank — an empty
+    line and the remark; the signatures are ผู้ส่งสินค้าคืน/ผู้รับบริการ and ผู้อนุมัติ/ผู้รับสินค้าคืน. The
+    page is `wide` with ONE button "พิมพ์ / บันทึก PDF" (both copies in one file, named
+    `{us}_{CN no.}_{customer}_{ชื่องาน}` through `paperFileBase` + `usePrintFileTitle`, as the invoice's).
   - **The invoice keeps what its issued credit notes took off it**
     (`creditedSatang` / `creditedVatSatang`, v54) — a cache with ONE writer,
     `recomputeCreditedTx`, a full re-sum like `paidSatang` (issue, void and

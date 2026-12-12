@@ -8,7 +8,7 @@
  *    customer and recording that refund, voiding the invoice itself;
  *  • the list, receivables' money due back, a refund in the payments panel.
  */
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within, act } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const router = { push: vi.fn(), replace: vi.fn(), prefetch: vi.fn(), back: vi.fn() };
@@ -46,10 +46,14 @@ const IMPACT = { status: "issued", docNo: "INV2026110001", isLatestNumber: true,
 const CN = {
   id: "cn1", docType: "CN", docNo: "CN2026110001", status: "issued", isTaxInvoice: true, issueDate: "2026-11-19", buyerName: "บริษัท เอ จำกัด",
   buyerAddress: "1 ถนนงามวงศ์วาน", buyerTaxId: "0105555000001", buyerBranch: "00000", priceMode: "exclusive", vatRate: 7, refValueSatang: 200000,
-  vatBaseSatang: 100000, vatSatang: 7000, totalSatang: 107000, note: "รับคืนสินค้า เนื่องจากชำรุดเสียหาย / ไม่ตรงตามตัวอย่างหรือคำพรรณนา — เครื่อง 1 เครื่อง",
+  discountSatang: 0, vatBaseSatang: 100000, vatSatang: 7000, totalSatang: 107000, projectName: "เทสโปรเจค", remark: "",
+  note: "รับคืนสินค้า เนื่องจากชำรุดเสียหาย / ไม่ตรงตามตัวอย่างหรือคำพรรณนา — เครื่อง 1 เครื่อง",
   relatedDocId: "inv1", voidReason: null, voidedAt: null, lines: [{ ...LINE, qty: 1, amountSatang: 100000 }],
 };
 const CN_IMPACT = { ...IMPACT, docNo: "CN2026110001", sale: { id: "credit-sale-1", costSatang: 0, sharedWithOtherDocs: false } };
+/** The invoice it lowers (INV2026110001 of 1 Nov, 30 days of credit) and what its paper needs of the document: ผู้ขาย and the customer's usual rate. */
+const CREDIT_OF = { id: "inv1", docNo: "INV2026110001", issueDate: "2026-11-01", isTaxInvoice: true, creditDays: 30 };
+const PAPER = { salespersonName: "Pumin Lomwong", whtPercent: 0 };
 const CONTEXT = { outstandingSatang: 0, serviceBaseSatang: 0, defaultWhtPercent: 0, receiptIsTaxInvoice: false };
 
 const json = (body: unknown, status = 200) => ({ ok: status < 400, status, json: async () => body });
@@ -81,7 +85,7 @@ beforeEach(() => {
       case "/api/accounting/credit-notes/context": return json({ invoice: INVOICE, credit: CREDIT, creditNotes: [], refundDueSatang: 0 });
       case "/api/accounting/documents/next-number": return json({ docNo: "CN2026110001" });
       case "/api/accounting/credit-notes": return init?.method === "POST" ? json({ id: "cn1" }, 201) : json([]);
-      case "/api/accounting/documents/cn1": return json({ document: CN, seller: SELLER, impact: CN_IMPACT, creditOf: { id: "inv1", docNo: "INV2026110001", issueDate: "2026-11-01", isTaxInvoice: true } });
+      case "/api/accounting/documents/cn1": return json({ document: CN, seller: SELLER, impact: CN_IMPACT, paper: PAPER, creditOf: CREDIT_OF });
       case "/api/accounting/documents/inv1": return json({ document: INVOICE, seller: SELLER, impact: IMPACT });
       case "/api/accounting/documents/inv1/payments": return json({ payments: [], ...CONTEXT });
       default: return json([]);
@@ -256,17 +260,168 @@ describe("one credit note", () => {
     params = { id: "cn1" };
   });
 
-  it("prints what §86/10 asks: the invoice it lowers, the original, correct and difference values, and why", async () => {
+  /** The totals' amounts of the paper's original copy, by row. */
+  const totalsOf = (root: HTMLElement) =>
+    Object.fromEntries([...root.querySelectorAll<HTMLElement>('[data-testid="credit-paper-totals"] [data-row]')].map((r) => [r.getAttribute("data-row"), r.querySelector("[data-amount]")?.textContent ?? null]));
+
+  it("prints what §86/10 asks, on the FlowAccount-style paper: the invoice it lowers, the original, correct and difference values, the VAT on it, and why", async () => {
     render(<CreditNotePage />);
-    const values = await screen.findByTestId("credit-paper-values");
-    expect(values).toHaveTextContent("มูลค่าตามใบกำกับภาษีเดิม2,000.00");
-    expect(values).toHaveTextContent("มูลค่าที่ถูกต้อง1,000.00");
-    expect(values).toHaveTextContent("ผลต่าง1,000.00");
-    expect(values).toHaveTextContent("รวมลดหนี้ทั้งสิ้น1,070.00");
-    expect(screen.getByTestId("credit-paper-reason")).toHaveTextContent("รับคืนสินค้า");
-    expect(screen.getByText("อ้างถึงใบกำกับภาษี")).toBeInTheDocument();
-    expect(screen.getByText(/เอกสารทางภาษี ตามมาตรา 86\/10/)).toBeInTheDocument();
+    const original = await screen.findByTestId("credit-copy-original");
+    // A tax credit note: the title says so.
+    expect(within(original).getByText("ใบลดหนี้/ใบกำกับภาษี")).toBeInTheDocument();
+    expect(totalsOf(original)).toEqual({
+      original: "2,000.00", correct: "1,000.00", difference: "1,000.00", gap: null,
+      subtotal: "1,000.00", exempt: "0.00", taxable: "1,000.00", vat: "70.00", grand: "1,070.00", wht: "0.00", payable: "1,070.00",
+    });
+    expect(original).toHaveTextContent("สาเหตุ: รับคืนสินค้า เนื่องจากชำรุดเสียหาย");
+    // The invoice it lowers — its number and date — in the details box; the page's own panel still links to it.
+    expect(within(original).getByText("อ้างอิง", { selector: "dt" }).nextElementSibling).toHaveTextContent("INV2026110001 (01/11/2026)");
     expect(screen.getByRole("link", { name: "INV2026110001" })).toHaveAttribute("href", "/accounting/invoices/inv1");
+    // The old paper's two lines are gone.
+    expect(screen.queryByTestId("credit-paper-values")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("credit-paper-reason")).not.toBeInTheDocument();
+  });
+
+  it("the paper takes ผู้ขาย from the answer's paper, and เครดิต / ครบกำหนด from the invoice's credit days counted from the credit note's own date", async () => {
+    render(<CreditNotePage />);
+    const original = within(await screen.findByTestId("credit-copy-original"));
+    const detail = (label: string) => original.getByText(label, { selector: "dt" }).nextElementSibling;
+    expect(detail("ผู้ขาย")).toHaveTextContent("Pumin Lomwong");
+    expect(detail("เครดิต")).toHaveTextContent("30 วัน");
+    // 30 days from 19 Nov 2026 (the credit note's date), not from the invoice's 1 Nov.
+    expect(detail("ครบกำหนด")).toHaveTextContent("19/12/2026");
+    expect(detail("เลขที่")).toHaveTextContent("CN2026110001");
+    expect(detail("วันที่")).toHaveTextContent("19/11/2026");
+    expect(detail("ชื่องาน")).toHaveTextContent("เทสโปรเจค");
+  });
+
+  it("the customer's usual withholding rate (the answer's paper) comes off the services: 3 % of 1,000.00 is 30.00", async () => {
+    override = (path) =>
+      path === "/api/accounting/documents/cn1"
+        ? json({ document: { ...CN, lines: [{ ...LINE, lineType: "service", qty: 1, amountSatang: 100000 }] }, seller: SELLER, impact: CN_IMPACT, paper: { ...PAPER, whtPercent: 3 }, creditOf: CREDIT_OF })
+        : undefined;
+    render(<CreditNotePage />);
+    const totals = totalsOf(await screen.findByTestId("credit-copy-original"));
+    expect(totals.wht).toBe("30.00");
+    expect(totals.payable).toBe("1,040.00");
+  });
+
+  it("an older answer with no paper and no invoice: ผู้ขาย —, อ้างอิง —, เครดิต — — and nothing withheld", async () => {
+    override = (path) => (path === "/api/accounting/documents/cn1" ? json({ document: CN, seller: SELLER, impact: CN_IMPACT }) : undefined);
+    render(<CreditNotePage />);
+    const original = within(await screen.findByTestId("credit-copy-original"));
+    for (const label of ["ผู้ขาย", "อ้างอิง", "เครดิต", "ครบกำหนด"]) expect(original.getByText(label, { selector: "dt" }).nextElementSibling!.textContent, label).toBe("—");
+    expect(totalsOf(await screen.findByTestId("credit-copy-original")).wht).toBe("0.00");
+  });
+
+  it("the หมายเหตุ the credit note was written with prints under the reason, after an empty line", async () => {
+    override = (path) => (path === "/api/accounting/documents/cn1" ? json({ document: { ...CN, remark: "ส่งคืนทางไปรษณีย์" }, seller: SELLER, impact: CN_IMPACT, paper: PAPER, creditOf: CREDIT_OF }) : undefined);
+    render(<CreditNotePage />);
+    const original = await screen.findByTestId("credit-copy-original");
+    expect(original.querySelector(".bn-note p.whitespace-pre-line")!.textContent).toBe(`สาเหตุ: ${CN.note}\n\nส่งคืนทางไปรษณีย์`);
+  });
+
+  it("is a wide page, like the invoice's, the receipt's and the billing note's", async () => {
+    const { container } = render(<CreditNotePage />);
+    await screen.findByTestId("credit-copy-original");
+    expect(container.querySelector('[class*="max-w-[100rem]"]')).not.toBeNull();
+  });
+
+  describe("printing — ONE button, both copies in one file, named {our company}_{number}_{customer}_{ชื่องาน}", () => {
+    const PAGE_TITLE = "หน้าใบลดหนี้";
+    const FILE = "บริษัท โปรฟิน แล็บ จำกัด_CN2026110001_บริษัท เอ จำกัด_เทสโปรเจค";
+    let titleAtPrint: string[];
+    let printSpy: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => {
+      document.title = PAGE_TITLE;
+      titleAtPrint = [];
+      printSpy = vi.spyOn(window, "print").mockImplementation(() => { titleAtPrint.push(document.title); });
+    });
+    afterEach(() => {
+      printSpy.mockRestore();
+    });
+    const printButton = () => screen.findByRole("button", { name: "พิมพ์ / บันทึก PDF" });
+
+    it("ONE button — พิมพ์ / บันทึก PDF, saying ต้นฉบับ + สำเนา come in one file — replaces the two (พิมพ์ต้นฉบับ / พิมพ์สำเนา)", async () => {
+      render(<CreditNotePage />);
+      const button = await printButton();
+      expect(button).toHaveAttribute("title", "ต้นฉบับ + สำเนา ในไฟล์เดียว");
+      // The same colours as the first of the two was.
+      expect(button.className).toContain("w-full");
+      expect(button.className).toContain("bg-sky-600");
+      expect(screen.queryByRole("button", { name: "พิมพ์ต้นฉบับ" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "พิมพ์สำเนา" })).not.toBeInTheDocument();
+      expect(screen.getAllByRole("button", { name: /พิมพ์/ })).toHaveLength(1);
+      const hint = screen.getByText("ได้ต้นฉบับ + สำเนาในไฟล์เดียว — เลือกเครื่องพิมพ์ «Save as PDF» เพื่อบันทึกเป็นไฟล์ PDF");
+      expect(hint.className).toContain("text-xs");
+      // The old hint is gone, and there is no copy label to switch.
+      expect(screen.queryByText("เลือกเครื่องพิมพ์ «Save as PDF» เพื่อบันทึกเป็นไฟล์ PDF")).not.toBeInTheDocument();
+      expect(screen.queryByText("(สำเนา)")).not.toBeInTheDocument();
+    });
+
+    it("prints once; the file is named while print() runs, and the page's title is put back at afterprint", async () => {
+      render(<CreditNotePage />);
+      fireEvent.click(await printButton());
+      expect(printSpy).toHaveBeenCalledTimes(1);
+      expect(titleAtPrint).toEqual([FILE]);
+      window.dispatchEvent(new Event("afterprint"));
+      expect(document.title).toBe(PAGE_TITLE);
+    });
+
+    it("a blank ชื่องาน is left out of the name", async () => {
+      override = (path) => (path === "/api/accounting/documents/cn1" ? json({ document: { ...CN, projectName: "" }, seller: SELLER, impact: CN_IMPACT, paper: PAPER, creditOf: CREDIT_OF }) : undefined);
+      render(<CreditNotePage />);
+      fireEvent.click(await printButton());
+      expect(titleAtPrint).toEqual(["บริษัท โปรฟิน แล็บ จำกัด_CN2026110001_บริษัท เอ จำกัด"]);
+    });
+
+    it("the paper's font still arriving: the button waits for it (the sheets are cut from the real font), THEN prints — once, the file already named", async () => {
+      render(<CreditNotePage />);
+      const button = await printButton();
+      let arrive!: () => void;
+      const ready = new Promise<void>((resolve) => { arrive = resolve; });
+      Object.defineProperty(document, "fonts", { configurable: true, value: { status: "loading", ready, addEventListener: () => {}, removeEventListener: () => {} } });
+      try {
+        fireEvent.click(button);
+        expect(printSpy).not.toHaveBeenCalled();
+        expect(document.title).toBe(FILE);
+        arrive();
+        await act(async () => { await ready; });
+        await waitFor(() => expect(printSpy).toHaveBeenCalledTimes(1));
+        expect(titleAtPrint).toEqual([FILE]);
+      } finally {
+        delete (document as unknown as { fonts?: unknown }).fonts;
+      }
+    });
+
+    it("plain Ctrl+P (no button): beforeprint sets the name, afterprint gives the title back", async () => {
+      render(<CreditNotePage />);
+      await printButton();
+      expect(document.title).toBe(PAGE_TITLE);
+      window.dispatchEvent(new Event("beforeprint"));
+      expect(document.title).toBe(FILE);
+      window.dispatchEvent(new Event("afterprint"));
+      expect(document.title).toBe(PAGE_TITLE);
+    });
+
+    it("leaving the page during a print gives the title back, and the listeners go", async () => {
+      const { unmount } = render(<CreditNotePage />);
+      await printButton();
+      window.dispatchEvent(new Event("beforeprint"));
+      expect(document.title).toBe(FILE);
+      unmount();
+      expect(document.title).toBe(PAGE_TITLE);
+      window.dispatchEvent(new Event("beforeprint"));
+      expect(document.title).toBe(PAGE_TITLE);
+    });
+
+    it("a voided credit note still prints — stamped ยกเลิก on both copies", async () => {
+      override = (path) => (path === "/api/accounting/documents/cn1" ? json({ document: { ...CN, status: "void", voidReason: "ออกผิดใบ", voidedAt: "2026-11-19T05:00:00.000Z" }, seller: SELLER, impact: CN_IMPACT, paper: PAPER, creditOf: CREDIT_OF }) : undefined);
+      render(<CreditNotePage />);
+      fireEvent.click(await printButton());
+      expect(printSpy).toHaveBeenCalledTimes(1);
+      expect(screen.getAllByTestId("credit-void-mark")).toHaveLength(2);
+    });
   });
 
   it("is voided with a reason and the password", async () => {

@@ -78,11 +78,10 @@ describe("the company logo on the accounting papers", () => {
     render(
       <CreditNotePaper
         seller={SELLER}
-        copyLabel={null}
-        invoice={{ docNo: "INV2026110001", issueDate: "2026-11-01", isTaxInvoice: true }}
+        invoice={{ docNo: "INV2026110001", issueDate: "2026-11-01", creditDays: 30 }}
         doc={{
-          docNo: "CN2026110001", status: "issued", isTaxInvoice: true, issueDate: "2026-11-20", ...BUYER,
-          priceMode: "exclusive", vatRate: 7, refValueSatang: 100000, vatBaseSatang: 10000, vatSatang: 700, totalSatang: 10700, note: "",
+          docNo: "CN2026110001", status: "issued", isTaxInvoice: true, issueDate: "2026-11-20", ...BUYER, projectName: "",
+          priceMode: "exclusive", vatRate: 7, refValueSatang: 100000, discountSatang: 0, vatBaseSatang: 10000, vatSatang: 700, totalSatang: 10700, note: "", remark: "",
           lines: [{ lineType: "goods", productId: "", name: "ส่วนลดเพิ่ม", qty: 1, unit: "รายการ", unitPriceSatang: 10000, discountSatang: 0, isMachine: false, serials: "", warrantyMonths: null, amountSatang: 10000 }],
         }}
       />

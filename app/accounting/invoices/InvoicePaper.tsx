@@ -3,8 +3,9 @@
 import type { Ref } from "react";
 import { formatSlashDate } from "../../lib/dateFormat";
 import { billingCreditOf } from "../../lib/accounting/billingRules";
-import { invoiceTitle, splitSerials, type DocLineInput } from "../../lib/accounting/invoiceRules";
+import { invoiceTitle, type DocLineInput } from "../../lib/accounting/invoiceRules";
 import { billingPaperFigures, type PaperInvoiceIn } from "../../lib/accounting/billingPaperTotals";
+import { paperLinesOf } from "../../lib/accounting/paperLines";
 import { serviceBaseSatang } from "../../lib/accounting/paymentRules";
 import type { SellerProfile } from "../../lib/accounting/types";
 import SheetPaper, { type SheetPaperHandle, type SheetPaperRow } from "../SheetPaper";
@@ -97,21 +98,8 @@ export default function InvoicePaper({
     creditedSatang: 0,
     billedSatang: doc.totalSatang,
     serviceBaseSatang: serviceBaseSatang({ vatBaseSatang: doc.vatBaseSatang, lines: doc.lines }),
-    lines: doc.lines.map((l) => {
-      const serials = l.isMachine ? splitSerials(l.serials) : [];
-      // Under the name, in this order: the line's description (when there is some), then the machine's serial numbers.
-      const description = l.description ?? "";
-      const detailLines = [...(description.trim() !== "" ? [description] : []), ...(serials.length > 0 ? [`S/N: ${serials.join(", ")}`] : [])];
-      return {
-        lineType: l.lineType,
-        name: l.name,
-        qty: l.qty,
-        unit: l.unit,
-        unitPriceSatang: l.unitPriceSatang,
-        discountSatang: l.discountSatang,
-        ...(detailLines.length > 0 ? { detailLines } : {}),
-      };
-    }),
+    // Under each name: its description, then a machine's serial numbers (paperLines.ts — the credit note's paper lays them out the same way).
+    lines: paperLinesOf(doc.lines),
   };
   // Cheap, and worked out on each render: the sheets re-measure on the CONTENT of the figures, not on their identity.
   const figures = billingPaperFigures([invoice], whtPercent);

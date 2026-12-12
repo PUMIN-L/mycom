@@ -30,6 +30,13 @@ export const INVOICE_BLUE = "#2c97ce";
  */
 export const RECEIPT_GREEN = "#56af31";
 
+/**
+ * The navy of the owner's FlowAccount credit-note sample (2026-12-11; #0b4792, read off its PDF): the same sheet as the
+ * billing note's, the invoice's and the receipt's, in this colour — the title, the copy word, every label (the details, ลูกค้า,
+ * the totals, หมายเหตุ) and the copy's triangle. One constant.
+ */
+export const CREDIT_NOTE_NAVY = "#0b4792";
+
 /** The sample's one rule colour: the right-hand block, the table, the totals, the signature lines. */
 export const BILLING_LINE = "#d5d5d5";
 

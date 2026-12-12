@@ -133,6 +133,12 @@ const HEAD_ALIGN = ["text-center", "text-center", "text-right", "text-left", "te
 const CELL_ALIGN = ["text-center", "text-left", "text-right", "text-left", "text-right", "text-right", "text-right", "text-right", "text-right"];
 /** Which totals rows belong to which group of the sample (the second group sits looser, between the two gaps). */
 const TAX_GROUP = new Set(["exempt", "taxable", "vat", "grand"]);
+/**
+ * The credit note's rows that sit one pitch under the row before (the sample's 17.1 pt = a line + `.bn-trow-b`'s 5.33 px): the
+ * two values under มูลค่าตามเอกสารเดิม (which the totals' own margin places) and the empty row after them — and, after that
+ * empty row, รวมเป็นเงิน (see `Totals`). No other paper has these keys, so nothing changes for them.
+ */
+const ADJUSTMENT_GAPPED = new Set(["correct", "difference", "gap"]);
 const ALL_INCLUSIVE_NOTE = "ราคาสินค้า/บริการรวมภาษีมูลค่าเพิ่มแล้ว";
 
 /** One thing the paginator moves as a whole: an item row, with its invoice's sub-heading when it is the invoice's first. */
@@ -272,8 +278,10 @@ function piecesOf(page: PaperPage, tall: Record<number, TallRow> | undefined): R
  * Until there is a measure (the first paint, or no layout engine) the paper is ONE
  * sheet holding everything.
  *
- * Two papers stand on it: the billing note (purple, BillingNotePaper) and the
- * invoice (blue, InvoicePaper). A paper that is only looked at (`printable`
+ * Four papers stand on it: the billing note (purple, BillingNotePaper), the
+ * invoice (blue, InvoicePaper), the receipt (green, ReceiptPaper) and the credit
+ * note (navy, CreditNotePaper — whose totals open with three rows of their own and
+ * an empty one, see `Totals`). A paper that is only looked at (`printable`
  * false) is the original's sheets alone, not the print root — see the prop.
  *
  * The CSS classes (`billing-paper`, `bn-…`) and the `data-bn-…` markers are the
@@ -760,7 +768,12 @@ function ItemRow({ row: r, unitMark, piece }: { row: PaperRow; unitMark: Record<
   );
 }
 
-/** The totals in the sample's three groups, the amount in words on the left, and the "prices include VAT" line. */
+/**
+ * The totals in the sample's three groups, the amount in words on the left, and the "prices include VAT" line.
+ * A credit note's paper puts three values of its own above them (original, correct, difference) and an empty row (`gap`: a
+ * non-breaking space, so it keeps a line's height — no label, no amount, no บาท); those rows, and the รวมเป็นเงิน after the
+ * gap, are spaced a `.bn-trow-b` apart, as the sample's 17.1 pt pitch is.
+ */
 function Totals({
   figures,
   accentStyle,
@@ -787,21 +800,38 @@ function Totals({
             {r.ruleBefore && <div data-testid={ids ? `${idPrefix}-totals-rule-light` : undefined} aria-hidden="true" className="bn-trule-light" />}
             <div
               data-row={r.key}
-              className={`bn-trow${r.text !== undefined ? " bn-trow-text" : r.ruleBefore ? "" : r.key === "exempt" ? " bn-trow-b1" : TAX_GROUP.has(r.key) ? " bn-trow-b" : ""}`}
+              className={`bn-trow${
+                r.text !== undefined
+                  ? " bn-trow-text"
+                  : r.ruleBefore
+                    ? ""
+                    : r.key === "exempt"
+                      ? " bn-trow-b1"
+                      : TAX_GROUP.has(r.key) || ADJUSTMENT_GAPPED.has(r.key) || (r.key === "subtotal" && figures.rows[i - 1]?.key === "gap")
+                        ? " bn-trow-b"
+                        : ""
+              }`}
             >
-              {r.key === "grand" ? (
-                <span data-testid={ids ? `${idPrefix}-baht-text` : undefined} className="bn-baht">({bahtText(satangToBaht(figures.grandTotalSatang))})</span>
-              ) : (
-                <span />
-              )}
-              <span className="bn-tl text-right" style={accentStyle}>{r.label}</span>
-              {r.text !== undefined ? (
-                // A text in the amount's place, over the amount and บาท columns (right edge where บาท ends): no บาท of its own.
-                <span data-amount="" className="bn-ta bn-ttext text-right">{r.text}</span>
+              {r.key === "gap" ? (
+                // The credit note's empty row: a line's height and nothing else — no label, no amount, no บาท.
+                <span aria-hidden="true">{"\u00a0"}</span>
               ) : (
                 <>
-                  <span data-amount="" className="bn-ta text-right">{formatSatang(r.amountSatang)}</span>
-                  <span className="bn-tb">บาท</span>
+                  {r.key === "grand" ? (
+                    <span data-testid={ids ? `${idPrefix}-baht-text` : undefined} className="bn-baht">({bahtText(satangToBaht(figures.grandTotalSatang))})</span>
+                  ) : (
+                    <span />
+                  )}
+                  <span className="bn-tl text-right" style={accentStyle}>{r.label}</span>
+                  {r.text !== undefined ? (
+                    // A text in the amount's place, over the amount and บาท columns (right edge where บาท ends): no บาท of its own.
+                    <span data-amount="" className="bn-ta bn-ttext text-right">{r.text}</span>
+                  ) : (
+                    <>
+                      <span data-amount="" className="bn-ta text-right">{formatSatang(r.amountSatang)}</span>
+                      <span className="bn-tb">บาท</span>
+                    </>
+                  )}
                 </>
               )}
             </div>

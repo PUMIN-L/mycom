@@ -78,11 +78,10 @@ const PAPERS: [string, () => ReactElement][] = [
     () => (
       <CreditNotePaper
         seller={SELLER}
-        copyLabel="ต้นฉบับ"
-        invoice={{ docNo: "INV2026110001", issueDate: "2026-11-19", isTaxInvoice: true }}
+        invoice={{ docNo: "INV2026110001", issueDate: "2026-11-19", creditDays: 30 }}
         doc={{
-          docNo: "CN2026110001", status: "issued", isTaxInvoice: true, issueDate: "2026-11-21", ...BUYER,
-          priceMode: "exclusive", vatRate: 7, refValueSatang: 4900000, vatBaseSatang: 100000, vatSatang: 7000, totalSatang: 107000, note: "",
+          docNo: "CN2026110001", status: "issued", isTaxInvoice: true, issueDate: "2026-11-21", ...BUYER, projectName: "",
+          priceMode: "exclusive", vatRate: 7, refValueSatang: 4900000, discountSatang: 0, vatBaseSatang: 100000, vatSatang: 7000, totalSatang: 107000, note: "", remark: "",
           lines: [{ ...LINE, name: "ส่วนลดเพิ่ม", unitPriceSatang: 100000, discountSatang: 0, amountSatang: 100000 }],
         }}
       />
@@ -94,21 +93,22 @@ afterEach(cleanup);
 
 /**
  * The papers that stand on the shared A4 sheets (SheetPaper) — the billing note, since the owner's FlowAccount invoice
- * sample (2026-12-09) the invoice, and since the owner's FlowAccount receipt sample (2026-12-10) the receipt: the address
- * breaks to a new line at the district, and the sheets' own rules ride after the shared print stylesheet.
+ * sample (2026-12-09) the invoice, since the owner's FlowAccount receipt sample (2026-12-10) the receipt, and since the
+ * owner's FlowAccount credit-note sample (2026-12-11) the credit note: the address breaks to a new line at the district, and
+ * the sheets' own rules ride after the shared print stylesheet.
  */
-const ON_SHEETS = new Set(["invoice / tax invoice", "receipt", "billing note"]);
+const ON_SHEETS = new Set(["invoice / tax invoice", "receipt", "billing note", "credit note"]);
 
 describe("the addresses on the papers: a space after each label word", () => {
   it.each(PAPERS)("%s — ours and the customer's", (name, paper) => {
     const { container } = render(paper());
     const text = container.textContent ?? "";
     if (ON_SHEETS.has(name)) {
-      // The billing note (round 3, 2026-12-08), the invoice and the receipt break the address to a new line at the district; the words and spaces are the same.
+      // The billing note (round 3, 2026-12-08), the invoice, the receipt and the credit note break the address to a new line at the district; the words and spaces are the same.
       expect(text).toContain("93 ถนน งามวงศ์วาน ตำบล บางเขน\nอำเภอ เมืองนนทบุรี จ. นนทบุรี 11000");
       expect(text).toContain("เลขที่ 88 หมู่ 8 ซอย 8 ถนน วงเวียนกลาง ตำบล บนบก\nอำเภอ มีไก่ จังหวัด นอนมา 88888");
     } else {
-      // The credit note keeps its address on its own lines, as before.
+      // A paper that is not on the sheets (none is, today) keeps its address on its own lines.
       expect(text).toContain(OURS);
       expect(text).toContain(THEIRS);
     }

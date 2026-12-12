@@ -2,14 +2,16 @@
 
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import AccountingFrame from "../../AccountingFrame";
-import CreditNotePaper, { type CreditPaperDocument } from "../CreditNotePaper";
+import CreditNotePaper, { type CreditNotePaperHandle, type CreditPaperDocument } from "../CreditNotePaper";
 import DocumentDeleteDialog, { type DeletionImpactView } from "../../DocumentDeleteDialog";
 import VoidDocumentDialog from "../../VoidDocumentDialog";
+import { usePrintFileTitle } from "../../usePrintFileTitle";
 import Spinner from "../../../components/Spinner";
 import { errorMessageOf } from "../../../lib/apiErrorMessage";
 import { bangkokDateString, formatDisplayDate } from "../../../lib/dateFormat";
+import { paperFileBase } from "../../../lib/accounting/billingFileName";
 import { formatSatang } from "../../../lib/accounting/money";
 import type { SellerProfile } from "../../../lib/accounting/types";
 
@@ -17,7 +19,7 @@ export default function CreditNotePage() {
   const { id } = useParams<{ id: string }>();
   const [title, setTitle] = useState("ใบลดหนี้");
   return (
-    <AccountingFrame tab="credits" title={title}>
+    <AccountingFrame tab="credits" title={title} wide>
       <CreditNote id={String(id)} onTitle={setTitle} />
     </AccountingFrame>
   );
@@ -27,13 +29,15 @@ interface Loaded {
   document: CreditPaperDocument & {
     id: string;
     docType: string;
-    refValueSatang: number | null;
     voidReason: string | null;
     voidedAt: string | null;
   };
   seller: SellerProfile | null;
   impact: DeletionImpactView;
-  creditOf?: { id: string; docNo: string | null; issueDate: string; isTaxInvoice: boolean };
+  /** ผู้ขาย and the customer's usual withholding rate — what the paper prints and works its withholding from. */
+  paper?: { salespersonName: string; whtPercent: number } | null;
+  /** The invoice it lowers; `creditDays` is that invoice's เครดิต (null: none), the paper counts it from the credit note's date. */
+  creditOf?: { id: string; docNo: string | null; issueDate: string; isTaxInvoice: boolean; creditDays: number | null };
 }
 
 type State = { status: "loading" } | { status: "error"; message: string } | ({ status: "ok" } & Loaded);
@@ -46,7 +50,24 @@ function CreditNote({ id, onTitle }: { id: string; onTitle: (title: string) => v
   const [state, setState] = useState<State>({ status: "loading" });
   const [reload, setReload] = useState(0);
   const [dialog, setDialog] = useState<"void" | "delete" | null>(null);
-  const [copyLabel, setCopyLabel] = useState<"ต้นฉบับ" | "สำเนา">("ต้นฉบับ");
+  const paperRef = useRef<CreditNotePaperHandle>(null);
+
+  // ── Printing: one button, ต้นฉบับ + สำเนา in one file, named {us}_{number}_{customer}_{ชื่องาน} ──
+  // Chrome names the PDF after document.title (see usePrintFileTitle). The hook is called before the early returns below; until
+  // the credit note has loaded the name is empty and the title is left alone.
+  const fileBase =
+    state.status === "ok"
+      ? paperFileBase({ sellerName: state.seller?.name ?? "", docNo: state.document.docNo, buyerName: state.document.buyerName, projectName: state.document.projectName, fallback: "ใบลดหนี้" })
+      : "";
+  const markPrintTitle = usePrintFileTitle(fileBase);
+  const print = () => {
+    markPrintTitle(); // some browsers read the title before `beforeprint` has run
+    // The paper cuts itself into sheets from what it measured in the real font: make sure that is done
+    // (usually it is, and this is synchronous) — if the font is still arriving, wait for it, then print.
+    const ready = paperRef.current?.prepareForPrint();
+    if (ready) void ready.then(() => window.print(), () => window.print());
+    else window.print();
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -95,18 +116,19 @@ function CreditNote({ id, onTitle }: { id: string; onTitle: (title: string) => v
     );
   }
 
-  const { document: doc, seller, impact, creditOf } = state;
+  const { document: doc, seller, impact, paper, creditOf } = state;
   const voided = doc.status === "void";
-  const invoice = creditOf ?? { id: "", docNo: null, issueDate: doc.issueDate, isTaxInvoice: doc.isTaxInvoice };
-  const printAs = (label: "ต้นฉบับ" | "สำเนา") => {
-    setCopyLabel(label);
-    setTimeout(() => window.print(), 50);
-  };
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-[1fr_20rem] gap-6 items-start">
       <div className="min-w-0">
-        <CreditNotePaper doc={{ ...doc, refValueSatang: doc.refValueSatang ?? doc.vatBaseSatang }} invoice={invoice} seller={seller ?? EMPTY_SELLER} copyLabel={copyLabel} />
+        <CreditNotePaper
+          ref={paperRef}
+          doc={{ ...doc, salespersonName: paper?.salespersonName ?? "" }}
+          invoice={creditOf ?? null}
+          seller={seller ?? EMPTY_SELLER}
+          whtPercent={paper?.whtPercent ?? 0}
+        />
       </div>
       <aside className="space-y-4 xl:sticky xl:top-6" aria-label="รายละเอียดใบลดหนี้">
         <div className="bg-white rounded-2xl border border-gray-200 p-5 space-y-3 text-sm">
@@ -132,15 +154,10 @@ function CreditNote({ id, onTitle }: { id: string; onTitle: (title: string) => v
               {doc.voidReason && <p>เหตุผล: {doc.voidReason}</p>}
             </div>
           )}
-          <div className="grid grid-cols-2 gap-2 pt-1">
-            <button type="button" onClick={() => printAs("ต้นฉบับ")} className="px-3 py-2.5 rounded-xl bg-sky-600 text-white font-semibold hover:bg-sky-700">
-              พิมพ์ต้นฉบับ
-            </button>
-            <button type="button" onClick={() => printAs("สำเนา")} className="px-3 py-2.5 rounded-xl border border-sky-200 text-sky-700 font-semibold hover:bg-sky-50">
-              พิมพ์สำเนา
-            </button>
-          </div>
-          <p className="text-xs text-gray-500">เลือกเครื่องพิมพ์ «Save as PDF» เพื่อบันทึกเป็นไฟล์ PDF</p>
+          <button type="button" onClick={print} title="ต้นฉบับ + สำเนา ในไฟล์เดียว" className="w-full px-3 py-2.5 rounded-xl bg-sky-600 text-white font-semibold hover:bg-sky-700">
+            พิมพ์ / บันทึก PDF
+          </button>
+          <p className="text-xs text-gray-500">ได้ต้นฉบับ + สำเนาในไฟล์เดียว — เลือกเครื่องพิมพ์ «Save as PDF» เพื่อบันทึกเป็นไฟล์ PDF</p>
           {!voided && (
             <button type="button" onClick={() => setDialog("void")} className="w-full px-3 py-2.5 rounded-xl border border-gray-300 text-gray-700 font-semibold hover:bg-gray-50">
               ยกเลิกใบลดหนี้
