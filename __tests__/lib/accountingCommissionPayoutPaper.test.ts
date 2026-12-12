@@ -39,7 +39,7 @@ const row = (o: Partial<PayoutReportRow> & { id: string }): PayoutReportRow => (
   changedSince: false,
   ...o,
 });
-const costs = (poId: string, deliveries: { credit: boolean }[]): PoCosts => ({
+const costs = (poId: string, deliveries: { credit: boolean; debit?: boolean }[]): PoCosts => ({
   poId,
   customerPoNo: `PO-${poId}`,
   deliveries: deliveries.map((d, i) => ({
@@ -47,6 +47,7 @@ const costs = (poId: string, deliveries: { credit: boolean }[]): PoCosts => ({
     saleDate: "2026-11-10",
     invoiceRef: `INV-${i}`,
     credit: d.credit,
+    debit: d.debit ?? false,
     salesSatang: d.credit ? -100 : 1000,
     costSatang: 0,
     profitSatang: 0,
@@ -175,6 +176,25 @@ describe("paperUnits", () => {
 describe("the small things on the paper", () => {
   it("deliveries are numbered; a credit note is not one", () => {
     expect(deliveryTitles([{ credit: false }, { credit: true }, { credit: false }])).toEqual(["ส่งของครั้งที่ 1", "ใบลดหนี้", "ส่งของครั้งที่ 2"]);
+  });
+
+  // Step 3.2a — a debit note's sale sits in the PO's deal: titled so, and not counted as a delivery either.
+  it("a debit note is titled ใบเพิ่มหนี้ and is not a delivery either — the numbering goes past it", () => {
+    expect(deliveryTitles([{ credit: false, debit: false }, { credit: false, debit: true }, { credit: true, debit: false }, { credit: false, debit: false }])).toEqual([
+      "ส่งของครั้งที่ 1",
+      "ใบเพิ่มหนี้",
+      "ใบลดหนี้",
+      "ส่งของครั้งที่ 2",
+    ]);
+  });
+
+  it("a delivery with no debit flag at all (as the older callers pass it) is a delivery", () => {
+    expect(deliveryTitles([{ credit: false }, { credit: false }])).toEqual(["ส่งของครั้งที่ 1", "ส่งของครั้งที่ 2"]);
+  });
+
+  it("the paper's parts title a debit note's delivery ใบเพิ่มหนี้", () => {
+    const units = paperUnits({ rows: [row({ id: "A" })], costs: { "so-A": costs("so-A", [{ credit: false }, { credit: false, debit: true }]) } });
+    expect(units.filter((x) => x.kind === "delivery").map((x) => (x.kind === "delivery" ? x.title : ""))).toEqual(["ส่งของครั้งที่ 1", "ใบเพิ่มหนี้"]);
   });
 
   it("the rates box writes a set as the owner's table does", () => {

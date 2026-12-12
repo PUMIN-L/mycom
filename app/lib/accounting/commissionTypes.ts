@@ -116,6 +116,8 @@ export interface DeliveryCosts {
   invoiceRef: string;
   /** A credit note's sale — negative. */
   credit: boolean;
+  /** A debit note's sale — positive, in the PO's deal; its cost starts at 0 and is never "waiting for cost". */
+  debit: boolean;
   salesSatang: number;
   costSatang: number;
   profitSatang: number;

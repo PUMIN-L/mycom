@@ -12,7 +12,8 @@ import { writeAudit } from "./audit";
 import { recomputePaidSatang, syncSaleReceiptRef } from "./paymentLedger";
 import { checkDeliveryTx, draftDeliveryProblem, lockOrderTx, recomputeDeliveredTx } from "./orderDelivery";
 import { assertDepositNotDeductedTx } from "./depositLedger";
-import { recomputeCreditedTx } from "./creditLedger";
+import { creditedOf, debitedOf, recomputeCreditedTx, recomputeDebitedTx } from "./creditLedger";
+import { debitWithdrawProblem } from "./debitRules";
 import { netTotalSql, owingSql } from "./netTotal";
 import { getSellerProfile, getVatRate } from "./settings";
 import { allocateProportionally, computeTotals, formatSatang, lineAmountSatang, satangToBaht, withVatOverride, type DocTotals } from "./money";
@@ -802,6 +803,26 @@ async function run(conn: Exec, sql: string, params: unknown[]): Promise<RowDataP
   return rows;
 }
 
+/**
+ * Why an ISSUED debit note cannot be deleted: the customer has already paid into it (`debitWithdrawProblem`). The
+ * figures are the invoice's, read with locks when `conn` is given (inside the delete's transaction, the invoice already
+ * locked) — a plain snapshot would miss a payment committed while the delete waited. Null when it may go.
+ */
+async function debitDeleteBlock(conn: Exec, noteId: string, invoiceId: string): Promise<string | null> {
+  const current = conn ? " FOR UPDATE" : "";
+  const [note] = await run(conn, `SELECT totalSatang FROM acc_documents WHERE id = ?${current}`, [noteId]);
+  const [invoice] = await run(conn, `SELECT totalSatang FROM acc_documents WHERE id = ?${current}`, [invoiceId]);
+  if (!note || !invoice) return null;
+  const credited = await creditedOf(conn, invoiceId);
+  const debited = await debitedOf(conn, invoiceId);
+  const [paid] = await run(conn, `SELECT COALESCE(SUM(amountSatang), 0) AS p FROM acc_payments WHERE documentId = ? AND voidedAt IS NULL${current}`, [invoiceId]);
+  return debitWithdrawProblem(
+    { totalSatang: num(invoice.totalSatang), creditedSatang: credited.totalSatang, debitedSatang: debited.totalSatang, paidSatang: num(paid?.p) },
+    num(note.totalSatang),
+    "delete"
+  );
+}
+
 async function impactOf(
   conn: Exec,
   doc: {
@@ -895,10 +916,14 @@ async function impactOf(
       livePayments > 0
         ? "ใบนี้มีรายการรับชำระแล้ว — ยกเลิกรายการรับชำระก่อนจึงจะลบได้"
         : dependentDocs > 0
-          ? "มีเอกสารอื่นอ้างถึงใบนี้ (ใบเสร็จ / ใบลดหนี้) — ลบเอกสารนั้นก่อน"
+          ? "มีเอกสารอื่นอ้างถึงใบนี้ (ใบเสร็จ / ใบลดหนี้ / ใบเพิ่มหนี้) — ลบเอกสารนั้นก่อน"
           : billedOn.length > 0
             ? `ใบนี้อยู่ในใบวางบิล ${billedOn.join(", ")} — ยกเลิกหรือลบใบวางบิลนั้นก่อน`
             : null;
+    // An ISSUED debit note the customer has paid into stays (its receipts declared its VAT); a voided one goes freely.
+    if (!blockedReason && doc.docType === "DN" && doc.status === "issued" && doc.relatedDocId) {
+      blockedReason = await debitDeleteBlock(conn, doc.id, doc.relatedDocId);
+    }
   }
   let isLatestNumber = false;
   const parsed = parseDocNo(doc.docNo);
@@ -979,9 +1004,10 @@ export async function deleteAccDocument(id: string, actor: Actor, opts: { passwo
     // A receipt's invoice is locked BEFORE the receipt: the order every
     // payment change takes (payments.ts), so the two cannot deadlock.
     const [peek] = await run(conn, "SELECT docType, relatedDocId FROM acc_documents WHERE id = ?", [id]);
-    // A receipt's — or a credit note's — invoice is locked BEFORE it, the order every change to what an invoice owes takes.
-    const paidInvoiceId = peek?.docType === "RE" || peek?.docType === "CN" ? strOrNull(peek.relatedDocId) : null;
+    // A receipt's — or a credit note's, or a debit note's — invoice is locked BEFORE it, the order every change to what an invoice owes takes.
+    const paidInvoiceId = peek?.docType === "RE" || peek?.docType === "CN" || peek?.docType === "DN" ? strOrNull(peek.relatedDocId) : null;
     const creditedInvoice = peek?.docType === "CN";
+    const debitedInvoice = peek?.docType === "DN";
     // What a receipt pays: an invoice — or, for a deposit, the customer PO.
     const [paidInvoice] = paidInvoiceId
       ? await run(conn, "SELECT id, docType, docNo, salesRecordId, customerPoNo, vatRate FROM acc_documents WHERE id = ? FOR UPDATE", [paidInvoiceId])
@@ -1073,6 +1099,16 @@ export async function deleteAccDocument(id: string, actor: Actor, opts: { passwo
         docNo: strOrNull(paidInvoice.docNo),
         detail: `ลบใบลดหนี้ ${doc.docNo ?? ""} — ${formatSatang(num(row.totalSatang))} บาท กลับเป็นยอดของใบนี้`,
       });
+    } else if (debitedInvoice && paidInvoice) {
+      // A debit note: what it added goes off its invoice — checked before the receipt branch, which would re-sum the payments.
+      await recomputeDebitedTx(conn, String(paidInvoice.id));
+      await writeAudit(conn, {
+        ...actor,
+        action: "doc.delete",
+        documentId: String(paidInvoice.id),
+        docNo: strOrNull(paidInvoice.docNo),
+        detail: `ลบใบเพิ่มหนี้ ${doc.docNo ?? ""} — ${formatSatang(num(row.totalSatang))} บาท ออกจากยอดของใบนี้`,
+      });
     } else if (paidInvoice && paidInvoice.docType === "BN") {
       // A billing note's receipt: each invoice it paid owes its share again.
       for (const invoiceId of impact.receiptPayment?.invoiceIds ?? []) {
@@ -1145,8 +1181,8 @@ export const INVOICE_VOID_REASON_MAX = 300;
  * dialog says so first) and the machines no service was recorded against
  * (the others kept, unlinked); a delivery's quantities go back to its PO, its
  * deposit deduction with them. Refused while money is recorded on it, a credit
- * note still stands on it, or an open billing note lists it. The route asks
- * for the password first.
+ * or debit note still stands on it, or an open billing note lists it. The route
+ * asks for the password first.
  */
 export async function voidInvoice(id: string, reasonText: string, actor: Actor): Promise<AccDocument> {
   const reason = String(reasonText ?? "").trim();
@@ -1162,6 +1198,9 @@ export async function voidInvoice(id: string, reasonText: string, actor: Actor):
     if (num(live?.n) > 0) throw new ApiError(409, "ใบนี้มีรายการรับชำระแล้ว — ยกเลิกรายการรับชำระก่อนจึงจะยกเลิกใบแจ้งหนี้ได้");
     const [notes] = await run(conn, "SELECT COUNT(*) AS n FROM acc_documents WHERE relatedDocId = ? AND docType = 'CN' AND status = 'issued' FOR UPDATE", [id]);
     if (num(notes?.n) > 0) throw new ApiError(409, "มีใบลดหนี้ของใบนี้ — ยกเลิกใบลดหนี้ก่อนจึงจะยกเลิกใบแจ้งหนี้ได้");
+    // A debit note ADDS to this invoice, so the invoice cannot be voided while one stands on it.
+    const [debits] = await run(conn, "SELECT COUNT(*) AS n FROM acc_documents WHERE relatedDocId = ? AND docType = 'DN' AND status = 'issued' FOR UPDATE", [id]);
+    if (num(debits?.n) > 0) throw new ApiError(409, "มีใบเพิ่มหนี้ของใบนี้ — ยกเลิกใบเพิ่มหนี้ก่อนจึงจะยกเลิกใบแจ้งหนี้ได้");
     const billedOn = await run(
       conn,
       "SELECT b.docNo FROM acc_billing_items bi JOIN acc_documents b ON b.id = bi.billingNoteId WHERE bi.invoiceId = ? AND b.status = 'issued' FOR UPDATE",

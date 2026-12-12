@@ -285,9 +285,9 @@ export async function addSalesRecord(
 /**
  * The accounting document each of these sales was made by (`acc_documents.
  * salesRecordId` — an issued invoice, a recorded external invoice, a credit
- * note), one query for all of them. A sale with no entry in the map was typed in
- * by hand. Several documents may point at one sale: the invoice wins, then a
- * credit note, then whichever came first.
+ * or debit note), one query for all of them. A sale with no entry in the map was
+ * typed in by hand. Several documents may point at one sale: the invoice wins,
+ * then a credit or debit note, then whichever came first.
  *
  * `salesRecordId` has no index and does not need one — `acc_documents` is
  * small, and this is one `IN (…)` scan per list or per sale.
@@ -301,7 +301,7 @@ export async function accountingDocsOf(saleIds: string[]): Promise<Map<string, S
     saleIds
   );
   const rows: RowDataPacket[] = Array.isArray(result?.[0]) ? result[0] : [];
-  const rank = (docType: string) => (docType === "INV" ? 0 : docType === "CN" ? 1 : 2);
+  const rank = (docType: string) => (docType === "INV" ? 0 : docType === "CN" || docType === "DN" ? 1 : 2);
   for (const r of rows) {
     const saleId = String(r.salesRecordId ?? "");
     if (!saleId) continue;
@@ -911,49 +911,35 @@ export async function insertPreparedSaleTx(conn: TxConnection, prepared: Prepare
   return id;
 }
 
+/** What a credit note's or a debit note's sale is written from (`insertCreditSaleTx`, `insertDebitSaleTx`). */
+interface NoteSaleInput {
+  saleDate: string;
+  dealId: string;
+  salespersonId: string;
+  customerId: string;
+  companyId: string;
+  saleType: string;
+  poRef: string;
+  invoiceRef: string;
+  note: string;
+  lines: { productId: string; productName: string; categoryId: number | null; qty: number; totalAmount: number }[];
+}
+
+/** A note's sale line once its quantity and amount are clamped to the note's side of zero. */
+type NoteSaleLine = NoteSaleInput["lines"][number] & { sortOrder: number };
+
 /**
- * A credit note's reduction of sales (accounting step 8 — the owner's choice:
- * in the credit note's OWN month, the original month kept as it was): a sale
- * whose amounts are NEGATIVE, dated the credit note's day, in the deal of the
- * sale it reduces (`dealId`, so the deal count does not move). Written here by
- * hand, because every other writer keeps amounts at ฿0 or above — and never
- * edited from the dashboard's form (`updateSalesRecord` refuses one).
- * `lines[].totalAmount` are baht, negative.
+ * Writes a note's sale — the record and its lines — through `conn`: the one writer behind a credit note's and a debit
+ * note's sale, so both come out the same shape. `lines` are already clamped; `main` is the line that names the sale.
+ * Its cost is 0 — never typed here (the commission screen and the dashboard type it later).
  */
-export async function insertCreditSaleTx(
-  conn: TxConnection,
-  c: {
-    saleDate: string;
-    dealId: string;
-    salespersonId: string;
-    customerId: string;
-    companyId: string;
-    saleType: string;
-    poRef: string;
-    invoiceRef: string;
-    note: string;
-    /**
-     * `qty` is never above 0: minus what was taken back (goods returned), 0 for
-     * a price cut — so the quantities sold go down only for goods that came back.
-     */
-    lines: { productId: string; productName: string; categoryId: number | null; qty: number; totalAmount: number }[];
-  }
-): Promise<string> {
-  if (c.lines.length === 0) throw new Error("ใบลดหนี้ต้องมีรายการอย่างน้อย 1 รายการ");
+async function writeNoteSaleTx(conn: TxConnection, c: Omit<NoteSaleInput, "lines">, lines: NoteSaleLine[], main: NoteSaleLine): Promise<string> {
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
-  const lines = c.lines.map((l, i) => ({
-    ...l,
-    qty: Math.min(0, Math.round(l.qty)) || 0,
-    totalAmount: round2(Math.min(0, l.totalAmount)),
-    sortOrder: i,
-  }));
-  // A price cut has no quantity: its "unit price" is the cut itself.
+  // A line with no quantity (a price cut, a value added) has no unit price: its "unit price" is the amount itself.
   const unitPriceOf = (l: { qty: number; totalAmount: number }) => (l.qty !== 0 ? round2(l.totalAmount / l.qty) : l.totalAmount);
   const totalAmount = round2(lines.reduce((s, l) => s + l.totalAmount, 0));
   const qty = lines.reduce((s, l) => s + l.qty, 0);
-  // The line taking the most off names the sale, as the largest line names a bill.
-  const main = lines.reduce((best, l) => (l.totalAmount < best.totalAmount ? l : best));
   await conn.query(
     `INSERT INTO sales_records
        (id, salespersonId, customerId, companyId, productId, productName,
@@ -978,6 +964,55 @@ export async function insertCreditSaleTx(
     );
   }
   return id;
+}
+
+/**
+ * A credit note's reduction of sales (accounting step 8 — the owner's choice:
+ * in the credit note's OWN month, the original month kept as it was): a sale
+ * whose amounts are NEGATIVE, dated the credit note's day, in the deal of the
+ * sale it reduces (`dealId`, so the deal count does not move). Written here by
+ * hand, because every other writer keeps amounts at ฿0 or above — and never
+ * edited from the dashboard's form (`updateSalesRecord` refuses one).
+ * `lines[].totalAmount` are baht, negative.
+ *
+ * `lines[].qty` is never above 0: minus what was taken back (goods returned), 0
+ * for a price cut — so the quantities sold go down only for goods that came back.
+ */
+export async function insertCreditSaleTx(conn: TxConnection, c: NoteSaleInput): Promise<string> {
+  if (c.lines.length === 0) throw new Error("ใบลดหนี้ต้องมีรายการอย่างน้อย 1 รายการ");
+  const lines = c.lines.map((l, i) => ({
+    ...l,
+    qty: Math.min(0, Math.round(l.qty)) || 0,
+    totalAmount: round2(Math.min(0, l.totalAmount)),
+    sortOrder: i,
+  }));
+  // The line taking the most off names the sale, as the largest line names a bill.
+  const main = lines.reduce((best, l) => (l.totalAmount < best.totalAmount ? l : best));
+  return writeNoteSaleTx(conn, c, lines, main);
+}
+
+/**
+ * A debit note's addition to sales (accounting step 3.2a — the owner, 2026-12-11): the mirror of the credit sale. A
+ * sale whose amounts are POSITIVE, dated the debit note's day (its OWN month — the invoice's month stays as it was),
+ * in the deal of the invoice's sale (`dealId`, so the deal count does not move — it is the same deal, not a new one).
+ * Its cost is 0: the owner types it later, on the commission screen or the dashboard. It is a positive sale, so the
+ * dashboard's form may still edit its cost and note like an invoice's.
+ * `lines[].totalAmount` are baht, ex VAT.
+ *
+ * `lines[].qty` is never below 0: the quantity added (goods beyond the quantity agreed), 0 for a service beyond the
+ * terms or a price worked out too low — so the quantities sold go up only for goods actually added.
+ */
+export async function insertDebitSaleTx(conn: TxConnection, c: NoteSaleInput): Promise<string> {
+  if (c.lines.length === 0) throw new Error("ใบเพิ่มหนี้ต้องมีรายการอย่างน้อย 1 รายการ");
+  const lines = c.lines.map((l, i) => ({
+    ...l,
+    qty: Math.max(0, Math.round(l.qty)) || 0,
+    totalAmount: round2(Math.max(0, l.totalAmount)),
+    sortOrder: i,
+  }));
+  // The line adding the most names the sale, as the largest line names a bill.
+  const main = lines.reduce((best, l) => (l.totalAmount > best.totalAmount ? l : best));
+  return writeNoteSaleTx(conn, c, lines, main);
 }
 
 /** The most sales one list answers with, newest first — past it the list is CUT, and says so (X-Total-Count). */

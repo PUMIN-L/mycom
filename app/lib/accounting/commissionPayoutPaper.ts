@@ -46,11 +46,12 @@ export function payoutSummary(rows: readonly PayoutReportRow[]): PayoutSummary {
   return s;
 }
 
-/** Deliveries are numbered; a credit note is not one. */
-export function deliveryTitles(deliveries: readonly { credit: boolean }[]): string[] {
+/** Deliveries are numbered; a credit note and a debit note are not one. */
+export function deliveryTitles(deliveries: readonly { credit: boolean; debit?: boolean }[]): string[] {
   let n = 0;
   return deliveries.map((d) => {
     if (d.credit) return "ใบลดหนี้";
+    if (d.debit) return "ใบเพิ่มหนี้";
     n += 1;
     return `ส่งของครั้งที่ ${n}`;
   });

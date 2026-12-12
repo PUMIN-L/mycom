@@ -238,7 +238,7 @@ describe("commissionCosts — what a PO's profit is made of", () => {
     const c = (await commissionCosts("C"))!;
     expect(c.customerPoNo).toBe("PO-C");
     const [d1, d2, cn] = c.deliveries;
-    expect(d1).toMatchObject({ saleId: "c1", saleDate: "2026-12-10", invoiceRef: "INV2026120003", credit: false, salesSatang: baht(700_000), costSatang: baht(407_500), profitSatang: baht(292_500), costMissing: false });
+    expect(d1).toMatchObject({ saleId: "c1", saleDate: "2026-12-10", invoiceRef: "INV2026120003", credit: false, debit: false, salesSatang: baht(700_000), costSatang: baht(407_500), profitSatang: baht(292_500), costMissing: false });
     // The cost as the sale stores it (ค่าคอม included) — what an edit checks nobody changed meanwhile.
     expect(d1.storedCostSatang).toBe(baht(417_500));
     expect(d1.items).toEqual([{ id: "i1", productName: "เครื่องชั่ง A", qty: 2, costSatang: baht(400_000) }]);
@@ -250,7 +250,7 @@ describe("commissionCosts — what a PO's profit is made of", () => {
     // Nothing typed for the second delivery yet.
     expect(d2).toMatchObject({ costSatang: 0, costMissing: true });
     // A credit note: negative, nothing to type.
-    expect(cn).toMatchObject({ credit: true, salesSatang: baht(-10_000), costMissing: false });
+    expect(cn).toMatchObject({ credit: true, debit: false, salesSatang: baht(-10_000), costMissing: false });
     // The totals are what the commission counts: a delivery with no cost yet is
     // left out (its sales shown apart), as the month's row leaves it out.
     expect(c.totals).toEqual({
@@ -331,7 +331,7 @@ describe("commissionCostsFor — many POs' costs in one go (the Excel, the PDF)"
 
 // v64 (the owner, 2026-12-11): a debit note is ADDED to the original invoice, so what the customer still owes counts
 // it — a PO whose invoice is paid in full but for an unpaid debit note is not paid in full, and its commission waits.
-// (Only what is OWED here; the debit note's own share of the PO's profit comes with the issuing step.)
+// (What is OWED is the describe below; the debit note's own sale counts in the PO's profit — the one after it.)
 describe("commissionMonth — a debit note added to the PO's invoice", () => {
   const debitedInvoice = (total: number, paid: number, o: { credited?: number; debited?: number } = {}) => ({
     ...inv("A", total, paid, o.credited ?? 0),
@@ -375,5 +375,127 @@ describe("commissionMonth — a debit note added to the PO's invoice", () => {
   it("an invoice with no debit note is as it was (the column absent from an old row = 0)", async () => {
     const row = await monthOf([inv("A", 1_070_000, 1_070_000)]);
     expect(row).toMatchObject({ owedSatang: 0, paidInFull: true, commissionStatus: "payable" });
+  });
+});
+
+// Step 3.2a (the owner, 2026-12-11): a debit note's sale joins the PO's deal and counts in its profit AT ONCE — its cost
+// STARTS at 0 and is typed later, so it is never "waiting for cost" (a normal delivery with no cost still waits).
+describe("a debit note's sale in the PO's profit — never waiting for its cost", () => {
+  const DEBIT_EXISTS = "EXISTS (SELECT 1 FROM acc_documents dn WHERE dn.salesRecordId = sr.id AND dn.docType = 'DN') AS fromDebitNote";
+  const debitSale = (id: string, dealId: string, total: string, cost = "0.00") => ({ ...sale(id, dealId, total, cost), fromDebitNote: 1 });
+  const normalSale = (id: string, dealId: string, total: string, cost: string) => ({ ...sale(id, dealId, total, cost), fromDebitNote: 0 });
+
+  const monthWith = async (sales: Record<string, unknown>[]) => {
+    vi.mocked(query).mockImplementation(
+      route([
+        [/FROM acc_commission_rates/, () => []],
+        [/FROM acc_documents WHERE docType = 'SO' AND issueDate >= \?/, () => [po("A", "2026-11-03", "ford")]],
+        [/FROM acc_document_lines/, () => [line("A", 1, 1)]],
+        [/docType = 'INV' AND status = 'issued' AND salesOrderId IN/, () => [inv("A", 1_070_000, 1_070_000)]],
+        [/FROM sales_records sr/, () => sales],
+        [/salesOrderId IS NULL/, () => [{ n: 0 }]],
+      ]) as never
+    );
+    return (await commissionMonth("2026-11"))!.rows[0];
+  };
+
+  describe("commissionMonth", () => {
+    it("asks, for each sale, whether a debit note made it — the existing alias `c` of the cost join is left alone", async () => {
+      await monthWith([]);
+      const salesQuery = calls.find((c) => /FROM sales_records sr/.test(c.sql))!;
+      expect(salesQuery.sql).toContain(DEBIT_EXISTS);
+      expect(salesQuery.sql).toMatch(/\) c\s+ON c\.salesRecordId = sr\.id/);
+    });
+
+    it("a debit note's sale with cost 0 counts in the profit at once — not costMissing; the PO is payable when the rest is", async () => {
+      const row = await monthWith([normalSale("a1", "A", "100000.00", "20000.00"), debitSale("a2", "A", "10000.00")]);
+      expect(row).toMatchObject({ costMissing: false, profitSatang: baht(90_000), salesSatang: baht(110_000), costSatang: baht(20_000), commissionStatus: "payable" });
+    });
+
+    it("its cost, once the owner types it, is taken off like any other: 10,000.00 − 4,000.00", async () => {
+      const row = await monthWith([normalSale("a1", "A", "100000.00", "20000.00"), debitSale("a2", "A", "10000.00", "4000.00")]);
+      expect(row).toMatchObject({ costMissing: false, profitSatang: baht(86_000), costSatang: baht(24_000), commissionStatus: "payable" });
+    });
+
+    it("a normal delivery with cost 0 still waits — even with a debit note beside it", async () => {
+      const waiting = await monthWith([normalSale("a1", "A", "100000.00", "0.00")]);
+      expect(waiting).toMatchObject({ costMissing: true, profitSatang: null, commissionStatus: "cost-missing" });
+      const withDebit = await monthWith([normalSale("a1", "A", "100000.00", "0.00"), debitSale("a2", "A", "10000.00")]);
+      expect(withDebit).toMatchObject({ costMissing: true, commissionStatus: "cost-missing" });
+    });
+
+    it("the flag arriving as a string or a boolean from the driver reads the same (only a true 1 counts)", async () => {
+      expect((await monthWith([{ ...sale("a2", "A", "10000.00", "0.00"), fromDebitNote: "1" }])).costMissing).toBe(false);
+      expect((await monthWith([{ ...sale("a2", "A", "10000.00", "0.00"), fromDebitNote: true }])).costMissing).toBe(false);
+      expect((await monthWith([{ ...sale("a2", "A", "10000.00", "0.00"), fromDebitNote: "0" }])).costMissing).toBe(true);
+      expect((await monthWith([sale("a2", "A", "10000.00", "0.00")])).costMissing).toBe(true);
+    });
+  });
+
+  describe("commissionCosts / commissionCostsFor", () => {
+    const SALES = [
+      { id: "c1", dealId: "C", saleDate: "2026-12-10", invoiceRef: "INV2026120003", totalAmount: "700000.00", costAmount: "407500.00", fromDebitNote: 0 },
+      { id: "c2", dealId: "C", saleDate: "2026-12-20", invoiceRef: "INV2026120010", totalAmount: "300000.00", costAmount: "0.00", fromDebitNote: 0 },
+      { id: "dn", dealId: "C", saleDate: "2026-12-28", invoiceRef: "DN2026120001", totalAmount: "10000.00", costAmount: "0.00", fromDebitNote: 1 },
+    ];
+    const install = () =>
+      vi.mocked(query).mockImplementation(
+        route([
+          [/FROM acc_documents WHERE id = \?/, () => [{ id: "C", docType: "SO", customerPoNo: "PO-C" }]],
+          [/FROM sales_records sr/, () => SALES],
+          [/FROM sales_record_items/, () => [{ id: "i1", salesRecordId: "c1", productName: "เครื่องชั่ง A", qty: 2, costAmount: "400000.00" }]],
+          [/FROM sale_cost_items/, () => []],
+        ]) as never
+      );
+
+    it("both reads ask whether a debit note made each sale", async () => {
+      install();
+      await commissionCosts("C");
+      await commissionCostsFor([{ id: "C", customerPoNo: "PO-C" }]);
+      const salesQueries = calls.filter((c) => /FROM sales_records sr/.test(c.sql));
+      expect(salesQueries).toHaveLength(2);
+      for (const q of salesQueries) expect(q.sql).toContain(DEBIT_EXISTS);
+    });
+
+    it("its delivery: `debit: true`, not a credit note, not waiting for cost — its sales count in the PO's totals at once", async () => {
+      install();
+      const [d1, d2, dn] = (await commissionCosts("C"))!.deliveries;
+      expect(dn).toMatchObject({ saleId: "dn", invoiceRef: "DN2026120001", debit: true, credit: false, salesSatang: baht(10_000), costSatang: 0, profitSatang: baht(10_000), costMissing: false });
+      // The ordinary deliveries are as they were — and the one with no cost still waits.
+      expect(d1).toMatchObject({ debit: false, costMissing: false });
+      expect(d2).toMatchObject({ debit: false, costMissing: true });
+      expect((await commissionCosts("C"))!.totals).toEqual({
+        salesSatang: baht(710_000),
+        costSatang: baht(400_000),
+        profitSatang: baht(310_000),
+        notCountedSatang: 0,
+        waitingCostSalesSatang: baht(300_000),
+      });
+    });
+
+    it("the same for many POs at once", async () => {
+      install();
+      const out = await commissionCostsFor([{ id: "C", customerPoNo: "PO-C" }]);
+      expect(out.C.deliveries.map((d) => [d.invoiceRef, d.debit, d.costMissing])).toEqual([
+        ["INV2026120003", false, false],
+        ["INV2026120010", false, true],
+        ["DN2026120001", true, false],
+      ]);
+      expect(out.C.totals.profitSatang).toBe(baht(310_000));
+      expect(out.C.totals.waitingCostSalesSatang).toBe(baht(300_000));
+    });
+
+    it("its cost, once typed, is deducted: the delivery's profit is its sale less it", async () => {
+      vi.mocked(query).mockImplementation(
+        route([
+          [/FROM acc_documents WHERE id = \?/, () => [{ id: "C", docType: "SO", customerPoNo: "PO-C" }]],
+          [/FROM sales_records sr/, () => [{ ...SALES[2], costAmount: "4000.00" }]],
+          [/FROM sales_record_items/, () => [{ id: "i9", salesRecordId: "dn", productName: "ค่าติดตั้ง", qty: 0, costAmount: "4000.00" }]],
+          [/FROM sale_cost_items/, () => []],
+        ]) as never
+      );
+      const [dn] = (await commissionCosts("C"))!.deliveries;
+      expect(dn).toMatchObject({ debit: true, salesSatang: baht(10_000), costSatang: baht(4_000), profitSatang: baht(6_000), costMissing: false });
+    });
   });
 });

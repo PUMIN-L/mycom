@@ -87,7 +87,7 @@ const COSTS: Record<string, PoCosts> = {
     customerPoNo: "PO-A",
     deliveries: [
       {
-        saleId: "a1", saleDate: "2026-11-10", invoiceRef: "INV2026110001", credit: false, salesSatang: baht(100_000), costSatang: baht(20_000), profitSatang: baht(80_000), costMissing: false, storedCostSatang: 0,
+        saleId: "a1", saleDate: "2026-11-10", invoiceRef: "INV2026110001", credit: false, debit: false, salesSatang: baht(100_000), costSatang: baht(20_000), profitSatang: baht(80_000), costMissing: false, storedCostSatang: 0,
         items: [{ id: "a1-i1", productName: "เครื่องชั่ง A", qty: 1, costSatang: baht(15_000) }],
         costs: [
           { id: "a1-ship", costType: "shipping", typeLabel: "ค่าขนส่ง", label: "Kerry", note: "", amountSatang: baht(5_000), counted: true },
@@ -101,7 +101,7 @@ const COSTS: Record<string, PoCosts> = {
   G: {
     poId: "G",
     customerPoNo: "PO-G",
-    deliveries: [{ saleId: "g1", saleDate: "2026-11-26", invoiceRef: "INV2026110009", credit: false, salesSatang: baht(50_000), costSatang: 0, profitSatang: baht(50_000), costMissing: true, storedCostSatang: 0, items: [], costs: [] }],
+    deliveries: [{ saleId: "g1", saleDate: "2026-11-26", invoiceRef: "INV2026110009", credit: false, debit: false, salesSatang: baht(50_000), costSatang: 0, profitSatang: baht(50_000), costMissing: true, storedCostSatang: 0, items: [], costs: [] }],
     totals: { salesSatang: 0, costSatang: 0, profitSatang: 0, notCountedSatang: 0, waitingCostSalesSatang: baht(50_000) },
   },
 };
@@ -210,6 +210,35 @@ describe("commissionMonthSheets", () => {
     expect(rows[8]).toMatchObject({ "การส่งของ": "รวม PO นี้", "จำนวนเงิน": 0, "หมายเหตุ": "ยังไม่นับยอดขาย 50,000.00 ของครั้งที่ยังไม่กรอกต้นทุน" });
     expect(rows).toHaveLength(9);
     expect(sheet("รายละเอียดต้นทุน").moneyColumns).toEqual(["จำนวนเงิน"]);
+  });
+
+  // Step 3.2a — a debit note's sale is a delivery in the PO's deal: titled and noted ใบเพิ่มหนี้, its sales positive,
+  // and it never says "ยังไม่กรอกต้นทุน" (its cost starts at 0 and is typed later).
+  it("รายละเอียดต้นทุน: a debit note's delivery is titled and noted ใบเพิ่มหนี้ — a credit note's note is as it was", () => {
+    const base = COSTS.A.deliveries[0];
+    const withDebit: Record<string, PoCosts> = {
+      A: {
+        ...COSTS.A,
+        deliveries: [
+          base,
+          { ...base, saleId: "a2", saleDate: "2026-11-20", invoiceRef: "DN2026110001", debit: true, salesSatang: baht(10_000), costSatang: 0, profitSatang: baht(10_000), items: [], costs: [] },
+          { ...base, saleId: "a3", saleDate: "2026-11-25", invoiceRef: "CN2026110001", credit: true, salesSatang: baht(-1_000), costSatang: 0, profitSatang: baht(-1_000), items: [], costs: [] },
+        ],
+        totals: { salesSatang: baht(109_000), costSatang: baht(20_000), profitSatang: baht(89_000), notCountedSatang: baht(2_000), waitingCostSalesSatang: 0 },
+      },
+    };
+    const rows = commissionMonthSheets(MONTH, withDebit).find((s) => s.name === "รายละเอียดต้นทุน")!.rows;
+    const debit = rows.filter((r) => r["เลขที่เอกสาร"] === "DN2026110001");
+    expect(debit).toEqual([
+      { "เลขที่ PO": "PO-A", "ลูกค้า": "ลูกค้า A", "การส่งของ": "ใบเพิ่มหนี้", "เลขที่เอกสาร": "DN2026110001", "วันที่": "20 Nov 2026", "ประเภท": "ยอดขาย", "รายการ": "ยอดขาย (ไม่รวม VAT)", "จำนวนเงิน": 10_000, "หมายเหตุ": "ใบเพิ่มหนี้" },
+    ]);
+    const credit = rows.filter((r) => r["เลขที่เอกสาร"] === "CN2026110001");
+    expect(credit).toEqual([
+      { "เลขที่ PO": "PO-A", "ลูกค้า": "ลูกค้า A", "การส่งของ": "ใบลดหนี้", "เลขที่เอกสาร": "CN2026110001", "วันที่": "25 Nov 2026", "ประเภท": "ยอดขาย", "รายการ": "ยอดขาย (ไม่รวม VAT)", "จำนวนเงิน": -1_000, "หมายเหตุ": "ใบลดหนี้ — ยอดติดลบ" },
+    ]);
+    // The first (ordinary) delivery is still "ส่งของครั้งที่ 1" — the numbering goes past the notes.
+    expect(rows.find((r) => r["เลขที่เอกสาร"] === "INV2026110001")!["การส่งของ"]).toBe("ส่งของครั้งที่ 1");
+    expect(rows.some((r) => r["รายการ"] === "ยังไม่กรอกต้นทุน" && r["เลขที่เอกสาร"] === "DN2026110001")).toBe(false);
   });
 
   it("the file is named for the month", () => {

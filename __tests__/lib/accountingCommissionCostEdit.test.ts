@@ -104,6 +104,15 @@ describe("editDeliveryCosts", () => {
     expect(writeAudit).not.toHaveBeenCalled();
   });
 
+  // Step 3.2a — a debit note's sale is positive, with a cost that STARTS at 0: the owner types it here like any delivery's.
+  it("a debit note's sale (positive, cost 0) is accepted — only a NEGATIVE sale, a credit note's, is refused", async () => {
+    withSale({ ...SALE, invoiceRef: "DN2026110001", totalAmount: "10000.00", costAmount: "0.00" });
+    const answer = await editDeliveryCosts("C", BODY, actor);
+    expect(applySaleCostEditTx).toHaveBeenCalledTimes(1);
+    expect(writeAudit).toHaveBeenCalledWith(conn, expect.objectContaining({ action: "commission.cost", documentId: "C", detail: expect.stringContaining("แก้ต้นทุน DN2026110001") }));
+    expect(answer).toMatchObject({ poId: "C" });
+  });
+
   it("the same figures sent back — nothing changed: said so, nothing in the history", async () => {
     vi.mocked(applySaleCostEditTx).mockResolvedValue({ ...RESULT, lines: [], added: [], costAmountAfter: 0 });
     await expect(editDeliveryCosts("C", BODY, actor)).rejects.toMatchObject({ status: 400, message: "ไม่มีอะไรเปลี่ยน" });

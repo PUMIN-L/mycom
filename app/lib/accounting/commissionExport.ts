@@ -194,7 +194,7 @@ function costsSheet(data: CommissionMonth, costs: Record<string, PoCosts>, label
     const titles = deliveryTitles(c.deliveries);
     c.deliveries.forEach((d, i) => {
       const at = { ...po, "การส่งของ": titles[i], "เลขที่เอกสาร": d.invoiceRef, "วันที่": formatDisplayDate(d.saleDate) };
-      rows.push({ ...at, "ประเภท": "ยอดขาย", "รายการ": "ยอดขาย (ไม่รวม VAT)", "จำนวนเงิน": baht(d.salesSatang), "หมายเหตุ": d.credit ? "ใบลดหนี้ — ยอดติดลบ" : "" });
+      rows.push({ ...at, "ประเภท": "ยอดขาย", "รายการ": "ยอดขาย (ไม่รวม VAT)", "จำนวนเงิน": baht(d.salesSatang), "หมายเหตุ": d.credit ? "ใบลดหนี้ — ยอดติดลบ" : d.debit ? "ใบเพิ่มหนี้" : "" });
       for (const item of d.items) {
         rows.push({ ...at, "ประเภท": "ต้นทุนสินค้า", "รายการ": `${item.productName} × ${item.qty}`, "จำนวนเงิน": baht(item.costSatang), "หมายเหตุ": "" });
       }

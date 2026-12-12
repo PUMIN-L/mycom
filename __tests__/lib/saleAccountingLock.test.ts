@@ -13,11 +13,13 @@ import {
 
 const inv = { id: "inv-1", docType: "INV", docNo: "INV-2026-0001" };
 const cn = { id: "cn-1", docType: "CN", docNo: "CN-2026-0002" };
+const dn = { id: "dn-1", docType: "DN", docNo: "DN2026110001" };
 
 describe("accountingDocLabel / accountingDocName", () => {
   it("names the document by its type", () => {
     expect(accountingDocLabel(inv)).toBe("ใบแจ้งหนี้");
     expect(accountingDocLabel(cn)).toBe("ใบลดหนี้");
+    expect(accountingDocLabel(dn)).toBe("ใบเพิ่มหนี้");
     expect(accountingDocLabel({ id: "x", docType: "BN", docNo: "BN-1" })).toBe("เอกสารบัญชี");
   });
 
@@ -25,13 +27,17 @@ describe("accountingDocLabel / accountingDocName", () => {
     expect(accountingDocName(inv)).toBe("ใบแจ้งหนี้ INV-2026-0001");
     expect(accountingDocName({ ...inv, docNo: null })).toBe("ใบแจ้งหนี้");
     expect(accountingDocName({ ...cn, docNo: "" })).toBe("ใบลดหนี้");
+    expect(accountingDocName(dn)).toBe("ใบเพิ่มหนี้ DN2026110001");
+    expect(accountingDocName({ ...dn, docNo: null })).toBe("ใบเพิ่มหนี้");
   });
 });
 
 describe("accountingDocHref", () => {
-  it("links an invoice and a credit note to their own pages", () => {
+  it("links an invoice, a credit note and a debit note to their own pages", () => {
     expect(accountingDocHref(inv)).toBe("/accounting/invoices/inv-1");
     expect(accountingDocHref(cn)).toBe("/accounting/credit-notes/cn-1");
+    expect(accountingDocHref(dn)).toBe("/accounting/debit-notes/dn-1");
+    expect(accountingDocHref({ ...dn, id: "a/b" })).toBe("/accounting/debit-notes/a%2Fb");
   });
 
   it("falls back to the accounting home for any other document, and encodes the id", () => {
@@ -49,6 +55,9 @@ describe("isCreditNoteSale", () => {
 
   it("is not one for an invoice sale or a plain sale", () => {
     expect(isCreditNoteSale({ totalAmount: 100, accountingDoc: inv })).toBe(false);
+    // A debit note's sale is positive: it raises sales, it is no reduction, and stays editable for costs and notes.
+    expect(isCreditNoteSale({ totalAmount: 1000, accountingDoc: dn })).toBe(false);
+    expect(isCreditNoteSale({ totalAmount: "1000.00" as unknown as number, accountingDoc: dn })).toBe(false);
     expect(isCreditNoteSale({ totalAmount: 0 })).toBe(false);
     expect(isCreditNoteSale({ totalAmount: "80000.00" as unknown as number })).toBe(false);
   });
@@ -60,6 +69,9 @@ describe("the refusals, in Thai", () => {
       "ยอดขายนี้มาจากใบแจ้งหนี้ INV-2026-0001 — ลบจาก Dashboard ไม่ได้ ถ้าต้องการยกเลิก ให้ยกเลิกใบแจ้งหนี้ที่ระบบบัญชี"
     );
     expect(saleDeleteRefusal(cn)).toContain("ยกเลิกใบลดหนี้ที่ระบบบัญชี");
+    expect(saleDeleteRefusal(dn)).toBe(
+      "ยอดขายนี้มาจากใบเพิ่มหนี้ DN2026110001 — ลบจาก Dashboard ไม่ได้ ถ้าต้องการยกเลิก ให้ยกเลิกใบเพิ่มหนี้ที่ระบบบัญชี"
+    );
     expect(saleDeleteRefusal({ id: "x", docType: "BN", docNo: null })).toBe(
       "ยอดขายนี้มาจากเอกสารบัญชี — ลบจาก Dashboard ไม่ได้ ถ้าต้องการยกเลิก ให้ยกเลิกเอกสารบัญชีที่ระบบบัญชี"
     );

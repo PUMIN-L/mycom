@@ -316,7 +316,7 @@ export interface ServiceJobSummary {
 /** The accounting document a /dashboard sale was made by (`acc_documents.salesRecordId`). */
 export interface SaleAccountingDoc {
   id: string;
-  /** "INV" (an invoice), "CN" (a credit note) — anything else reads as "an accounting document". */
+  /** "INV" (an invoice), "CN" (a credit note), "DN" (a debit note) — anything else reads as "an accounting document". */
   docType: string;
   docNo: string | null;
 }
@@ -364,7 +364,7 @@ export interface SalesRecord {
    * the list (`GET /api/admin/sales`) only. A bill can hold several products;
    * the columns above name just one of them. */
   lineItems?: { productId: string; productName: string }[];
-  /** The invoice / credit note that made this sale, or null when it was typed in by hand.
+  /** The invoice / credit note / debit note that made this sale, or null when it was typed in by hand.
    * Sent by the list and by `GET /api/admin/sales/[id]`: such a sale's amounts, date, customer
    * and document numbers belong to the document, so the dashboard cannot change or delete it. */
   accountingDoc?: SaleAccountingDoc | null;

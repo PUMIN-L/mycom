@@ -2775,7 +2775,7 @@ see "The old /billing is removed" below). Files:
     delivery's quantities go back to its PO; printed, it says ยกเลิก across
     it. Deleting a CN locks its invoice first and gives the value back too.
     Locks: the invoice, then its credit notes / payments.
-  - **Debit notes (ใบเพิ่มหนี้, DN — owner 2026-12-11), groundwork (v64)** — the mirror of the credit note.
+  - **Debit notes (ใบเพิ่มหนี้, DN — owner 2026-12-11), v64 + issue / void / delete (step 3.2a)** — the mirror of the credit note.
     **The extra is ADDED TO THE ORIGINAL INVOICE**: what the invoice owes becomes
     **total − credited + debited − paid** (`owedSatang`), collected through the invoice's own รับชำระ,
     receipt and billing note — no invoice of its own. A debit note is a tax document when the invoice was
@@ -2783,13 +2783,13 @@ see "The old /billing is removed" below). Files:
     `NUMBERED_DOC_TYPES` and `DOC_NO_SHAPE`, `AccDocType`). The invoice keeps what its issued debit notes added
     (`debitedSatang` / `debitedVatSatang`, **schema v64**, ALTERs only) — a cache with ONE writer,
     `recomputeDebitedTx` ([`creditLedger.ts`](./app/lib/accounting/creditLedger.ts), a full re-sum like
-    `recomputeCreditedTx`; `debitedOf` is the locking read). Nothing calls the writer yet, so `debitedSatang` is 0
-    on every row. [`netTotal.ts`](./app/lib/accounting/netTotal.ts) is the ONE SQL form of "what an invoice comes to
+    `recomputeCreditedTx`; `debitedOf` is the locking read) — called by issuing, voiding and deleting a debit note (below).
+    [`netTotal.ts`](./app/lib/accounting/netTotal.ts) is the ONE SQL form of "what an invoice comes to
     now" (`netTotalSql`, `netVatSql`, `owingSql`, `overpaidSql` — `(i.totalSatang - i.creditedSatang + i.debitedSatang)`),
     so each hand-written `totalSatang - creditedSatang` can be replaced by it. [`debitRules.ts`](./app/lib/accounting/debitRules.ts)
     holds the pure rules: the three §86/9 reasons (`DEBIT_REASONS`), `cleanDebitNoteInput`, `debitTotals`,
-    `debitValues` (original = value − credited + debited; correct = original + difference) and `debitNoteProblems`
-    — which has **no upper limit**, a debit note only has to add something. **Already counted**: `creditValues` (the
+    `debitValues` (original = value − credited + debited; correct = original + difference), `debitAddsGoods` and
+    `debitWithdrawProblem` (below) and `debitNoteProblems` — which has **no upper limit**, a debit note only has to add something. **Already counted**: `creditValues` (the
     value a credit note is set against, and `refValueSatang` at issue) and the credit limit
     (`creditNoteProblems`: what is left to credit is total − credited + **debited**; read under the invoice's lock
     in `issueCreditNote`) count the debit notes, `effectiveInvoice` and `refundDueSatang` take them into account,
@@ -2799,8 +2799,45 @@ see "The old /billing is removed" below). Files:
     receivables, the documents summary, the CRM billing-date alert, the commission's owed figure, the PO's deliveries, the
     invoice pages — SQL through `netTotal.ts`, code through `owedSatang` / `effectiveInvoice` / `displayStatusOf`) — the
     accountant's Excel follows with the paper step; `DN` is also one of the number shapes an outside document may not
-    take (`INTERNAL_NUMBER`). **Still to come (steps 3.2 onward)**: issuing / voiding / deleting a debit note, its pages and
-    its paper, the dashboard sale, and the debit note's own lines in the withholding's service base.
+    take (`INTERNAL_NUMBER`).
+    **Issue, void, delete (step 3.2a — server side only; no page yet)** —
+    [`debitNotes.ts`](./app/lib/accounting/debitNotes.ts), routes under
+    [`api/accounting/debit-notes/`](./app/api/accounting/debit-notes/) (`GET` list `?from&to&q` · `POST` issue ·
+    `GET context?invoice=` · `POST [id]/void` { reason, password } — the reason first, then the password, as a credit
+    note's). `issueDebitNote` mirrors `issueCreditNote` step by step: the invoice must be issued (404 / 409), the rules are
+    checked before (400) AND again under the invoice's `FOR UPDATE` lock (409, with the credited / debited sums and the
+    live payments read there), then in ONE transaction the DN number (`allocateDocNo(…, "DN", date)`), the `acc_documents`
+    row (`note` = the reason, `remark`, `refValueSatang` = the invoice's value − credit notes + earlier debit notes, the
+    buyer / seller / price fields copied from the invoice), its lines, the dashboard sale, `recomputeDebitedTx` and two
+    audit lines (one on the DN, one on the invoice). **The dashboard (owner's choice)**: the sale is POSITIVE, ex VAT, dated
+    the DN's own month and written into the SAME deal as the invoice's sale (`dealId = sale.dealId || sale.id` — not a new
+    deal; only when that sale still exists), by `insertDebitSaleTx` ([`salesDashboardStore.ts`](./app/lib/salesDashboardStore.ts),
+    the mirror of `insertCreditSaleTx`, one shared private writer): its lines are the DN's lines with its `vatBaseSatang`
+    shared over them (`allocateProportionally`), `qty` is the line's quantity only for the first reason
+    (`debitAddsGoods` — goods beyond the quantity agreed) on goods lines, otherwise 0 (value added, no units), and its
+    cost is 0 until the owner types it. `SaleAccountingDoc` can be "DN" ("ใบเพิ่มหนี้", links to
+    `/accounting/debit-notes/{id}`, ranked like a CN in `accountingDocsOf`); a DN's sale is positive, so `updateSalesRecord`
+    does not refuse it as a credit note — its cost and note stay editable like an invoice's. **Commission**: the sale sits
+    in the PO's deal, so it is already one of the PO's sales, and its profit counts AT ONCE — `commissionMonth`,
+    `commissionCosts` and `commissionCostsFor` read `EXISTS (… dn.docType = 'DN') AS fromDebitNote` on each sale and a
+    DN's sale is never "waiting for cost" (an ordinary delivery with cost 0 still waits); `DeliveryCosts.debit` is true
+    for it, `deliveryTitles` calls it "ใบเพิ่มหนี้" without numbering it, the Excel notes it "ใบเพิ่มหนี้", and its cost is
+    editable on the commission screen (`editDeliveryCosts` refuses only a NEGATIVE sale).
+    **Taking one away** — a debit note the customer has ALREADY PAID INTO can be neither voided nor deleted (its receipts
+    declared its VAT): `debitWithdrawProblem(invoice, noteTotal, "void" | "delete")` is non-null when the invoice's live
+    payments exceed total − credited + debited − this note's total (paid exactly up to that is allowed), with the figures
+    read under the invoice's lock (`creditedOf` / `debitedOf` with the connection, the payments `SUM … FOR UPDATE`).
+    `voidDebitNote` (reason required, ≤ 300; invoice locked FIRST, then the DN; must be an issued DN) applies it, then marks
+    the DN void (number kept), deletes its sale with its `sales_record_items` and `sale_cost_items` (a cost may have been
+    typed on it), re-sums, and audits both documents. `deleteAccDocument` of a DN locks its invoice first (as for "RE" /
+    "CN"), applies the same rule in `impactOf` (an ISSUED DN only — a voided one deletes freely; locking reads inside the
+    delete, plain reads for `deletionImpact`), takes its sale along, re-sums `debitedSatang` and writes "ลบใบเพิ่มหนี้ … ออกจาก
+    ยอดของใบนี้" on the invoice — its own branch, BEFORE the receipt branch (which would re-sum payments). `voidInvoice` is
+    refused while an ISSUED debit note stands on the invoice ("มีใบเพิ่มหนี้ของใบนี้ — ยกเลิกใบเพิ่มหนี้ก่อน…", a locking
+    read, after the credit-note check); the generic "มีเอกสารอื่นอ้างถึงใบนี้" delete refusal now names
+    "(ใบเสร็จ / ใบลดหนี้ / ใบเพิ่มหนี้)". Locks: the invoice, then its debit notes / payments.
+    **Still to come**: the billing note's paper counting only the debit notes issued BEFORE the note, and the debit note's
+    service lines in the withholding's base (next step); then the pages, the paper and the accountant's Excel.
 - **The accountant's Excel (step 9, no schema change)** — page
   [`app/accounting/export/`](./app/accounting/export/page.tsx) (tab "Excel
   นักบัญชี"), `POST /api/accounting/export` { month, password }; the rows are

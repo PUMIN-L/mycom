@@ -39,15 +39,19 @@ export type {
 // profit is its sales — every delivery, a credit note's negative — less the
 // costs typed on them EXCEPT "ค่าคอมมิชชั่น" rows (or the commission would
 // lower itself); a sale with something to charge and no cost typed is not
-// known yet and is left out until it is. The ladder runs over the month with
-// the month's rate set, unpaid POs too; a PO may be PAID once it is chosen,
-// delivered in full, paid in full and every cost is typed.
+// known yet and is left out until it is — EXCEPT a debit note's sale (v64, the
+// owner 2026-12-11): it sits in the PO's deal, counts in its profit at once, and
+// its cost starts at 0 and is typed later, so it is never "waiting for cost". The
+// ladder runs over the month with the month's rate set, unpaid POs too; a PO may
+// be PAID once it is chosen, delivered in full, paid in full and every cost is typed.
 //
 // Every joined column carries its table: companies has a salespersonId too.
 // The shapes are in commissionTypes.ts (the browser draws them too).
 
 const marks = (n: number) => Array.from({ length: n }, () => "?").join(", ");
 const num = (v: unknown) => Number(v) || 0;
+/** The `fromDebitNote` flag of a sales row (an EXISTS: 1 / 0 — a string or a boolean from some drivers). */
+const isFromDebitNote = (v: unknown) => Number(v) === 1;
 
 async function rows(sql: string, params: unknown[]): Promise<RowDataPacket[]> {
   const [result] = await query<RowDataPacket[]>(sql, params);
@@ -123,7 +127,8 @@ export async function commissionMonth(month: string): Promise<CommissionMonth | 
   );
   const salesOf = groupBy(
     await rows(
-      `SELECT sr.id, sr.dealId, sr.totalAmount, sr.costAmount, COALESCE(c.commissionCost, 0) AS commissionCost
+      `SELECT sr.id, sr.dealId, sr.totalAmount, sr.costAmount, COALESCE(c.commissionCost, 0) AS commissionCost,
+              EXISTS (SELECT 1 FROM acc_documents dn WHERE dn.salesRecordId = sr.id AND dn.docType = 'DN') AS fromDebitNote
          FROM sales_records sr
          LEFT JOIN (SELECT salesRecordId, SUM(amount) AS commissionCost FROM sale_cost_items WHERE costType = 'commission' GROUP BY salesRecordId) c
            ON c.salesRecordId = sr.id
@@ -161,8 +166,8 @@ export async function commissionMonth(month: string): Promise<CommissionMonth | 
     if (status === "void" && !delivered && !payoutOf.has(id)) continue;
     const orderStatus = orderStatusOf({ status, lines });
     const complete = orderStatus === "complete" || (status === "void" && delivered);
-    // What each invoice still owes — its credit notes off, its debit notes (v64) on. (The debit note's own share of the
-    // PO's profit comes with the issuing step; only what is OWED is counted here.)
+    // What each invoice still owes — its credit notes off, its debit notes (v64) on. A debit note's own sale is one of the
+    // PO's sales below (same deal), so its value counts in the profit there.
     const invoices = (invoicesOf.get(id) ?? []).map((i) =>
       owedSatang({ totalSatang: num(i.totalSatang), creditedSatang: num(i.creditedSatang), debitedSatang: num(i.debitedSatang), paidSatang: num(i.paidSatang) })
     );
@@ -176,7 +181,8 @@ export async function commissionMonth(month: string): Promise<CommissionMonth | 
       const cost = signedDecimalToSatang(s.costAmount) - signedDecimalToSatang(s.commissionCost);
       salesSatang += total;
       costSatang += cost;
-      if (total > 0 && cost <= 0) {
+      // A debit note's sale starts with cost 0 (the owner types it later): it is never "waiting for its cost" — it counts at once.
+      if (total > 0 && cost <= 0 && !isFromDebitNote(s.fromDebitNote)) {
         costMissing = true;
         continue;
       }
@@ -285,7 +291,7 @@ export async function commissionCosts(id: string): Promise<PoCosts | null> {
   const [po] = await rows("SELECT id, docType, customerPoNo FROM acc_documents WHERE id = ? LIMIT 1", [id]);
   if (!po || po.docType !== "SO") return null;
   const sales = await rows(
-    "SELECT sr.id, DATE_FORMAT(sr.saleDate, '%Y-%m-%d') AS saleDate, sr.invoiceRef, sr.totalAmount, sr.costAmount FROM sales_records sr WHERE sr.dealId = ? ORDER BY sr.saleDate ASC, sr.createdAt ASC",
+    "SELECT sr.id, DATE_FORMAT(sr.saleDate, '%Y-%m-%d') AS saleDate, sr.invoiceRef, sr.totalAmount, sr.costAmount, EXISTS (SELECT 1 FROM acc_documents dn WHERE dn.salesRecordId = sr.id AND dn.docType = 'DN') AS fromDebitNote FROM sales_records sr WHERE sr.dealId = ? ORDER BY sr.saleDate ASC, sr.createdAt ASC",
     [id]
   );
   const { itemsOf, costsOf } = await saleDetails(sales.map((s) => String(s.id)));
@@ -302,7 +308,7 @@ export async function commissionCostsFor(pos: { id: string; customerPoNo: string
   const ids = pos.map((p) => p.id);
   const salesOf = groupBy(
     await rows(
-      `SELECT sr.id, sr.dealId, DATE_FORMAT(sr.saleDate, '%Y-%m-%d') AS saleDate, sr.invoiceRef, sr.totalAmount, sr.costAmount FROM sales_records sr WHERE sr.dealId IN (${marks(ids.length)}) ORDER BY sr.saleDate ASC, sr.createdAt ASC`,
+      `SELECT sr.id, sr.dealId, DATE_FORMAT(sr.saleDate, '%Y-%m-%d') AS saleDate, sr.invoiceRef, sr.totalAmount, sr.costAmount, EXISTS (SELECT 1 FROM acc_documents dn WHERE dn.salesRecordId = sr.id AND dn.docType = 'DN') AS fromDebitNote FROM sales_records sr WHERE sr.dealId IN (${marks(ids.length)}) ORDER BY sr.saleDate ASC, sr.createdAt ASC`,
       ids
     ),
     "dealId"
@@ -343,7 +349,9 @@ function poCostsOf(
       };
     });
     const cost = items.reduce((sum, i) => sum + i.costSatang, 0) + costs.reduce((sum, c) => sum + (c.counted ? c.amountSatang : 0), 0);
-    const costMissing = total > 0 && cost <= 0;
+    // A debit note's sale starts with cost 0 and counts at once — only an ordinary delivery waits for its cost.
+    const debit = isFromDebitNote(s.fromDebitNote);
+    const costMissing = total > 0 && cost <= 0 && !debit;
     totals.notCountedSatang += costs.reduce((sum, c) => sum + (c.counted ? 0 : c.amountSatang), 0);
     if (costMissing) totals.waitingCostSalesSatang += total;
     else {
@@ -356,6 +364,7 @@ function poCostsOf(
       saleDate: String(s.saleDate ?? ""),
       invoiceRef: String(s.invoiceRef ?? ""),
       credit: total < 0,
+      debit,
       salesSatang: total,
       costSatang: cost,
       profitSatang: total - cost,

@@ -1094,12 +1094,13 @@ describe("deleting around a billing note", () => {
 // Step 8 — an issued invoice voided (its number kept), and a credit note deleted.
 describe("voidInvoice", () => {
   const INV_ROW = { docType: "INV", status: "issued", docNo: "INV2026110005", salesRecordId: "sale-1", salesOrderId: null, buyerName: "บริษัท เอ", totalSatang: 6206000 };
-  const voidDb = (over: { row?: Record<string, unknown> | null; live?: number; notes?: number; billed?: string[]; machines?: { id: string; hasHistory: number }[] } = {}) => {
+  const voidDb = (over: { row?: Record<string, unknown> | null; live?: number; notes?: number; debits?: number; billed?: string[]; machines?: { id: string; hasHistory: number }[] } = {}) => {
     vi.mocked(query).mockImplementation(router([]) as never);
     conn.query.mockImplementation(router([
       [/SELECT docType, status, docNo, salesRecordId, salesOrderId, buyerName, totalSatang FROM acc_documents WHERE id = \? FOR UPDATE/, () => (over.row === null ? [] : [{ ...INV_ROW, ...over.row }])],
       [/COUNT\(\*\) AS n FROM acc_payments WHERE documentId = \? AND voidedAt IS NULL FOR UPDATE/, () => [{ n: over.live ?? 0 }]],
       [/docType = 'CN' AND status = 'issued' FOR UPDATE/, () => [{ n: over.notes ?? 0 }]],
+      [/docType = 'DN' AND status = 'issued' FOR UPDATE/, () => [{ n: over.debits ?? 0 }]],
       [/FROM acc_billing_items bi JOIN acc_documents b/, () => (over.billed ?? []).map((docNo) => ({ docNo }))],
       [/SELECT id FROM sales_records WHERE id = \?/, (p) => [{ id: p[0] }]],
       [/FROM customer_equipments e/, () => over.machines ?? []],
@@ -1134,6 +1135,29 @@ describe("voidInvoice", () => {
     voidDb({ billed: ["BN2026110001"] });
     await expect(voidInvoice("d1", "ออกผิด", actor)).rejects.toMatchObject({ status: 409, message: "ใบนี้อยู่ในใบวางบิล BN2026110001 — ยกเลิกใบวางบิลนั้นก่อน" });
     expect(statements().some((s) => s.includes("SET status = 'void'"))).toBe(false);
+  });
+
+  // Step 3.2a — the debit note is added to THIS invoice, so the invoice cannot be voided while one stands on it.
+  it("refuses while an ISSUED debit note stands on it — a locking read, in its own words", async () => {
+    voidDb({ debits: 1 });
+    await expect(voidInvoice("d1", "ออกผิด", actor)).rejects.toMatchObject({ status: 409, message: "มีใบเพิ่มหนี้ของใบนี้ — ยกเลิกใบเพิ่มหนี้ก่อนจึงจะยกเลิกใบแจ้งหนี้ได้" });
+    expect(statements().some((s) => s.includes("SET status = 'void'"))).toBe(false);
+    expect(statements().some((s) => s.startsWith("DELETE FROM"))).toBe(false);
+    const read = statements().find((s) => s.includes("docType = 'DN'"))!;
+    expect(read).toContain("relatedDocId = ?");
+    expect(read).toContain("status = 'issued'");
+    expect(read.endsWith("FOR UPDATE")).toBe(true);
+  });
+
+  it("allows it when no debit note stands on it any more — a voided one is not counted (only issued ones are asked for)", async () => {
+    voidDb({ debits: 0 });
+    await voidInvoice("d1", "ออกผิด", actor);
+    expect(statements().some((s) => s.includes("SET status = 'void'"))).toBe(true);
+  });
+
+  it("a credit note is named first when both stand on it — and its own message is unchanged", async () => {
+    voidDb({ notes: 1, debits: 1 });
+    await expect(voidInvoice("d1", "ออกผิด", actor)).rejects.toMatchObject({ status: 409, message: "มีใบลดหนี้ของใบนี้ — ยกเลิกใบลดหนี้ก่อนจึงจะยกเลิกใบแจ้งหนี้ได้" });
   });
 
   it("keeps the number marked void with its reason, and takes the sale and history-free machines along", async () => {
@@ -1204,6 +1228,173 @@ describe("deleting a credit note", () => {
       [/WHERE relatedDocId = \? OR salesOrderId = \?/, () => [{ n: 1 }]],
     ]));
     await expect(deleteAccDocument("inv1", actor, { passwordChecked: true })).rejects.toMatchObject({ status: 409, message: expect.stringContaining("ใบลดหนี้") });
+  });
+
+  it("an invoice with a debit note (or a credit note, or a receipt) hanging off it names all three", async () => {
+    conn.query.mockImplementation(router([
+      [/SELECT docType, relatedDocId FROM acc_documents WHERE id = \?$/, () => [{ docType: "INV", relatedDocId: null }]],
+      [/SELECT id, docType, status, docNo, salesRecordId, relatedDocId, .*FROM acc_documents WHERE id = \? FOR UPDATE/, () => [{
+        id: "inv1", docType: "INV", status: "issued", docNo: "INV2026110001", salesRecordId: null, relatedDocId: null, salesOrderId: null, customerPoNo: "", buyerName: "บริษัท เอ", totalSatang: 214000,
+      }]],
+      [/COUNT\(\*\) AS n FROM acc_payments/, () => [{ n: 0 }]],
+      [/WHERE relatedDocId = \? OR salesOrderId = \?/, () => [{ n: 1 }]],
+    ]));
+    await expect(deleteAccDocument("inv1", actor, { passwordChecked: true })).rejects.toMatchObject({
+      status: 409,
+      message: "มีเอกสารอื่นอ้างถึงใบนี้ (ใบเสร็จ / ใบลดหนี้ / ใบเพิ่มหนี้) — ลบเอกสารนั้นก่อน",
+    });
+  });
+});
+
+// Step 3.2a — a debit note deleted: its invoice is locked first, its debit re-summed, its sale goes with it;
+// one the customer has paid into stays (its receipts declared its VAT).
+describe("deleting a debit note", () => {
+  const DN_ROW = {
+    id: "dn1", docType: "DN", status: "issued", docNo: "DN2026110001", salesRecordId: "debit-sale-1", relatedDocId: "inv1", salesOrderId: null, customerPoNo: "", buyerName: "บริษัท เอ", totalSatang: 107000, vatBaseSatang: 100000,
+  };
+  type Over = { dn?: Record<string, unknown>; paid?: number; credited?: number; debitedBefore?: number };
+  /** The invoice 2,140.00 with its one 1,070.00 debit note (still issued while the delete checks); once it is gone the debit sum is 0. */
+  const dnDb = (over: Over = {}) => {
+    const before = over.debitedBefore ?? 107000;
+    const dnSums = [{ t: before, v: before ? 7000 : 0, b: before ? 100000 : 0 }, { t: 0, v: 0, b: 0 }];
+    conn.query.mockImplementation(router([
+      [/SELECT docType, relatedDocId FROM acc_documents WHERE id = \?$/, () => [{ docType: "DN", relatedDocId: "inv1" }]],
+      [/SELECT id, docType, docNo, salesRecordId, customerPoNo, vatRate FROM acc_documents WHERE id = \? FOR UPDATE/, () => [{ id: "inv1", docType: "INV", docNo: "INV2026110001", salesRecordId: "sale-1", customerPoNo: "", vatRate: "7.00" }]],
+      [/SELECT id, docType, status, docNo, salesRecordId, relatedDocId, .*FROM acc_documents WHERE id = \? FOR UPDATE/, () => [{ ...DN_ROW, ...over.dn }]],
+      [/SELECT totalSatang FROM acc_documents WHERE id = \?/, (p) => [{ totalSatang: p[0] === "inv1" ? 214000 : 107000 }]],
+      [/COUNT\(\*\) AS n/, () => [{ n: 0 }]],
+      [/AS p FROM acc_payments WHERE documentId = \? AND voidedAt IS NULL/, () => [{ p: over.paid ?? 0 }]],
+      [/FROM acc_counters/, () => [{ lastNo: 1 }]],
+      [/SELECT costAmount FROM sales_records/, () => [{ costAmount: "0.00" }]],
+      [/FROM customer_equipments e/, () => []],
+      [/AS t, COALESCE\(SUM\(vatSatang\), 0\) AS v[\s\S]*docType = 'CN'/, () => [{ t: over.credited ?? 0, v: 0, b: 0 }]],
+      [/AS t, COALESCE\(SUM\(vatSatang\), 0\) AS v[\s\S]*docType = 'DN'/, () => [dnSums.length > 1 ? dnSums.shift()! : dnSums[0]]],
+    ]));
+  };
+  const REFUSAL = "ลูกค้าชำระยอดของใบเพิ่มหนี้นี้แล้ว — ยกเลิกรายการรับชำระก่อนจึงจะลบใบเพิ่มหนี้ได้";
+
+  it("locks its invoice first, gives the invoice back what it added — its sale goes with it, costs typed on it too", async () => {
+    dnDb();
+    const result = await deleteAccDocument("dn1", actor, { passwordChecked: true });
+    expect(result).toMatchObject({ docNo: "DN2026110001", releasedNumber: true, saleDeleted: true });
+    const calls = vi.mocked(conn.query).mock.calls;
+    expect(calls).toContainEqual(["DELETE FROM sales_record_items WHERE salesRecordId = ?", ["debit-sale-1"]]);
+    expect(calls).toContainEqual(["DELETE FROM sale_cost_items WHERE salesRecordId = ?", ["debit-sale-1"]]);
+    expect(calls).toContainEqual(["DELETE FROM sales_records WHERE id = ?", ["debit-sale-1"]]);
+    expect(calls).toContainEqual(["DELETE FROM acc_documents WHERE id = ?", ["dn1"]]);
+    // The debited sum is re-summed — the debit note gone, nothing left on the invoice.
+    expect(calls).toContainEqual(["UPDATE acc_documents SET debitedSatang = ?, debitedVatSatang = ? WHERE id = ?", [0, 0, "inv1"]]);
+    const order = statements();
+    expect(order.findIndex((s) => s.startsWith("SELECT id, docType, docNo, salesRecordId, customerPoNo, vatRate"))).toBeLessThan(order.findIndex((s) => s.startsWith("SELECT id, docType, status")));
+    // The re-sum reads under the lock, after the debit note is gone.
+    const resum = order.findLastIndex((s) => s.includes("AS t, COALESCE(SUM(vatSatang)") && s.includes("docType = 'DN'"));
+    expect(order[resum]).toContain("FOR UPDATE");
+    expect(resum).toBeGreaterThan(order.indexOf("DELETE FROM acc_documents WHERE id = ?"));
+    expect(releaseDocNoIfLatest).toHaveBeenCalledWith(conn, "DN2026110001");
+    // The invoice's own history says what happened.
+    expect(writeAudit).toHaveBeenCalledWith(conn, expect.objectContaining({
+      action: "doc.delete",
+      documentId: "inv1",
+      docNo: "INV2026110001",
+      detail: "ลบใบเพิ่มหนี้ DN2026110001 — 1,070.00 บาท ออกจากยอดของใบนี้",
+    }));
+    expect(writeAudit).toHaveBeenCalledWith(conn, expect.objectContaining({ action: "doc.delete", documentId: "dn1", detail: expect.stringContaining("ลบรายการขายใน dashboard") }));
+  });
+
+  it("is NOT a receipt: no payment is taken, no paid figure re-summed, no 'ลบใบเสร็จ' written, the credited sum untouched", async () => {
+    dnDb();
+    await deleteAccDocument("dn1", actor, { passwordChecked: true });
+    const calls = vi.mocked(conn.query).mock.calls;
+    expect(calls).not.toContainEqual(["DELETE FROM acc_payments WHERE receiptId = ?", ["dn1"]]);
+    expect(statements().some((s) => s.startsWith("UPDATE acc_documents SET paidSatang"))).toBe(false);
+    expect(statements().some((s) => s.startsWith("UPDATE acc_documents SET creditedSatang"))).toBe(false);
+    expect(statements().some((s) => s.startsWith("UPDATE sales_records SET receiptRef"))).toBe(false);
+    expect(vi.mocked(writeAudit).mock.calls.some(([, a]) => String(a.detail).includes("ลบใบเสร็จ"))).toBe(false);
+  });
+
+  it("will not delete an issued debit note without the password", async () => {
+    dnDb();
+    await expect(deleteAccDocument("dn1", actor, { passwordChecked: false })).rejects.toMatchObject({ status: 409 });
+    expect(statements()).not.toContain("DELETE FROM acc_documents WHERE id = ?");
+  });
+
+  describe("one the customer has paid into", () => {
+    it("is refused: paid more than the invoice comes to without it (2,140.00) — nothing deleted, nothing re-summed", async () => {
+      dnDb({ paid: 214001 });
+      await expect(deleteAccDocument("dn1", actor, { passwordChecked: true })).rejects.toMatchObject({ status: 409, message: REFUSAL });
+      expect(statements()).not.toContain("DELETE FROM acc_documents WHERE id = ?");
+      expect(statements().some((s) => s.startsWith("DELETE FROM sales_records"))).toBe(false);
+      expect(statements().some((s) => s.startsWith("UPDATE acc_documents SET debitedSatang"))).toBe(false);
+      expect(writeAudit).not.toHaveBeenCalled();
+    });
+
+    it("is allowed when paid exactly up to what the invoice comes to without it", async () => {
+      dnDb({ paid: 214000 });
+      await deleteAccDocument("dn1", actor, { passwordChecked: true });
+      expect(statements()).toContain("DELETE FROM acc_documents WHERE id = ?");
+    });
+
+    it("counts what a credit note took off: 2,140.00 − 535.00 credited → 1,605.00 is the most that may be paid", async () => {
+      dnDb({ paid: 160501, credited: 53500 });
+      await expect(deleteAccDocument("dn1", actor, { passwordChecked: true })).rejects.toMatchObject({ status: 409, message: REFUSAL });
+      conn.query.mockReset();
+      dnDb({ paid: 160500, credited: 53500 });
+      await deleteAccDocument("dn1", actor, { passwordChecked: true });
+      expect(statements()).toContain("DELETE FROM acc_documents WHERE id = ?");
+    });
+
+    it("reads the invoice's payments and sums with LOCKING reads inside the delete (the snapshot would miss a payment committed meanwhile)", async () => {
+      dnDb({ paid: 214001 });
+      await expect(deleteAccDocument("dn1", actor, { passwordChecked: true })).rejects.toMatchObject({ status: 409 });
+      expect(statements()).toContain("SELECT COALESCE(SUM(amountSatang), 0) AS p FROM acc_payments WHERE documentId = ? AND voidedAt IS NULL FOR UPDATE");
+      const sums = statements().filter((s) => s.includes("AS t, COALESCE(SUM(vatSatang)"));
+      expect(sums.length).toBeGreaterThanOrEqual(2);
+      for (const s of sums) expect(s).toContain("FOR UPDATE");
+    });
+  });
+
+  it("a VOIDED debit note deletes freely — even when the invoice has been paid in full since", async () => {
+    dnDb({ dn: { status: "void", salesRecordId: null }, paid: 999999, debitedBefore: 0 });
+    const result = await deleteAccDocument("dn1", actor, { passwordChecked: true });
+    expect(result).toMatchObject({ docNo: "DN2026110001", saleDeleted: false });
+    expect(statements()).toContain("DELETE FROM acc_documents WHERE id = ?");
+    // Nothing to weigh: the payments were never even read for it.
+    expect(statements().some((s) => s.includes("AS p FROM acc_payments"))).toBe(false);
+    expect(vi.mocked(conn.query).mock.calls).toContainEqual(["UPDATE acc_documents SET debitedSatang = ?, debitedVatSatang = ? WHERE id = ?", [0, 0, "inv1"]]);
+  });
+
+  describe("deletionImpact — what the dialog says before anything is deleted (plain reads)", () => {
+    const impactDb = (o: { status?: string; paid?: number }) =>
+      vi.mocked(query).mockImplementation(router([
+        [/SELECT id, docType, status, docNo, salesRecordId, relatedDocId, salesOrderId FROM acc_documents WHERE id = \?/, () => [{ ...DN_ROW, status: o.status ?? "issued" }]],
+        [/SELECT totalSatang FROM acc_documents WHERE id = \?/, (p) => [{ totalSatang: p[0] === "inv1" ? 214000 : 107000 }]],
+        [/COUNT\(\*\) AS n/, () => [{ n: 0 }]],
+        [/AS p FROM acc_payments WHERE documentId = \?/, () => [{ p: o.paid ?? 0 }]],
+        [/FROM acc_counters/, () => [{ lastNo: 1 }]],
+        [/SELECT costAmount FROM sales_records/, () => [{ costAmount: "0.00" }]],
+        [/WHERE salesRecordId = \? AND id <>/, () => [{ n: 0 }]],
+        [/FROM customer_equipments e/, () => []],
+        [/AS t, COALESCE\(SUM\(vatSatang\), 0\) AS v[\s\S]*docType = 'CN'/, () => [{ t: 0, v: 0, b: 0 }]],
+        [/AS t, COALESCE\(SUM\(vatSatang\), 0\) AS v[\s\S]*docType = 'DN'/, () => [{ t: 107000, v: 7000, b: 100000 }]],
+      ]) as never);
+
+    it("blocks an issued one the customer has paid into — with the reason, no locks taken", async () => {
+      impactDb({ paid: 214001 });
+      expect(await deletionImpact("dn1")).toMatchObject({ blockedReason: REFUSAL, sale: { id: "debit-sale-1" } });
+      expect(vi.mocked(query).mock.calls.every(([sql]) => !String(sql).includes("FOR UPDATE"))).toBe(true);
+    });
+
+    it("lets one go that nobody has paid into, and one paid exactly up to the invoice without it", async () => {
+      impactDb({ paid: 0 });
+      expect((await deletionImpact("dn1"))!.blockedReason).toBeNull();
+      impactDb({ paid: 214000 });
+      expect((await deletionImpact("dn1"))!.blockedReason).toBeNull();
+    });
+
+    it("a voided one is never blocked", async () => {
+      impactDb({ status: "void", paid: 999999 });
+      expect((await deletionImpact("dn1"))!.blockedReason).toBeNull();
+    });
   });
 });
 

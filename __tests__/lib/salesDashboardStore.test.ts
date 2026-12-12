@@ -30,6 +30,7 @@ import {
   deleteCostItem,
   createSaleWithLineItems,
   insertCreditSaleTx,
+  insertDebitSaleTx,
   countSalesRecords,
   SALES_LIST_LIMIT,
   syncCostItems,
@@ -2689,6 +2690,89 @@ describe('insertCreditSaleTx', () => {
     expect((conn.query.mock.calls[0][1] as unknown[])[7]).toBe(0);
     await expect(insertCreditSaleTx(conn as never, { ...CREDIT, lines: [] })).rejects.toThrow();
   });
+
+  // Step 3.2a shares a private writer between the two: the credit note's own behaviour must stay exactly as it was.
+  it('keeps its own words for no lines, and its quantity and amount never above 0', async () => {
+    conn.query.mockResolvedValue([{}, []]);
+    await expect(insertCreditSaleTx(conn as never, { ...CREDIT, lines: [] })).rejects.toThrow('ใบลดหนี้ต้องมีรายการอย่างน้อย 1 รายการ');
+    expect(conn.query).not.toHaveBeenCalled();
+    await insertCreditSaleTx(conn as never, { ...CREDIT, lines: [{ productId: 'p1', productName: 'x', categoryId: null, qty: 2, totalAmount: 100 }] });
+    const items = conn.query.mock.calls.slice(1).map(([, v]) => [(v as unknown[])[5], (v as unknown[])[7]]);
+    expect(items).toEqual([[0, 0]]);
+  });
+});
+
+// Step 3.2a — a debit note's sale: POSITIVE amounts, the same deal, in its own month, cost 0 (the owner types it later).
+describe('insertDebitSaleTx', () => {
+  const DEBIT = {
+    saleDate: '2026-11-19',
+    dealId: 'sale-1',
+    salespersonId: 'sp1',
+    customerId: 'c1',
+    companyId: 'co1',
+    saleType: 'equipment',
+    poRef: 'PO-77',
+    invoiceRef: 'DN2026110001',
+    note: 'ใบเพิ่มหนี้ DN2026110001 ของใบแจ้งหนี้ INV2026110001',
+    lines: [
+      // Two machines beyond the quantity agreed; the installation adds value, no units.
+      { productId: 'p1', productName: 'เครื่องวัดความดัน', categoryId: 4, qty: 2, totalAmount: 600 },
+      { productId: '', productName: 'ค่าติดตั้ง', categoryId: null, qty: 0, totalAmount: 400 },
+    ],
+  };
+
+  it('writes the sale and its lines with positive amounts and no cost, in the deal of the invoice it raises', async () => {
+    conn.query.mockResolvedValue([{}, []]);
+    const id = await insertDebitSaleTx(conn as never, DEBIT);
+    const [saleSql, sale] = conn.query.mock.calls[0];
+    expect(String(saleSql)).toContain('INSERT INTO sales_records');
+    expect(String(saleSql)).toContain('dealId');
+    const values = sale as unknown[];
+    expect(values[0]).toBe(id);
+    expect(values.slice(1, 4)).toEqual(['sp1', 'c1', 'co1']);
+    // The line adding the most names the sale; the total is every line's, the quantity every line's.
+    expect(values.slice(4, 10)).toEqual(['p1', 'เครื่องวัดความดัน', 4, 2, 300, 1000]);
+    expect(values[10]).toBe(0); // no cost — typed later on the commission screen
+    expect(values[11]).toBe('equipment');
+    expect(values[12]).toBe('2026-11-19');
+    expect(values[14]).toBe('PO-77');
+    expect(values[16]).toBe('DN2026110001');
+    expect(values[21]).toBe('ใบเพิ่มหนี้ DN2026110001 ของใบแจ้งหนี้ INV2026110001');
+    expect(values[values.length - 1]).toBe('sale-1');
+    const items = conn.query.mock.calls.slice(1);
+    expect(items).toHaveLength(2);
+    expect(items.map(([, v]) => [(v as unknown[])[3], (v as unknown[])[5], (v as unknown[])[6], (v as unknown[])[7], (v as unknown[])[8]])).toEqual([
+      ['เครื่องวัดความดัน', 2, 300, 600, 0],
+      ['ค่าติดตั้ง', 0, 400, 400, 0],
+    ]);
+    expect(items.map(([, v]) => (v as unknown[])[10])).toEqual([0, 1]); // line order
+  });
+
+  it('a value added with no units has the amount itself as its unit price', async () => {
+    conn.query.mockResolvedValue([{}, []]);
+    await insertDebitSaleTx(conn as never, { ...DEBIT, lines: [DEBIT.lines[1]] });
+    const values = conn.query.mock.calls[0][1] as unknown[];
+    expect(values.slice(4, 10)).toEqual(['', 'ค่าติดตั้ง', null, 0, 400, 400]);
+  });
+
+  it('never writes a negative amount or quantity from it, and refuses no lines at all in its own words', async () => {
+    conn.query.mockResolvedValue([{}, []]);
+    await insertDebitSaleTx(conn as never, { ...DEBIT, lines: [{ productId: 'p1', productName: 'x', categoryId: null, qty: -3, totalAmount: -250 }] });
+    expect((conn.query.mock.calls[0][1] as unknown[])[7]).toBe(0); // qty
+    expect((conn.query.mock.calls[0][1] as unknown[])[9]).toBe(0); // totalAmount
+    const [, item] = conn.query.mock.calls[1];
+    expect([(item as unknown[])[5], (item as unknown[])[7]]).toEqual([0, 0]);
+    conn.query.mockClear();
+    await expect(insertDebitSaleTx(conn as never, { ...DEBIT, lines: [] })).rejects.toThrow('ใบเพิ่มหนี้ต้องมีรายการอย่างน้อย 1 รายการ');
+    expect(conn.query).not.toHaveBeenCalled();
+  });
+
+  it('rounds the quantity to a whole number and the money to the satang, as the credit sale does', async () => {
+    conn.query.mockResolvedValue([{}, []]);
+    await insertDebitSaleTx(conn as never, { ...DEBIT, lines: [{ productId: 'p1', productName: 'x', categoryId: null, qty: 1.6, totalAmount: 100.456 }] });
+    const values = conn.query.mock.calls[0][1] as unknown[];
+    expect([values[7], values[9]]).toEqual([2, 100.46]);
+  });
 });
 
 describe('a credit note sale on the dashboard form', () => {
@@ -2807,6 +2891,26 @@ describe('sales made by an accounting document', () => {
       expect(docs.get('c')).toEqual({ id: 'x-c', docType: 'BN', docNo: 'BN-9' });
     });
 
+    // Step 3.2a — a debit note's sale ranks like a credit note's: after the invoice, before any other document.
+    it('ranks a debit note like a credit note — after the invoice, before a billing note or a PO', async () => {
+      vi.mocked(query).mockResolvedValueOnce([[
+        { id: 'bn-a', docType: 'BN', docNo: 'BN-1', salesRecordId: 'a' },
+        { id: 'dn-a', docType: 'DN', docNo: 'DN-1', salesRecordId: 'a' },
+        { id: 'dn-b', docType: 'DN', docNo: 'DN-2', salesRecordId: 'b' },
+        { id: 'inv-b', docType: 'INV', docNo: 'INV-2', salesRecordId: 'b' },
+        { id: 'dn-c', docType: 'DN', docNo: 'DN-3', salesRecordId: 'c' },
+        { id: 'cn-c', docType: 'CN', docNo: 'CN-3', salesRecordId: 'c' },
+        { id: 'cn-d', docType: 'CN', docNo: 'CN-4', salesRecordId: 'd' },
+        { id: 'dn-d', docType: 'DN', docNo: 'DN-4', salesRecordId: 'd' },
+      ]] as never);
+      const docs = await accountingDocsOf(['a', 'b', 'c', 'd']);
+      expect(docs.get('a')).toEqual({ id: 'dn-a', docType: 'DN', docNo: 'DN-1' });
+      expect(docs.get('b')!.id).toBe('inv-b');
+      // Equal rank: whichever came first is kept.
+      expect(docs.get('c')!.id).toBe('dn-c');
+      expect(docs.get('d')!.id).toBe('cn-d');
+    });
+
     it('says null for a document with no number yet', async () => {
       vi.mocked(query).mockResolvedValueOnce([[{ id: 'd1', docType: 'INV', docNo: '', salesRecordId: 'a' }]] as never);
       expect((await accountingDocsOf(['a'])).get('a')!.docNo).toBeNull();
@@ -2846,6 +2950,15 @@ describe('sales made by an accounting document', () => {
     it('refuses a credit note\'s sale in its own words', async () => {
       installDb({ docs: [{ id: 'cn-1', docType: 'CN', docNo: 'CN-2026-0002', salesRecordId: 'rec-inv' }] });
       await expect(deleteSalesRecord('rec-inv')).rejects.toMatchObject({ status: 409, message: expect.stringContaining('ให้ยกเลิกใบลดหนี้ที่ระบบบัญชี') });
+    });
+
+    it('refuses a debit note\'s sale in its own words — cancel the debit note instead', async () => {
+      installDb({ docs: [{ id: 'dn-1', docType: 'DN', docNo: 'DN2026110001', salesRecordId: 'rec-inv' }] });
+      await expect(deleteSalesRecord('rec-inv')).rejects.toMatchObject({
+        status: 409,
+        message: 'ยอดขายนี้มาจากใบเพิ่มหนี้ DN2026110001 — ลบจาก Dashboard ไม่ได้ ถ้าต้องการยกเลิก ให้ยกเลิกใบเพิ่มหนี้ที่ระบบบัญชี',
+      });
+      expect(vi.mocked(query).mock.calls.some((c) => String(c[0]).includes('DELETE FROM sales_records'))).toBe(false);
     });
 
     it('still deletes a sale no document made', async () => {
@@ -2931,6 +3044,32 @@ describe('sales made by an accounting document', () => {
       await expect(updateSalesRecord('rec-inv', { note: 'x' })).rejects.toMatchObject({
         status: 409,
         message: 'รายการนี้มาจากใบลดหนี้ — แก้ไขหรือยกเลิกที่ระบบบัญชี (ใบลดหนี้) แทน',
+      });
+    });
+
+    // Step 3.2a — a debit note's sale is POSITIVE: not a credit note's reduction, so the cost and the note stay editable
+    // from the dashboard like an invoice's; its amounts are the debit note's and are refused like an invoice's.
+    describe('a debit note\'s sale', () => {
+      const DN_SALE = { ...LINKED, id: 'rec-dn', qty: 0, unitPrice: '1000.00', totalAmount: '1000.00', costAmount: '0.00', invoiceRef: 'DN2026110001', receiptRef: '' };
+      const DN_DOC = { id: 'dn-1', docType: 'DN', docNo: 'DN2026110001', salesRecordId: 'rec-dn' };
+
+      it('is not refused as a credit note — its cost and note are written', async () => {
+        installDb({ sale: DN_SALE, docs: [DN_DOC] });
+        await expect(updateSalesRecord('rec-dn', { note: 'ต้นทุนเพิ่ม', costAmount: 300 })).resolves.toBeTruthy();
+        const params = rowUpdate()![1] as unknown[];
+        expect(params[20]).toBe('ต้นทุนเพิ่ม'); // note
+        expect(params[9]).toBe(300); // costAmount
+        expect(params[8]).toBe(1000); // totalAmount untouched
+        expect(params[15]).toBe('DN2026110001'); // the debit note's number kept
+      });
+
+      it('its amounts belong to the debit note: a change of the total names it', async () => {
+        installDb({ sale: DN_SALE, docs: [DN_DOC] });
+        await expect(updateSalesRecord('rec-dn', { totalAmount: 2000 })).rejects.toMatchObject({
+          status: 409,
+          message: expect.stringContaining('ยอดขายนี้มาจากใบเพิ่มหนี้ DN2026110001 — แก้ ยอดรวม จาก Dashboard ไม่ได้'),
+        });
+        nothingWritten();
       });
     });
 

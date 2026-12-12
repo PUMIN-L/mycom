@@ -3,7 +3,7 @@
 // from it, and the sale form, the table and the view window read the same names
 // and links, so the Thai on screen and in an error are one text.
 //
-// A sale an invoice (or a credit note) created belongs to that document: its
+// A sale an invoice (or a credit or debit note) created belongs to that document: its
 // amounts, date, customer, salesperson, product and document numbers change
 // only by changing the document. The dashboard keeps what the accounting
 // module does not own — costs, note, delivery note, warranty, serials.
@@ -11,10 +11,11 @@ import type { SaleAccountingDoc, SalesRecord } from "./types";
 
 type DocRef = Pick<SaleAccountingDoc, "docType"> & Partial<Pick<SaleAccountingDoc, "id" | "docNo">>;
 
-/** What the document is called: ใบแจ้งหนี้ / ใบลดหนี้, or เอกสารบัญชี for any other. */
+/** What the document is called: ใบแจ้งหนี้ / ใบลดหนี้ / ใบเพิ่มหนี้, or เอกสารบัญชี for any other. */
 export function accountingDocLabel(doc: DocRef): string {
   if (doc.docType === "INV") return "ใบแจ้งหนี้";
   if (doc.docType === "CN") return "ใบลดหนี้";
+  if (doc.docType === "DN") return "ใบเพิ่มหนี้";
   return "เอกสารบัญชี";
 }
 
@@ -28,6 +29,7 @@ export function accountingDocName(doc: DocRef): string {
 export function accountingDocHref(doc: Pick<SaleAccountingDoc, "id" | "docType"> & Partial<Pick<SaleAccountingDoc, "docNo">>): string {
   if (doc.docType === "INV") return `/accounting/invoices/${encodeURIComponent(doc.id)}`;
   if (doc.docType === "CN") return `/accounting/credit-notes/${encodeURIComponent(doc.id)}`;
+  if (doc.docType === "DN") return `/accounting/debit-notes/${encodeURIComponent(doc.id)}`;
   return "/accounting";
 }
 

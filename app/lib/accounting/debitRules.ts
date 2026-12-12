@@ -1,5 +1,5 @@
 // Debit notes (ใบเพิ่มหนี้, docType DN) — pure, the mirror of creditRules.ts; shared by the editor, the paper
-// and the API (v64, ARCHITECTURE.md §8g). The groundwork: issuing, voiding, the pages and the paper come in later steps.
+// and the API (v64, ARCHITECTURE.md §8g). Issuing and voiding are in debitNotes.ts; the pages and the paper come later.
 //
 // §86/9 of the Revenue Code: a debit note ADDS value to an issued invoice. Its cases are
 //   • goods beyond the quantity agreed,
@@ -125,3 +125,26 @@ export function debitNoteProblems(input: DebitNoteInput, invoice: DebitInvoice):
 /** The line under the paper's title "ใบเพิ่มหนี้" — whether it is a tax document. */
 export const debitNoteKind = (isTaxInvoice: boolean) =>
   isTaxInvoice ? "เอกสารทางภาษี ตามมาตรา 86/9 แห่งประมวลรัษฎากร" : "ไม่ใช่เอกสารทางภาษี — เพิ่มยอดที่ต้องชำระ";
+
+/**
+ * Whether the reason adds UNITS to the dashboard's quantities: only goods beyond the quantity agreed (the first case)
+ * do. A service beyond the terms, or a price worked out too low, adds value alone — a sale of quantity 0.
+ */
+export const debitAddsGoods = (reason: string) => reason === DEBIT_REASONS[0];
+
+/**
+ * Why a debit note may not be taken away (voided or deleted) — null when it may. A debit note the customer has
+ * ALREADY PAID INTO stays: its receipts declared its VAT, so taking it back would leave them declaring VAT on nothing.
+ * It is paid into when what the invoice has had paid is more than the invoice comes to WITHOUT it
+ * (total − credited + debited − this note). Paid exactly up to that is fine: the note was never touched.
+ * The figures are read under the invoice's lock (a locking read), by whoever takes the note away.
+ */
+export function debitWithdrawProblem(
+  invoice: Pick<DebitInvoice, "totalSatang" | "creditedSatang" | "debitedSatang" | "paidSatang">,
+  noteTotalSatang: number,
+  action: "void" | "delete"
+): string | null {
+  const withoutIt = invoice.totalSatang - invoice.creditedSatang + invoice.debitedSatang - noteTotalSatang;
+  if (invoice.paidSatang <= withoutIt) return null;
+  return `ลูกค้าชำระยอดของใบเพิ่มหนี้นี้แล้ว — ยกเลิกรายการรับชำระก่อนจึงจะ${action === "void" ? "ยกเลิก" : "ลบ"}ใบเพิ่มหนี้ได้`;
+}

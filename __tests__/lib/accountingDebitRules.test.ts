@@ -13,10 +13,12 @@ import {
   DEBIT_LIMITS,
   DEBIT_REASONS,
   cleanDebitNoteInput,
+  debitAddsGoods,
   debitNoteKind,
   debitNoteProblems,
   debitTotals,
   debitValues,
+  debitWithdrawProblem,
   type DebitInvoice,
   type DebitNoteInput,
 } from "@/app/lib/accounting/debitRules";
@@ -274,5 +276,64 @@ describe("debitNoteKind", () => {
 
   it("otherwise it is not a tax document — it only adds to what is to be paid", () => {
     expect(debitNoteKind(false)).toBe("ไม่ใช่เอกสารทางภาษี — เพิ่มยอดที่ต้องชำระ");
+  });
+});
+
+// Step 3.2a — what the dashboard's sale counts as quantity: only goods beyond the quantity agreed add units.
+describe("debitAddsGoods", () => {
+  it("is true only for the first case — goods beyond the quantity agreed", () => {
+    expect(debitAddsGoods(DEBIT_REASONS[0])).toBe(true);
+    expect(debitAddsGoods(DEBIT_REASONS[1])).toBe(false);
+    expect(debitAddsGoods(DEBIT_REASONS[2])).toBe(false);
+  });
+
+  it("a reason typed by hand adds value only — no units", () => {
+    expect(debitAddsGoods("ลูกค้าขอเพิ่มสินค้า")).toBe(false);
+    expect(debitAddsGoods("")).toBe(false);
+  });
+});
+
+// Step 3.2a — a debit note the customer has already paid into cannot be taken away: its receipts declared its VAT.
+describe("debitWithdrawProblem", () => {
+  /** 2,140.00 invoice with one 1,070.00 debit note on it (the note being taken away). */
+  const STANDING = { totalSatang: 214000, creditedSatang: 0, debitedSatang: 107000, paidSatang: 0 };
+  const NOTE = 107000;
+  const VOID_TEXT = "ลูกค้าชำระยอดของใบเพิ่มหนี้นี้แล้ว — ยกเลิกรายการรับชำระก่อนจึงจะยกเลิกใบเพิ่มหนี้ได้";
+  const DELETE_TEXT = "ลูกค้าชำระยอดของใบเพิ่มหนี้นี้แล้ว — ยกเลิกรายการรับชำระก่อนจึงจะลบใบเพิ่มหนี้ได้";
+
+  it("nothing paid at all: allowed, for a void and a delete", () => {
+    expect(debitWithdrawProblem(STANDING, NOTE, "void")).toBeNull();
+    expect(debitWithdrawProblem(STANDING, NOTE, "delete")).toBeNull();
+  });
+
+  it("paid only what the invoice comes to without the note: allowed — the edge itself", () => {
+    expect(debitWithdrawProblem({ ...STANDING, paidSatang: 214000 }, NOTE, "void")).toBeNull();
+    expect(debitWithdrawProblem({ ...STANDING, paidSatang: 214000 }, NOTE, "delete")).toBeNull();
+  });
+
+  it("one satang more than that: refused, in the words of the action", () => {
+    expect(debitWithdrawProblem({ ...STANDING, paidSatang: 214001 }, NOTE, "void")).toBe(VOID_TEXT);
+    expect(debitWithdrawProblem({ ...STANDING, paidSatang: 214001 }, NOTE, "delete")).toBe(DELETE_TEXT);
+  });
+
+  it("paid in full including the note: refused", () => {
+    expect(debitWithdrawProblem({ ...STANDING, paidSatang: 321000 }, NOTE, "void")).toBe(VOID_TEXT);
+  });
+
+  it("what a credit note took off lowers the limit: 2,140.00 − 535.00 credited = 1,605.00", () => {
+    const withCredit = { ...STANDING, creditedSatang: 53500 };
+    expect(debitWithdrawProblem({ ...withCredit, paidSatang: 160500 }, NOTE, "void")).toBeNull();
+    expect(debitWithdrawProblem({ ...withCredit, paidSatang: 160501 }, NOTE, "void")).toBe(VOID_TEXT);
+  });
+
+  it("another debit note on the invoice stays: only THIS note's total comes off the limit", () => {
+    // 2,140.00 + 1,070.00 + 535.00 debited = 3,745.00 now; without the 535.00 note it is 3,210.00.
+    const two = { ...STANDING, debitedSatang: 160500 };
+    expect(debitWithdrawProblem({ ...two, paidSatang: 321000 }, 53500, "delete")).toBeNull();
+    expect(debitWithdrawProblem({ ...two, paidSatang: 321001 }, 53500, "delete")).toBe(DELETE_TEXT);
+  });
+
+  it("an invoice that has been overpaid (a refund pending) is refused too — the money in is the money in", () => {
+    expect(debitWithdrawProblem({ ...STANDING, paidSatang: 500000 }, NOTE, "void")).toBe(VOID_TEXT);
   });
 });
