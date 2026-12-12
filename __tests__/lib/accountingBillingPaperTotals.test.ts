@@ -617,3 +617,39 @@ describe("an item's detail lines", () => {
     expect(detailed.payableSatang).toBe(plain.payableSatang);
   });
 });
+
+// The quotation's paper (the owner's orange FlowAccount sample) prints an item's picture in a row of its own under the item.
+describe("an item's picture (imageUrl)", () => {
+  const PIC = "https://res.cloudinary.com/x/a.jpg";
+
+  it("is passed through to its row; an item with none (absent, empty or only blanks) has no imageUrl key at all", () => {
+    const f = billingPaperFigures(
+      [
+        invoice("1", [
+          { ...goods("เครื่อง Thickness", 1, 1_500_000), imageUrl: PIC },
+          { ...goods("ปากกา", 1, 10_000), imageUrl: "" },
+          { ...service("ค่าติดตั้ง", 1, 5_000), imageUrl: "   " },
+          goods("ไม้บรรทัด", 1, 2_000),
+        ]),
+      ],
+      0,
+    );
+    const [a, b, c, d] = f.groups[0].rows;
+    expect(a.imageUrl).toBe(PIC);
+    for (const row of [b, c, d]) expect(row).not.toHaveProperty("imageUrl");
+  });
+
+  it("a picture's address is kept without the blanks around it", () => {
+    const f = billingPaperFigures([invoice("1", [{ ...goods("เครื่อง", 1, 1_500_000), imageUrl: `  ${PIC}\n` }])], 0);
+    expect(f.groups[0].rows[0].imageUrl).toBe(PIC);
+  });
+
+  it("changes nothing in the money, and nothing in a row that has none", () => {
+    const plain = billingPaperFigures([invoice("1", [goods("เครื่อง", 1, 1_500_000)])], 3);
+    const pictured = billingPaperFigures([invoice("1", [{ ...goods("เครื่อง", 1, 1_500_000), imageUrl: PIC }])], 3);
+    expect(pictured.rows).toEqual(plain.rows);
+    expect(pictured.payableSatang).toBe(plain.payableSatang);
+    expect(pictured.groups[0].rows[0]).toEqual({ ...plain.groups[0].rows[0], imageUrl: PIC });
+    expect(Object.keys(plain.groups[0].rows[0])).not.toContain("imageUrl");
+  });
+});

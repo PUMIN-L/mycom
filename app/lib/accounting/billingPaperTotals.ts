@@ -42,6 +42,8 @@ export interface PaperLineIn {
   whtPercent?: number | null;
   /** Lines printed under the item's name, one each — its description (line breaks kept), then an invoice's serial numbers ("S/N: A1, A2"); absent / empty = none. */
   detailLines?: string[];
+  /** The item's picture (an address): printed in a row of its own under the item (the quotation's paper) — absent / empty = none. */
+  imageUrl?: string;
 }
 
 /** What the paper prints of a billed invoice: its own figures (BEFORE any credit note) and its items. */
@@ -103,6 +105,8 @@ export interface PaperRow {
   valueSatang: number;
   /** Printed under the name, one per line — present only when the item has some. */
   detailLines?: string[];
+  /** The item's picture, printed in a row of its own under the item — absent = none. */
+  imageUrl?: string;
 }
 
 export interface PaperGroup {
@@ -226,6 +230,8 @@ export function billingPaperFigures(invoices: readonly PaperInvoiceIn[], whtPerc
       whtText: inv.lineWht ? lineWhtText(l.whtPercent) : l.lineType === "service" && rate > 0 ? `${rate} %` : "ไม่หัก",
       valueSatang: lineAmountSatang(l),
       ...(l.detailLines && l.detailLines.length > 0 ? { detailLines: [...l.detailLines] } : {}),
+      // An address of blanks is no picture; one with blanks around it is kept without them.
+      ...(typeof l.imageUrl === "string" && l.imageUrl.trim() !== "" ? { imageUrl: l.imageUrl.trim() } : {}),
     })),
   }));
 

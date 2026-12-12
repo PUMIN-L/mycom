@@ -2405,7 +2405,18 @@ see "The old /billing is removed" below). Files:
     fit what is left, and only a block taller than an empty sheet is broken, between its rows), totals rows with a `text`
     ("1 รายการ" in the amount's place, no บาท) and a `ruleBefore` (the sample's light rule), and `closingBlock`
     (`{ topPx, content }` pinned above the signatures on the closing sheet only — never on the measuring copy;
-    `billingBodyLimits(bodyTop, closingTopPx = signTopPx)` ends the closing room `signGapPx` above it). What follows
+    `billingBodyLimits(bodyTop, closingTopPx = signTopPx)` ends the closing room `signGapPx` above it). The quotation's
+    paper (the owner's orange FlowAccount sample, 2026-12-12) asks two more, likewise unused — and so byte-for-byte
+    invisible — on the accounting papers: `single` (ONE paper: no duplicate section even when `printable`, while the print
+    root and its stylesheet stay, so the page's print button still prints only the paper; `bn-single` on the root moves the
+    details box up to 2.73 px under the title where there is no copy word — `copyWords: null`; every sheet of the original
+    wears the sample's accent triangle at the top right, `{prefix}-top-corner`, placed from `BILLING_SHEET.topCorner`; and
+    the original's LAST sheet is `bn-sheet-last`, so printing does not end in a blank page — every sheet ends its page to
+    start the copy on a new one) and an item's `imageUrl` (its picture is a unit of the paginator of its own, a
+    `tr.bn-pic` right under the item's row — an empty first cell and one cell over the other eight — kept with that row by
+    `keepWithPrevious`, the row giving up its rule (`bn-row-pic`) when the picture follows it on the same sheet; the
+    measuring copy measures again when a picture loads or fails, and `prepareForPrint` waits for the pictures still
+    loading — `img[data-bn-picture]` only, never the logo — for 5 s at the most, `PICTURE_WAIT_MS`). What follows
     describes the billing note's paper itself.
   - **The paper** ([`BillingNotePaper.tsx`](./app/accounting/billing-notes/BillingNotePaper.tsx),
     the owner's FlowAccount sample, 2026-12-07; no FlowAccount branding):

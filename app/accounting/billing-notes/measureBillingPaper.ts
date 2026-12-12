@@ -13,8 +13,8 @@
  * the table exactly, whatever the browser does with collapsed borders.
  *
  * Markers: `data-bn-sheet`, `data-bn-body`, `data-bn-table`, `data-bn-unit` (the
- * first row of each unit: an invoice's sub-heading, or a plain item), `data-bn-totals`,
- * `data-bn-note`.
+ * first row of each unit: an invoice's sub-heading, or a plain item; an item's picture, in the row under it, is a unit of its
+ * own), `data-bn-totals`, `data-bn-note`.
  *
  * A unit taller than an EMPTY sheet (a long description in a narrow column) is also
  * read line by line (`tall`, see readLines.ts): the paginator splits it at a line and

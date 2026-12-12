@@ -61,6 +61,14 @@ export const BILLING_SHEET = {
    * everything on the sheet. Nothing else is in that corner.
    */
   copyCorner: { insetMm: 4, sizeMm: 6 },
+  /**
+   * The quotation's mark (the owner's orange FlowAccount sample, 2026-12-12): a right-angled triangle in the accent colour in
+   * the TOP-RIGHT corner of every sheet of a `single` paper, its right angle at the top right. Read off the sample's PDF
+   * (A4 = 595.28 pt wide): the vertices are (517.28, 10.8), (577.28, 10.8) and (577.28, 78.3) pt from the page's top left —
+   * so it is 60 pt wide and 67.5 pt tall, its top edge 10.8 pt under the paper's top and its right edge 18 pt in from the
+   * paper's right. In pt, as the sample is; the stylesheet writes them as they are.
+   */
+  topCorner: { topPt: 10.8, rightPt: 18, widthPt: 60, heightPt: 67.5 },
 } as const;
 
 /**

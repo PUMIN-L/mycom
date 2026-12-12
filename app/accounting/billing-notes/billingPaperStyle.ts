@@ -123,6 +123,16 @@ export const RECEIPT_PAY = {
 const A4_HEIGHT_MM = 297;
 
 /**
+ * A `single` paper (the quotation) has no copy word under its title, and the orange sample's ruled details box starts higher
+ * than the credit note's, which has one: the sample's box rule is at 68.5 pt, the credit note's at 82.5 pt — 14.0 pt = 18.67 px
+ * higher. Today the copy word and its gap take 11.9 px (`.bn-copy-word`: 16 px less its -4.1 px margin) + 9.5 px (the box's own
+ * margin) between the title and the box = 21.4 px, so with no copy word the box has to sit 21.4 − 18.67 = 2.73 px under the
+ * title. Only where the box follows the title directly, and only on `.bn-single` — the invoice's preview and an invoice issued
+ * elsewhere also have no copy word and must not move.
+ */
+const SINGLE_DETAILS_GAP_PX = 2.73;
+
+/**
  * The font is CS ChatThai (© 2014 Chanok Samiti, BoonUni — CC BY 4.0; the
  * attribution is public/fonts/cs-chatthai/CREDITS.txt). Used by this paper only.
  * Nothing on the paper is bold, so only the regular face is ever loaded; the
@@ -176,6 +186,11 @@ const A4_HEIGHT_MM = 297;
  * the colours as written, whatever that checkbox says; the property is inherited,
  * so the root carries it for the whole paper (and no other paper's stylesheet
  * changes).
+ *
+ * Two things only the quotation's paper uses (every rule for them is scoped to its own class, and the other papers' markup
+ * never carries those classes): an item's PICTURE row (`.bn-pic`, `.bn-row-pic`, `.bn-pic-img`) and a `single` paper — one
+ * sheet with no copy (`.bn-single`: the details box rises where there is no copy word; `.bn-top-corner`: the sample's
+ * accent triangle at the top right; `.bn-sheet-last`: no page break after the last sheet, so no blank page is printed).
  */
 export const BILLING_PAPER_CSS = `
 @font-face { font-family: "CS ChatThai"; src: url("/fonts/cs-chatthai/CSChatThai.ttf") format("truetype"); font-weight: 400; font-style: normal; font-display: swap; }
@@ -194,6 +209,7 @@ export const BILLING_PAPER_CSS = `
 .billing-paper .bn-title-small { font-size: 22.67px; line-height: 24px; }
 .billing-paper .bn-copy-word { font-size: 16px; line-height: 1; margin-top: -4.1px; }
 .billing-paper .bn-details { display: grid; grid-template-columns: 113.33px 1fr; margin-top: 9.5px; padding: 10.3px 0 8.5px 6.67px; border-top: 1px solid ${BILLING_LINE}; border-bottom: 1px solid ${BILLING_LINE}; }
+.billing-paper.bn-single .bn-title + .bn-details { margin-top: ${SINGLE_DETAILS_GAP_PX}px; }
 .billing-paper .bn-details-after { display: grid; grid-template-columns: 113.33px 1fr; padding: 10.3px 0 0 6.67px; }
 .billing-paper .bn-customer { margin-top: 13.5px; }
 .billing-paper .bn-items { width: 100%; table-layout: fixed; border-collapse: collapse; }
@@ -201,9 +217,13 @@ export const BILLING_PAPER_CSS = `
 .billing-paper .bn-items th:nth-child(-n+2) { padding-right: 0; }
 .billing-paper .bn-items thead tr { border-top: 1px solid ${BILLING_LINE}; border-bottom: 1px solid ${BILLING_LINE}; }
 .billing-paper .bn-items .bn-row { border-bottom: 1px solid ${BILLING_LINE}; }
+.billing-paper .bn-items .bn-row-pic { border-bottom: 0; }
+.billing-paper .bn-items .bn-pic { border-bottom: 1px solid ${BILLING_LINE}; }
 .billing-paper .bn-items td { vertical-align: top; padding: 3.7px 9.33px 0 0; }
 .billing-paper .bn-items td:nth-child(1) { padding-right: 0; }
 .billing-paper .bn-items td:nth-child(2) { padding: 5.7px 13.33px 0 5.33px; overflow-wrap: anywhere; }
+.billing-paper .bn-items .bn-pic td:nth-child(2) { padding: 4px 0 5.7px 5.33px; }
+.billing-paper .bn-pic-img { display: block; width: auto; height: auto; max-width: 40mm; max-height: 32mm; }
 .billing-paper .bn-items td:nth-child(3) { padding-right: 8px; }
 .billing-paper .bn-items td:nth-child(4) { padding-left: 5.33px; padding-right: 0; }
 .billing-paper .bn-items td:nth-child(5), .billing-paper .bn-items td:nth-child(6) { padding-right: 5.33px; }
@@ -219,6 +239,7 @@ export const BILLING_PAPER_CSS = `
 .billing-paper .bn-sign { position: absolute; top: ${BILLING_SHEET.signTopPx}px; left: ${BILLING_SHEET.sideMarginMm}mm; right: ${BILLING_SHEET.sideMarginMm}mm; display: flex; justify-content: space-between; }
 .billing-paper .bn-pageno { position: absolute; top: ${BILLING_SHEET.pageNumberTopPx}px; left: ${BILLING_SHEET.sideMarginMm}mm; }
 .billing-paper .bn-copy-corner { position: absolute; right: ${BILLING_SHEET.copyCorner.insetMm}mm; top: ${A4_HEIGHT_MM - BILLING_SHEET.copyCorner.insetMm - BILLING_SHEET.copyCorner.sizeMm}mm; width: ${BILLING_SHEET.copyCorner.sizeMm}mm; height: ${BILLING_SHEET.copyCorner.sizeMm}mm; }
+.billing-paper .bn-top-corner { position: absolute; top: ${BILLING_SHEET.topCorner.topPt}pt; right: ${BILLING_SHEET.topCorner.rightPt}pt; width: ${BILLING_SHEET.topCorner.widthPt}pt; height: ${BILLING_SHEET.topCorner.heightPt}pt; }
 .billing-paper .bn-sig-pair { display: flex; gap: 13.33px; margin-top: 75.3px; }
 .billing-paper .bn-sig-box { width: 126.67px; }
 .billing-paper .bn-sig-line { border-top: 1px solid ${BILLING_LINE}; }
@@ -247,6 +268,7 @@ export const BILLING_PAPER_CSS = `
 @media print {
   [data-print-root].billing-paper { padding: 0 !important; }
   .billing-paper .bn-sheet { box-shadow: none; break-after: page; }
+  .billing-paper .bn-sheet-last { break-after: auto; }
   .billing-paper .bn-fit { margin-bottom: 0; }
   .billing-paper .bn-copy-2 { display: block; }
   .billing-paper .bn-copy-2 .bn-sheet:last-child { break-after: auto; }

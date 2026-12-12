@@ -21,9 +21,12 @@ import { measureBillingPaper, type BillingPaperMeasure, type TallRow } from "./b
 export interface SheetPaperHandle {
   /**
    * Make sure the sheets on the page are the ones to print: the font in, the
-   * parts measured, the sheets dealt. Returns nothing when that is already done
+   * item pictures in (an item's picture changes its row's height), the parts
+   * measured, the sheets dealt. Returns nothing when that is already done
    * (the usual case — the paper itself is on screen, so the font has long been
-   * loaded); otherwise a promise that settles when it is.
+   * loaded, and a paper with no item picture has nothing else to wait for);
+   * otherwise a promise that settles when it is — or after `PICTURE_WAIT_MS`
+   * at the latest, so a picture that never arrives cannot hold the print forever.
    */
   prepareForPrint(): Promise<void> | void;
 }
@@ -120,6 +123,15 @@ export interface SheetPaperProps {
    * preview): no print root, no print stylesheet and no copy, so Ctrl+P prints the page as it is, not a blank sheet.
    */
   printable?: boolean;
+  /**
+   * true: ONE paper, no copy (the quotation is printed once). There is no duplicate section even when `printable` is true —
+   * the print root and its stylesheet stay, so the page's print button still prints only the paper. The root carries
+   * `bn-single`, which moves the details box up to where the sample has it when no copy word sits above it
+   * (pass `copyWords={null}`); every sheet of the original wears the sample's accent triangle at the top right
+   * (`{prefix}-top-corner`); and the original's LAST sheet carries `bn-sheet-last` — printing, every sheet ends its page
+   * (to start the copy on a new one), which with no copy would print a blank page at the end. false (the default): as ever.
+   */
+  single?: boolean;
   ref?: Ref<SheetPaperHandle>;
 }
 
@@ -141,11 +153,16 @@ const TAX_GROUP = new Set(["exempt", "taxable", "vat", "grand"]);
 const ADJUSTMENT_GAPPED = new Set(["correct", "difference", "gap"]);
 const ALL_INCLUSIVE_NOTE = "ราคาสินค้า/บริการรวมภาษีมูลค่าเพิ่มแล้ว";
 
-/** One thing the paginator moves as a whole: an item row, with its invoice's sub-heading when it is the invoice's first. */
+/**
+ * One thing the paginator moves as a whole: an item row, with its invoice's sub-heading when it is the invoice's first — or
+ * an item's PICTURE (`picture`, the row it belongs to; then `subhead` and `row` are null): a unit of its own right after its
+ * row's, kept with it by the paginator.
+ */
 interface TableUnit {
   key: string;
   subhead: PaperGroup | null;
   row: PaperRow | null;
+  picture: PaperRow | null;
 }
 
 function unitsOf(groups: PaperGroup[]): TableUnit[] {
@@ -154,12 +171,40 @@ function unitsOf(groups: PaperGroup[]): TableUnit[] {
   for (const g of groups) {
     if (g.rows.length === 0) {
       // An invoice with no items still shows its heading, as before.
-      if (withHeadings) units.push({ key: `${g.invoiceId}-heading`, subhead: g, row: null });
+      if (withHeadings) units.push({ key: `${g.invoiceId}-heading`, subhead: g, row: null, picture: null });
       continue;
     }
-    g.rows.forEach((row, j) => units.push({ key: `row-${row.number}`, subhead: withHeadings && j === 0 ? g : null, row }));
+    g.rows.forEach((row, j) => {
+      units.push({ key: `row-${row.number}`, subhead: withHeadings && j === 0 ? g : null, row, picture: null });
+      // A picture is a row of its own right under its item (the quotation's paper); an address of blanks is none.
+      if (row.imageUrl && row.imageUrl.trim() !== "") units.push({ key: `pic-${row.number}`, subhead: null, row: null, picture: row });
+    });
   }
   return units;
+}
+
+/**
+ * How long `prepareForPrint` waits for item pictures that are still loading, at the most: a picture that is dead or very slow
+ * must not hold the print forever (the owner would be left with a button that does nothing).
+ */
+const PICTURE_WAIT_MS = 5000;
+
+/** A promise for the moment a picture has loaded OR failed (either way its row has its final height), and the way to take its listeners off again. */
+function pictureSettled(img: HTMLImageElement): { settled: Promise<void>; cancel: () => void } {
+  let cancel = () => {};
+  const settled = new Promise<void>((resolve) => {
+    const done = () => {
+      cancel();
+      resolve();
+    };
+    cancel = () => {
+      img.removeEventListener("load", done);
+      img.removeEventListener("error", done);
+    };
+    img.addEventListener("load", done);
+    img.addEventListener("error", done);
+  });
+  return { settled, cancel };
 }
 
 const NO_ROWS: SheetPaperRow[] = [];
@@ -188,6 +233,8 @@ interface PaperContext {
   signatures: readonly [SheetPaperSignature, SheetPaperSignature];
   voided: boolean;
   draft: boolean;
+  /** One paper, no copy: the top-right triangle on every sheet of the original, `bn-sheet-last` on its last. */
+  single: boolean;
 }
 
 const near = (x: number, y: number) => Math.abs(x - y) < 0.01;
@@ -284,6 +331,12 @@ function piecesOf(page: PaperPage, tall: Record<number, TallRow> | undefined): R
  * an empty one, see `Totals`). A paper that is only looked at (`printable`
  * false) is the original's sheets alone, not the print root — see the prop.
  *
+ * The quotation's paper (the owner's orange sample) asks two more things, which no other
+ * paper uses: `single` (one paper, no copy — see the prop) and an item's picture
+ * (`imageUrl` on its row): a unit of its own right under the item's, kept with it by the
+ * paginator (`keepWithPrevious`), measured again when it has loaded, and waited for by
+ * `prepareForPrint` (never longer than `PICTURE_WAIT_MS`).
+ *
  * The CSS classes (`billing-paper`, `bn-…`) and the `data-bn-…` markers are the
  * billing note's, kept for every paper that stands on this one; only the
  * data-testids take the `idPrefix` of the paper.
@@ -306,9 +359,14 @@ export default function SheetPaper({
   voided,
   draft = false,
   printable = true,
+  single = false,
   ref,
 }: SheetPaperProps) {
   const units = useMemo(() => (table ? [] : unitsOf(figures.groups)), [figures, table]);
+  // The items' table: which units are pictures, one letter a unit — a picture is kept on the sheet of the row above it; as a string,
+  // the sheets are dealt again only when this changes, not when the figures are rebuilt.
+  const pictureKey = units.map((u) => (u.picture ? "p" : "-")).join("");
+  const hasPictures = pictureKey.includes("p");
   const unitCount = table ? table.rows.length : units.length;
   const hasTable = table !== undefined;
   const closingTop = closingBlock ? closingBlock.topPx : BILLING_SHEET.signTopPx;
@@ -333,11 +391,14 @@ export default function SheetPaper({
     signatures,
     voided,
     draft,
+    single,
   };
 
   // ── The sheets ──────────────────────────────────────────────────────────────
   const [measured, setMeasured] = useState<BillingPaperMeasure | null>(null);
   const measureRef = useRef<HTMLDivElement>(null);
+  /** The paper's root: where `prepareForPrint` looks for the item pictures still loading. */
+  const rootRef = useRef<HTMLDivElement>(null);
   const measureNow = useCallback(() => {
     const el = measureRef.current;
     if (!el) return;
@@ -361,25 +422,33 @@ export default function SheetPaper({
             note: usable.note,
             // The documents' table: a row is one line of a document, so none can be taller than a sheet (it is never split
             // by lines), but a document's row and the detail lines under it are ONE block — kept on one sheet when they fit one.
-            ...(hasTable ? { keepWithPrevious: Array.from(detailRows, (c) => c === "d") } : {}),
+            // The items' table, when some item has a picture: the picture is a row of its own that stays on the sheet of the item
+            // above it. With none, nothing is passed at all, so the input is exactly what it always was.
+            ...(hasTable
+              ? { keepWithPrevious: Array.from(detailRows, (c) => c === "d") }
+              : hasPictures
+                ? { keepWithPrevious: Array.from(pictureKey, (c) => c === "p") }
+                : {}),
             ...(usable.tall && !hasTable ? { tall: tallCounts(usable.tall) } : {}),
           })
         : [{ from: 0, to: unitCount, tableHead: true, totals: true, closing: true }],
-    [usable, unitCount, closingTop, hasTable, detailRows],
+    [usable, unitCount, closingTop, hasTable, detailRows, hasPictures, pictureKey],
   );
 
   // When the data changes. The key is the CONTENT, so a parent that renders again with new objects but
   // the same note does not measure again. (The figures come from the invoices and the rate, so they change
   // exactly when those do.)
   const dataKey = useMemo(
-    () => JSON.stringify([title, titleSize, copyWords, details, after, seller, buyer, figures, note, signatures, table]),
-    [title, titleSize, copyWords, details, after, seller, buyer, figures, note, signatures, table],
+    () => JSON.stringify([title, titleSize, copyWords, details, after, seller, buyer, figures, note, signatures, table, single]),
+    [title, titleSize, copyWords, details, after, seller, buyer, figures, note, signatures, table, single],
   );
   useLayoutEffect(() => {
     measureNow();
   }, [dataKey, measureNow]);
 
   // When the font arrives (the measure made before it is of the fallback font), or the measuring copy changes size.
+  // Also when a picture arrives (or fails, and is gone): an item's picture changes its row's height once it has loaded. `load` and
+  // `error` do not bubble, but a CAPTURE listener on an ancestor — the measuring copy — receives them from every image inside it.
   useEffect(() => {
     const fonts = typeof document !== "undefined" ? document.fonts : undefined;
     let alive = true;
@@ -391,15 +460,21 @@ export default function SheetPaper({
       fonts.addEventListener?.("loadingdone", onDone);
     }
     let observer: ResizeObserver | undefined;
-    const sheet = measureRef.current?.querySelector("[data-bn-sheet]");
+    const measuring = measureRef.current;
+    const sheet = measuring?.querySelector("[data-bn-sheet]");
     if (typeof ResizeObserver !== "undefined" && sheet) {
       observer = new ResizeObserver(() => measureNow());
       observer.observe(sheet);
     }
+    const onPicture = () => measureNow();
+    measuring?.addEventListener("load", onPicture, true);
+    measuring?.addEventListener("error", onPicture, true);
     return () => {
       alive = false;
       fonts?.removeEventListener?.("loadingdone", onDone);
       observer?.disconnect();
+      measuring?.removeEventListener("load", onPicture, true);
+      measuring?.removeEventListener("error", onPicture, true);
     };
   }, [measureNow]);
 
@@ -417,11 +492,31 @@ export default function SheetPaper({
       prepareForPrint() {
         const run = () => flushSync(measureNow);
         const fonts = typeof document !== "undefined" ? document.fonts : undefined;
-        if (!fonts || fonts.status === "loaded") {
-          run();
-          return;
+        // The ITEM pictures still on their way (`data-bn-picture` — the company logo is not one, so a paper with no item picture
+        // prints as it always did): a row's height is its picture's once it has loaded, so measuring before that is measuring wrong.
+        const loading = [...(rootRef.current?.querySelectorAll<HTMLImageElement>("img[data-bn-picture]") ?? [])].filter((img) => !img.complete);
+        if (loading.length === 0) {
+          if (!fonts || fonts.status === "loaded") {
+            run();
+            return;
+          }
+          return fonts.ready.then(run);
         }
-        return fonts.ready.then(run);
+        // Wait for the fonts and for every such picture to load or fail — but only so long (a dead picture must not block printing).
+        const waits = loading.map(pictureSettled);
+        const everything: Promise<unknown>[] = waits.map((w) => w.settled);
+        if (fonts && fonts.status !== "loaded") everything.push(fonts.ready);
+        return new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, PICTURE_WAIT_MS);
+          void Promise.all(everything).then(() => {
+            clearTimeout(timer);
+            resolve();
+          });
+        }).then(() => {
+          // Whoever won, the listeners of those that never came come off.
+          for (const w of waits) w.cancel();
+          run();
+        });
       },
     }),
     [measureNow],
@@ -434,7 +529,12 @@ export default function SheetPaper({
   );
 
   return (
-    <div data-print-root={printable ? "" : undefined} data-testid={`${idPrefix}-paper`} className="billing-paper relative mx-auto w-full">
+    <div
+      ref={rootRef}
+      data-print-root={printable ? "" : undefined}
+      data-testid={`${idPrefix}-paper`}
+      className={`billing-paper relative mx-auto w-full${single ? " bn-single" : ""}`}
+    >
       {printable && <style>{PAPER_PRINT_CSS}</style>}
       <style>{BILLING_PAPER_CSS}</style>
       <section data-testid={`${idPrefix}-copy-original`} className="bn-copy">
@@ -444,7 +544,8 @@ export default function SheetPaper({
           </FitToWidth>
         ))}
       </section>
-      {printable && (
+      {/* One paper (`single`) has no copy at all — the print root stays, so the page's print button still prints just the paper. */}
+      {printable && !single && (
         <section data-testid={`${idPrefix}-copy-duplicate`} className="bn-copy bn-copy-2">
           {pages.map((page, i) => sheet("duplicate", page, i))}
         </section>
@@ -483,14 +584,17 @@ function Sheet({
   /** The measuring copy: no test ids, no stamp, no signatures. */
   measuring?: boolean;
 }) {
-  const { idPrefix, accent, accentStyle, figures, units, table, closingBlock, note, signatures, voided, draft } = ctx;
+  const { idPrefix, accent, accentStyle, figures, units, table, closingBlock, note, signatures, voided, draft, single } = ctx;
   const ids = !measuring;
   const mark = (name: string) => (measuring ? { [name]: "" } : {});
+  // A single paper's LAST sheet: printing, every sheet ends its page (to start the copy on a new one) — here there is no copy,
+  // so the last one must not, or a blank page would follow it.
+  const last = single && !measuring && index === count - 1;
   return (
     <section
       data-testid={ids ? `${idPrefix}-sheet` : undefined}
       data-page={ids ? index + 1 : undefined}
-      className={`bn-sheet${flow ? " bn-sheet-flow" : ""}`}
+      className={`bn-sheet${flow ? " bn-sheet-flow" : ""}${last ? " bn-sheet-last" : ""}`}
       {...mark("data-bn-sheet")}
     >
       {draft && !measuring && (
@@ -509,6 +613,14 @@ function Sheet({
         // its right angle in the corner.
         <svg data-testid={`${idPrefix}-copy-corner`} aria-hidden="true" className="bn-copy-corner" viewBox="0 0 100 100" preserveAspectRatio="none">
           <polygon points="100,0 100,100 0,100" fill={accent} />
+        </svg>
+      )}
+
+      {single && !measuring && (
+        // The quotation's mark: a right-angled triangle in the accent colour at the TOP RIGHT of every sheet (BILLING_SHEET.topCorner),
+        // its right angle in the corner — before the heading, so the heading's words are drawn over it. Never a number in it.
+        <svg data-testid={`${idPrefix}-top-corner`} aria-hidden="true" className="bn-top-corner" viewBox="0 0 100 100" preserveAspectRatio="none">
+          <polygon points="0,0 100,0 100,100" fill={accent} />
         </svg>
       )}
 
@@ -670,7 +782,21 @@ function ItemsTable({
                 </td>
               </tr>
             )}
-            {u.row && <ItemRow row={u.row} unitMark={u.subhead ? {} : unitMark} piece={pieces?.[k]} />}
+            {/* The row's picture follows it on THIS sheet: the row gives up its rule and the picture's row carries it. When the picture
+                is on the next sheet (a row split over sheets) the row keeps its rule. */}
+            {u.row && (
+              <ItemRow row={u.row} unitMark={u.subhead ? {} : unitMark} piece={pieces?.[k]} withPicture={units[k + 1]?.picture?.number === u.row.number} />
+            )}
+            {u.picture && (
+              // An item's picture, in a row of its own: an empty first cell, then ONE cell over the other eight.
+              <tr className="bn-pic" {...unitMark}>
+                <td />
+                <td colSpan={COLUMNS.length - 1}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={u.picture.imageUrl} alt="" data-bn-picture="" className="bn-pic-img" />
+                </td>
+              </tr>
+            )}
           </Fragment>
         ))}
       </tbody>
@@ -732,7 +858,7 @@ const pieceLine = (line: string, i: number) => (
   </span>
 );
 
-function ItemRow({ row: r, unitMark, piece }: { row: PaperRow; unitMark: Record<string, string>; piece?: Piece }) {
+function ItemRow({ row: r, unitMark, piece, withPicture = false }: { row: PaperRow; unitMark: Record<string, string>; piece?: Piece; withPicture?: boolean }) {
   const cells: ReactNode[] = [
     r.number,
     // The name, then each detail line (a machine's serial numbers…) on a line of its own; with none, the name alone.
@@ -760,7 +886,7 @@ function ItemRow({ row: r, unitMark, piece }: { row: PaperRow; unitMark: Record<
     cells[1] = piece.lines.map(pieceLine);
   }
   return (
-    <tr className="bn-row" {...unitMark}>
+    <tr className={withPicture ? "bn-row bn-row-pic" : "bn-row"} {...unitMark}>
       {cells.map((c, i) => (
         <td key={i} className={CELL_ALIGN[i]}>{c}</td>
       ))}

@@ -8,11 +8,12 @@
  */
 import crypto from "node:crypto";
 import { createRef } from "react";
-import { render, within, cleanup } from "@testing-library/react";
+import { render, within, cleanup, fireEvent } from "@testing-library/react";
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import SheetPaper, { type SheetPaperHandle, type SheetPaperProps, type SheetPaperTable, type SheetPaperTableRow } from "@/app/accounting/SheetPaper";
 import { measureBillingPaper, type BillingPaperMeasure } from "@/app/accounting/billing-notes/measureBillingPaper";
 import { billingPaperFigures, type PaperInvoiceIn } from "@/app/lib/accounting/billingPaperTotals";
+import { BILLING_SHEET } from "@/app/lib/accounting/billingPages";
 import { BILLING_PAPER_CSS } from "@/app/accounting/billing-notes/billingPaperStyle";
 import { PAPER_PRINT_CSS } from "@/app/accounting/paperPrint";
 
@@ -641,13 +642,17 @@ describe("SheetPaper — without the three new options the sheets are byte for b
   it("none of the new elements, classes or ids are there when the options are not used", () => {
     const { container } = render(<SheetPaper {...baseline()} />);
     const markup = container.innerHTML.replace(/<style>[\s\S]*?<\/style>/g, "");
-    for (const marker of ["bn-docs", "bn-docrow", "bn-detailrow", "bn-ruled", "bn-trow-text", "bn-trule-light", "bn-ttext", "bn-closing", "-closing-block", "-paper-docs", "-totals-rule-light"]) {
+    // …and the quotation's three (a picture row, `single`) — see the describes at the end of this file.
+    for (const marker of [
+      "bn-docs", "bn-docrow", "bn-detailrow", "bn-ruled", "bn-trow-text", "bn-trule-light", "bn-ttext", "bn-closing", "-closing-block", "-paper-docs", "-totals-rule-light",
+      "bn-pic", "bn-row-pic", "data-bn-picture", "bn-single", "-top-corner", "bn-sheet-last",
+    ]) {
       expect(markup, marker).not.toContain(marker);
     }
   });
 
   it("the stylesheet's EXISTING rules are untouched: take the new classes' lines out and what is left is the old stylesheet, byte for byte", () => {
-    const old = BILLING_PAPER_CSS.split("\n").filter((line) => !/\.bn-(docs|trow-text|trule-light|closing|pay-)/.test(line)).join("\n");
+    const old = BILLING_PAPER_CSS.split("\n").filter((line) => !/\.bn-(docs|trow-text|trule-light|closing|pay-|pic|row-pic|single|top-corner|sheet-last)/.test(line)).join("\n");
     expect(crypto.createHash("sha256").update(old, "utf8").digest("hex")).toBe("ce2af1fe86992313125546ba8051c99baa40644c81562aa9be3a206d0ea6240a");
   });
 });
@@ -987,5 +992,584 @@ describe("BILLING_PAPER_CSS — the new classes are styled, inside the rules the
     expect(rule).toBeDefined();
     expect(rule).toContain("left:");
     expect(rule).toContain("right:");
+  });
+});
+
+// ══ The quotation's paper (the owner's ORANGE FlowAccount quotation sample, 2026-12-12) asks THREE things of the sheet ══
+//  1. an item's picture — a row of its own right under the item, kept with it, waited for before printing;
+//  2. `single` — one paper, no copy: the details box moves up, a triangle in the top-right corner, no blank last page;
+//  3. (the ARCHITECTURE.md note — not testable here).
+// None of them is used by the five accounting papers: their markup and stylesheet stay byte for byte (the hashes above).
+
+const PIC = "https://res.cloudinary.com/demo/image/upload/a.jpg";
+
+/** The invoice's items, a picture on those that have an address (by index; undefined = none). */
+const withPictures = (urls: (string | undefined)[], invoice: PaperInvoiceIn = INVOICE): SheetPaperProps["figures"] =>
+  billingPaperFigures([{ ...invoice, lines: invoice.lines.map((l, i) => (urls[i] ? { ...l, imageUrl: urls[i] } : l)) }], 3);
+const sheetsOfCopy = (copy: "original" | "duplicate") => [...document.querySelectorAll<HTMLElement>(`[data-testid="invoice-copy-${copy}"] [data-testid="invoice-sheet"]`)];
+const itemTrs = (root: ParentNode) => [...root.querySelectorAll<HTMLElement>("tbody tr.bn-row")];
+const pictureTrs = (root: ParentNode) => [...root.querySelectorAll<HTMLElement>("tbody tr.bn-pic")];
+const nameOfRow = (tr: HTMLElement) => tr.querySelector("td:nth-child(2)")!.textContent;
+const pictureImgs = () => [...document.querySelectorAll<HTMLImageElement>("img[data-bn-picture]")];
+/** jsdom never loads an image (and, with no canvas, calls every image with an address "not complete"): say what the browser would. */
+const setComplete = (img: HTMLImageElement, value: boolean) => Object.defineProperty(img, "complete", { configurable: true, get: () => value });
+const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+describe("SheetPaper — an item's picture: a row of its own right under the item", () => {
+  it("in the original, the copy and the measuring copy: tr.bn-pic comes right after its item row — an empty first cell, then ONE cell over the other eight holding the picture", () => {
+    const { container } = render(<SheetPaper {...props({ figures: withPictures([undefined, PIC]) })} />);
+    const roots: [string, ParentNode][] = [
+      ["original", document.querySelector('[data-testid="invoice-copy-original"]')!],
+      ["copy", document.querySelector('[data-testid="invoice-copy-duplicate"]')!],
+      ["measuring copy", container.querySelector('[data-testid="invoice-measurer"]')!],
+    ];
+    for (const [name, root] of roots) {
+      const rows = itemTrs(root);
+      const pics = pictureTrs(root);
+      expect(rows, name).toHaveLength(2);
+      expect(pics, name).toHaveLength(1);
+      // The order of the table: row 1, row 2, the picture of row 2.
+      expect(rows[0].nextElementSibling, name).toBe(rows[1]);
+      expect(rows[1].nextElementSibling, name).toBe(pics[0]);
+      const cells = [...pics[0].children];
+      expect(cells.map((c) => c.tagName), name).toEqual(["TD", "TD"]);
+      expect(cells[0].textContent, name).toBe("");
+      expect(cells[1].getAttribute("colspan"), name).toBe("8");
+      const imgs = cells[1].querySelectorAll("img");
+      expect(imgs, name).toHaveLength(1);
+      expect(imgs[0].getAttribute("src"), name).toBe(PIC);
+      expect(imgs[0].getAttribute("alt"), name).toBe("");
+      expect(imgs[0].hasAttribute("data-bn-picture"), name).toBe(true);
+      expect(imgs[0].className, name).toBe("bn-pic-img");
+      // The row above it gives up its rule (the picture's row carries it); a row with no picture keeps its own.
+      expect(rows[0].className, name).toBe("bn-row");
+      expect(rows[1].className, name).toBe("bn-row bn-row-pic");
+    }
+  });
+
+  it("the picture row is a unit of the measuring copy (and only there): the units are the rows and the pictures", () => {
+    const { container } = render(<SheetPaper {...props({ figures: withPictures([PIC, PIC]) })} />);
+    const measurer = container.querySelector('[data-testid="invoice-measurer"]') as HTMLElement;
+    const trs = [...measurer.querySelectorAll("tbody tr")];
+    // row 1, picture 1, row 2, picture 2 — every one a unit.
+    expect(trs.map((tr) => tr.className)).toEqual(["bn-row bn-row-pic", "bn-pic", "bn-row bn-row-pic", "bn-pic"]);
+    expect(trs.every((tr) => tr.hasAttribute("data-bn-unit"))).toBe(true);
+    expect(measurer.querySelectorAll("tr[data-bn-unit]")).toHaveLength(2 + 2);
+    // The printed sheets carry no marker.
+    expect(document.querySelector('[data-testid="invoice-sheet"] [data-bn-unit]')).toBeNull();
+    // Only the measuring copy's picture row is marked when there is one picture too.
+    cleanup();
+    const second = render(<SheetPaper {...props({ figures: withPictures([undefined, PIC]) })} />);
+    const marked = [...second.container.querySelectorAll("tr[data-bn-unit]")];
+    expect(marked).toHaveLength(3);
+    expect(marked.filter((tr) => tr.classList.contains("bn-pic"))).toHaveLength(1);
+    expect(second.container.querySelector('[data-testid="invoice-measurer"] tr.bn-pic')!.hasAttribute("data-bn-unit")).toBe(true);
+  });
+
+  it("under an invoice's sub-heading: the sub-heading and its row are one unit, the picture the next — and the row still loses its rule", () => {
+    const second: PaperInvoiceIn = { ...INVOICE, id: "i2", docNo: "INV-B", lines: [{ ...INVOICE.lines[0], imageUrl: PIC }] };
+    const { container } = render(<SheetPaper {...props({ figures: billingPaperFigures([INVOICE, second], 3) })} />);
+    const measurer = container.querySelector('[data-testid="invoice-measurer"]') as HTMLElement;
+    const trs = [...measurer.querySelectorAll("tbody tr")];
+    expect(trs.map((tr) => tr.className)).toEqual(["bn-subhead", "bn-row", "bn-row", "bn-subhead", "bn-row bn-row-pic", "bn-pic"]);
+    // Units: [heading + row], [row], [heading + row], [picture] — the row under a heading is not marked itself.
+    expect(trs.map((tr) => tr.hasAttribute("data-bn-unit"))).toEqual([true, false, true, true, false, true]);
+  });
+
+  it("with no picture the table is exactly what it was: no picture row, no extra class, no marker, no image", () => {
+    const { container } = render(<SheetPaper {...props()} />);
+    expect(container.querySelector(".bn-pic")).toBeNull();
+    expect(container.querySelector(".bn-row-pic")).toBeNull();
+    expect(container.querySelector("[data-bn-picture]")).toBeNull();
+    expect([...container.querySelectorAll("tr.bn-row")].map((tr) => tr.className)).toEqual(Array(6).fill("bn-row"));
+  });
+
+  it("an address that is only blanks (or empty) in the figures makes no picture row", () => {
+    const figures = withPictures([undefined, undefined]);
+    figures.groups[0].rows[0].imageUrl = "   ";
+    figures.groups[0].rows[1].imageUrl = "";
+    const { container } = render(<SheetPaper {...props({ figures })} />);
+    expect(container.querySelector(".bn-pic")).toBeNull();
+    expect(container.querySelector("img[data-bn-picture]")).toBeNull();
+  });
+});
+
+describe("SheetPaper — a picture is kept with the row above it (keepWithPrevious)", () => {
+  // bodyTop 300 leaves 750.73 px under the heading; the head takes 30.
+  it("the row fits what is left of sheet 1 but row + picture do not, while both fit an empty sheet: both begin sheet 2, and the row loses its rule there", () => {
+    // Row 1: 600 → 630 used. Row 2: 100 → 730 (fits). Its picture: 120 → 850 (does not). Without the keep the picture would be alone on sheet 2.
+    measure.mockReturnValue({ bodyTop: 300, tableHead: 30, units: [600, 100, 120], totals: 200, note: 80 });
+    render(<SheetPaper {...props({ figures: withPictures([undefined, PIC]) })} />);
+    for (const copy of ["original", "duplicate"] as const) {
+      const sheets = sheetsOfCopy(copy);
+      expect(sheets, copy).toHaveLength(2);
+      expect(itemTrs(sheets[0]).map(nameOfRow), copy).toEqual(["เครื่องวัดความหนา"]);
+      expect(pictureTrs(sheets[0]), copy).toHaveLength(0);
+      expect(itemTrs(sheets[1]).map(nameOfRow), copy).toEqual(["ค่าติดตั้ง"]);
+      expect(pictureTrs(sheets[1]), copy).toHaveLength(1);
+      expect(itemTrs(sheets[1])[0].nextElementSibling, copy).toBe(pictureTrs(sheets[1])[0]);
+      expect(itemTrs(sheets[1])[0].className, copy).toBe("bn-row bn-row-pic");
+      expect(itemTrs(sheets[0])[0].className, copy).toBe("bn-row");
+    }
+  });
+
+  it("when row + picture fit what is left of the sheet, they stay on it, the row without its rule", () => {
+    measure.mockReturnValue({ bodyTop: 300, tableHead: 30, units: [300, 100, 30], totals: 50, note: 40 });
+    render(<SheetPaper {...props({ figures: withPictures([undefined, PIC]) })} />);
+    const sheets = sheetsOfCopy("original");
+    expect(sheets).toHaveLength(1);
+    expect(itemTrs(sheets[0])).toHaveLength(2);
+    expect(pictureTrs(sheets[0])).toHaveLength(1);
+    expect(itemTrs(sheets[0])[1].className).toBe("bn-row bn-row-pic");
+  });
+
+  it("a picture on EVERY row: each row and its picture stay together across the sheets (never a picture at the top of a sheet with its row left behind)", () => {
+    // 4 pairs of (200 + 100): 30 + 3 × 300 = 930 > 750 — the third pair does not fit sheet 1 (30 + 600 = 630; 630 + 200 fits the row, not the picture).
+    const four: PaperInvoiceIn = { ...INVOICE, lines: Array.from({ length: 4 }, (_, i) => ({ ...INVOICE.lines[0], name: `รายการ ${i + 1}`, imageUrl: PIC })) };
+    measure.mockReturnValue({ bodyTop: 300, tableHead: 30, units: [200, 100, 200, 100, 200, 100, 200, 100], totals: 100, note: 0 });
+    render(<SheetPaper {...props({ figures: billingPaperFigures([four], 3) })} />);
+    const sheets = sheetsOfCopy("original");
+    expect(sheets.length).toBeGreaterThan(1);
+    for (const sheet of sheets) {
+      const rows = itemTrs(sheet);
+      const pics = pictureTrs(sheet);
+      expect(pics.length, "a picture per row on its sheet").toBe(rows.length);
+      for (const row of rows) expect(row.nextElementSibling!.classList.contains("bn-pic")).toBe(true);
+    }
+    expect(sheets.flatMap(itemTrs).map(nameOfRow)).toEqual(["รายการ 1", "รายการ 2", "รายการ 3", "รายการ 4"]);
+  });
+
+  it("a measure whose units do not count the pictures is not believed: one sheet, as with no measure at all", () => {
+    // Two rows and a picture are three units; this measure has two (it was taken before the picture came) — and two rows of 450 would make two sheets.
+    measure.mockReturnValue({ bodyTop: 300, tableHead: 30, units: [450, 450], totals: 200, note: 80 });
+    render(<SheetPaper {...props({ figures: withPictures([undefined, PIC]) })} />);
+    for (const copy of ["original", "duplicate"] as const) {
+      const sheets = sheetsOfCopy(copy);
+      expect(sheets, copy).toHaveLength(1);
+      expect(itemTrs(sheets[0]), copy).toHaveLength(2);
+      expect(pictureTrs(sheets[0]), copy).toHaveLength(1);
+    }
+  });
+
+  it("with no picture the measure is dealt exactly as before (two rows of 450: two sheets)", () => {
+    measure.mockReturnValue({ bodyTop: 300, tableHead: 30, units: [450, 450], totals: 200, note: 80 });
+    render(<SheetPaper {...props()} />);
+    expect(sheetsOfCopy("original").length).toBeGreaterThan(1);
+  });
+});
+
+describe("SheetPaper — a picture under a row that is split over sheets", () => {
+  const PITCH = 17.475;
+  const PAD = 6.7;
+  const lineTexts = (n: number) => Array.from({ length: n }, (_, i) => `บรรทัด ${i + 1}`);
+  const rowHeight = (lines: number) => lines * PITCH + PAD;
+  const tallInvoice = (detail: string[]): PaperInvoiceIn => ({
+    ...INVOICE,
+    lines: [{ lineType: "goods", name: "เครื่องวัดความหนา", qty: 3, unit: "เครื่อง", unitPriceSatang: 1_500_000, discountSatang: 0, detailLines: detail, imageUrl: PIC }],
+  });
+  const linesOn = (sheet: HTMLElement) => itemTrs(sheet).flatMap((tr) => [...tr.querySelectorAll("td:nth-child(2) span.whitespace-nowrap")].map((s) => s.textContent!.replace(/\u00a0/g, "")));
+
+  it("the picture is drawn once per copy, after the row's LAST piece, on the sheet that piece is on — and every line still appears once", () => {
+    const lines = lineTexts(60);
+    // The row is 60 lines (40 on sheet 1, 20 on sheet 2); its picture follows the last piece. Sheet 2 then holds 30 + 6.7 + 349.5 + 120 = 506.2 px,
+    // the totals (50) fit under it and there is no note — so there are two sheets and no closing sheet of its own.
+    measure.mockReturnValue({ bodyTop: 300, tableHead: 30, units: [rowHeight(60), 120], totals: 50, note: 0, tall: { 0: { lines, pitch: PITCH, pad: PAD } } });
+    render(<SheetPaper {...props({ figures: billingPaperFigures([tallInvoice(lines)], 0) })} />);
+    for (const copy of ["original", "duplicate"] as const) {
+      const sheets = sheetsOfCopy(copy);
+      expect(sheets, copy).toHaveLength(2);
+      expect(sheets.flatMap(linesOn), copy).toEqual(lines);
+      expect(sheets.flatMap(pictureTrs), copy).toHaveLength(1);
+      expect(pictureTrs(sheets[0]), copy).toHaveLength(0);
+      expect(pictureTrs(sheets[1]), copy).toHaveLength(1);
+      // After the last piece, which is the only row of sheet 2 — and that piece (not the first) has lost its rule.
+      expect(itemTrs(sheets[1])).toHaveLength(1);
+      expect(itemTrs(sheets[1])[0].nextElementSibling, copy).toBe(pictureTrs(sheets[1])[0]);
+      expect(itemTrs(sheets[1])[0].className, copy).toBe("bn-row bn-row-pic");
+      // The first piece's picture is not on its sheet, so it keeps its rule.
+      expect(itemTrs(sheets[0])[0].className, copy).toBe("bn-row");
+    }
+  });
+
+  it("the picture alone on a sheet of its own (the last piece filled the sheet before): drawn once, the piece before it keeps its rule", () => {
+    const lines = lineTexts(80);
+    // 40 lines on sheet 1, 40 on sheet 2 — which is full — so the 120 px picture begins sheet 3.
+    measure.mockReturnValue({ bodyTop: 300, tableHead: 30, units: [rowHeight(80), 120], totals: 200, note: 80, tall: { 0: { lines, pitch: PITCH, pad: PAD } } });
+    render(<SheetPaper {...props({ figures: billingPaperFigures([tallInvoice(lines)], 0) })} />);
+    for (const copy of ["original", "duplicate"] as const) {
+      const sheets = sheetsOfCopy(copy);
+      expect(sheets, copy).toHaveLength(3);
+      expect(sheets.flatMap(linesOn), copy).toEqual(lines);
+      expect(sheets.flatMap(pictureTrs), copy).toHaveLength(1);
+      expect(pictureTrs(sheets[2]), copy).toHaveLength(1);
+      expect(itemTrs(sheets[2]), copy).toHaveLength(0);
+      // The rows on sheets 1 and 2 have no picture under them on their sheet: they keep their rule.
+      expect(itemTrs(sheets[0])[0].className, copy).toBe("bn-row");
+      expect(itemTrs(sheets[1])[0].className, copy).toBe("bn-row");
+    }
+  });
+});
+
+describe("SheetPaper — a picture changes its row's height once it has loaded: measure again", () => {
+  const measurerPicture = (container: HTMLElement) => container.querySelector('[data-testid="invoice-measurer"] img[data-bn-picture]') as HTMLImageElement;
+
+  it("a load on the measuring copy's picture measures again; so does an error (a dead picture is gone from the row — its height changes too)", () => {
+    const { container } = render(<SheetPaper {...props({ figures: withPictures([undefined, PIC]) })} />);
+    const img = measurerPicture(container);
+    expect(img).not.toBeNull();
+    const before = measure.mock.calls.length;
+    fireEvent.load(img);
+    expect(measure.mock.calls.length).toBe(before + 1);
+    fireEvent.error(img);
+    expect(measure.mock.calls.length).toBe(before + 2);
+  });
+
+  it("after the paper is gone a late load does not measure", () => {
+    const { container, unmount } = render(<SheetPaper {...props({ figures: withPictures([undefined, PIC]) })} />);
+    const img = measurerPicture(container);
+    unmount();
+    const before = measure.mock.calls.length;
+    fireEvent.load(img);
+    fireEvent.error(img);
+    expect(measure.mock.calls.length).toBe(before);
+  });
+});
+
+describe("SheetPaper — prepareForPrint waits for the item pictures, never for the logo", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    Reflect.deleteProperty(document, "fonts");
+  });
+  /** Every item picture looks loaded but the original's: the one the promise has to wait for. */
+  const holdOnePicture = () => {
+    for (const img of pictureImgs()) setComplete(img, true);
+    const waiting = document.querySelector('[data-testid="invoice-copy-original"] img[data-bn-picture]') as HTMLImageElement;
+    setComplete(waiting, false);
+    return waiting;
+  };
+  const stubFonts = (status: string) => {
+    let release!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    Object.defineProperty(document, "fonts", { configurable: true, value: { status, ready, addEventListener() {}, removeEventListener() {} } });
+    return release;
+  };
+  const renderWith = (figures: SheetPaperProps["figures"]) => {
+    const ref = createRef<SheetPaperHandle>();
+    render(<SheetPaper {...props({ figures })} ref={ref} />);
+    return ref;
+  };
+
+  it("with no item picture it is exactly as before: it measures at once and returns nothing", () => {
+    const ref = renderWith(withPictures([undefined, undefined]));
+    const before = measure.mock.calls.length;
+    expect(ref.current!.prepareForPrint()).toBeUndefined();
+    expect(measure.mock.calls.length).toBeGreaterThan(before);
+  });
+
+  it("with no item picture and the fonts still loading it waits for the fonts only, as before", async () => {
+    const ref = renderWith(withPictures([undefined, undefined]));
+    const release = stubFonts("loading");
+    const before = measure.mock.calls.length;
+    const result = ref.current!.prepareForPrint() as Promise<void>;
+    expect(typeof result.then).toBe("function");
+    await flush();
+    expect(measure.mock.calls.length).toBe(before);
+    release();
+    await result;
+    expect(measure.mock.calls.length).toBeGreaterThan(before);
+  });
+
+  it("the company logo alone never makes it wait, however loaded it looks", () => {
+    const ref = renderWith(withPictures([undefined, undefined]));
+    const logos = [...document.querySelectorAll<HTMLImageElement>('img[alt="โลโก้บริษัท"]')];
+    expect(logos.length).toBeGreaterThan(0);
+    for (const logo of logos) setComplete(logo, false);
+    expect(pictureImgs()).toHaveLength(0);
+    const before = measure.mock.calls.length;
+    expect(ref.current!.prepareForPrint()).toBeUndefined();
+    expect(measure.mock.calls.length).toBeGreaterThan(before);
+  });
+
+  it("item pictures that have all loaded already do not make it wait either", () => {
+    const ref = renderWith(withPictures([PIC, PIC]));
+    for (const img of pictureImgs()) setComplete(img, true);
+    const before = measure.mock.calls.length;
+    expect(ref.current!.prepareForPrint()).toBeUndefined();
+    expect(measure.mock.calls.length).toBeGreaterThan(before);
+  });
+
+  it("a picture still loading: a promise that has NOT measured before the picture's load, and has after it", async () => {
+    const ref = renderWith(withPictures([undefined, PIC]));
+    const waiting = holdOnePicture();
+    const before = measure.mock.calls.length;
+    const result = ref.current!.prepareForPrint();
+    expect(typeof (result as Promise<void>).then).toBe("function");
+    await flush();
+    expect(measure.mock.calls.length).toBe(before);
+    fireEvent.load(waiting);
+    await result;
+    expect(measure.mock.calls.length).toBeGreaterThan(before);
+  });
+
+  it("…and an error counts as arrived too (a dead picture is no reason to hold the print)", async () => {
+    const ref = renderWith(withPictures([undefined, PIC]));
+    const waiting = holdOnePicture();
+    const before = measure.mock.calls.length;
+    const result = ref.current!.prepareForPrint() as Promise<void>;
+    await flush();
+    expect(measure.mock.calls.length).toBe(before);
+    fireEvent.error(waiting);
+    await result;
+    expect(measure.mock.calls.length).toBeGreaterThan(before);
+  });
+
+  it("it waits for EVERY picture that is still loading, not just the first", async () => {
+    const ref = renderWith(withPictures([PIC, PIC]));
+    const pictures = pictureImgs();
+    expect(pictures).toHaveLength(6); // two items with a picture each: in the original, in the copy and in the measuring copy
+    for (const img of pictures) setComplete(img, false);
+    const before = measure.mock.calls.length;
+    let settled = false;
+    const result = (ref.current!.prepareForPrint() as Promise<void>).then(() => {
+      settled = true;
+    });
+    // All but the last one arrive: it is still waiting. (The last in the page's order is one of the measuring copy's; those measure
+    // on their own account when they load, so only whether the promise has settled is looked at here.)
+    for (const img of pictures.slice(0, -1)) fireEvent.load(img);
+    await flush();
+    expect(settled).toBe(false);
+    fireEvent.load(pictures[pictures.length - 1]);
+    await result;
+    expect(settled).toBe(true);
+    expect(measure.mock.calls.length).toBeGreaterThan(before);
+  });
+
+  it("the fonts AND the picture: it waits for both", async () => {
+    const ref = renderWith(withPictures([undefined, PIC]));
+    const waiting = holdOnePicture();
+    const release = stubFonts("loading");
+    const before = measure.mock.calls.length;
+    const result = ref.current!.prepareForPrint() as Promise<void>;
+    fireEvent.load(waiting);
+    await flush();
+    expect(measure.mock.calls.length, "the picture is in, the fonts are not").toBe(before);
+    release();
+    await result;
+    expect(measure.mock.calls.length).toBeGreaterThan(before);
+  });
+
+  it("never longer than 5 s: a picture that never arrives is given up on, and the paper is measured", async () => {
+    const ref = renderWith(withPictures([undefined, PIC]));
+    holdOnePicture();
+    const before = measure.mock.calls.length;
+    vi.useFakeTimers();
+    const result = ref.current!.prepareForPrint() as Promise<void>;
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(measure.mock.calls.length).toBe(before);
+    await vi.advanceTimersByTimeAsync(1);
+    await result;
+    expect(measure.mock.calls.length).toBeGreaterThan(before);
+  });
+
+  it("a picture that arrives in time does not leave the 5 s wait running behind it", async () => {
+    const ref = renderWith(withPictures([undefined, PIC]));
+    const waiting = holdOnePicture();
+    vi.useFakeTimers();
+    const result = ref.current!.prepareForPrint() as Promise<void>;
+    fireEvent.load(waiting);
+    await result;
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("SheetPaper — single: one paper, no copy", () => {
+  const topCorners = (root: ParentNode) => [...root.querySelectorAll<SVGElement>('[data-testid="invoice-top-corner"]')];
+  const twoSheets = () => measure.mockReturnValue({ bodyTop: 300, tableHead: 30, units: [450, 450], totals: 200, note: 80 });
+
+  it("no copy: there is no duplicate section and no copy's corner — yet the root is still the print root, with both stylesheets", () => {
+    const { container } = render(<SheetPaper {...props({ single: true, copyWords: null })} />);
+    expect(container.querySelector('[data-testid="invoice-copy-duplicate"]')).toBeNull();
+    expect(container.querySelector('[data-testid="invoice-copy-corner"]')).toBeNull();
+    expect(container.querySelector(".bn-copy-2")).toBeNull();
+    const root = container.querySelector('[data-testid="invoice-paper"]')!;
+    expect(root.hasAttribute("data-print-root")).toBe(true);
+    expect(root.classList.contains("bn-single")).toBe(true);
+    expect([...container.querySelectorAll("style")].map((s) => s.textContent)).toEqual([PAPER_PRINT_CSS, BILLING_PAPER_CSS]);
+    // The one paper is all there is: its sheet, the measuring copy.
+    expect(container.querySelectorAll('[data-testid="invoice-sheet"]')).toHaveLength(1);
+    expect(container.querySelector('[data-testid="invoice-measurer"]')).not.toBeNull();
+    expect(container.querySelectorAll('[data-testid="invoice-signatures"]')).toHaveLength(1);
+  });
+
+  it("still no copy when the paper has copy words (single is its own switch)", () => {
+    const { container } = render(<SheetPaper {...props({ single: true })} />);
+    expect(container.querySelector('[data-testid="invoice-copy-duplicate"]')).toBeNull();
+    expect(container.querySelectorAll('[data-testid="invoice-copy-label"]')).toHaveLength(1); // the original's only (the measuring copy has no test ids)
+    expect(original().getByTestId("invoice-copy-label")).toHaveTextContent("ต้นฉบับ (เอกสารออกเป็นชุด)");
+    expect(container.textContent).not.toContain("สำเนา");
+  });
+
+  it("every sheet of the original has the accent's triangle at the top right; the measuring copy has none; and it carries no text", () => {
+    twoSheets();
+    const { container } = render(<SheetPaper {...props({ single: true, copyWords: null })} />);
+    const sheets = sheetsOfCopy("original");
+    expect(sheets.length).toBeGreaterThan(1);
+    for (const sheet of sheets) {
+      const corners = topCorners(sheet);
+      expect(corners).toHaveLength(1);
+      expect(corners[0].tagName.toLowerCase()).toBe("svg");
+      expect(corners[0].getAttribute("aria-hidden")).toBe("true");
+      expect(corners[0].getAttribute("viewBox")).toBe("0 0 100 100");
+      expect(corners[0].getAttribute("preserveAspectRatio")).toBe("none");
+      expect(corners[0].getAttribute("class")).toBe("bn-top-corner");
+      // The right angle is at the top right: (0,0) top left, (100,0) top right, (100,100) under it.
+      const polygon = corners[0].querySelector("polygon")!;
+      expect(polygon.getAttribute("points")).toBe("0,0 100,0 100,100");
+      expect(polygon.getAttribute("fill")).toBe(ACCENT);
+      expect(corners[0].textContent).toBe("");
+    }
+    expect(topCorners(container)).toHaveLength(sheets.length);
+    expect(topCorners(container.querySelector('[data-testid="invoice-measurer"]')!)).toHaveLength(0);
+    expect(container.querySelector('[data-testid="invoice-copy-corner"]')).toBeNull();
+  });
+
+  it("the triangle is drawn under the heading's words (it comes before the heading in the sheet)", () => {
+    const { container } = render(<SheetPaper {...props({ single: true, copyWords: null })} />);
+    const sheet = sheetsOfCopy("original")[0];
+    const kids = [...sheet.children];
+    expect(kids.indexOf(topCorners(container)[0] as unknown as Element)).toBeLessThan(kids.indexOf(sheet.querySelector(".bn-head")!));
+  });
+
+  it("only the LAST sheet of the original is bn-sheet-last (nothing to start a new page for after it)", () => {
+    twoSheets();
+    const { container } = render(<SheetPaper {...props({ single: true, copyWords: null })} />);
+    const sheets = sheetsOfCopy("original");
+    expect(sheets.length).toBeGreaterThan(1);
+    expect(sheets.map((s) => s.classList.contains("bn-sheet-last"))).toEqual([...Array(sheets.length - 1).fill(false), true]);
+    // The measuring copy is never printed and is not "last" of anything.
+    expect(container.querySelector('[data-testid="invoice-measurer"] .bn-sheet-last')).toBeNull();
+  });
+
+  it("one sheet: that sheet is the last", () => {
+    render(<SheetPaper {...props({ single: true, copyWords: null })} />);
+    const sheets = sheetsOfCopy("original");
+    expect(sheets).toHaveLength(1);
+    expect(sheets[0].classList.contains("bn-sheet-last")).toBe(true);
+  });
+
+  it("with printable false: still no copy, still the triangle and bn-single (bn-sheet-last is harmless there)", () => {
+    const { container } = render(<SheetPaper {...props({ single: true, printable: false, copyWords: null })} />);
+    expect(container.querySelector('[data-testid="invoice-copy-duplicate"]')).toBeNull();
+    expect(container.querySelector("[data-print-root]")).toBeNull();
+    expect([...container.querySelectorAll("style")].map((s) => s.textContent)).toEqual([BILLING_PAPER_CSS]);
+    expect(container.querySelector('[data-testid="invoice-paper"]')!.classList.contains("bn-single")).toBe(true);
+    expect(topCorners(container)).toHaveLength(1);
+  });
+
+  it("not asked for (the default): no bn-single, no triangle, no bn-sheet-last — even on a paper that is not printable, where it has no copy anyway", () => {
+    twoSheets();
+    for (const printable of [true, false]) {
+      cleanup();
+      const { container } = render(<SheetPaper {...props({ printable })} />);
+      expect(container.querySelector('[data-testid="invoice-paper"]')!.className).toBe("billing-paper relative mx-auto w-full");
+      expect(container.querySelector(".bn-single")).toBeNull();
+      expect(container.querySelector(".bn-sheet-last")).toBeNull();
+      expect(topCorners(container)).toHaveLength(0);
+    }
+  });
+
+  it("is part of what is measured: switching it measures again, and a repeat with the same props does not", () => {
+    const { rerender } = render(<SheetPaper {...props({ copyWords: null })} />);
+    const afterFirst = measure.mock.calls.length;
+    rerender(<SheetPaper {...props({ copyWords: null })} />);
+    expect(measure.mock.calls.length).toBe(afterFirst);
+    rerender(<SheetPaper {...props({ copyWords: null, single: true })} />);
+    expect(measure.mock.calls.length).toBeGreaterThan(afterFirst);
+  });
+});
+
+describe("BILLING_PAPER_CSS — what the quotation's sheet added (a picture row, single)", () => {
+  const lines = BILLING_PAPER_CSS.split("\n");
+  const at = (line: string) => lines.indexOf(line);
+  const print = BILLING_PAPER_CSS.slice(BILLING_PAPER_CSS.indexOf("@media print"));
+
+  it("the print stylesheet gives the last sheet of a single paper no page break after it — inside @media print, after the rule that gives every sheet one", () => {
+    const rule = ".billing-paper .bn-sheet-last { break-after: auto; }";
+    expect(print).toContain(rule);
+    expect(BILLING_PAPER_CSS.slice(0, BILLING_PAPER_CSS.indexOf("@media print"))).not.toContain("bn-sheet-last");
+    const every = print.indexOf(".billing-paper .bn-sheet { box-shadow: none; break-after: page; }");
+    expect(every).toBeGreaterThanOrEqual(0);
+    expect(print.indexOf(rule)).toBeGreaterThan(every);
+    // Same weight as the rule it undoes (two classes), and AFTER it — so it wins.
+    expect(rule.startsWith(".billing-paper .bn-sheet")).toBe(true);
+  });
+
+  it("a single paper has no copy word: its details box rises 2.73 px under the title (the sample's box sits 18.67 px higher than the credit note's) — and only there", () => {
+    const rule = ".billing-paper.bn-single .bn-title + .bn-details { margin-top: 2.73px; }";
+    expect(lines).toContain(rule);
+    // The old rule — 9.5 px under the copy word — is untouched, and the new one is written after it.
+    const old = ".billing-paper .bn-details { display: grid;";
+    expect(lines.find((l) => l.startsWith(old))).toContain("margin-top: 9.5px");
+    expect(at(rule)).toBeGreaterThan(lines.findIndex((l) => l.startsWith(old)));
+    // Scoped to .bn-single (so the invoice's preview and an invoice issued elsewhere — copyWords null, not single — do not move).
+    for (const line of lines.filter((l) => l.includes(".bn-title + .bn-details"))) expect(line).toContain(".bn-single");
+    // 21.4 px (the copy word and its gap) − 18.67 px (14.0 pt) = 2.73 px.
+    expect(Math.round((11.9 + 9.5 - (14 * 4) / 3) * 100) / 100).toBe(2.73);
+  });
+
+  it("the top corner is placed from the constants: 10.8 pt under the paper's top, 18 pt in from its right, 60 pt wide, 67.5 pt tall", () => {
+    const corner = BILLING_SHEET.topCorner;
+    expect(corner).toEqual({ topPt: 10.8, rightPt: 18, widthPt: 60, heightPt: 67.5 });
+    const rules = lines.filter((l) => l.includes(".bn-top-corner"));
+    expect(rules).toEqual([`.billing-paper .bn-top-corner { position: absolute; top: ${corner.topPt}pt; right: ${corner.rightPt}pt; width: ${corner.widthPt}pt; height: ${corner.heightPt}pt; }`]);
+    // The sample's three vertices, from the A4 page's top left (595.28 pt wide): (517.28, 10.8), (577.28, 10.8), (577.28, 78.3).
+    expect(595.28 - corner.rightPt - corner.widthPt).toBeCloseTo(517.28, 5);
+    expect(595.28 - corner.rightPt).toBeCloseTo(577.28, 5);
+    expect(corner.topPt + corner.heightPt).toBeCloseTo(78.3, 5);
+    // The sheet is the paper's full 210 mm width and starts at its top, so `right` / `top` from the sheet are the paper's.
+    expect(lines.find((l) => l.startsWith(".billing-paper .bn-sheet {"))).toContain("width: 210mm");
+  });
+
+  it("the picture row: the item row above gives up its rule, the picture row has it, the picture's cell starts where the description does", () => {
+    const rowRule = `.billing-paper .bn-items .bn-row { border-bottom: 1px solid #d5d5d5; }`;
+    const noRule = ".billing-paper .bn-items .bn-row-pic { border-bottom: 0; }";
+    const picRule = ".billing-paper .bn-items .bn-pic { border-bottom: 1px solid #d5d5d5; }";
+    expect(lines).toContain(rowRule);
+    expect(lines).toContain(noRule);
+    expect(lines).toContain(picRule);
+    // After `.bn-row`, so it wins at the same weight.
+    expect(at(noRule)).toBeGreaterThan(at(rowRule));
+    // The cell's padding: 4 px above, 5.7 px below, 5.33 px in from the left — AFTER the description column's padding, and the heavier selector.
+    const cell = lines.find((l) => l.includes(".bn-pic td") && l.includes("padding"));
+    expect(cell).toBeDefined();
+    expect(cell).toContain("padding: 4px 0 5.7px 5.33px");
+    const descriptionColumn = lines.findIndex((l) => l.startsWith(".billing-paper .bn-items td:nth-child(2) {"));
+    expect(descriptionColumn).toBeGreaterThanOrEqual(0);
+    expect(lines.indexOf(cell!)).toBeGreaterThan(descriptionColumn);
+    expect(cell).toContain("td:nth-child(2)");
+  });
+
+  it("the picture keeps its own shape: at most 40 mm × 32 mm, no object-fit (html2canvas ignores it)", () => {
+    const rules = lines.filter((l) => l.includes(".bn-pic-img"));
+    expect(rules).toEqual([".billing-paper .bn-pic-img { display: block; width: auto; height: auto; max-width: 40mm; max-height: 32mm; }"]);
+    expect(rules[0]).not.toContain("object-fit");
+  });
+
+  it("every new rule is scoped to the paper", () => {
+    for (const line of lines.filter((l) => /\.bn-(pic|row-pic|single|top-corner|sheet-last)/.test(l))) expect(line.trimStart(), line).toMatch(/^\.billing-paper/);
+  });
+
+  it("the new rules add no font size, no weight and no print-color-adjust, and use only the one rule colour", () => {
+    const rules = lines.filter((l) => /\.bn-(pic|row-pic|single|top-corner|sheet-last)/.test(l)).join("\n");
+    expect(rules).not.toContain("font-size");
+    expect(rules).not.toContain("font-weight");
+    expect(rules).not.toContain("print-color-adjust");
+    for (const c of rules.match(/#[0-9a-fA-F]{3,8}\b/g) ?? []) expect(c.toLowerCase()).toBe("#d5d5d5");
+  });
+
+  it("the print stylesheet (paperPrint.ts) is untouched, byte for byte", () => {
+    expect(crypto.createHash("sha256").update(PAPER_PRINT_CSS, "utf8").digest("hex")).toBe("b1dbcb9bc8237c62b6a88aeb72e1f4e6a90ebc88bd2e1f870dc4f0d13939d601");
   });
 });
