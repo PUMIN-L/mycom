@@ -53,13 +53,17 @@ interface ContextView {
 
 type Load = { status: "loading" } | { status: "error"; message: string } | ({ status: "ok" } & ContextView);
 
-/** A line being written: text as typed; `from` — the invoice line it came from (its discount follows the quantity). */
+/**
+ * A line being written: text as typed; `from` — the invoice line it came from (its discount follows the quantity).
+ * `description` — the line printed under the name on the paper (v62): the invoice line's, copied, and editable; "" for a typed line.
+ */
 interface LineDraft {
   key: number;
   from: { qty: number; discountSatang: number } | null;
   lineType: DocLineInput["lineType"];
   productId: string;
   name: string;
+  description: string;
   qty: string;
   unit: string;
   price: string;
@@ -81,6 +85,7 @@ function lineOf(d: LineDraft): DocLineInput {
     lineType: d.lineType,
     productId: d.productId,
     name: d.name.trim(),
+    description: d.description.trim(),
     qty: Number.isFinite(qty) ? qty : -1,
     unit: d.unit.trim(),
     unitPriceSatang,
@@ -104,6 +109,7 @@ function NewCreditNote() {
   const [load, setLoad] = useState<Load>({ status: "loading" });
   const [reasonCase, setReasonCase] = useState<string>(CREDIT_REASONS[0]);
   const [detail, setDetail] = useState("");
+  const [remark, setRemark] = useState("");
   const [issueDate, setIssueDate] = useState(bangkokDateString(new Date()));
   const [lines, setLines] = useState<LineDraft[]>([]);
   const [nextKey, setNextKey] = useState(1);
@@ -153,7 +159,7 @@ function NewCreditNote() {
   const { invoice, credit } = shownLoad;
 
   const reason = reasonCase === OTHER_REASON ? detail.trim() : detail.trim() ? `${reasonCase} — ${detail.trim()}` : reasonCase;
-  const input: CreditNoteInput = { invoiceId: invoice.id, issueDate, reason, lines: lines.map(lineOf) };
+  const input: CreditNoteInput = { invoiceId: invoice.id, issueDate, reason, remark: remark.trim(), lines: lines.map(lineOf) };
   const problems = creditNoteProblems(input, credit);
   const shown = attempted ? problems : { fields: {}, lines: {}, first: null };
   const totals = creditTotals(input, credit);
@@ -171,6 +177,7 @@ function NewCreditNote() {
         lineType: l.lineType,
         productId: l.productId,
         name: l.name,
+        description: l.description ?? "",
         qty: String(l.qty),
         unit: l.unit,
         price: formatSatang(l.unitPriceSatang),
@@ -180,7 +187,7 @@ function NewCreditNote() {
   };
   const addFree = () => {
     const service = invoice.lines.every((l) => l.lineType === "service");
-    setLines((ls) => [...ls, { key: nextKey, from: null, lineType: service ? "service" : "goods", productId: "", name: "", qty: "1", unit: "", price: "" }]);
+    setLines((ls) => [...ls, { key: nextKey, from: null, lineType: service ? "service" : "goods", productId: "", name: "", description: "", qty: "1", unit: "", price: "" }]);
     setNextKey((k) => k + 1);
   };
   const change = (key: number, patch: Partial<LineDraft>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
@@ -259,6 +266,13 @@ function NewCreditNote() {
           {shown.fields.reason && <p className="mt-1 text-sm text-red-600">{shown.fields.reason}</p>}
           <p className="mt-1 text-xs text-gray-500">พิมพ์บนใบลดหนี้ว่า: {reason || "—"}</p>
         </div>
+        <div className="md:col-span-2">
+          <label htmlFor="credit-remark" className={LABEL}>หมายเหตุ (ไม่บังคับ)</label>
+          <textarea id="credit-remark" className={FIELD} rows={3} maxLength={CREDIT_LIMITS.remark} value={remark} onChange={(e) => setRemark(e.target.value)}
+            aria-invalid={shown.fields.remark ? true : undefined} />
+          {shown.fields.remark && <p className="mt-1 text-sm text-red-600">{shown.fields.remark}</p>}
+          <p className="mt-1 text-xs text-gray-500">พิมพ์ใต้สาเหตุในใบลดหนี้</p>
+        </div>
       </section>
 
       <section className="bg-white rounded-2xl border border-gray-200 p-5 space-y-3" aria-labelledby="credit-lines">
@@ -298,6 +312,9 @@ function NewCreditNote() {
                       <td className="py-2 pr-2">
                         <input aria-label={`ชื่อรายการที่ ${i + 1}`} className={FIELD} value={d.name} onChange={(e) => change(d.key, { name: e.target.value })} aria-invalid={p.name ? true : undefined} />
                         {p.name && <p className="mt-1 text-xs text-red-600">{p.name}</p>}
+                        {/* A textarea, not a one-line input: the invoice's description keeps its line breaks (an input would strip them). */}
+                        <textarea aria-label={`คำอธิบายรายการที่ ${i + 1}`} rows={2} maxLength={1000} className={`${FIELD} mt-1 text-xs`} value={d.description}
+                          onChange={(e) => change(d.key, { description: e.target.value })} placeholder="คำอธิบาย (บรรทัดใต้ชื่อ — ไม่บังคับ)" />
                         {d.from && d.from.discountSatang > 0 && <p className="mt-1 text-xs text-gray-500">หักส่วนลดของรายการตามสัดส่วนจำนวน</p>}
                       </td>
                       <td className="py-2 pr-2">

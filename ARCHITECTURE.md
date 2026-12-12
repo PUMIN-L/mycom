@@ -2335,7 +2335,8 @@ see "The old /billing is removed" below). Files:
     name. It goes wherever a line is copied: a PO's lines onto its delivery invoice
     (`deliveryLinesOf`), a typed note's items onto the invoice made from it
     (`invoiceSeedFromBillingNote`), a quotation item's "รายละเอียด / สเปค" onto the PO made
-    from it (`orderSeedFromQuotation`). A credit note's lines have none (its paper is unchanged).
+    from it (`orderSeedFromQuotation`), and a credit note's picked line (from the invoice's own, editable —
+    see "Credit notes" below; a typed credit-note line starts empty).
     Printed as the paper row's `detailLines`: on the invoice, the description and then the
     "S/N: …" line; on the billing note, the description of each billed invoice's item
     (`paperOf` reads it with the lines) and of a typed note's own item. A description changed
@@ -2701,6 +2702,19 @@ see "The old /billing is removed" below). Files:
     what §86/10 asks: the original invoice's number, date and value
     (`refValueSatang` — the value less earlier credit notes, kept at issue),
     the correct value, the difference and the VAT on it, and why.
+    **Description and หมายเหตุ (owner, 2026-12-12: the FlowAccount credit-note
+    sample)**: a credit-note line's `description` (v62) is copied from the
+    invoice line it was picked from (the editor's "คำอธิบายรายการที่ n" box, a
+    `<textarea>` so its line breaks survive; editable; a typed line starts
+    empty) and stored by `replaceLines` like an invoice's. **Schema v63**:
+    `acc_documents.remark VARCHAR(1000) NOT NULL DEFAULT ''` (`AccDocument.remark`,
+    `CREDIT_LIMITS.remark` = 1000, `CreditNoteInput.remark`, the editor's
+    "หมายเหตุ (ไม่บังคับ)" box) is the free หมายเหตุ printed under the reason — `note`
+    stays the REASON ("สาเหตุ: …"), nothing was moved; '' = none (the debit
+    note will use `remark` too). `GET documents/[id]` of a CN also answers
+    `paper` (ผู้ขาย and the customer's usual WHT rate, as an INV's and an RE's)
+    and `creditOf.creditDays` (the invoice's เครดิต — number or null) for the
+    paper.
   - **The invoice keeps what its issued credit notes took off it**
     (`creditedSatang` / `creditedVatSatang`, v54) — a cache with ONE writer,
     `recomputeCreditedTx`, a full re-sum like `paidSatang` (issue, void and

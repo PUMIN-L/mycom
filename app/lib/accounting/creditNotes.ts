@@ -173,7 +173,9 @@ export async function issueCreditNote(input: CreditNoteInput, actor: Actor): Pro
       refValueSatang: invoice.vatBaseSatang - credited.baseSatang,
       customerPoNo: invoice.customerPoNo,
       projectName: invoice.projectName,
+      // The reason stays in `note`; the หมายเหตุ printed under it is its own column (v63).
       note: input.reason,
+      remark: input.remark,
       relatedDocId: invoice.id,
       issuedAt: now,
       issuedBy: actor.username,

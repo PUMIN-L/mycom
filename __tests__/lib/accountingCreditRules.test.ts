@@ -52,7 +52,7 @@ const INVOICE: CreditInvoice = {
   creditedBaseSatang: 0,
   paidSatang: 0,
 };
-const INPUT: CreditNoteInput = { invoiceId: "inv1", issueDate: "2026-11-19", reason: CREDIT_REASONS[0], lines: [line()] };
+const INPUT: CreditNoteInput = { invoiceId: "inv1", issueDate: "2026-11-19", reason: CREDIT_REASONS[0], remark: "", lines: [line()] };
 
 describe("owedSatang / refundDueSatang / effectiveInvoice", () => {
   it("takes what credit notes took off before what was paid", () => {
@@ -105,7 +105,32 @@ describe("cleanCreditNoteInput", () => {
 
   it("keeps one character too many of the reason, so the check can say it is too long; nothing sent is nothing", () => {
     expect(cleanCreditNoteInput({ reason: "ก".repeat(900) }).reason).toHaveLength(CREDIT_LIMITS.reason + 1);
-    expect(cleanCreditNoteInput(null)).toEqual({ invoiceId: "", issueDate: "", reason: "", lines: [] });
+    expect(cleanCreditNoteInput(null)).toEqual({ invoiceId: "", issueDate: "", reason: "", remark: "", lines: [] });
+  });
+
+  // v63: the หมายเหตุ printed under the reason (the owner's FlowAccount sample) — a field of its own, `note` stays the reason.
+  it("keeps the หมายเหตุ, trimmed — none sent is none", () => {
+    expect(cleanCreditNoteInput({ remark: "  ส่งคืนสินค้าทางไปรษณีย์  " }).remark).toBe("ส่งคืนสินค้าทางไปรษณีย์");
+    expect(cleanCreditNoteInput({}).remark).toBe("");
+    expect(cleanCreditNoteInput({ remark: 42 }).remark).toBe("42");
+    expect(cleanCreditNoteInput({ remark: { x: 1 } }).remark).toBe("");
+  });
+
+  it("allows 1,000 characters of it, and keeps one too many so the check can say it is too long", () => {
+    expect(CREDIT_LIMITS.remark).toBe(1000);
+    expect(cleanCreditNoteInput({ remark: "ก".repeat(CREDIT_LIMITS.remark) }).remark).toHaveLength(CREDIT_LIMITS.remark);
+    expect(cleanCreditNoteInput({ remark: "ก".repeat(2000) }).remark).toHaveLength(CREDIT_LIMITS.remark + 1);
+  });
+
+  it("keeps each line's description — the line under its name on the paper — trimmed, its own line break kept", () => {
+    const clean = cleanCreditNoteInput({
+      lines: [
+        { ...line(), description: "  เครื่อง Thickness\n0.001 ความละเอียด  " },
+        { ...line() },
+      ],
+    });
+    expect(clean.lines[0].description).toBe("เครื่อง Thickness\n0.001 ความละเอียด");
+    expect(clean.lines[1].description).toBe("");
   });
 });
 
@@ -122,6 +147,31 @@ describe("creditNoteProblems", () => {
   it("asks why, within its length", () => {
     expect(creditNoteProblems({ ...INPUT, reason: "" }, INVOICE).first).toBe("กรุณาระบุเหตุที่ลดหนี้");
     expect(creditNoteProblems({ ...INPUT, reason: "ก".repeat(CREDIT_LIMITS.reason + 1) }, INVOICE).fields.reason).toBe(`เหตุผลยาวเกิน ${CREDIT_LIMITS.reason} ตัวอักษร`);
+  });
+
+  it("a หมายเหตุ within its length — or none — is fine; one too long is named, and it blocks nothing else", () => {
+    expect(creditNoteProblems({ ...INPUT, remark: "" }, INVOICE).fields.remark).toBeUndefined();
+    expect(creditNoteProblems({ ...INPUT, remark: "ก".repeat(CREDIT_LIMITS.remark) }, INVOICE)).toEqual({ fields: {}, lines: {}, first: null });
+    const tooLong = creditNoteProblems({ ...INPUT, remark: "ก".repeat(CREDIT_LIMITS.remark + 1) }, INVOICE);
+    expect(tooLong.fields.remark).toBe(`หมายเหตุยาวเกิน ${CREDIT_LIMITS.remark} ตัวอักษร`);
+    expect(tooLong.first).toBe(`หมายเหตุยาวเกิน ${CREDIT_LIMITS.remark} ตัวอักษร`);
+    // The other checks still run beside it: a missing line and a missing reason are told as well.
+    const all = creditNoteProblems({ ...INPUT, reason: "", lines: [], remark: "ก".repeat(CREDIT_LIMITS.remark + 1) }, INVOICE);
+    expect(all.fields.remark).toBeDefined();
+    expect(all.fields.reason).toBe("กรุณาระบุเหตุที่ลดหนี้");
+    expect(all.fields.lines).toBe("กรุณาเพิ่มรายการที่ลดหนี้อย่างน้อย 1 รายการ");
+  });
+
+  it("tells the หมายเหตุ after the reason and before the lines", () => {
+    const long = "ก".repeat(CREDIT_LIMITS.remark + 1);
+    expect(creditNoteProblems({ ...INPUT, reason: "", remark: long }, INVOICE).first).toBe("กรุณาระบุเหตุที่ลดหนี้");
+    expect(creditNoteProblems({ ...INPUT, issueDate: "", remark: long }, INVOICE).first).toBe("กรุณาเลือกวันที่ใบลดหนี้");
+    expect(creditNoteProblems({ ...INPUT, lines: [], remark: long }, INVOICE).first).toBe(`หมายเหตุยาวเกิน ${CREDIT_LIMITS.remark} ตัวอักษร`);
+  });
+
+  it("a line's description needs nothing of the checks (it is optional text)", () => {
+    expect(creditNoteProblems({ ...INPUT, lines: [line({ description: "" })] }, INVOICE).first).toBeNull();
+    expect(creditNoteProblems({ ...INPUT, lines: [line({ description: "0.001 ความละเอียด" })] }, INVOICE).first).toBeNull();
   });
 
   it("asks for at least one line, each with a name, a quantity and a price", () => {

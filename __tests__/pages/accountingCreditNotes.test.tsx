@@ -132,7 +132,88 @@ describe("writing a credit note", () => {
       invoiceId: "inv1",
       issueDate: "2026-11-19",
       reason: "รับคืนสินค้า เนื่องจากชำรุดเสียหาย / ไม่ตรงตามตัวอย่างหรือคำพรรณนา — เครื่อง 1 เครื่อง",
-      lines: [{ lineType: "goods", productId: "p1", name: "เครื่องวัดความดัน", qty: 1, unit: "เครื่อง", unitPriceSatang: 100000, discountSatang: 0, isMachine: false, serials: "", warrantyMonths: null }],
+      remark: "",
+      lines: [{ lineType: "goods", productId: "p1", name: "เครื่องวัดความดัน", description: "", qty: 1, unit: "เครื่อง", unitPriceSatang: 100000, discountSatang: 0, isMachine: false, serials: "", warrantyMonths: null }],
+    });
+  });
+
+  // v63: a line's description (the second line under its name on the paper) and the หมายเหตุ under the reason.
+  describe("the description under each item, and the หมายเหตุ", () => {
+    const DESCRIBED = "เครื่อง Thickness\n0.001 ความละเอียด";
+    const withDescribedInvoice = () => {
+      override = (path) =>
+        path === "/api/accounting/credit-notes/context"
+          ? json({ invoice: { ...INVOICE, lines: [{ ...LINE, description: DESCRIBED }] }, credit: CREDIT, creditNotes: [], refundDueSatang: 0 })
+          : undefined;
+    };
+
+    it("a line taken from the invoice starts with that invoice line's description, line break and all", async () => {
+      withDescribedInvoice();
+      fireEvent.click(await loaded());
+      const box = screen.getByLabelText("คำอธิบายรายการที่ 1");
+      expect(box).toHaveValue(DESCRIBED);
+      expect(box).toHaveAttribute("maxlength", "1000");
+      expect(box).toHaveAttribute("placeholder", "คำอธิบาย (บรรทัดใต้ชื่อ — ไม่บังคับ)");
+    });
+
+    it("an invoice line that has none starts with an empty one; a line typed in starts empty too", async () => {
+      fireEvent.click(await loaded());
+      expect(screen.getByLabelText("คำอธิบายรายการที่ 1")).toHaveValue("");
+      fireEvent.click(screen.getByRole("button", { name: "+ พิมพ์รายการเอง (ลดราคา)" }));
+      expect(screen.getByLabelText("คำอธิบายรายการที่ 2")).toHaveValue("");
+    });
+
+    it("sends the description as edited, and the หมายเหตุ — trimmed — beside the reason", async () => {
+      withDescribedInvoice();
+      fireEvent.click(await loaded());
+      fireEvent.change(screen.getByLabelText("จำนวนรายการที่ 1"), { target: { value: "1" } });
+      fireEvent.change(screen.getByLabelText("คำอธิบายรายการที่ 1"), { target: { value: "  เครื่อง Thickness รุ่นใหม่  " } });
+      fireEvent.change(screen.getByLabelText("หมายเหตุ (ไม่บังคับ)"), { target: { value: "  ส่งคืนทางไปรษณีย์  " } });
+      fireEvent.click(screen.getByRole("button", { name: "ออกใบลดหนี้" }));
+      fireEvent.click(within(screen.getByRole("dialog", { name: "ออกใบลดหนี้?" })).getByRole("button", { name: "ยืนยันออกใบลดหนี้" }));
+      await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/accounting/credit-notes/cn1"));
+      const body = bodyOf("/api/accounting/credit-notes", "POST");
+      expect(body.lines[0].description).toBe("เครื่อง Thickness รุ่นใหม่");
+      expect(body.remark).toBe("ส่งคืนทางไปรษณีย์");
+      // The reason is its own: the หมายเหตุ is never folded into it.
+      expect(body.reason).toBe("รับคืนสินค้า เนื่องจากชำรุดเสียหาย / ไม่ตรงตามตัวอย่างหรือคำพรรณนา");
+    });
+
+    it("sends the invoice line's description as it came when nothing was changed", async () => {
+      withDescribedInvoice();
+      fireEvent.click(await loaded());
+      fireEvent.click(screen.getByRole("button", { name: "ออกใบลดหนี้" }));
+      fireEvent.click(within(screen.getByRole("dialog", { name: "ออกใบลดหนี้?" })).getByRole("button", { name: "ยืนยันออกใบลดหนี้" }));
+      await waitFor(() => expect(router.replace).toHaveBeenCalled());
+      expect(bodyOf("/api/accounting/credit-notes", "POST").lines[0].description).toBe(DESCRIBED);
+    });
+
+    it("the หมายเหตุ box sits under the reason, says where it prints, and holds up to 1,000 characters", async () => {
+      await loaded();
+      const box = screen.getByLabelText("หมายเหตุ (ไม่บังคับ)");
+      expect(box.id).toBe("credit-remark");
+      expect(box.tagName).toBe("TEXTAREA");
+      expect(box).toHaveAttribute("maxlength", "1000");
+      expect(screen.getByText("พิมพ์ใต้สาเหตุในใบลดหนี้")).toBeInTheDocument();
+      // After the reason's own box ("รายละเอียดเพิ่ม"), in the same section.
+      const detail = screen.getByLabelText(/รายละเอียดเพิ่ม/);
+      expect(detail.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it("a หมายเหตุ that is too long stops it, and says so under the box", async () => {
+      fireEvent.click(await loaded());
+      fireEvent.change(screen.getByLabelText("หมายเหตุ (ไม่บังคับ)"), { target: { value: "ก".repeat(1001) } });
+      fireEvent.click(screen.getByRole("button", { name: "ออกใบลดหนี้" }));
+      expect(screen.getByText("หมายเหตุยาวเกิน 1000 ตัวอักษร")).toBeInTheDocument();
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(calls("/api/accounting/credit-notes", "POST")).toHaveLength(0);
+    });
+
+    it("an empty หมายเหตุ is no problem — and says nothing under the box", async () => {
+      fireEvent.click(await loaded());
+      fireEvent.click(screen.getByRole("button", { name: "ออกใบลดหนี้" }));
+      expect(screen.getByRole("dialog", { name: "ออกใบลดหนี้?" })).toBeInTheDocument();
+      expect(screen.queryByText(/หมายเหตุยาวเกิน/)).not.toBeInTheDocument();
     });
   });
 

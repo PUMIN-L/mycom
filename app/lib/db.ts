@@ -13,7 +13,7 @@ import { repairTruncatedRichText } from "./sanitizeHtml";
 // did not lower the 33 already written to `settings`, so the next change to
 // reuse 33 was skipped entirely and its tables were never created in
 // production. Reverting a migration means moving FORWARD to a new number.
-const SCHEMA_VERSION = 62;
+const SCHEMA_VERSION = 63;
 
 type DbPool = ReturnType<typeof mysql.createPool>;
 
@@ -1958,6 +1958,21 @@ async function bootstrapSchemaOnce(): Promise<void> {
       }
     }
 
+    // ── v63: a document's own หมายเหตุ (the owner, 2026-12-12) ─────────────
+    // The owner's FlowAccount credit-note sample prints "สาเหตุ: <the reason>",
+    // a blank line, then a separate free note. `note` stays the reason of a
+    // credit note (nothing is moved); `remark` is that free note — '' = none.
+    // The debit note will use it too.
+    for (const statement of [
+      "ALTER TABLE acc_documents ADD COLUMN IF NOT EXISTS remark VARCHAR(1000) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT ''",
+    ]) {
+      try {
+        await connection.query(statement);
+      } catch (error) {
+        if (!isBenignSchemaError(error)) throw error;
+      }
+    }
+
     // ── Seed default admin user ────────────────────────────────────────────
     // Credentials come from the environment, never from source. If
     // ADMIN_PASSWORD is unset we skip the seed instead of creating a weak
@@ -2500,6 +2515,7 @@ async function createAccountingTables(connection: mysql.PoolConnection): Promise
         customerPoNo VARCHAR(100) ${TEXT} NOT NULL DEFAULT '',
         projectName VARCHAR(255) ${TEXT} NOT NULL DEFAULT '',
         note VARCHAR(1000) ${TEXT} NOT NULL DEFAULT '',
+        remark VARCHAR(1000) ${TEXT} NOT NULL DEFAULT '',
         quotationId VARCHAR(36) DEFAULT NULL,
         salesOrderId VARCHAR(36) DEFAULT NULL,
         relatedDocId VARCHAR(36) DEFAULT NULL,

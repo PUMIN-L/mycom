@@ -94,6 +94,30 @@ describe("/api/accounting/credit-notes", () => {
     expect(input).toMatchObject({ invoiceId: "inv1", issueDate: "2026-11-19", reason: "รับคืนสินค้า" });
     expect(input.lines[0]).toMatchObject({ isMachine: false, serials: "", sourceLineId: "" });
   });
+
+  // v63: the หมายเหตุ under the reason and each line's description reach the store, cleaned.
+  it("passes the หมายเหตุ (trimmed) and each line's description on to the store", async () => {
+    const res = await issue(
+      post("/api/accounting/credit-notes", {
+        invoiceId: "inv1",
+        issueDate: "2026-11-19",
+        reason: "รับคืนสินค้า",
+        remark: "  ส่งคืนทางไปรษณีย์  ",
+        lines: [
+          { lineType: "goods", productId: "p1", name: "เครื่องวัดความดัน", description: "  เครื่อง Thickness\n0.001 ความละเอียด  ", qty: 1, unit: "เครื่อง", unitPriceSatang: 100000, discountSatang: 0 },
+        ],
+      })
+    );
+    expect(res.status).toBe(201);
+    const [input] = vi.mocked(credits.issueCreditNote).mock.calls[0];
+    expect(input.remark).toBe("ส่งคืนทางไปรษณีย์");
+    expect(input.lines[0].description).toBe("เครื่อง Thickness\n0.001 ความละเอียด");
+  });
+
+  it("a body with no หมายเหตุ reaches the store with an empty one", async () => {
+    await issue(post("/api/accounting/credit-notes", { invoiceId: "inv1", issueDate: "2026-11-19", reason: "รับคืนสินค้า", lines: [] }));
+    expect(vi.mocked(credits.issueCreditNote).mock.calls[0][0].remark).toBe("");
+  });
 });
 
 describe("/api/accounting/credit-notes/context", () => {

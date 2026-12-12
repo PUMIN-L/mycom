@@ -238,6 +238,32 @@ describe("a line's description (v62 — the second line printed under its name)"
   });
 });
 
+describe("a document's หมายเหตุ (v63 — `remark`, printed on a credit note under its reason)", () => {
+  it("reads it back as text: the stored text, and '' for an empty, NULL or missing one (an older document)", async () => {
+    for (const [stored, expected] of [["ส่งคืนทางไปรษณีย์", "ส่งคืนทางไปรษณีย์"], ["", ""], [null, ""], [undefined, ""]] as const) {
+      vi.mocked(query).mockImplementation(router([
+        [/FROM acc_documents WHERE id/, () => [{ ...DOC_ROW, remark: stored }]],
+        [/FROM acc_document_lines/, () => [LINE_ROW]],
+      ]) as never);
+      conn.query.mockResolvedValue([{}, []]);
+      const doc = await createInvoiceDraft(INPUT, actor);
+      expect(doc.remark).toBe(expected);
+    }
+  });
+
+  it("an invoice draft writes none of it — only a credit note has one, and `note` is never touched by it", async () => {
+    vi.mocked(query).mockImplementation(router([
+      [/FROM acc_documents WHERE id/, () => [DOC_ROW]],
+      [/FROM acc_document_lines/, () => [LINE_ROW]],
+    ]) as never);
+    conn.query.mockResolvedValue([{}, []]);
+    await createInvoiceDraft(INPUT, actor);
+    const insert = vi.mocked(conn.query).mock.calls.find(([sql]) => String(sql).startsWith("INSERT INTO acc_documents"))!;
+    const cols = String(insert[0]).match(/\(([^)]+)\) VALUES/)![1].split(", ");
+    expect(cols).not.toContain("remark");
+  });
+});
+
 describe("updateInvoiceDraft", () => {
   it("refuses to change an issued document", async () => {
     conn.query.mockImplementation(router([[/FOR UPDATE/, () => [{ status: "issued", updatedAt: "x" }]]]));

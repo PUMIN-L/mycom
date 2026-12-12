@@ -85,7 +85,7 @@ const INVOICE = {
   salespersonId: "sp1", buyerName: "บริษัท เอ จำกัด", buyerAddress: "1 ถนนงามวงศ์วาน", buyerTaxId: "0107537000114", buyerBranch: "00000", customerPoNo: "PO-77",
   projectName: "", salesRecordId: "sale-1", lines: [line({ qty: 2 })],
 };
-const INPUT: CreditNoteInput = { invoiceId: "inv1", issueDate: "2026-11-19", reason: "รับคืนสินค้า เนื่องจากชำรุด", lines: [line()] };
+const INPUT: CreditNoteInput = { invoiceId: "inv1", issueDate: "2026-11-19", reason: "รับคืนสินค้า เนื่องจากชำรุด", remark: "", lines: [line()] };
 
 /** The transaction's answers: the invoice under its lock, its live payments, its sale. */
 const txDb = (over: { inv?: Record<string, unknown> | null; paid?: number; sale?: Record<string, unknown> | null } = {}) =>
@@ -179,6 +179,37 @@ describe("issueCreditNote", () => {
     const audits = vi.mocked(writeAudit).mock.calls.map(([, a]) => [a.action, a.docNo, a.detail]);
     expect(audits[0]).toEqual(["doc.issue", "CN2026110001", expect.stringContaining("ออกใบลดหนี้ · บริษัท เอ จำกัด · 1,070.00 บาท · ของใบแจ้งหนี้ INV2026110001")]);
     expect(audits[1]).toEqual(["doc.update", "INV2026110001", "ลดหนี้ 1,070.00 บาท (ใบลดหนี้ CN2026110001)"]);
+  });
+
+  // v63: the paper prints "สาเหตุ: <the reason>", then the หมายเหตุ apart — two columns, two sources.
+  it("keeps the reason in `note` and the หมายเหตุ in `remark` — each as given, none moved into the other", async () => {
+    txDb();
+    await issueCreditNote({ ...INPUT, remark: "ลูกค้าส่งคืนทางไปรษณีย์ วันที่ 5" }, actor);
+    const row = inserted();
+    expect(row("note")).toBe("รับคืนสินค้า เนื่องจากชำรุด");
+    expect(row("remark")).toBe("ลูกค้าส่งคืนทางไปรษณีย์ วันที่ 5");
+  });
+
+  it("writes an empty หมายเหตุ as '' (the column is NOT NULL), and nothing of it into the reason", async () => {
+    txDb();
+    await issueCreditNote(INPUT, actor);
+    expect(inserted()("remark")).toBe("");
+    expect(inserted()("note")).toBe("รับคืนสินค้า เนื่องจากชำรุด");
+  });
+
+  it("refuses a หมายเหตุ that is too long, before touching anything", async () => {
+    await expect(issueCreditNote({ ...INPUT, remark: "ก".repeat(1001) }, actor)).rejects.toMatchObject({ status: 400, message: "หมายเหตุยาวเกิน 1000 ตัวอักษร" });
+    expect(conn.query).not.toHaveBeenCalled();
+  });
+
+  it("stores each line with its own description — the line under its name on the paper", async () => {
+    txDb();
+    const lines = [line({ description: "เครื่อง Thickness\n0.001 ความละเอียด" }), line({ name: "ค่าติดตั้ง", lineType: "service", productId: "", description: "" })];
+    await issueCreditNote({ ...INPUT, lines }, actor);
+    expect(replaceLines).toHaveBeenCalledWith(conn, expect.any(String), [
+      expect.objectContaining({ name: "เครื่องวัดความดัน", description: "เครื่อง Thickness\n0.001 ความละเอียด" }),
+      expect.objectContaining({ name: "ค่าติดตั้ง", description: "" }),
+    ]);
   });
 
   it("prints the value it was set against less what earlier credit notes took", async () => {

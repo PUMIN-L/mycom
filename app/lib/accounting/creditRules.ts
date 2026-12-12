@@ -23,13 +23,18 @@ export const CREDIT_REASONS = [
 export interface CreditNoteInput {
   invoiceId: string;
   issueDate: string;
-  /** Why — printed on the paper (required). */
+  /** Why — printed on the paper (required). Stored in `acc_documents.note`. */
   reason: string;
-  /** What is taken off: items taken back, or a value cut — at the invoice's price mode and VAT rate. */
+  /** The หมายเหตุ printed under the reason (v63, `acc_documents.remark`) — free text, "" = none. */
+  remark: string;
+  /**
+   * What is taken off: items taken back, or a value cut — at the invoice's price mode and VAT rate. A line's
+   * `description` (v62) is the line printed under its name, copied from the invoice line and editable.
+   */
   lines: DocLineInput[];
 }
 
-export const CREDIT_LIMITS = { reason: 500, voidReason: 300 } as const;
+export const CREDIT_LIMITS = { reason: 500, remark: 1000, voidReason: 300 } as const;
 
 const text = (v: unknown, max: number) => (typeof v === "string" || typeof v === "number" ? String(v) : "").trim().slice(0, max);
 
@@ -40,6 +45,7 @@ export function cleanCreditNoteInput(raw: unknown): CreditNoteInput {
     invoiceId: text(b.invoiceId, 36),
     issueDate: text(b.issueDate, 10),
     reason: text(b.reason, CREDIT_LIMITS.reason + 1),
+    remark: text(b.remark, CREDIT_LIMITS.remark + 1),
     // Nothing of a PO's delivery either: a credit note takes value off, it delivers nothing.
     lines: cleanInvoiceInput({ lines: b.lines }).lines.map((l) => ({ ...l, isMachine: false, serials: "", warrantyMonths: null, sourceLineId: "" })),
   };
@@ -89,7 +95,7 @@ export function creditValues(invoice: Pick<CreditInvoice, "vatBaseSatang" | "cre
 }
 
 export type CreditProblems = {
-  fields: Partial<Record<"issueDate" | "reason" | "lines" | "total", string>>;
+  fields: Partial<Record<"issueDate" | "reason" | "remark" | "lines" | "total", string>>;
   lines: InvoiceProblems["lines"];
   first: string | null;
 };
@@ -101,6 +107,8 @@ export function creditNoteProblems(input: CreditNoteInput, invoice: CreditInvoic
   else if (input.issueDate < invoice.issueDate) fields.issueDate = "วันที่ใบลดหนี้ต้องไม่ก่อนวันที่ใบแจ้งหนี้";
   if (!input.reason) fields.reason = "กรุณาระบุเหตุที่ลดหนี้";
   else if (input.reason.length > CREDIT_LIMITS.reason) fields.reason = `เหตุผลยาวเกิน ${CREDIT_LIMITS.reason} ตัวอักษร`;
+  // The หมายเหตุ is optional; only its length is checked, and nothing else waits on it.
+  if (input.remark.length > CREDIT_LIMITS.remark) fields.remark = `หมายเหตุยาวเกิน ${CREDIT_LIMITS.remark} ตัวอักษร`;
   // The lines follow an invoice's own rules (a name, a quantity, a price).
   const asInvoice = invoiceProblems(
     {
@@ -122,7 +130,7 @@ export function creditNoteProblems(input: CreditNoteInput, invoice: CreditInvoic
     }
   }
   const first =
-    (["issueDate", "reason", "lines"] as const).map((k) => fields[k]).find(Boolean) ??
+    (["issueDate", "reason", "remark", "lines"] as const).map((k) => fields[k]).find(Boolean) ??
     Object.values(asInvoice.lines).flatMap((p) => Object.values(p)).find(Boolean) ??
     fields.total ??
     null;

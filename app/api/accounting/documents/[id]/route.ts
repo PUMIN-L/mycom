@@ -16,6 +16,8 @@ type Ctx = { params: Promise<{ id: string }> };
 // records and the invoice it pays (`receipt`, with `pays`: the documents it pays, for its paper's table) — it
 // prints both. An invoice and a receipt also bring `paper`: the salesperson's name and the customer's usual
 // withholding rate, which their papers print (the document holds neither; the receipt's paper uses the name only).
+// A credit note brings `paper` too (ผู้ขาย and the WHT column of its paper), and its `creditOf` carries the invoice's
+// credit days (the paper's เครดิต) — null when the invoice has none to give.
 export const GET = withRoute("โหลดเอกสารไม่สำเร็จ", async (_request: NextRequest, { params }: Ctx) => {
   await requireAccountingUser();
   const { id } = await params;
@@ -30,8 +32,8 @@ export const GET = withRoute("โหลดเอกสารไม่สำเ�
   const creditOf = doc.docType === "CN" && doc.relatedDocId ? await getAccDocument(doc.relatedDocId) : null;
   // An invoice made from a billing note of typed items (a draft too): which note — the page links back to it.
   const madeFrom = doc.docType === "INV" && doc.relatedDocId ? await getAccDocument(doc.relatedDocId) : null;
-  // An invoice's and a receipt's paper: ผู้ขาย and the customer's usual withholding rate.
-  const paper = doc.docType === "INV" || doc.docType === "RE" ? await invoicePaperExtras(doc) : null;
+  // An invoice's, a receipt's and a credit note's paper: ผู้ขาย and the customer's usual withholding rate.
+  const paper = doc.docType === "INV" || doc.docType === "RE" || doc.docType === "CN" ? await invoicePaperExtras(doc) : null;
   return noStoreJson({
     document: doc,
     seller,
@@ -40,7 +42,17 @@ export const GET = withRoute("โหลดเอกสารไม่สำเ�
     ...(receipt ? { receipt } : {}),
     ...(billingNotes.length > 0 ? { billingNotes } : {}),
     ...(credit ? { credit: { creditNotes: credit.creditNotes, refundDueSatang: credit.refundDueSatang } } : {}),
-    ...(creditOf ? { creditOf: { id: creditOf.id, docNo: creditOf.docNo, issueDate: creditOf.issueDate, isTaxInvoice: creditOf.isTaxInvoice } } : {}),
+    ...(creditOf
+      ? {
+          creditOf: {
+            id: creditOf.id,
+            docNo: creditOf.docNo,
+            issueDate: creditOf.issueDate,
+            isTaxInvoice: creditOf.isTaxInvoice,
+            creditDays: typeof creditOf.creditDays === "number" ? creditOf.creditDays : null,
+          },
+        }
+      : {}),
     ...(madeFrom?.docType === "BN" ? { fromBillingNote: { id: madeFrom.id, docNo: madeFrom.docNo } } : {}),
   });
 });

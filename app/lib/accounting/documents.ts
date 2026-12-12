@@ -86,6 +86,11 @@ export interface AccDocument {
   customerPoNo: string;
   projectName: string;
   note: string;
+  /**
+   * The หมายเหตุ printed under a credit note's reason (v63): its own free note — `note` stays the reason. Always a
+   * string here: '' when the document has none (every other document, and an older row).
+   */
+  remark: string;
   quotationId: string | null;
   salesOrderId: string | null;
   relatedDocId: string | null;
@@ -199,6 +204,7 @@ function rowToDoc(r: RowDataPacket, lines: AccDocumentLine[]): AccDocument {
     customerPoNo: str(r.customerPoNo),
     projectName: str(r.projectName),
     note: str(r.note),
+    remark: str(r.remark),
     quotationId: strOrNull(r.quotationId),
     salesOrderId: strOrNull(r.salesOrderId),
     relatedDocId: strOrNull(r.relatedDocId),

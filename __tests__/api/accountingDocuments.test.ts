@@ -118,7 +118,21 @@ describe("GET /api/accounting/documents/[id]", () => {
     expect(body.creditOf).toBeUndefined();
   });
 
-  it("a credit note brings the invoice it was set against", async () => {
+  // The credit note's paper prints เครดิต from the invoice it is set against (the owner's FlowAccount sample), so `creditOf` carries it.
+  it("a credit note brings the invoice it was set against — with that invoice's credit days", async () => {
+    vi.mocked(docs.getAccDocument).mockImplementation(async (id: string) =>
+      (id === "cn1"
+        ? { id: "cn1", docType: "CN", status: "issued", relatedDocId: "inv1", sellerVersionId: "v0" }
+        : { id: "inv1", docType: "INV", docNo: "INV2026110001", issueDate: "2026-11-01", isTaxInvoice: true, status: "issued", creditDays: 30 }) as never
+    );
+    vi.mocked(docs.deletionImpact).mockResolvedValue(impact("issued") as never);
+    const body = await (await getOne(req("/api/accounting/documents/cn1"), ctx("cn1"))).json();
+    expect(body.creditOf).toEqual({ id: "inv1", docNo: "INV2026110001", issueDate: "2026-11-01", isTaxInvoice: true, creditDays: 30 });
+    expect(creditContext).not.toHaveBeenCalled();
+    expect(body.credit).toBeUndefined();
+  });
+
+  it("an invoice with no credit days to give answers creditDays: null — never undefined", async () => {
     vi.mocked(docs.getAccDocument).mockImplementation(async (id: string) =>
       (id === "cn1"
         ? { id: "cn1", docType: "CN", status: "issued", relatedDocId: "inv1", sellerVersionId: "v0" }
@@ -126,9 +140,18 @@ describe("GET /api/accounting/documents/[id]", () => {
     );
     vi.mocked(docs.deletionImpact).mockResolvedValue(impact("issued") as never);
     const body = await (await getOne(req("/api/accounting/documents/cn1"), ctx("cn1"))).json();
-    expect(body.creditOf).toEqual({ id: "inv1", docNo: "INV2026110001", issueDate: "2026-11-01", isTaxInvoice: true });
-    expect(creditContext).not.toHaveBeenCalled();
-    expect(body.credit).toBeUndefined();
+    expect(body.creditOf).toHaveProperty("creditDays", null);
+  });
+
+  it("an invoice paid on the spot (0 credit days) answers 0 — kept apart from none", async () => {
+    vi.mocked(docs.getAccDocument).mockImplementation(async (id: string) =>
+      (id === "cn1"
+        ? { id: "cn1", docType: "CN", status: "issued", relatedDocId: "inv1", sellerVersionId: "v0" }
+        : { id: "inv1", docType: "INV", docNo: "INV2026110001", issueDate: "2026-11-01", isTaxInvoice: true, status: "issued", creditDays: 0 }) as never
+    );
+    vi.mocked(docs.deletionImpact).mockResolvedValue(impact("issued") as never);
+    const body = await (await getOne(req("/api/accounting/documents/cn1"), ctx("cn1"))).json();
+    expect(body.creditOf.creditDays).toBe(0);
   });
 });
 
@@ -154,13 +177,19 @@ describe("GET /api/accounting/documents/[id] — the invoice's paper extras", ()
     expect(body.paper).toEqual({ salespersonName: "", whtPercent: 0 });
   });
 
-  it("a credit note and a customer PO answer no paper, and nothing is read for one", async () => {
-    for (const docType of ["CN", "SO"]) {
-      vi.mocked(docs.invoicePaperExtras).mockClear();
-      const body = await read({ id: "x1", docType, status: "issued", salespersonId: "sp1", companyId: "co1", relatedDocId: null });
-      expect(body, docType).not.toHaveProperty("paper");
-      expect(docs.invoicePaperExtras, docType).not.toHaveBeenCalled();
-    }
+  it("a customer PO answers no paper, and nothing is read for one", async () => {
+    vi.mocked(docs.invoicePaperExtras).mockClear();
+    const body = await read({ id: "x1", docType: "SO", status: "issued", salespersonId: "sp1", companyId: "co1", relatedDocId: null });
+    expect(body).not.toHaveProperty("paper");
+    expect(docs.invoicePaperExtras).not.toHaveBeenCalled();
+  });
+
+  // The credit note's paper (the owner's FlowAccount sample, 2026-12-12) prints ผู้ขาย and the หัก ณ ที่จ่าย column, as an invoice's does.
+  it("a credit note answers it too: ผู้ขาย and the customer's usual withholding rate, read for its own salesperson and company", async () => {
+    vi.mocked(docs.invoicePaperExtras).mockResolvedValueOnce({ salespersonName: "Pumin Lomwong", whtPercent: 3 });
+    const body = await read({ id: "cn1", docType: "CN", status: "issued", salespersonId: "sp1", companyId: "co1", relatedDocId: null });
+    expect(docs.invoicePaperExtras).toHaveBeenCalledWith(expect.objectContaining({ salespersonId: "sp1", companyId: "co1" }));
+    expect(body.paper).toEqual({ salespersonName: "Pumin Lomwong", whtPercent: 3 });
   });
 
   // The receipt's paper (the owner's FlowAccount receipt sample, 2026-12-10) prints ผู้ขาย too — the name only.
