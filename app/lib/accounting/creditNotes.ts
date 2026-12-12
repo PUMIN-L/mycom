@@ -11,7 +11,7 @@ import { getSellerProfile } from "./settings";
 import { allocateProportionally, formatSatang, satangToBaht } from "./money";
 import { getAccDocument, likeEscape, replaceLines, type AccDocument } from "./documents";
 import { recomputePaidSatang } from "./paymentLedger";
-import { creditedOf, recomputeCreditedTx } from "./creditLedger";
+import { creditedOf, debitedOf, recomputeCreditedTx } from "./creditLedger";
 import { assertBankAccountUsable, insertPaymentTx } from "./payments";
 import { creditNoteProblems, creditReturnsGoods, creditTotals, refundDueSatang, type CreditInvoice, type CreditNoteInput, CREDIT_LIMITS } from "./creditRules";
 import { methodLabel, PAYMENT_LIMITS, type RefundMethod } from "./paymentRules";
@@ -23,9 +23,11 @@ import { methodLabel, PAYMENT_LIMITS, type RefundMethod } from "./paymentRules";
 // invoice. The invoice keeps what its issued credit notes took off it
 // (`creditedSatang` / `creditedVatSatang`) — a cache with one writer
 // (`recomputeCreditedTx`), re-summed like paidSatang — and everything that
-// asks what an invoice owes takes it off (total − credited − paid). The
-// dashboard's sales go down in the credit note's own month: a sale of
-// negative amounts in the same deal (`insertCreditSaleTx`).
+// asks what an invoice owes takes it off (total − credited + debited − paid —
+// its debit notes, v64, are added to the same invoice, so a credit note may
+// take off what a debit note added). The dashboard's sales go down in the
+// credit note's own month: a sale of negative amounts in the same deal
+// (`insertCreditSaleTx`).
 //
 // A credit note beyond what is still owed leaves the customer having paid too
 // much: a REFUND hands it back — a payment row of a negative amount (no
@@ -49,8 +51,12 @@ async function run(conn: Exec, sql: string, params: unknown[]): Promise<RowDataP
   return rows;
 }
 
-/** The invoice a credit note is set against, as the rules want it. */
-function creditInvoiceOf(inv: Pick<AccDocument, "issueDate" | "isTaxInvoice" | "priceMode" | "vatRate" | "totalSatang" | "vatSatang" | "vatBaseSatang" | "paidSatang">, credited: { totalSatang: number; baseSatang: number }): CreditInvoice {
+/** The invoice a credit note is set against, as the rules want it — with what its credit notes took off and its debit notes added. */
+function creditInvoiceOf(
+  inv: Pick<AccDocument, "issueDate" | "isTaxInvoice" | "priceMode" | "vatRate" | "totalSatang" | "vatSatang" | "vatBaseSatang" | "paidSatang">,
+  credited: { totalSatang: number; baseSatang: number },
+  debited: { totalSatang: number; baseSatang: number }
+): CreditInvoice {
   return {
     issueDate: inv.issueDate,
     isTaxInvoice: inv.isTaxInvoice,
@@ -61,6 +67,8 @@ function creditInvoiceOf(inv: Pick<AccDocument, "issueDate" | "isTaxInvoice" | "
     vatBaseSatang: inv.vatBaseSatang,
     creditedSatang: credited.totalSatang,
     creditedBaseSatang: credited.baseSatang,
+    debitedSatang: debited.totalSatang,
+    debitedBaseSatang: debited.baseSatang,
     paidSatang: inv.paidSatang,
   };
 }
@@ -81,6 +89,7 @@ export async function creditContext(invoiceId: string, loaded?: AccDocument): Pr
   const invoice = loaded ?? (await getAccDocument(invoiceId));
   if (!invoice || invoice.docType !== "INV" || invoice.status === "draft") return null;
   const credited = await creditedOf(null, invoiceId);
+  const debited = await debitedOf(null, invoiceId);
   const notes = await run(
     null,
     "SELECT id, docNo, status, issueDate, totalSatang FROM acc_documents WHERE relatedDocId = ? AND docType = 'CN' ORDER BY issueDate ASC, docNo ASC",
@@ -88,9 +97,9 @@ export async function creditContext(invoiceId: string, loaded?: AccDocument): Pr
   );
   return {
     invoice,
-    credit: creditInvoiceOf(invoice, credited),
+    credit: creditInvoiceOf(invoice, credited, debited),
     creditNotes: notes.map((r) => ({ id: String(r.id), docNo: strOrNull(r.docNo), status: str(r.status), issueDate: str(r.issueDate), totalSatang: num(r.totalSatang) })),
-    refundDueSatang: refundDueSatang({ totalSatang: invoice.totalSatang, creditedSatang: credited.totalSatang, paidSatang: invoice.paidSatang }),
+    refundDueSatang: refundDueSatang({ totalSatang: invoice.totalSatang, creditedSatang: credited.totalSatang, debitedSatang: invoice.debitedSatang, paidSatang: invoice.paidSatang }),
   };
 }
 
@@ -128,7 +137,7 @@ export async function issueCreditNote(input: CreditNoteInput, actor: Actor): Pro
   const invoice = await getAccDocument(input.invoiceId);
   if (!invoice || invoice.docType !== "INV") throw new ApiError(404, "ไม่พบใบแจ้งหนี้นี้");
   if (invoice.status !== "issued") throw new ApiError(409, invoice.status === "void" ? "ใบแจ้งหนี้นี้ถูกยกเลิกแล้ว — ออกใบลดหนี้ไม่ได้" : "ออกใบแจ้งหนี้ก่อนจึงจะลดหนี้ได้");
-  const before = creditNoteProblems(input, creditInvoiceOf(invoice, await creditedOf(null, invoice.id)));
+  const before = creditNoteProblems(input, creditInvoiceOf(invoice, await creditedOf(null, invoice.id), await debitedOf(null, invoice.id)));
   if (before.first) throw new ApiError(400, before.first);
   const { versionId } = await getSellerProfile();
   if (!versionId) throw new ApiError(409, "ยังไม่ได้ตั้งข้อมูลบริษัทสำหรับพิมพ์บนเอกสาร — ไปที่ ตั้งค่าบัญชี ก่อน");
@@ -139,8 +148,10 @@ export async function issueCreditNote(input: CreditNoteInput, actor: Actor): Pro
     const [inv] = await run(conn, "SELECT status, totalSatang, paidSatang, salesRecordId FROM acc_documents WHERE id = ? FOR UPDATE", [invoice.id]);
     if (!inv || inv.status !== "issued") throw new ApiError(409, "ใบแจ้งหนี้นี้เปลี่ยนไปแล้ว — กรุณาเปิดหน้านี้ใหม่");
     const credited = await creditedOf(conn, invoice.id);
+    // What its debit notes added is read under the same lock: a credit note may take off what a debit note added.
+    const debited = await debitedOf(conn, invoice.id);
     const [paid] = await run(conn, "SELECT COALESCE(SUM(amountSatang), 0) AS p FROM acc_payments WHERE documentId = ? AND voidedAt IS NULL FOR UPDATE", [invoice.id]);
-    const now_ = creditNoteProblems(input, creditInvoiceOf({ ...invoice, paidSatang: num(paid?.p) }, credited));
+    const now_ = creditNoteProblems(input, creditInvoiceOf({ ...invoice, paidSatang: num(paid?.p) }, credited, debited));
     if (now_.first) throw new ApiError(409, now_.first);
 
     const docNo = await allocateDocNo(conn, "CN", input.issueDate);
@@ -169,8 +180,8 @@ export async function issueCreditNote(input: CreditNoteInput, actor: Actor): Pro
       vatBaseSatang: totals.vatBaseSatang,
       vatSatang: totals.vatSatang,
       totalSatang: totals.totalSatang,
-      // What it was set against, as printed: the invoice's value less earlier credit notes.
-      refValueSatang: invoice.vatBaseSatang - credited.baseSatang,
+      // What it was set against, as printed: the invoice as it stands — its value less earlier credit notes, plus its debit notes.
+      refValueSatang: invoice.vatBaseSatang - credited.baseSatang + debited.baseSatang,
       customerPoNo: invoice.customerPoNo,
       projectName: invoice.projectName,
       // The reason stays in `note`; the หมายเหตุ printed under it is its own column (v63).
@@ -344,10 +355,10 @@ export async function recordRefund(invoiceId: string, input: RefundInput, actor:
   if (input.note.length > PAYMENT_LIMITS.note) throw new ApiError(400, `หมายเหตุยาวเกิน ${PAYMENT_LIMITS.note} ตัวอักษร`);
   await assertBankAccountUsable(input.bankAccountId);
   await withTransaction(async (conn) => {
-    const [inv] = await run(conn, "SELECT docType, status, docNo, totalSatang, creditedSatang FROM acc_documents WHERE id = ? FOR UPDATE", [invoiceId]);
+    const [inv] = await run(conn, "SELECT docType, status, docNo, totalSatang, creditedSatang, debitedSatang FROM acc_documents WHERE id = ? FOR UPDATE", [invoiceId]);
     if (!inv || inv.docType !== "INV") throw new ApiError(404, "ไม่พบใบแจ้งหนี้นี้");
     const [paid] = await run(conn, "SELECT COALESCE(SUM(amountSatang), 0) AS p FROM acc_payments WHERE documentId = ? AND voidedAt IS NULL FOR UPDATE", [invoiceId]);
-    const due = refundDueSatang({ totalSatang: num(inv.totalSatang), creditedSatang: num(inv.creditedSatang), paidSatang: num(paid?.p) });
+    const due = refundDueSatang({ totalSatang: num(inv.totalSatang), creditedSatang: num(inv.creditedSatang), debitedSatang: num(inv.debitedSatang), paidSatang: num(paid?.p) });
     if (input.amountSatang > due) {
       throw new ApiError(409, due > 0 ? `คืนเงินเกินยอดที่ต้องคืน — ต้องคืน ${formatSatang(due)} บาท` : "ใบนี้ไม่มียอดที่ต้องคืนเงินลูกค้า");
     }

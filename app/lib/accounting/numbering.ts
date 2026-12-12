@@ -14,11 +14,11 @@ import type { NumberedDocType } from "./types";
 // right away leaves no gap; deleting an older one leaves one — the page says
 // so before it deletes.
 
-export const NUMBERED_DOC_TYPES: readonly NumberedDocType[] = ["INV", "RE", "BN", "CN"];
+export const NUMBERED_DOC_TYPES: readonly NumberedDocType[] = ["INV", "RE", "BN", "CN", "DN"];
 /** Four digits a month. */
 export const MAX_DOC_SEQ = 9999;
 
-const DOC_NO_SHAPE = /^(INV|RE|BN|CN)(\d{4})(\d{2})(\d{4})$/;
+const DOC_NO_SHAPE = /^(INV|RE|BN|CN|DN)(\d{4})(\d{2})(\d{4})$/;
 
 export class DocNumberExhaustedError extends Error {
   constructor(type: NumberedDocType, period: string) {

@@ -8,6 +8,11 @@
 // the tax invoice gets a plain one, lowering what is owed — and with it the
 // VAT its receipts will declare. It lowers the dashboard's sales in its own
 // month too (the owner's choice) — the original month stays as it was.
+//
+// A DEBIT note (debitRules.ts, v64) is added to the same invoice: what the
+// invoice comes to is total − credited + debited, so what is owed, what is due
+// back, the value a credit note is set against and what is left to credit all
+// count its debit notes as well as its credit notes.
 import { isValidDateString } from "../dateFormat";
 import { computeTotals, formatSatang, type DocTotals, type PriceMode } from "./money";
 import { cleanInvoiceInput, invoiceProblems, type DocLineInput, type InvoiceProblems } from "./invoiceRules";
@@ -63,21 +68,31 @@ export interface CreditInvoice {
   /** What its issued credit notes took off already — VAT included, and before VAT. */
   creditedSatang: number;
   creditedBaseSatang: number;
+  /** What its issued debit notes added to it already (v64) — VAT included, and before VAT. */
+  debitedSatang: number;
+  debitedBaseSatang: number;
   paidSatang: number;
 }
 
-/** What an invoice still owes, its credit notes taken off. */
-export const owedSatang = (inv: { totalSatang: number; creditedSatang?: number; paidSatang: number }) =>
-  Math.max(0, inv.totalSatang - (inv.creditedSatang ?? 0) - inv.paidSatang);
+/** What an invoice still owes: its credit notes taken off, its debit notes added (an absent `debitedSatang` is 0). */
+export const owedSatang = (inv: { totalSatang: number; creditedSatang?: number; debitedSatang?: number; paidSatang: number }) =>
+  Math.max(0, inv.totalSatang - (inv.creditedSatang ?? 0) + (inv.debitedSatang ?? 0) - inv.paidSatang);
 
-/** What the customer paid beyond what the invoice now comes to — to hand back (or keep for the next one). */
-export const refundDueSatang = (inv: { totalSatang: number; creditedSatang?: number; paidSatang: number }) =>
-  Math.max(0, inv.paidSatang + (inv.creditedSatang ?? 0) - inv.totalSatang);
+/** What the customer paid beyond what the invoice now comes to (credit notes off, debit notes on) — to hand back (or keep for the next one). */
+export const refundDueSatang = (inv: { totalSatang: number; creditedSatang?: number; debitedSatang?: number; paidSatang: number }) =>
+  Math.max(0, inv.paidSatang + (inv.creditedSatang ?? 0) - (inv.debitedSatang ?? 0) - inv.totalSatang);
 
-/** The invoice as its payments see it: its credit notes taken off its total and its VAT. */
-export const effectiveInvoice = (inv: { totalSatang: number; vatSatang: number; creditedSatang?: number; creditedVatSatang?: number }) => ({
-  totalSatang: inv.totalSatang - (inv.creditedSatang ?? 0),
-  vatSatang: inv.vatSatang - (inv.creditedVatSatang ?? 0),
+/** The invoice as its payments see it: its credit notes taken off its total and its VAT, its debit notes added. */
+export const effectiveInvoice = (inv: {
+  totalSatang: number;
+  vatSatang: number;
+  creditedSatang?: number;
+  creditedVatSatang?: number;
+  debitedSatang?: number;
+  debitedVatSatang?: number;
+}) => ({
+  totalSatang: inv.totalSatang - (inv.creditedSatang ?? 0) + (inv.debitedSatang ?? 0),
+  vatSatang: inv.vatSatang - (inv.creditedVatSatang ?? 0) + (inv.debitedVatSatang ?? 0),
 });
 
 /** A credit note's figures: its lines at the invoice's price mode and VAT rate. */
@@ -86,11 +101,11 @@ export const creditTotals = (input: Pick<CreditNoteInput, "lines">, invoice: Pic
 
 /**
  * What the paper prints (§86/10): the value as on the original tax invoice
- * (less what earlier credit notes took), the correct value, the difference —
- * all before VAT.
+ * (less what earlier credit notes took, plus what its debit notes added — the
+ * invoice as it stands), the correct value, the difference — all before VAT.
  */
-export function creditValues(invoice: Pick<CreditInvoice, "vatBaseSatang" | "creditedBaseSatang">, differenceSatang: number) {
-  const originalSatang = invoice.vatBaseSatang - invoice.creditedBaseSatang;
+export function creditValues(invoice: Pick<CreditInvoice, "vatBaseSatang" | "creditedBaseSatang" | "debitedBaseSatang">, differenceSatang: number) {
+  const originalSatang = invoice.vatBaseSatang - invoice.creditedBaseSatang + invoice.debitedBaseSatang;
   return { originalSatang, correctSatang: originalSatang - differenceSatang, differenceSatang };
 }
 
@@ -120,7 +135,8 @@ export function creditNoteProblems(input: CreditNoteInput, invoice: CreditInvoic
   if (asInvoice.fields.lines) fields.lines = asInvoice.fields.lines.replace("สินค้าหรือบริการ", "ที่ลดหนี้");
   if (Object.keys(asInvoice.lines).length === 0 && !fields.lines) {
     const total = creditTotals(input, invoice).totalSatang;
-    const left = invoice.totalSatang - invoice.creditedSatang;
+    // What is left to credit: the invoice's total less its credit notes — plus its debit notes, which a credit note may take off too.
+    const left = invoice.totalSatang - invoice.creditedSatang + invoice.debitedSatang;
     const owed = owedSatang(invoice);
     if (total <= 0) fields.total = "ยอดลดหนี้ต้องมากกว่า 0 บาท";
     else if (total > left) fields.total = `ลดหนี้เกินมูลค่าที่เหลือของใบแจ้งหนี้ — เหลือ ${formatSatang(left)} บาท`;

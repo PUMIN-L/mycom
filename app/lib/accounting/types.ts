@@ -3,9 +3,9 @@
 /**
  * The documents the module issues, each its own running number series:
  *   INV ใบส่งสินค้า/ใบแจ้งหนี้(/ใบกำกับภาษี) · RE ใบเสร็จรับเงิน(/ใบกำกับภาษี)
- *   BN  ใบวางบิล · CN ใบลดหนี้ · SO PO ลูกค้า (no number of ours — the customer's)
+ *   BN  ใบวางบิล · CN ใบลดหนี้ · DN ใบเพิ่มหนี้ · SO PO ลูกค้า (no number of ours — the customer's)
  */
-export type AccDocType = "INV" | "RE" | "BN" | "CN" | "SO";
+export type AccDocType = "INV" | "RE" | "BN" | "CN" | "DN" | "SO";
 /** The types that take OUR running number. */
 export type NumberedDocType = Exclude<AccDocType, "SO">;
 

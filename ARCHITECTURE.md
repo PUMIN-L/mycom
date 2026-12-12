@@ -2774,6 +2774,28 @@ see "The old /billing is removed" below). Files:
     delivery's quantities go back to its PO; printed, it says ยกเลิก across
     it. Deleting a CN locks its invoice first and gives the value back too.
     Locks: the invoice, then its credit notes / payments.
+  - **Debit notes (ใบเพิ่มหนี้, DN — owner 2026-12-11), groundwork (v64)** — the mirror of the credit note.
+    **The extra is ADDED TO THE ORIGINAL INVOICE**: what the invoice owes becomes
+    **total − credited + debited − paid** (`owedSatang`), collected through the invoice's own รับชำระ,
+    receipt and billing note — no invoice of its own. A debit note is a tax document when the invoice was
+    the tax invoice (§86/9, the mirror of §86/10); numbers look like `DN2026120001` (`"DN"` is in
+    `NUMBERED_DOC_TYPES` and `DOC_NO_SHAPE`, `AccDocType`). The invoice keeps what its issued debit notes added
+    (`debitedSatang` / `debitedVatSatang`, **schema v64**, ALTERs only) — a cache with ONE writer,
+    `recomputeDebitedTx` ([`creditLedger.ts`](./app/lib/accounting/creditLedger.ts), a full re-sum like
+    `recomputeCreditedTx`; `debitedOf` is the locking read). Nothing calls the writer yet, so `debitedSatang` is 0
+    on every row. [`netTotal.ts`](./app/lib/accounting/netTotal.ts) is the ONE SQL form of "what an invoice comes to
+    now" (`netTotalSql`, `netVatSql`, `owingSql`, `overpaidSql` — `(i.totalSatang - i.creditedSatang + i.debitedSatang)`),
+    so each hand-written `totalSatang - creditedSatang` can be replaced by it. [`debitRules.ts`](./app/lib/accounting/debitRules.ts)
+    holds the pure rules: the three §86/9 reasons (`DEBIT_REASONS`), `cleanDebitNoteInput`, `debitTotals`,
+    `debitValues` (original = value − credited + debited; correct = original + difference) and `debitNoteProblems`
+    — which has **no upper limit**, a debit note only has to add something. **Already counted**: `creditValues` (the
+    value a credit note is set against, and `refValueSatang` at issue) and the credit limit
+    (`creditNoteProblems`: what is left to credit is total − credited + **debited**; read under the invoice's lock
+    in `issueCreditNote`) count the debit notes, `effectiveInvoice` and `refundDueSatang` take them into account,
+    `displayStatusOf` is "paid" only when paid + credited ≥ total + debited, and the billing note's paper has a row
+    **บวกเพิ่มหนี้** after หักลดหนี้ (`BillingInvoicePaper.debitedSatang?`, absent = 0). **Still to come (steps 3.1b
+    onward)**: every other place that works out what an invoice owes (receivables, the summary cards, the lists, the
+    PO page, payments, the dashboard), issuing / voiding / deleting a debit note, its pages and its paper.
 - **The accountant's Excel (step 9, no schema change)** — page
   [`app/accounting/export/`](./app/accounting/export/page.tsx) (tab "Excel
   นักบัญชี"), `POST /api/accounting/export` { month, password }; the rows are

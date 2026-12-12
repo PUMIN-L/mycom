@@ -50,6 +50,8 @@ const INVOICE: CreditInvoice = {
   vatBaseSatang: 200000,
   creditedSatang: 0,
   creditedBaseSatang: 0,
+  debitedSatang: 0,
+  debitedBaseSatang: 0,
   paidSatang: 0,
 };
 const INPUT: CreditNoteInput = { invoiceId: "inv1", issueDate: "2026-11-19", reason: CREDIT_REASONS[0], remark: "", lines: [line()] };
@@ -75,6 +77,49 @@ describe("owedSatang / refundDueSatang / effectiveInvoice", () => {
     expect(effectiveInvoice({ totalSatang: 214000, vatSatang: 14000, creditedSatang: 107000, creditedVatSatang: 7000 })).toEqual({ totalSatang: 107000, vatSatang: 7000 });
     expect(effectiveInvoice({ totalSatang: 214000, vatSatang: 14000 })).toEqual({ totalSatang: 214000, vatSatang: 14000 });
   });
+
+  // v64 — the debit note ADDS to the original invoice (the owner, 2026-12-11): owed = total − credited + debited − paid.
+  describe("with debit notes (debitedSatang — absent reads as 0)", () => {
+    it("what is owed is the total less credit notes PLUS debit notes, less what was paid", () => {
+      expect(owedSatang({ totalSatang: 214000, creditedSatang: 107000, debitedSatang: 53500, paidSatang: 50000 })).toBe(110500);
+      expect(owedSatang({ totalSatang: 214000, debitedSatang: 107000, paidSatang: 0 })).toBe(321000);
+      // Paid in full before the debit note: the debit note's value is what is owed now.
+      expect(owedSatang({ totalSatang: 214000, debitedSatang: 107000, paidSatang: 214000 })).toBe(107000);
+    });
+
+    it("absent debited is 0 — the old figures do not move", () => {
+      expect(owedSatang({ totalSatang: 214000, creditedSatang: 107000, paidSatang: 50000 })).toBe(57000);
+      expect(owedSatang({ totalSatang: 214000, creditedSatang: 107000, debitedSatang: 0, paidSatang: 50000 })).toBe(57000);
+    });
+
+    it("never owes a negative amount", () => {
+      expect(owedSatang({ totalSatang: 214000, creditedSatang: 214000, debitedSatang: 10000, paidSatang: 214000 })).toBe(0);
+    });
+
+    it("what is due back is what was paid and credited beyond the total and what its debit notes added", () => {
+      expect(refundDueSatang({ totalSatang: 214000, creditedSatang: 107000, debitedSatang: 53500, paidSatang: 214000 })).toBe(53500);
+      // A debit note takes the money due back away, cell by cell…
+      expect(refundDueSatang({ totalSatang: 214000, creditedSatang: 107000, debitedSatang: 107000, paidSatang: 214000 })).toBe(0);
+      // …and one bigger than the credit makes the invoice owe again, never a negative refund.
+      expect(refundDueSatang({ totalSatang: 214000, creditedSatang: 107000, debitedSatang: 200000, paidSatang: 214000 })).toBe(0);
+      expect(refundDueSatang({ totalSatang: 214000, debitedSatang: 107000, paidSatang: 214000 })).toBe(0);
+    });
+
+    it("absent debited is 0 for the refund too", () => {
+      expect(refundDueSatang({ totalSatang: 214000, creditedSatang: 107000, paidSatang: 214000 })).toBe(107000);
+      expect(refundDueSatang({ totalSatang: 214000, creditedSatang: 107000, debitedSatang: 0, paidSatang: 214000 })).toBe(107000);
+    });
+
+    it("the invoice's payments see it with its debit notes added: total and VAT", () => {
+      expect(effectiveInvoice({ totalSatang: 214000, vatSatang: 14000, creditedSatang: 107000, creditedVatSatang: 7000, debitedSatang: 53500, debitedVatSatang: 3500 })).toEqual({ totalSatang: 160500, vatSatang: 10500 });
+      expect(effectiveInvoice({ totalSatang: 214000, vatSatang: 14000, debitedSatang: 107000, debitedVatSatang: 7000 })).toEqual({ totalSatang: 321000, vatSatang: 21000 });
+    });
+
+    it("absent debited is 0 for what payments see too", () => {
+      expect(effectiveInvoice({ totalSatang: 214000, vatSatang: 14000, creditedSatang: 107000, creditedVatSatang: 7000, debitedSatang: 0, debitedVatSatang: 0 })).toEqual({ totalSatang: 107000, vatSatang: 7000 });
+      expect(effectiveInvoice({ totalSatang: 214000, vatSatang: 14000, debitedSatang: 53500 })).toEqual({ totalSatang: 267500, vatSatang: 14000 });
+    });
+  });
 });
 
 describe("creditTotals / creditValues", () => {
@@ -86,7 +131,15 @@ describe("creditTotals / creditValues", () => {
 
   it("prints the original value less earlier credit notes, the correct value and the difference", () => {
     expect(creditValues(INVOICE, 100000)).toEqual({ originalSatang: 200000, correctSatang: 100000, differenceSatang: 100000 });
-    expect(creditValues({ vatBaseSatang: 200000, creditedBaseSatang: 50000 }, 30000)).toEqual({ originalSatang: 150000, correctSatang: 120000, differenceSatang: 30000 });
+    expect(creditValues({ vatBaseSatang: 200000, creditedBaseSatang: 50000, debitedBaseSatang: 0 }, 30000)).toEqual({ originalSatang: 150000, correctSatang: 120000, differenceSatang: 30000 });
+  });
+
+  // v64: the value the paper prints as มูลค่าตามเอกสารเดิม is the invoice as it stands, debit notes included.
+  it("the original value counts the invoice's debit notes: its value less credit notes, plus debit notes", () => {
+    expect(creditValues({ vatBaseSatang: 200000, creditedBaseSatang: 50000, debitedBaseSatang: 30000 }, 20000)).toEqual({ originalSatang: 180000, correctSatang: 160000, differenceSatang: 20000 });
+    expect(creditValues({ vatBaseSatang: 200000, creditedBaseSatang: 0, debitedBaseSatang: 100000 }, 100000)).toEqual({ originalSatang: 300000, correctSatang: 200000, differenceSatang: 100000 });
+    const debited: CreditInvoice = { ...INVOICE, debitedSatang: 107000, debitedBaseSatang: 100000 };
+    expect(creditValues(debited, 100000)).toEqual({ originalSatang: 300000, correctSatang: 200000, differenceSatang: 100000 });
   });
 });
 
@@ -190,6 +243,30 @@ describe("creditNoteProblems", () => {
     const credited = { ...INVOICE, creditedSatang: 160500, creditedBaseSatang: 150000 };
     expect(creditNoteProblems(INPUT, credited).first).toBe("ลดหนี้เกินมูลค่าที่เหลือของใบแจ้งหนี้ — เหลือ 535.00 บาท");
     expect(creditNoteProblems({ ...INPUT, lines: [line({ unitPriceSatang: 50000 })] }, credited).first).toBeNull();
+  });
+
+  // v64: a credit note can take off what a debit note added — what is left to credit is total − credited + debited.
+  it("may take off what a debit note added: up to the total less credit notes PLUS debit notes — and refuses one past that", () => {
+    const debited = { ...INVOICE, debitedSatang: 107000, debitedBaseSatang: 100000 };
+    // 2 × 1,500.00 + VAT = 3,210.00 = 2,140.00 + 1,070.00 exactly.
+    expect(creditNoteProblems({ ...INPUT, lines: [line({ qty: 2, unitPriceSatang: 150000 })] }, debited).first).toBeNull();
+    // A satang's worth more is past it; the message names what is left, debit notes counted.
+    expect(creditNoteProblems({ ...INPUT, lines: [line({ qty: 2, unitPriceSatang: 150001 })] }, debited).first).toBe("ลดหนี้เกินมูลค่าที่เหลือของใบแจ้งหนี้ — เหลือ 3,210.00 บาท");
+    // Without the debit note the same credit note was past the 2,140.00 the invoice had.
+    expect(creditNoteProblems({ ...INPUT, lines: [line({ qty: 2, unitPriceSatang: 150000 })] }, INVOICE).first).toBe("ลดหนี้เกินมูลค่าที่เหลือของใบแจ้งหนี้ — เหลือ 2,140.00 บาท");
+  });
+
+  it("counts earlier credit notes and debit notes together: 2,140.00 − 1,605.00 + 535.00 = 1,070.00 left", () => {
+    const both = { ...INVOICE, creditedSatang: 160500, creditedBaseSatang: 150000, debitedSatang: 53500, debitedBaseSatang: 50000 };
+    expect(creditNoteProblems({ ...INPUT, lines: [line({ unitPriceSatang: 100000 })] }, both).first).toBeNull();
+    expect(creditNoteProblems({ ...INPUT, lines: [line({ unitPriceSatang: 100001 })] }, both).first).toBe("ลดหนี้เกินมูลค่าที่เหลือของใบแจ้งหนี้ — เหลือ 1,070.00 บาท");
+  });
+
+  it("an invoice that is not the tax invoice: what is still owed counts its debit notes — total − credited + debited − paid", () => {
+    // 2,140.00 + 1,070.00 debited − 1,500.00 paid = 1,710.00 owed.
+    const services = { ...INVOICE, isTaxInvoice: false, paidSatang: 150000, debitedSatang: 107000, debitedBaseSatang: 100000 };
+    expect(creditNoteProblems({ ...INPUT, lines: [line({ unitPriceSatang: 150000 })] }, services).first).toBeNull();
+    expect(creditNoteProblems({ ...INPUT, lines: [line({ unitPriceSatang: 160000 })] }, services).first).toBe("ใบแจ้งหนี้นี้ไม่ใช่ใบกำกับภาษี — ลดได้ไม่เกินยอดที่ยังค้าง 1,710.00 บาท");
   });
 
   it("the tax invoice may be credited beyond what is owed — the customer is then owed money back", () => {

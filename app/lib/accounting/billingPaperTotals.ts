@@ -12,6 +12,8 @@
 //   ภาษีมูลค่าเพิ่ม                   Σ the invoices' VAT
 //   จำนวนเงินรวมทั้งสิ้น              Σ the invoices' totals  (= the three rows above, to the satang)
 //   หักลดหนี้                       Σ what their credit notes took off (only when there is one)
+//   บวกเพิ่มหนี้                      Σ what their debit notes added (only when there is one; v64 — a debit note
+//                                   is added to the ORIGINAL invoice, so it is collected on this very note)
 //   หักรับชำระแล้ว                   what had been received before the note (only when there is some)
 //   หักภาษี ณ ที่จ่ายทั้งสิ้น           withholding on the BILLED share of the services — or, on a note of typed
 //                                   items (`lineWht`), each line's own rate on its share of the base
@@ -55,6 +57,8 @@ export interface BillingInvoicePaper {
   totalSatang: number;
   /** What its issued credit notes took off it, VAT included. */
   creditedSatang: number;
+  /** What its issued debit notes added to it, VAT included (v64) — absent = 0. */
+  debitedSatang?: number;
   lines: PaperLineIn[];
 }
 
@@ -111,6 +115,7 @@ export type PaperTotalKey =
   | "vat"
   | "grand"
   | "credited"
+  | "debited"
   | "earlier"
   | "wht"
   | "payable"
@@ -142,7 +147,9 @@ export interface BillingPaperFigures {
   vatSatang: number;
   grandTotalSatang: number;
   creditedSatang: number;
-  /** Received before the note was made (the invoice's total less credit less what the note billed). */
+  /** What the invoices' debit notes added (v64). */
+  debitedSatang: number;
+  /** Received before the note was made (the invoice's total less credit, plus debit, less what the note billed). */
   earlierSatang: number;
   whtSatang: number;
   payableSatang: number;
@@ -200,6 +207,7 @@ export function billingPaperFigures(invoices: readonly PaperInvoiceIn[], whtPerc
   let vatSatang = 0;
   let grandTotalSatang = 0;
   let creditedSatang = 0;
+  let debitedSatang = 0;
   let earlierSatang = 0;
   let whtSatang = 0;
   let payableSatang = 0;
@@ -212,10 +220,12 @@ export function billingPaperFigures(invoices: readonly PaperInvoiceIn[], whtPerc
     vatSatang += inv.vatSatang;
     grandTotalSatang += inv.totalSatang;
     creditedSatang += inv.creditedSatang;
-    // What it owes by its own figures now. A credit note made AFTER the note was billed
-    // can leave this below what was billed: the paper then asks for what is owed now, not
-    // a larger, stale amount — so no row is ever negative.
-    const net = inv.totalSatang - inv.creditedSatang;
+    const debited = inv.debitedSatang ?? 0;
+    debitedSatang += debited;
+    // What it owes by its own figures now (its total less its credit notes, plus its debit notes).
+    // A credit note made AFTER the note was billed can leave this below what was billed: the
+    // paper then asks for what is owed now, not a larger, stale amount — so no row is ever negative.
+    const net = inv.totalSatang - inv.creditedSatang + debited;
     const billed = Math.max(0, Math.min(inv.billedSatang, net));
     earlierSatang += net - billed;
     payableSatang += billed;
@@ -236,8 +246,9 @@ export function billingPaperFigures(invoices: readonly PaperInvoiceIn[], whtPerc
     { key: "grand", label: "จำนวนเงินรวมทั้งสิ้น", amountSatang: grandTotalSatang }
   );
   if (creditedSatang > 0) rows.push({ key: "credited", label: "หักลดหนี้", amountSatang: creditedSatang });
+  if (debitedSatang > 0) rows.push({ key: "debited", label: "บวกเพิ่มหนี้", amountSatang: debitedSatang });
   if (earlierSatang > 0) rows.push({ key: "earlier", label: "หักรับชำระแล้ว", amountSatang: earlierSatang });
   rows.push({ key: "wht", label: "หักภาษี ณ ที่จ่ายทั้งสิ้น", amountSatang: whtSatang }, { key: "payable", label: "ยอดจ่าย", amountSatang: payableSatang });
 
-  return { groups, rows, subtotalSatang, discountSatang, depositSatang, exemptSatang, taxableSatang, vatSatang, grandTotalSatang, creditedSatang, earlierSatang, whtSatang, payableSatang, allInclusive };
+  return { groups, rows, subtotalSatang, discountSatang, depositSatang, exemptSatang, taxableSatang, vatSatang, grandTotalSatang, creditedSatang, debitedSatang, earlierSatang, whtSatang, payableSatang, allInclusive };
 }

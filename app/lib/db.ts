@@ -13,7 +13,7 @@ import { repairTruncatedRichText } from "./sanitizeHtml";
 // did not lower the 33 already written to `settings`, so the next change to
 // reuse 33 was skipped entirely and its tables were never created in
 // production. Reverting a migration means moving FORWARD to a new number.
-const SCHEMA_VERSION = 63;
+const SCHEMA_VERSION = 64;
 
 type DbPool = ReturnType<typeof mysql.createPool>;
 
@@ -1965,6 +1965,25 @@ async function bootstrapSchemaOnce(): Promise<void> {
     // The debit note will use it too.
     for (const statement of [
       "ALTER TABLE acc_documents ADD COLUMN IF NOT EXISTS remark VARCHAR(1000) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT ''",
+    ]) {
+      try {
+        await connection.query(statement);
+      } catch (error) {
+        if (!isBenignSchemaError(error)) throw error;
+      }
+    }
+
+    // ── v64: what an invoice's debit notes added to it (the owner, 2026-12-11) ──
+    // The debit note (ใบเพิ่มหนี้) adds to the ORIGINAL invoice, so what the
+    // invoice owes becomes total − credited + debited − paid, and the extra is
+    // collected through the invoice's own รับชำระ, receipt and billing note.
+    // Like creditedSatang (v54), the invoice keeps what its issued debit notes
+    // added — VAT included, and the VAT of it — as a cache with ONE writer
+    // (recomputeDebitedTx), a full re-sum. 0 on every row until a debit note is
+    // issued. ALTERs only, as v54's: they run on a fresh database too.
+    for (const statement of [
+      "ALTER TABLE acc_documents ADD COLUMN IF NOT EXISTS debitedSatang BIGINT NOT NULL DEFAULT 0",
+      "ALTER TABLE acc_documents ADD COLUMN IF NOT EXISTS debitedVatSatang BIGINT NOT NULL DEFAULT 0",
     ]) {
       try {
         await connection.query(statement);

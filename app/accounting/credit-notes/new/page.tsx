@@ -164,7 +164,8 @@ function NewCreditNote() {
   const shown = attempted ? problems : { fields: {}, lines: {}, first: null };
   const totals = creditTotals(input, credit);
   const values = creditValues(credit, totals.vatBaseSatang);
-  const left = credit.totalSatang - credit.creditedSatang;
+  // What is left to credit: the invoice's total less its credit notes — plus its debit notes, which a credit note may take off too.
+  const left = credit.totalSatang - credit.creditedSatang + credit.debitedSatang;
 
   const addFromInvoice = (index: number) => {
     const l = invoice.lines[index];
@@ -234,7 +235,8 @@ function NewCreditNote() {
         </p>
         <p className="tabular-nums text-gray-700">
           ยอดรวม {formatSatang(credit.totalSatang)} บาท
-          {credit.creditedSatang > 0 && <> · ลดหนี้ไปแล้ว {formatSatang(credit.creditedSatang)}</>} · รับชำระแล้ว {formatSatang(credit.paidSatang)} · ค้าง {formatSatang(owedSatang(credit))}
+          {credit.creditedSatang > 0 && <> · ลดหนี้ไปแล้ว {formatSatang(credit.creditedSatang)}</>}
+          {credit.debitedSatang > 0 && <> · เพิ่มหนี้แล้ว {formatSatang(credit.debitedSatang)}</>} · รับชำระแล้ว {formatSatang(credit.paidSatang)} · ค้าง {formatSatang(owedSatang(credit))}
         </p>
         <p className="text-xs text-gray-500">{creditNoteKind(invoice.isTaxInvoice)}</p>
         {((invoice.discountSatang ?? 0) > 0 || (invoice.depositSatang ?? 0) > 0) && (

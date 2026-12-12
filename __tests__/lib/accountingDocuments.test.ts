@@ -264,6 +264,44 @@ describe("a document's หมายเหตุ (v63 — `remark`, printed on a 
   });
 });
 
+// v64 — what an invoice's issued debit notes added to it (a cache, like creditedSatang; its one writer is creditLedger.ts).
+describe("what an invoice's debit notes added to it (v64 — `debitedSatang` / `debitedVatSatang`)", () => {
+  it("reads both back as numbers — BIGINT comes as a string — and 0 for NULL or a missing column (an older row)", async () => {
+    for (const [stored, expected] of [["107000", 107000], [7000, 7000], [0, 0], [null, 0], [undefined, 0]] as const) {
+      vi.mocked(query).mockImplementation(router([
+        [/FROM acc_documents WHERE id/, () => [{ ...DOC_ROW, debitedSatang: stored, debitedVatSatang: stored }]],
+        [/FROM acc_document_lines/, () => [LINE_ROW]],
+      ]) as never);
+      conn.query.mockResolvedValue([{}, []]);
+      const doc = await createInvoiceDraft(INPUT, actor);
+      expect([doc.debitedSatang, doc.debitedVatSatang], String(stored)).toEqual([expected, expected]);
+    }
+  });
+
+  it("each is its own column: the total and its VAT are not mixed up", async () => {
+    vi.mocked(query).mockImplementation(router([
+      [/FROM acc_documents WHERE id/, () => [{ ...DOC_ROW, debitedSatang: "107000", debitedVatSatang: "7000" }]],
+      [/FROM acc_document_lines/, () => [LINE_ROW]],
+    ]) as never);
+    conn.query.mockResolvedValue([{}, []]);
+    const doc = await createInvoiceDraft(INPUT, actor);
+    expect(doc).toMatchObject({ debitedSatang: 107000, debitedVatSatang: 7000 });
+  });
+
+  it("an invoice draft writes neither — they are the ledger's, never the editor's", async () => {
+    vi.mocked(query).mockImplementation(router([
+      [/FROM acc_documents WHERE id/, () => [DOC_ROW]],
+      [/FROM acc_document_lines/, () => [LINE_ROW]],
+    ]) as never);
+    conn.query.mockResolvedValue([{}, []]);
+    await createInvoiceDraft(INPUT, actor);
+    const insert = vi.mocked(conn.query).mock.calls.find(([sql]) => String(sql).startsWith("INSERT INTO acc_documents"))!;
+    const cols = String(insert[0]).match(/\(([^)]+)\) VALUES/)![1].split(", ");
+    expect(cols).not.toContain("debitedSatang");
+    expect(cols).not.toContain("debitedVatSatang");
+  });
+});
+
 describe("updateInvoiceDraft", () => {
   it("refuses to change an issued document", async () => {
     conn.query.mockImplementation(router([[/FOR UPDATE/, () => [{ status: "issued", updatedAt: "x" }]]]));
@@ -556,6 +594,18 @@ describe("listAccDocuments", () => {
     vi.mocked(query).mockResolvedValue([[{ id: "re1", docType: "RE", docNo: "RE2026110001", status: "issued", relatedDocId: "inv1", relatedDocNo: "INV2026110001", totalSatang: 100 }], []] as never);
     const [row] = await listAccDocuments({ type: "RE" });
     expect(row).toMatchObject({ relatedDocId: "inv1", relatedDocNo: "INV2026110001" });
+  });
+
+  // v64: the list's status and owed figure need what the invoice's debit notes added, beside what its credit notes took off.
+  it("each row carries what its debit notes added — read in the SELECT, a number (BIGINT comes as a string), 0 when there is none", async () => {
+    vi.mocked(query).mockResolvedValue([[
+      { id: "d1", docType: "INV", docNo: "INV2026110004", status: "issued", totalSatang: 100, creditedSatang: "20", debitedSatang: "35" },
+      { id: "d2", docType: "INV", docNo: "INV2026110005", status: "issued", totalSatang: 100, creditedSatang: 0, debitedSatang: null },
+      { id: "d3", docType: "INV", docNo: "INV2026110006", status: "issued", totalSatang: 100 },
+    ], []] as never);
+    const rows = await listAccDocuments({ type: "INV" });
+    expect(rows.map((r) => [r.creditedSatang, r.debitedSatang])).toEqual([[20, 35], [0, 0], [0, 0]]);
+    expect(String(vi.mocked(query).mock.calls[0][0])).toMatch(/creditedSatang,\s*debitedSatang/);
   });
 });
 

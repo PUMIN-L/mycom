@@ -13,6 +13,7 @@ import {
   parseDocNo,
   releaseDocNoIfLatest,
   MAX_DOC_SEQ,
+  NUMBERED_DOC_TYPES,
   DocNumberExhaustedError,
 } from "@/app/lib/accounting/numbering";
 
@@ -21,6 +22,22 @@ describe("the number's shape", () => {
     expect(docPeriod("2026-11-18")).toBe("202611");
     expect(formatDocNo("INV", "202611", 33)).toBe("INV2026110033");
     expect(formatDocNo("RE", "202601", 1)).toBe("RE2026010001");
+  });
+
+  // The debit note (ใบเพิ่มหนี้, owner 2026-12-11) has its own series, like the credit note's CN.
+  it("a debit note is DN + month + running number: DN2026120001", () => {
+    expect(formatDocNo("DN", "202612", 1)).toBe("DN2026120001");
+    expect(formatDocNo("DN", "202601", 123)).toBe("DN2026010123");
+    expect(parseDocNo("DN2026120001")).toEqual({ type: "DN", period: "202612", seq: 1 });
+    expect(parseDocNo("DN2026010123")).toEqual({ type: "DN", period: "202601", seq: 123 });
+    // Read back only as the shape allows: a month that does not exist, a zero, a fifth digit.
+    for (const other of ["DN2026130001", "DN2026120000", "DN20261200011", "DN-2026120001", "dn2026120001"]) {
+      expect(parseDocNo(other), other).toBeNull();
+    }
+  });
+
+  it("DN is among the numbered documents, beside INV, RE, BN and CN", () => {
+    expect([...NUMBERED_DOC_TYPES].sort()).toEqual(["BN", "CN", "DN", "INV", "RE"]);
   });
 
   it("refuses a date that does not exist", () => {
@@ -99,6 +116,20 @@ describe("allocateDocNo", () => {
     expect(await take("INV", "2026-11-30")).toBe("INV2026110002");
     expect(await take("RE", "2026-11-30")).toBe("RE2026110001");
     expect(await take("INV", "2026-12-01")).toBe("INV2026120001");
+  });
+
+  it("numbers debit notes in a series of their own, from 0001 each month", async () => {
+    const db = makeDb();
+    const take = async (type: "INV" | "CN" | "DN", date: string) => {
+      const tx = db.begin();
+      const no = await allocateDocNo(tx as never, type, date);
+      tx.commit();
+      return no;
+    };
+    expect(await take("DN", "2026-12-11")).toBe("DN2026120001");
+    expect(await take("DN", "2026-12-12")).toBe("DN2026120002");
+    expect(await take("CN", "2026-12-12")).toBe("CN2026120001");
+    expect(await take("DN", "2027-01-02")).toBe("DN2027010001");
   });
 
   it("gives 50 issues at the same moment 50 different numbers, none skipped", async () => {

@@ -171,6 +171,48 @@ describe("displayStatusOf", () => {
     expect(displayStatusOf({ ...issued(), status: "void" }, "2026-11-18")).toBe("void");
     expect(displayStatusOf(issued({ dueDate: null }), "2030-01-01")).toBe("awaiting");
   });
+
+  it("its credit notes take off what it comes to: paid + credited ≥ total is paid", () => {
+    expect(displayStatusOf(issued({ paidSatang: 400, creditedSatang: 600 }), "2026-12-19")).toBe("paid");
+    expect(displayStatusOf(issued({ paidSatang: 400, creditedSatang: 500 }), "2026-12-19")).toBe("partial");
+    expect(displayStatusOf(issued({ paidSatang: 0, creditedSatang: 1000 }), "2026-12-19")).toBe("paid");
+    expect(displayStatusOf(issued({ paidSatang: 0, creditedSatang: 600 }), "2026-12-19")).toBe("overdue");
+  });
+
+  // v64 — the debit note adds to the ORIGINAL invoice (the owner, 2026-12-11), so what it comes to is total + debited.
+  describe("with debit notes (debitedSatang — absent reads as 0)", () => {
+    it("an invoice paid in full whose debit note is unpaid is NOT paid any more", () => {
+      expect(displayStatusOf(issued({ paidSatang: 1000, debitedSatang: 500 }), "2026-11-18")).toBe("partial");
+      expect(displayStatusOf(issued({ paidSatang: 1000, debitedSatang: 500 }), "2026-12-19")).toBe("partial");
+    });
+
+    it("becomes paid once paid + credited reach total + debited", () => {
+      expect(displayStatusOf(issued({ paidSatang: 1500, debitedSatang: 500 }), "2026-12-19")).toBe("paid");
+      expect(displayStatusOf(issued({ paidSatang: 1000, creditedSatang: 500, debitedSatang: 500 }), "2026-12-19")).toBe("paid");
+      expect(displayStatusOf(issued({ paidSatang: 1400, creditedSatang: 0, debitedSatang: 500 }), "2026-12-19")).toBe("partial");
+    });
+
+    it("an invoice with nothing paid and a debit note waits (or is late) like any other", () => {
+      expect(displayStatusOf(issued({ debitedSatang: 500 }), "2026-11-18")).toBe("awaiting");
+      expect(displayStatusOf(issued({ debitedSatang: 500 }), "2026-12-19")).toBe("overdue");
+    });
+
+    it("absent or 0 debited changes nothing", () => {
+      expect(displayStatusOf(issued({ paidSatang: 1000 }), "2026-12-19")).toBe("paid");
+      expect(displayStatusOf(issued({ paidSatang: 1000, debitedSatang: 0 }), "2026-12-19")).toBe("paid");
+    });
+
+    it("an invoice that comes to nothing is not 'paid' (total + debited must be above 0)", () => {
+      expect(displayStatusOf(issued({ totalSatang: 0, paidSatang: 0, debitedSatang: 0 }), "2026-12-19")).toBe("overdue");
+      // …but a debit note on it gives it something to be paid.
+      expect(displayStatusOf(issued({ totalSatang: 0, paidSatang: 500, debitedSatang: 500 }), "2026-12-19")).toBe("paid");
+    });
+
+    it("draft and void are told first, whatever the figures", () => {
+      expect(displayStatusOf({ ...issued({ debitedSatang: 500 }), status: "draft" }, "2026-11-18")).toBe("draft");
+      expect(displayStatusOf({ ...issued({ paidSatang: 1500, debitedSatang: 500 }), status: "void" }, "2026-11-18")).toBe("void");
+    });
+  });
 });
 
 // Step 3 — a document issued elsewhere, recorded here.

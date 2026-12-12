@@ -347,13 +347,15 @@ export function billingStateOf(display: DisplayStatus, onBillingNote: boolean): 
 }
 
 export function displayStatusOf(
-  doc: { status: string; totalSatang: number; paidSatang: number; dueDate: string | null; creditedSatang?: number },
+  doc: { status: string; totalSatang: number; paidSatang: number; dueDate: string | null; creditedSatang?: number; debitedSatang?: number },
   today: string
 ): DisplayStatus {
   if (doc.status === "draft") return "draft";
   if (doc.status === "void") return "void";
-  // Its credit notes take off what it comes to (step 8).
-  if (doc.paidSatang + (doc.creditedSatang ?? 0) >= doc.totalSatang && doc.totalSatang > 0) return "paid";
+  // Its credit notes take off what it comes to (step 8), its debit notes add to it (v64): paid when
+  // paid + credited ≥ total + debited. An invoice paid in full whose debit note is unpaid is not "paid".
+  const comesTo = doc.totalSatang + (doc.debitedSatang ?? 0);
+  if (doc.paidSatang + (doc.creditedSatang ?? 0) >= comesTo && comesTo > 0) return "paid";
   if (doc.paidSatang > 0) return "partial";
   if (doc.dueDate && doc.dueDate < today) return "overdue";
   return "awaiting";

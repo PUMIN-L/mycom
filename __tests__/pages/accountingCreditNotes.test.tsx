@@ -41,7 +41,7 @@ const INVOICE = {
   relatedDocId: null, issuedAt: "2026-11-01T03:00:00.000Z", issuedBy: "admin", createdBy: "admin", updatedAt: "t1", voidReason: null,
   lines: [LINE],
 };
-const CREDIT = { issueDate: "2026-11-01", isTaxInvoice: true, priceMode: "exclusive", vatRate: 7, totalSatang: 214000, vatSatang: 14000, vatBaseSatang: 200000, creditedSatang: 0, creditedBaseSatang: 0, paidSatang: 214000 };
+const CREDIT = { issueDate: "2026-11-01", isTaxInvoice: true, priceMode: "exclusive", vatRate: 7, totalSatang: 214000, vatSatang: 14000, vatBaseSatang: 200000, creditedSatang: 0, creditedBaseSatang: 0, debitedSatang: 0, debitedBaseSatang: 0, paidSatang: 214000 };
 const IMPACT = { status: "issued", docNo: "INV2026110001", isLatestNumber: true, livePayments: 0, dependentDocs: 0, sale: null, machines: { total: 0, withHistory: 0 }, blockedReason: null };
 const CN = {
   id: "cn1", docType: "CN", docNo: "CN2026110001", status: "issued", isTaxInvoice: true, issueDate: "2026-11-19", buyerName: "บริษัท เอ จำกัด",
@@ -218,6 +218,63 @@ describe("writing a credit note", () => {
       fireEvent.click(screen.getByRole("button", { name: "ออกใบลดหนี้" }));
       expect(screen.getByRole("dialog", { name: "ออกใบลดหนี้?" })).toBeInTheDocument();
       expect(screen.queryByText(/หมายเหตุยาวเกิน/)).not.toBeInTheDocument();
+    });
+  });
+
+  // v64 — the debit note adds to the original invoice (owner 2026-12-11): what is left to credit counts it.
+  describe("when the invoice has debit notes", () => {
+    const withDebited = (over: Record<string, unknown>) => {
+      override = (path) =>
+        path === "/api/accounting/credit-notes/context"
+          ? json({ invoice: INVOICE, credit: { ...CREDIT, ...over }, creditNotes: [], refundDueSatang: 0 })
+          : undefined;
+    };
+    const summary = () => screen.getByRole("region", { name: "ใบแจ้งหนี้ที่ลดหนี้" });
+
+    it("'ลดได้ไม่เกิน' is the total less credit notes PLUS debit notes: 2,140.00 + 1,070.00 = 3,210.00", async () => {
+      withDebited({ debitedSatang: 107000, debitedBaseSatang: 100000 });
+      await loaded();
+      expect(screen.getByText("ลดได้ไม่เกิน 3,210.00 บาท")).toBeInTheDocument();
+    });
+
+    it("counts earlier credit notes and debit notes together: 2,140.00 − 535.00 + 1,070.00 = 2,675.00", async () => {
+      withDebited({ creditedSatang: 53500, creditedBaseSatang: 50000, debitedSatang: 107000, debitedBaseSatang: 100000 });
+      await loaded();
+      expect(screen.getByText("ลดได้ไม่เกิน 2,675.00 บาท")).toBeInTheDocument();
+    });
+
+    it("the same limit stops a credit note past it, and lets one up to it", async () => {
+      withDebited({ debitedSatang: 107000, debitedBaseSatang: 100000, paidSatang: 0 });
+      fireEvent.click(await loaded());
+      fireEvent.click(screen.getByRole("button", { name: "+ เครื่องวัดความดัน (2 เครื่อง)" }));
+      // 2 × 1,000.00 twice = 4,280.00 > 3,210.00 left.
+      fireEvent.click(screen.getByRole("button", { name: "ออกใบลดหนี้" }));
+      expect(screen.getByText("ลดหนี้เกินมูลค่าที่เหลือของใบแจ้งหนี้ — เหลือ 3,210.00 บาท")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "ลบรายการที่ 2" }));
+      expect(screen.queryByText(/ลดหนี้เกินมูลค่าที่เหลือ/)).not.toBeInTheDocument();
+    });
+
+    it("the summary line says 'เพิ่มหนี้แล้ว' with the amount — beside 'ลดหนี้ไปแล้ว' — and what is owed counts it", async () => {
+      withDebited({ creditedSatang: 53500, creditedBaseSatang: 50000, debitedSatang: 107000, debitedBaseSatang: 100000 });
+      await loaded();
+      // 2,140.00 − 535.00 + 1,070.00 = 2,675.00 owed less 2,140.00 paid = 535.00.
+      expect(summary()).toHaveTextContent("ยอดรวม 2,140.00 บาท · ลดหนี้ไปแล้ว 535.00 · เพิ่มหนี้แล้ว 1,070.00 · รับชำระแล้ว 2,140.00 · ค้าง 535.00");
+    });
+
+    it("says nothing of it when there is no debit note — the line is as it was", async () => {
+      await loaded();
+      expect(summary()).not.toHaveTextContent("เพิ่มหนี้แล้ว");
+      expect(summary()).toHaveTextContent("ยอดรวม 2,140.00 บาท · รับชำระแล้ว 2,140.00 · ค้าง 0.00");
+    });
+
+    it("the original value the paper will print is the invoice as it stands, debit notes included", async () => {
+      withDebited({ debitedSatang: 107000, debitedBaseSatang: 100000 });
+      fireEvent.click(await loaded());
+      fireEvent.change(screen.getByLabelText("จำนวนรายการที่ 1"), { target: { value: "1" } });
+      const values = screen.getByTestId("credit-values");
+      expect(values).toHaveTextContent("มูลค่าตามใบกำกับภาษีเดิม3,000.00");
+      expect(values).toHaveTextContent("มูลค่าที่ถูกต้อง2,000.00");
+      expect(values).toHaveTextContent("ผลต่าง1,000.00");
     });
   });
 

@@ -81,6 +81,13 @@ export interface AccDocument {
   /** An invoice: what its issued credit notes took off it — VAT included, and its VAT (a cache, step 8). */
   creditedSatang: number;
   creditedVatSatang: number;
+  /**
+   * An invoice: what its issued debit notes ADDED to it — VAT included, and its VAT (a cache, v64, the owner
+   * 2026-12-11: a debit note is added to the original invoice). Its one writer is `recomputeDebitedTx`
+   * (creditLedger.ts); 0 until a debit note is issued, and for an older row.
+   */
+  debitedSatang: number;
+  debitedVatSatang: number;
   /** A credit note: the value it was set against, before VAT, as printed. */
   refValueSatang: number | null;
   customerPoNo: string;
@@ -128,6 +135,8 @@ export interface AccListRow {
   paidSatang: number;
   /** What its issued credit notes took off it (step 8). */
   creditedSatang: number;
+  /** What its issued debit notes added to it (v64) — what it comes to now is total − credited + debited. */
+  debitedSatang: number;
   /** A receipt's invoice (RE → INV). */
   relatedDocId: string | null;
   relatedDocNo: string | null;
@@ -200,6 +209,8 @@ function rowToDoc(r: RowDataPacket, lines: AccDocumentLine[]): AccDocument {
     paidSatang: num(r.paidSatang),
     creditedSatang: num(r.creditedSatang),
     creditedVatSatang: num(r.creditedVatSatang),
+    debitedSatang: num(r.debitedSatang),
+    debitedVatSatang: num(r.debitedVatSatang),
     refValueSatang: r.refValueSatang === null || r.refValueSatang === undefined ? null : num(r.refValueSatang),
     customerPoNo: str(r.customerPoNo),
     projectName: str(r.projectName),
@@ -320,7 +331,7 @@ export async function listAccDocuments(opts: { type: AccDocType; from?: string; 
     params.push(like, like, like, like);
   }
   const [rows] = await query<RowDataPacket[]>(
-    `SELECT id, docType, docNo, status, source, isTaxInvoice, issueDate, dueDate, buyerName, projectName, customerPoNo, totalSatang, paidSatang, creditedSatang,
+    `SELECT id, docType, docNo, status, source, isTaxInvoice, issueDate, dueDate, buyerName, projectName, customerPoNo, totalSatang, paidSatang, creditedSatang, debitedSatang,
             relatedDocId,
             (SELECT COALESCE(rel.docNo, CONCAT('PO ', rel.customerPoNo)) FROM acc_documents rel WHERE rel.id = d.relatedDocId) AS relatedDocNo,
             (SELECT rel.docType FROM acc_documents rel WHERE rel.id = d.relatedDocId) AS relatedDocType,
@@ -360,6 +371,7 @@ export async function listAccDocuments(opts: { type: AccDocType; from?: string; 
     totalSatang: num(r.totalSatang),
     paidSatang: num(r.paidSatang),
     creditedSatang: num(r.creditedSatang),
+    debitedSatang: num(r.debitedSatang),
     relatedDocId: strOrNull(r.relatedDocId),
     relatedDocNo: strOrNull(r.relatedDocNo),
     relatedDocType: strOrNull(r.relatedDocType),

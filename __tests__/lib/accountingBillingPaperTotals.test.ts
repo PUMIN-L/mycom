@@ -22,12 +22,14 @@ const service = (name: string, qty: number, unitPriceSatang: number, discountSat
 function invoice(
   id: string,
   lines: PaperLineIn[],
-  o: { priceMode?: "exclusive" | "inclusive"; vatRate?: number; discount?: number; deposit?: number; credited?: number; paidBefore?: number; billed?: number; serviceBase?: number } = {}
+  o: { priceMode?: "exclusive" | "inclusive"; vatRate?: number; discount?: number; deposit?: number; credited?: number; debited?: number; paidBefore?: number; billed?: number; serviceBase?: number } = {}
 ): PaperInvoiceIn {
   const priceMode = o.priceMode ?? "exclusive";
   const vatRate = o.vatRate ?? 7;
   const t = computeTotals({ lines, discountSatang: o.discount ?? 0, depositSatang: o.deposit ?? 0, priceMode, vatRate });
   const credited = o.credited ?? 0;
+  // `debited` left out = the figure absent altogether (an invoice from before v64), not 0.
+  const debited = o.debited ?? 0;
   const serviceBase = o.serviceBase ?? lines.filter((l) => l.lineType === "service").reduce((s, l) => s + lineAmountSatang(l), 0);
   return {
     id,
@@ -41,7 +43,8 @@ function invoice(
     vatSatang: t.vatSatang,
     totalSatang: t.totalSatang,
     creditedSatang: credited,
-    billedSatang: o.billed ?? t.totalSatang - credited - (o.paidBefore ?? 0),
+    ...(o.debited !== undefined ? { debitedSatang: o.debited } : {}),
+    billedSatang: o.billed ?? t.totalSatang - credited + debited - (o.paidBefore ?? 0),
     serviceBaseSatang: serviceBase,
     lines: lines.map((l) => ({ ...l })),
   };
@@ -270,6 +273,117 @@ describe("what is not simply owed: credit notes and what was paid before", () =>
     expect(f.payableSatang).toBe(80_250);
     expect(f.rows.some((r) => r.key === "earlier")).toBe(false);
     expect(f.rows.every((r) => r.amountSatang >= 0)).toBe(true);
+  });
+});
+
+// v64 — the debit note adds to the ORIGINAL invoice (the owner, 2026-12-11): what it owes becomes total − credited + debited.
+describe("a debit note (บวกเพิ่มหนี้): what an invoice's debit notes added", () => {
+  it("is a row of its own, after หักลดหนี้ and before หักรับชำระแล้ว", () => {
+    // 1,070.00 · credit note 267.50 · debit note 535.00 · 321.00 received before the note → net 1,337.50, billed 1,016.50
+    const inv = invoice("1", [goods("ก", 1, 100_000)], { credited: 26_750, debited: 53_500, paidBefore: 32_100 });
+    expect(inv.billedSatang).toBe(107_000 - 26_750 + 53_500 - 32_100);
+    const f = billingPaperFigures([inv], 0);
+    expect(labels(f.rows)).toEqual([
+      "รวมเป็นเงิน", "มูลค่าที่ไม่มี/ยกเว้นภาษี", "มูลค่าที่คำนวณภาษี", "ภาษีมูลค่าเพิ่ม", "จำนวนเงินรวมทั้งสิ้น",
+      "หักลดหนี้", "บวกเพิ่มหนี้", "หักรับชำระแล้ว", "หักภาษี ณ ที่จ่ายทั้งสิ้น", "ยอดจ่าย",
+    ]);
+    expect(f.rows.find((r) => r.key === "debited")).toEqual({ key: "debited", label: "บวกเพิ่มหนี้", amountSatang: 53_500 });
+    expect(amounts(f.rows)).toMatchObject({ grand: 107_000, credited: 26_750, debited: 53_500, earlier: 32_100, payable: 101_650 });
+    expect(f.debitedSatang).toBe(53_500);
+  });
+
+  it("with no credit note, it follows the grand total directly", () => {
+    const f = billingPaperFigures([invoice("1", [goods("ก", 1, 100_000)], { debited: 53_500 })], 0);
+    expect(labels(f.rows).slice(-4)).toEqual(["จำนวนเงินรวมทั้งสิ้น", "บวกเพิ่มหนี้", "หักภาษี ณ ที่จ่ายทั้งสิ้น", "ยอดจ่าย"]);
+    // Nothing was paid before, so the note asks for the invoice and its debit note together.
+    expect(f.payableSatang).toBe(107_000 + 53_500);
+    expect(f.rows.some((r) => r.key === "earlier")).toBe(false);
+  });
+
+  it("earlier and payable add up: the grand total, less credit notes, plus debit notes, less what was paid before, less the withholding", () => {
+    const inv = invoice("1", [service("ติดตั้ง", 1, 100_000)], { credited: 10_700, debited: 21_400, paidBefore: 32_100 });
+    const f = billingPaperFigures([inv], 3);
+    expect(f.earlierSatang).toBe(32_100);
+    expect(f.grandTotalSatang - f.creditedSatang + f.debitedSatang - f.earlierSatang - f.whtSatang).toBe(f.payableSatang);
+    expect(f.payableSatang).toBe(inv.billedSatang - f.whtSatang);
+    expect(inv.billedSatang).toBe(107_000 - 10_700 + 21_400 - 32_100);
+  });
+
+  it("an invoice that had been paid in full is billed for its debit note alone", () => {
+    // 1,070.00 paid, then a debit note of 535.00: the note asks for the 535.00.
+    const inv = invoice("1", [goods("ก", 1, 100_000)], { debited: 53_500, paidBefore: 107_000 });
+    const f = billingPaperFigures([inv], 0);
+    expect(amounts(f.rows)).toMatchObject({ grand: 107_000, debited: 53_500, earlier: 107_000, payable: 53_500 });
+  });
+
+  it("no row when debited is 0 or absent — the rows are exactly what they were", () => {
+    const absent = invoice("1", [goods("ก", 1, 100_000)], { credited: 26_750 });
+    expect(absent).not.toHaveProperty("debitedSatang");
+    const zero = invoice("1", [goods("ก", 1, 100_000)], { credited: 26_750, debited: 0 });
+    expect(zero.debitedSatang).toBe(0);
+    for (const inv of [absent, zero]) {
+      const f = billingPaperFigures([inv], 0);
+      expect(f.rows.some((r) => r.key === "debited")).toBe(false);
+      expect(labels(f.rows)).not.toContain("บวกเพิ่มหนี้");
+      expect(f.debitedSatang).toBe(0);
+      expect(amounts(f.rows)).toMatchObject({ grand: 107_000, credited: 26_750, payable: 80_250 });
+    }
+    expect(billingPaperFigures([absent], 0).rows).toEqual(billingPaperFigures([zero], 0).rows);
+  });
+
+  it("several invoices: the row is the sum of their debit notes — and only the invoices that have one add to it", () => {
+    const A = invoice("1", [goods("เครื่อง A", 1, 100_000)], { debited: 53_500 });
+    const B = invoice("2", [goods("เครื่อง B", 1, 50_000)]);
+    const C = invoice("3", [goods("เครื่อง C", 1, 20_000)], { debited: 10_700 });
+    const f = billingPaperFigures([A, B, C], 0);
+    expect(f.debitedSatang).toBe(53_500 + 10_700);
+    expect(amounts(f.rows).debited).toBe(53_500 + 10_700);
+    expect(f.payableSatang).toBe(107_000 + 53_500 + 53_500 + 10_700 + 21_400);
+  });
+
+  it("the grand total and the VAT rows are still the invoices' OWN figures — a debit note is not folded into them", () => {
+    const f = billingPaperFigures([invoice("1", [goods("ก", 1, 100_000)], { debited: 53_500 })], 0);
+    expect(amounts(f.rows)).toMatchObject({ subtotal: 100_000, taxable: 100_000, vat: 7_000, grand: 107_000 });
+  });
+
+  it("the withholding is worked out on the net with the debit note in it", () => {
+    // services 1,000.00 (+ VAT = 1,070.00), debit note 535.00 → net 1,605.00, nothing paid → billed 1,605.00.
+    // The caller's service base already includes the debit note's share here (1,500.00): 3 % of it = 45.00.
+    const inv = { ...invoice("1", [service("ติดตั้ง", 1, 100_000)], { debited: 53_500 }), serviceBaseSatang: 150_000 };
+    expect(inv.billedSatang).toBe(160_500);
+    const f = billingPaperFigures([inv], 3);
+    expect(f.whtSatang).toBe(4_500);
+    expect(f.payableSatang).toBe(160_500 - 4_500);
+  });
+
+  it("200 random notes with credit and debit notes: every row chains to the payable figure, none negative", () => {
+    let seed = 20261211;
+    const next = () => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const pick = (n: number) => Math.floor(next() * n);
+    for (let n = 0; n < 200; n++) {
+      const invoices: PaperInvoiceIn[] = Array.from({ length: 1 + pick(3) }, (_, k) => {
+        const lines = Array.from({ length: 1 + pick(3) }, (_, j) => (pick(2) ? goods : service)(`รายการ ${k}-${j}`, 1 + pick(5), 100 + pick(900_000)));
+        const base = invoice(String(k + 1), lines, { priceMode: pick(2) ? "inclusive" : "exclusive", vatRate: [0, 7][pick(2)] });
+        const credited = pick(3) === 0 ? pick(Math.max(1, Math.floor(base.totalSatang / 3))) : 0;
+        const debited = pick(2) === 0 ? pick(Math.max(1, Math.floor(base.totalSatang / 2))) : 0;
+        const net = base.totalSatang - credited + debited;
+        const paidBefore = pick(3) === 0 ? pick(Math.max(1, Math.floor(net / 2))) : 0;
+        return { ...base, creditedSatang: credited, ...(debited > 0 || pick(2) ? { debitedSatang: debited } : {}), billedSatang: net - paidBefore };
+      });
+      const f = billingPaperFigures(invoices, [0, 3][pick(2)]);
+      const billed = invoices.reduce((s, i) => s + i.billedSatang, 0);
+      expect(f.payableSatang).toBe(billed - f.whtSatang);
+      expect(f.grandTotalSatang - f.creditedSatang + f.debitedSatang - f.earlierSatang - f.whtSatang).toBe(f.payableSatang);
+      expect(f.debitedSatang).toBe(invoices.reduce((s, i) => s + (i.debitedSatang ?? 0), 0));
+      expect(f.rows.at(-1)).toMatchObject({ key: "payable", amountSatang: f.payableSatang });
+      expect(f.rows.every((row) => row.amountSatang >= 0)).toBe(true);
+      expect(f.rows.some((r) => r.key === "debited")).toBe(f.debitedSatang > 0);
+    }
   });
 });
 

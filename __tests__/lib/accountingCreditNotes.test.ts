@@ -36,9 +36,10 @@ vi.mock("@/app/lib/accounting/paymentLedger", () => ({ recomputePaidSatang: vi.f
 import { recomputePaidSatang } from "@/app/lib/accounting/paymentLedger";
 vi.mock("@/app/lib/accounting/creditLedger", () => ({
   creditedOf: vi.fn(async () => ({ totalSatang: 0, vatSatang: 0, baseSatang: 0 })),
+  debitedOf: vi.fn(async () => ({ totalSatang: 0, vatSatang: 0, baseSatang: 0 })),
   recomputeCreditedTx: vi.fn(async () => {}),
 }));
-import { creditedOf, recomputeCreditedTx } from "@/app/lib/accounting/creditLedger";
+import { creditedOf, debitedOf, recomputeCreditedTx } from "@/app/lib/accounting/creditLedger";
 vi.mock("@/app/lib/accounting/payments", () => ({
   assertBankAccountUsable: vi.fn(async () => {}),
   insertPaymentTx: vi.fn(async () => "pay-1"),
@@ -81,7 +82,7 @@ const line = (over: Record<string, unknown> = {}) => ({
 /** 2 machines at 1,000.00 + VAT = 2,140.00, the tax invoice, of บริษัท เอ — unpaid. */
 const INVOICE = {
   id: "inv1", docType: "INV", status: "issued", docNo: "INV2026110001", issueDate: "2026-11-01", isTaxInvoice: true, priceMode: "exclusive", vatRate: 7,
-  subtotalSatang: 200000, vatBaseSatang: 200000, vatSatang: 14000, totalSatang: 214000, paidSatang: 0, creditedSatang: 0, companyId: "co1", customerId: "c1",
+  subtotalSatang: 200000, vatBaseSatang: 200000, vatSatang: 14000, totalSatang: 214000, paidSatang: 0, creditedSatang: 0, debitedSatang: 0, debitedVatSatang: 0, companyId: "co1", customerId: "c1",
   salespersonId: "sp1", buyerName: "บริษัท เอ จำกัด", buyerAddress: "1 ถนนงามวงศ์วาน", buyerTaxId: "0107537000114", buyerBranch: "00000", customerPoNo: "PO-77",
   projectName: "", salesRecordId: "sale-1", lines: [line({ qty: 2 })],
 };
@@ -104,6 +105,8 @@ beforeEach(() => {
   vi.mocked(query).mockImplementation(router([[/FROM products WHERE id IN/, () => [{ id: "p1", categoryId: 4 }]]]) as never);
   vi.mocked(getSellerProfile).mockResolvedValue({ seller: {} as never, versionId: "v1" });
   vi.mocked(creditedOf).mockResolvedValue({ totalSatang: 0, vatSatang: 0, baseSatang: 0 });
+  vi.mocked(debitedOf).mockReset();
+  vi.mocked(debitedOf).mockResolvedValue({ totalSatang: 0, vatSatang: 0, baseSatang: 0 });
   vi.mocked(getAccDocument).mockImplementation(async (id: string) => (id === "inv1" ? (INVOICE as never) : ({ id, docType: "CN" } as never)));
 });
 
@@ -132,6 +135,36 @@ describe("creditContext", () => {
     vi.mocked(query).mockImplementation(router([]) as never);
     await creditContext("inv1", INVOICE as never);
     expect(getAccDocument).not.toHaveBeenCalled();
+  });
+
+  // v64 — the debit note adds to the ORIGINAL invoice: the rules see what it added, beside what credit notes took off.
+  it("reads what the invoice's debit notes added beside its credit notes, and gives the rules both", async () => {
+    vi.mocked(creditedOf).mockResolvedValue({ totalSatang: 107000, vatSatang: 7000, baseSatang: 100000 });
+    vi.mocked(debitedOf).mockResolvedValue({ totalSatang: 53500, vatSatang: 3500, baseSatang: 50000 });
+    vi.mocked(getAccDocument).mockResolvedValue({ ...INVOICE, paidSatang: 214000, debitedSatang: 53500, debitedVatSatang: 3500 } as never);
+    vi.mocked(query).mockImplementation(router([]) as never);
+    const ctx = (await creditContext("inv1"))!;
+    expect(debitedOf).toHaveBeenCalledWith(null, "inv1");
+    expect(ctx.credit).toMatchObject({ totalSatang: 214000, creditedSatang: 107000, creditedBaseSatang: 100000, debitedSatang: 53500, debitedBaseSatang: 50000, paidSatang: 214000 });
+    // Paid 2,140.00 of 2,140.00 − 1,070.00 + 535.00 = 1,605.00: 535.00 is due back.
+    expect(ctx.refundDueSatang).toBe(53500);
+  });
+
+  it("an invoice with no debit note gives the rules zeros — and the refund is as it was", async () => {
+    vi.mocked(creditedOf).mockResolvedValue({ totalSatang: 107000, vatSatang: 7000, baseSatang: 100000 });
+    vi.mocked(getAccDocument).mockResolvedValue({ ...INVOICE, paidSatang: 214000 } as never);
+    vi.mocked(query).mockImplementation(router([]) as never);
+    const ctx = (await creditContext("inv1"))!;
+    expect(ctx.credit).toMatchObject({ debitedSatang: 0, debitedBaseSatang: 0 });
+    expect(ctx.refundDueSatang).toBe(107000);
+  });
+
+  it("a debit note as big as the credit note leaves nothing due back", async () => {
+    vi.mocked(creditedOf).mockResolvedValue({ totalSatang: 107000, vatSatang: 7000, baseSatang: 100000 });
+    vi.mocked(debitedOf).mockResolvedValue({ totalSatang: 107000, vatSatang: 7000, baseSatang: 100000 });
+    vi.mocked(getAccDocument).mockResolvedValue({ ...INVOICE, paidSatang: 214000, debitedSatang: 107000, debitedVatSatang: 7000 } as never);
+    vi.mocked(query).mockImplementation(router([]) as never);
+    expect((await creditContext("inv1"))!.refundDueSatang).toBe(0);
   });
 });
 
@@ -217,6 +250,78 @@ describe("issueCreditNote", () => {
     txDb();
     await issueCreditNote(INPUT, actor);
     expect(inserted()("refValueSatang")).toBe(150000);
+  });
+
+  // ── v64: the debit note adds to the original invoice, so a credit note is set against the invoice as it stands ──
+  describe("with debit notes on the invoice", () => {
+    const debits = (totalSatang: number, baseSatang: number) => ({ totalSatang, vatSatang: totalSatang - baseSatang, baseSatang });
+
+    it("prints the value it was set against with the debit notes added: value − credit notes + debit notes", async () => {
+      vi.mocked(creditedOf).mockResolvedValue({ totalSatang: 53500, vatSatang: 3500, baseSatang: 50000 });
+      vi.mocked(debitedOf).mockResolvedValue(debits(32100, 30000));
+      txDb();
+      await issueCreditNote(INPUT, actor);
+      expect(inserted()("refValueSatang")).toBe(200000 - 50000 + 30000);
+    });
+
+    it("with only a debit note, the value is the invoice's plus it", async () => {
+      vi.mocked(debitedOf).mockResolvedValue(debits(107000, 100000));
+      txDb();
+      await issueCreditNote(INPUT, actor);
+      expect(inserted()("refValueSatang")).toBe(300000);
+    });
+
+    it("reads the debit notes before the lock for the first check, and again UNDER the invoice's lock — after it", async () => {
+      txDb();
+      await issueCreditNote(INPUT, actor);
+      expect(debitedOf).toHaveBeenCalledWith(null, "inv1");
+      expect(debitedOf).toHaveBeenCalledWith(conn, "inv1");
+      const lockAt = conn.query.mock.invocationCallOrder[0];
+      expect(String(conn.query.mock.calls[0][0])).toMatch(/FROM acc_documents WHERE id = \? FOR UPDATE/);
+      const debitedUnderLock = vi.mocked(debitedOf).mock.calls.findIndex(([c]) => (c as unknown) === conn);
+      const creditedUnderLock = vi.mocked(creditedOf).mock.calls.findIndex(([c]) => (c as unknown) === conn);
+      expect(vi.mocked(debitedOf).mock.invocationCallOrder[debitedUnderLock]).toBeGreaterThan(lockAt);
+      expect(vi.mocked(creditedOf).mock.invocationCallOrder[creditedUnderLock]).toBeGreaterThan(lockAt);
+    });
+
+    it("lets a credit note take off what a debit note added — more than the invoice's own total", async () => {
+      // 2,140.00 + 1,070.00 debited = 3,210.00 left: a credit note of exactly that is fine.
+      vi.mocked(debitedOf).mockResolvedValue(debits(107000, 100000));
+      txDb();
+      const big = { ...INPUT, lines: [line({ qty: 2, unitPriceSatang: 150000 })] };
+      await issueCreditNote(big, actor);
+      expect(allocateDocNo).toHaveBeenCalled();
+      expect(inserted()("totalSatang")).toBe(321000);
+    });
+
+    it("the limit check before the lock counts it: without the debit note the same credit note is refused", async () => {
+      txDb();
+      const big = { ...INPUT, lines: [line({ qty: 2, unitPriceSatang: 150000 })] };
+      await expect(issueCreditNote(big, actor)).rejects.toMatchObject({ status: 400, message: "ลดหนี้เกินมูลค่าที่เหลือของใบแจ้งหนี้ — เหลือ 2,140.00 บาท" });
+      expect(conn.query).not.toHaveBeenCalled();
+    });
+
+    it("the limit check UNDER the lock counts it too: a debit note voided while the form was open → refused, nothing issued", async () => {
+      // The first check (outside the lock) saw the debit note; by the time the invoice is locked it is gone.
+      vi.mocked(debitedOf).mockImplementation(async (c) => (c === null ? debits(107000, 100000) : debits(0, 0)));
+      txDb();
+      const big = { ...INPUT, lines: [line({ qty: 2, unitPriceSatang: 150000 })] };
+      await expect(issueCreditNote(big, actor)).rejects.toMatchObject({ status: 409, message: "ลดหนี้เกินมูลค่าที่เหลือของใบแจ้งหนี้ — เหลือ 2,140.00 บาท" });
+      expect(allocateDocNo).not.toHaveBeenCalled();
+      expect(statements().some((s) => s.startsWith("INSERT INTO acc_documents"))).toBe(false);
+    });
+
+    it("an invoice that is not the tax invoice: what is still owed counts the debit note, read under the lock", async () => {
+      // Not the tax invoice, 1,500.00 paid, a 1,070.00 debit note → 2,140.00 + 1,070.00 − 1,500.00 = 1,710.00 owed.
+      vi.mocked(getAccDocument).mockResolvedValue({ ...INVOICE, isTaxInvoice: false } as never);
+      vi.mocked(debitedOf).mockResolvedValue(debits(107000, 100000));
+      txDb({ paid: 150000 });
+      const bigger = { ...INPUT, lines: [line({ unitPriceSatang: 160000 })] };
+      await expect(issueCreditNote(bigger, actor)).rejects.toMatchObject({ status: 409, message: "ใบแจ้งหนี้นี้ไม่ใช่ใบกำกับภาษี — ลดได้ไม่เกินยอดที่ยังค้าง 1,710.00 บาท" });
+      txDb({ paid: 150000 });
+      await issueCreditNote({ ...INPUT, lines: [line({ unitPriceSatang: 150000 })] }, actor);
+      expect(inserted()("totalSatang")).toBe(160500);
+    });
   });
 
   it("lowers the dashboard's sales in its own month — a negative sale in the invoice sale's deal", async () => {
@@ -347,7 +452,7 @@ describe("recordRefund", () => {
   const refundDb = (inv: Record<string, unknown> | null = {}, paid = 214000) =>
     conn.query.mockImplementation(
       router([
-        [/SELECT docType, status, docNo, totalSatang, creditedSatang FROM acc_documents WHERE id = \? FOR UPDATE/, () => (inv === null ? [] : [{ docType: "INV", status: "issued", docNo: "INV2026110001", totalSatang: 214000, creditedSatang: 107000, ...inv }])],
+        [/SELECT docType, status, docNo, totalSatang, creditedSatang, debitedSatang FROM acc_documents WHERE id = \? FOR UPDATE/, () => (inv === null ? [] : [{ docType: "INV", status: "issued", docNo: "INV2026110001", totalSatang: 214000, creditedSatang: 107000, debitedSatang: 0, ...inv }])],
         [/AS p FROM acc_payments WHERE documentId = \? AND voidedAt IS NULL FOR UPDATE/, () => [{ p: paid }]],
       ])
     );
@@ -395,6 +500,35 @@ describe("recordRefund", () => {
     const [, audit] = vi.mocked(writeAudit).mock.calls[0];
     expect(audit).toMatchObject({ action: "payment.create", documentId: "inv1", docNo: "INV2026110001" });
     expect(audit.detail).toContain("คืนเงินลูกค้า 1,070.00 บาท");
+  });
+
+  // v64 — what the invoice's debit notes added is read with the invoice row, under its lock, and counted.
+  describe("with debit notes on the invoice", () => {
+    it("reads debitedSatang with the invoice row, under the lock", async () => {
+      refundDb();
+      await recordRefund("inv1", REFUND, actor);
+      expect(statements()[0]).toMatch(/SELECT docType, status, docNo, totalSatang, creditedSatang, debitedSatang FROM acc_documents WHERE id = \? FOR UPDATE/);
+    });
+
+    it("what is due back is less by what the debit notes added: 2,140.00 paid of 2,140.00 − 1,070.00 + 535.00 → 535.00", async () => {
+      refundDb({ debitedSatang: 53500 }, 214000);
+      await expect(recordRefund("inv1", { ...REFUND, amountSatang: 53501 }, actor)).rejects.toMatchObject({ status: 409, message: "คืนเงินเกินยอดที่ต้องคืน — ต้องคืน 535.00 บาท" });
+      expect(insertPaymentTx).not.toHaveBeenCalled();
+      await recordRefund("inv1", { ...REFUND, amountSatang: 53500 }, actor);
+      expect(vi.mocked(insertPaymentTx).mock.calls[0][1].input).toMatchObject({ amountSatang: -53500 });
+    });
+
+    it("a debit note as big as the credit note leaves nothing to hand back", async () => {
+      refundDb({ debitedSatang: 107000 }, 214000);
+      await expect(recordRefund("inv1", REFUND, actor)).rejects.toMatchObject({ status: 409, message: "ใบนี้ไม่มียอดที่ต้องคืนเงินลูกค้า" });
+      expect(insertPaymentTx).not.toHaveBeenCalled();
+    });
+
+    it("a NULL or missing debitedSatang reads as 0 — the refund is as it was", async () => {
+      refundDb({ debitedSatang: null }, 214000);
+      await recordRefund("inv1", REFUND, actor);
+      expect(insertPaymentTx).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("a cash refund names no bank account", async () => {

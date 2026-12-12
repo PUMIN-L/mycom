@@ -164,6 +164,7 @@ export function receiptPaperFigures(input: ReceiptPaperInput): ReceiptPaperFigur
     vatSatang: vat,
     grandTotalSatang: total,
     creditedSatang: 0,
+    debitedSatang: 0,
     earlierSatang: 0,
     whtSatang: wht,
     payableSatang: payable,
