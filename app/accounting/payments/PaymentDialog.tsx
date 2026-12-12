@@ -26,6 +26,8 @@ import type { BankAccount } from "../../lib/accounting/types";
 export interface PaymentDialogContext {
   outstandingSatang: number;
   serviceBaseSatang: number;
+  /** What `serviceBaseSatang` is a share of — the invoice plus its issued debit notes (v64); absent = the invoice's own total. */
+  whtTotalSatang?: number;
   defaultWhtPercent: number;
   receiptIsTaxInvoice: boolean;
 }
@@ -128,7 +130,7 @@ export default function PaymentDialog({
   const amountSatang = moneyOf(amount, -1);
   const suggested = suggestWht
     ? suggestWht(amountSatang, Number(whtPercent))
-    : suggestedWhtSatang(amountSatang, invoice.totalSatang, context.serviceBaseSatang, Number(whtPercent));
+    : suggestedWhtSatang(amountSatang, context.whtTotalSatang ?? invoice.totalSatang, context.serviceBaseSatang, Number(whtPercent));
   const whtSatang = whtText === null ? suggested : moneyOf(whtText, 0);
   const feeSatang = moneyOf(fee, 0);
   const netSatang = amountSatang - whtSatang - feeSatang;

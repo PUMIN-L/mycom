@@ -7,7 +7,7 @@
  * is worked out by hand.
  */
 import { describe, it, expect } from "vitest";
-import { billingPaperFigures, type PaperInvoiceIn, type PaperLineIn } from "@/app/lib/accounting/billingPaperTotals";
+import { billingPaperFigures, paperDebitedSatang, type PaperInvoiceIn, type PaperLineIn } from "@/app/lib/accounting/billingPaperTotals";
 import { computeTotals, lineAmountSatang } from "@/app/lib/accounting/money";
 import { suggestedBillingWhtSatang, type BilledInvoice } from "@/app/lib/accounting/billingRules";
 
@@ -384,6 +384,124 @@ describe("a debit note (บวกเพิ่มหนี้): what an invoice's
       expect(f.rows.every((row) => row.amountSatang >= 0)).toBe(true);
       expect(f.rows.some((r) => r.key === "debited")).toBe(f.debitedSatang > 0);
     }
+  });
+});
+
+// v64, step 3.2b — a debit note issued AFTER the note was made must not be printed as "บวกเพิ่มหนี้" and then taken straight
+// off again as "หักรับชำระแล้ว": that is money nobody ever received. The paper shows the debit notes that existed when the
+// note was made (or more, when it billed more than the invoice came to without them) — `paperDebitedSatang`.
+describe("paperDebitedSatang — the debit notes the paper shows", () => {
+  // The worked cases: an invoice of 1,000.00, nothing credited, ONE debit note of 100.00.
+  const BASE = { totalSatang: 100_000, creditedSatang: 0, debitedSatang: 10_000 };
+
+  it("case 1: the note was made before the debit note, 500.00 was paid earlier, it billed 500.00 → shows nothing", () => {
+    expect(paperDebitedSatang({ ...BASE, debitedBeforeSatang: 0, billedSatang: 50_000 })).toBe(0);
+  });
+
+  it("case 2: the note was made after the debit note, billed 1,100.00 → shows the 100.00", () => {
+    expect(paperDebitedSatang({ ...BASE, debitedBeforeSatang: 10_000, billedSatang: 110_000 })).toBe(10_000);
+  });
+
+  it("case 3: the note was made before the debit note, nothing paid, billed 1,000.00 → shows nothing", () => {
+    expect(paperDebitedSatang({ ...BASE, debitedBeforeSatang: 0, billedSatang: 100_000 })).toBe(0);
+  });
+
+  it("case 4: the invoice was put on the note by an EDIT after the debit note, nothing paid, billed 1,100.00 → shows 100.00", () => {
+    expect(paperDebitedSatang({ ...BASE, debitedBeforeSatang: 0, billedSatang: 110_000 })).toBe(10_000);
+  });
+
+  it("a credit note in the mix: what is billed is measured against total − credited", () => {
+    const withCredit = { totalSatang: 100_000, creditedSatang: 20_000, debitedSatang: 10_000 };
+    // Made before the debit note, nothing paid: it billed the 800.00 the invoice came to → shows nothing.
+    expect(paperDebitedSatang({ ...withCredit, debitedBeforeSatang: 0, billedSatang: 80_000 })).toBe(0);
+    // Made after the debit note: it billed 900.00 and the debit note existed → shows it.
+    expect(paperDebitedSatang({ ...withCredit, debitedBeforeSatang: 10_000, billedSatang: 90_000 })).toBe(10_000);
+    // Put on by an edit after the debit note: billed 900.00 against the 800.00 → the 100.00 is on the paper.
+    expect(paperDebitedSatang({ ...withCredit, debitedBeforeSatang: 0, billedSatang: 90_000 })).toBe(10_000);
+    // Partly: 850.00 billed = 50.00 more than the invoice came to → shows 50.00, not the whole 100.00.
+    expect(paperDebitedSatang({ ...withCredit, debitedBeforeSatang: 0, billedSatang: 85_000 })).toBe(5_000);
+  });
+
+  it("two debit notes, one before the note and one after: shows the first, and what was billed beyond it", () => {
+    const two = { totalSatang: 100_000, creditedSatang: 0, debitedSatang: 10_000 };
+    expect(paperDebitedSatang({ ...two, debitedBeforeSatang: 6_000, billedSatang: 106_000 })).toBe(6_000);
+    // It billed only 40.00 more than the invoice came to, less than the earlier debit note: the earlier one still shows.
+    expect(paperDebitedSatang({ ...two, debitedBeforeSatang: 6_000, billedSatang: 104_000 })).toBe(6_000);
+    // The earlier debit note was only 20.00, but the note billed 60.00 beyond the invoice: the paper never asks for less than that.
+    expect(paperDebitedSatang({ ...two, debitedBeforeSatang: 2_000, billedSatang: 106_000 })).toBe(6_000);
+  });
+
+  it("never below 0 and never above everything that was debited", () => {
+    // Nothing debited: nothing to show, whatever was billed.
+    expect(paperDebitedSatang({ totalSatang: 100_000, creditedSatang: 0, debitedSatang: 0, debitedBeforeSatang: 0, billedSatang: 130_000 })).toBe(0);
+    // A note billing far more than all the debit notes could add: capped at them.
+    expect(paperDebitedSatang({ ...BASE, debitedBeforeSatang: 0, billedSatang: 900_000 })).toBe(10_000);
+    // More issued "before" than there are now (one was voided since): capped at what is debited now.
+    expect(paperDebitedSatang({ ...BASE, debitedBeforeSatang: 25_000, billedSatang: 110_000 })).toBe(10_000);
+    // Garbage in (a negative sum, a note that billed nothing) is never a negative row.
+    expect(paperDebitedSatang({ ...BASE, debitedBeforeSatang: -5_000, billedSatang: 0 })).toBe(0);
+    expect(paperDebitedSatang({ ...BASE, debitedBeforeSatang: 0, billedSatang: 0 })).toBe(0);
+  });
+
+  it("200 random cases: in [0, debited]; never less than the earlier debit notes; and the paper never asks for less than was billed", () => {
+    let seed = 20261212;
+    const next = () => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const pick = (n: number) => Math.floor(next() * n);
+    for (let n = 0; n < 200; n++) {
+      const totalSatang = 1_000 + pick(1_000_000);
+      const creditedSatang = pick(3) === 0 ? pick(Math.floor(totalSatang / 2)) : 0;
+      const debitedSatang = pick(4) === 0 ? 0 : 1 + pick(500_000);
+      const debitedBeforeSatang = pick(3) === 0 ? 0 : pick(debitedSatang + 1);
+      const owedWithout = totalSatang - creditedSatang;
+      // What was billed: anywhere from nothing to the invoice with all its debit notes.
+      const billedSatang = pick(owedWithout + debitedSatang + 1);
+      const shown = paperDebitedSatang({ totalSatang, creditedSatang, debitedSatang, debitedBeforeSatang, billedSatang });
+      expect(shown).toBeGreaterThanOrEqual(0);
+      expect(shown).toBeLessThanOrEqual(debitedSatang);
+      expect(shown).toBeGreaterThanOrEqual(Math.min(debitedBeforeSatang, debitedSatang));
+      // The paper's net is never below what was billed (up to what the invoice owes in all).
+      expect(owedWithout + shown).toBeGreaterThanOrEqual(Math.min(billedSatang, owedWithout + debitedSatang));
+    }
+  });
+});
+
+describe("the paper with a debit note issued after the note was made (worked case 1)", () => {
+  // An invoice of 1,000.00 with no VAT, a debit note of 100.00 issued AFTER the note, 500.00 received before the note
+  // → the note billed 500.00. The paper must say: 1,000.00 − 500.00 paid earlier = 500.00, with no debit-note row.
+  const base = invoice("1", [goods("ก", 1, 100_000)], { vatRate: 0, paidBefore: 50_000 });
+  const shown = paperDebitedSatang({ totalSatang: base.totalSatang, creditedSatang: 0, debitedSatang: 10_000, debitedBeforeSatang: 0, billedSatang: base.billedSatang });
+
+  it("prints no บวกเพิ่มหนี้ row; หักรับชำระแล้ว is the 500.00 really received; the note asks for 500.00", () => {
+    expect(base.totalSatang).toBe(100_000);
+    expect(base.billedSatang).toBe(50_000);
+    expect(shown).toBe(0);
+    const f = billingPaperFigures([{ ...base, debitedSatang: shown }], 0);
+    expect(f.rows.some((r) => r.key === "debited")).toBe(false);
+    expect(labels(f.rows)).not.toContain("บวกเพิ่มหนี้");
+    expect(amounts(f.rows)).toMatchObject({ grand: 100_000, earlier: 50_000, payable: 50_000 });
+    expect(f.earlierSatang).toBe(50_000);
+    expect(f.payableSatang).toBe(50_000);
+    expect(f.grandTotalSatang - f.creditedSatang + f.debitedSatang - f.earlierSatang - f.whtSatang).toBe(f.payableSatang);
+  });
+
+  it("the paper printed with the invoice's CURRENT 100.00 would have taken the 100.00 off as 'received' — what this step stops", () => {
+    // The old figure, for contrast: บวกเพิ่มหนี้ 100.00 and หักรับชำระแล้ว 600.00, though only 500.00 ever came in.
+    const f = billingPaperFigures([{ ...base, debitedSatang: 10_000 }], 0);
+    expect(amounts(f.rows)).toMatchObject({ debited: 10_000, earlier: 60_000 });
+  });
+
+  it("a note made AFTER the debit note (case 2) still prints the row and asks for the invoice and the debit note together", () => {
+    const after = invoice("1", [goods("ก", 1, 100_000)], { vatRate: 0, debited: 10_000 });
+    expect(after.billedSatang).toBe(110_000);
+    const s = paperDebitedSatang({ totalSatang: after.totalSatang, creditedSatang: 0, debitedSatang: 10_000, debitedBeforeSatang: 10_000, billedSatang: after.billedSatang });
+    const f = billingPaperFigures([{ ...after, debitedSatang: s }], 0);
+    expect(amounts(f.rows)).toMatchObject({ debited: 10_000, payable: 110_000 });
+    expect(f.rows.some((r) => r.key === "earlier")).toBe(false);
   });
 });
 

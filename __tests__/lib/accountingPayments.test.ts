@@ -340,6 +340,85 @@ describe("paymentContext", () => {
   });
 });
 
+// v64, step 3.2b — the withholding's POOL of an invoice is the invoice AND its issued debit notes: the dialog suggests
+// `suggestedWhtSatang(amount, whtTotalSatang, serviceBaseSatang, %)` with the pool's two figures (credit notes shrink
+// both sides in proportion, so they are not taken off here).
+describe("paymentContext — the withholding's pool (the invoice and its issued debit notes)", () => {
+  /** Goods of 1,000.00 + VAT 70.00 = 1,070.00 — the tax invoice already. */
+  const GOODS = {
+    ...INVOICE, isTaxInvoice: true, vatBaseSatang: 100000, vatSatang: 7000, totalSatang: 107000,
+    lines: [{ lineType: "goods", amountSatang: 100000, name: "เครื่อง", qty: 1, unit: "เครื่อง" }],
+  };
+  /** The debit notes the read finds, and their lines — answered by what the SQL asks for. */
+  const poolDb = (dns: { id: string; totalSatang: number; vatBaseSatang: number; lines: { lineType: string; amountSatang: number }[] }[]) =>
+    vi.mocked(query).mockImplementation(router([
+      [/SELECT whtPercent FROM companies/, () => [{ whtPercent: "3.00" }]],
+      [/docType = 'DN' AND status = 'issued'/, () => dns.map((d) => ({ id: d.id, relatedDocId: "inv1", totalSatang: d.totalSatang, vatBaseSatang: d.vatBaseSatang }))],
+      [/FROM acc_document_lines WHERE documentId IN/, () => dns.flatMap((d) => d.lines.map((l) => ({ documentId: d.id, ...l })))],
+      [/FROM acc_payments p/, () => [PAYMENT_ROW]],
+    ]) as never);
+  const dnSqls = () => vi.mocked(query).mock.calls.map(([sql]) => String(sql)).filter((s) => s.includes("docType = 'DN'"));
+  const SERVICES_NOTE = { id: "dn1", totalSatang: 10700, vatBaseSatang: 10000, lines: [{ lineType: "service", amountSatang: 10000 }] };
+  const GOODS_NOTE = { id: "dn2", totalSatang: 5350, vatBaseSatang: 5000, lines: [{ lineType: "goods", amountSatang: 5000 }] };
+
+  it("a debit note of SERVICES on an invoice of goods: the pool's services (100.00) and total (1,070.00 + 107.00) — today it would say 0 services", async () => {
+    vi.mocked(getAccDocument).mockResolvedValue({ ...GOODS, debitedSatang: 10700, debitedVatSatang: 700 } as never);
+    poolDb([SERVICES_NOTE]);
+    const ctx = (await paymentContext("inv1"))!;
+    expect(ctx.serviceBaseSatang).toBe(10000);
+    expect(ctx.whtTotalSatang).toBe(107000 + 10700);
+    // What it owes is still the net figure: the invoice and its debit note together.
+    expect(ctx.outstandingSatang).toBe(117700);
+  });
+
+  it("a debit note of GOODS on an invoice of services keeps the invoice's own services — and the total still takes the note in", async () => {
+    vi.mocked(getAccDocument).mockResolvedValue({ ...INVOICE, debitedSatang: 5350, debitedVatSatang: 350 } as never);
+    poolDb([GOODS_NOTE]);
+    const ctx = (await paymentContext("inv1"))!;
+    expect(ctx.serviceBaseSatang).toBe(1900000);
+    expect(ctx.whtTotalSatang).toBe(2033000 + 5350);
+  });
+
+  it("with a credit note too: the pool is the invoice's GROSS total plus the debit notes (the credit shrinks both sides, as before)", async () => {
+    // Services 19,000.00 + VAT = 20,330.00; half credited; a debit note of services 100.00 + VAT = 107.00.
+    vi.mocked(getAccDocument).mockResolvedValue({ ...INVOICE, creditedSatang: 1016500, creditedVatSatang: 66500, debitedSatang: 10700, debitedVatSatang: 700 } as never);
+    poolDb([SERVICES_NOTE]);
+    const ctx = (await paymentContext("inv1"))!;
+    expect(ctx.serviceBaseSatang).toBe(1900000 + 10000);
+    expect(ctx.whtTotalSatang).toBe(2033000 + 10700);
+    expect(ctx.outstandingSatang).toBe(2033000 - 1016500 + 10700);
+  });
+
+  it("reads the debit notes ONCE — their documents, then their lines — as a plain read, only for this invoice", async () => {
+    vi.mocked(getAccDocument).mockResolvedValue({ ...GOODS, debitedSatang: 10700, debitedVatSatang: 700 } as never);
+    poolDb([SERVICES_NOTE]);
+    await paymentContext("inv1");
+    expect(dnSqls()).toHaveLength(1);
+    expect(dnSqls()[0]).not.toContain("FOR UPDATE");
+    const docsCall = vi.mocked(query).mock.calls.find(([sql]) => String(sql).includes("docType = 'DN'"))!;
+    expect(docsCall[1]).toEqual(["inv1"]);
+    expect(vi.mocked(query).mock.calls.filter(([sql]) => /FROM acc_document_lines WHERE documentId IN/.test(String(sql)))).toHaveLength(1);
+  });
+
+  it("with no debit note: whtTotalSatang is the invoice's own total, the services are its own — and no debit note is asked for at all", async () => {
+    poolDb([]);
+    const ctx = (await paymentContext("inv1"))!;
+    expect(ctx.whtTotalSatang).toBe(2033000);
+    expect(ctx.serviceBaseSatang).toBe(1900000);
+    expect(dnSqls()).toHaveLength(0);
+    expect(vi.mocked(query).mock.calls.some(([sql]) => String(sql).includes("FROM acc_document_lines"))).toBe(false);
+  });
+
+  it("a credit note alone (nothing debited): the invoice's own gross total, still no debit-note read", async () => {
+    vi.mocked(getAccDocument).mockResolvedValue({ ...INVOICE, creditedSatang: 1016500, creditedVatSatang: 66500, debitedSatang: 0 } as never);
+    poolDb([]);
+    const ctx = (await paymentContext("inv1"))!;
+    expect(ctx.whtTotalSatang).toBe(2033000);
+    expect(ctx.serviceBaseSatang).toBe(1900000);
+    expect(dnSqls()).toHaveLength(0);
+  });
+});
+
 describe("receivables", () => {
   it("open invoices by customer and age, and the 50 ทวิ still to come in", async () => {
     vi.mocked(query).mockImplementation(router([

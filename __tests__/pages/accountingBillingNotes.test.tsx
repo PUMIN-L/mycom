@@ -333,6 +333,27 @@ describe("one billing note", () => {
     expect(screen.getByText("รอชำระ")).toBeInTheDocument();
   });
 
+  // Step 3.2b: a debit note issued after the note was made leaves the paper showing less debit than the invoice has now, so the
+  // server scales the paper's services to its own net (`paper.serviceBaseSatang`) — the paper's withholding is worked on that,
+  // while the payment dialog (the invoice as it stands now) keeps the invoice's own services.
+  it("the paper's withholding is worked on the services the paper carries (paper.serviceBaseSatang), not the invoice's own — the dialog still uses the invoice's own", async () => {
+    // B now has 550.00 of services (a debit note of services) — the paper, made before it, shows 500.00 of them.
+    const [a, b] = NOTE.invoices;
+    override = (path) =>
+      path === "/api/accounting/billing-notes/bn1"
+        ? json({ ...NOTE, invoices: [a, { ...b, serviceBaseSatang: 55000, paper: { ...b.paper, serviceBaseSatang: 25000 } }] })
+        : undefined;
+    await loaded();
+    const paper = within(screen.getByTestId("billing-copy-original"));
+    const row = (label: string) => paper.getByText(label).closest("[data-row]")!.querySelector("[data-amount]")!.textContent;
+    // 3 % of the paper's 250.00 = 7.50 (not 3 % of the invoice's own 550.00 = 16.50).
+    expect([row("จำนวนเงินรวมทั้งสิ้น"), row("หักภาษี ณ ที่จ่ายทั้งสิ้น"), row("ยอดจ่าย")]).toEqual(["1,605.00", "7.50", "1,597.50"]);
+    fireEvent.click(screen.getByRole("button", { name: "รับชำระตามใบวางบิล" }));
+    const dialog = screen.getByRole("dialog", { name: "รับชำระตามใบวางบิล" });
+    // The dialog works on the invoice as it stands now: 3 % of 550.00 over its 535.00, paying 1,605.00 of 1,605.00.
+    expect(within(dialog).getByLabelText("ยอดที่ถูกหัก (บาท)")).toHaveValue("16.50");
+  });
+
   it("receives against it: one dialog, the withholding on the services, one receipt per kind — then links them", async () => {
     override = (path, init) =>
       path === "/api/accounting/billing-notes/bn1/payments" && init?.method === "POST"

@@ -12,6 +12,8 @@ import { query } from "../db";
 // (`debitedSatang` / `debitedVatSatang`) and its own one writer,
 // `recomputeDebitedTx`. What the invoice comes to now is
 // total − credited + debited (netTotal.ts), and what it owes that less paid.
+// `issuedDebitNotesOf` reads the notes themselves, with their lines, for many invoices at once — the withholding's
+// pool (paymentRules.whtPoolOf) needs their service lines.
 //
 // Imports nothing of the module, so documents.ts (deleting a credit note) and
 // creditNotes.ts can both use it without an import cycle. With `conn` the
@@ -34,6 +36,50 @@ export const creditedOf = (conn: Exec, invoiceId: string) => sumOfNotes(conn, in
 
 /** What an invoice's issued debit notes added to it (v64) — read like `creditedOf`: with `conn` it locks. */
 export const debitedOf = (conn: Exec, invoiceId: string) => sumOfNotes(conn, invoiceId, "DN");
+
+/** One issued debit note as the withholding's pool needs it: what it comes to, its VAT base and its lines (`whtPoolOf`). */
+export interface IssuedDebitNote {
+  totalSatang: number;
+  vatBaseSatang: number;
+  lines: { lineType: string; amountSatang: number }[];
+}
+
+/**
+ * The issued debit notes of many invoices WITH their lines, by invoice — two reads however many invoices (the notes, then
+ * their lines), and none at all for an empty list. An invoice without a debit note is simply not in the map. With `conn`
+ * both reads lock: a debit note issued while the caller waited for the invoice's lock is seen with its lines (a plain
+ * read inside a transaction would still be looking at the older snapshot).
+ */
+export async function issuedDebitNotesOf(conn: Exec, invoiceIds: readonly string[]): Promise<Map<string, IssuedDebitNote[]>> {
+  const out = new Map<string, IssuedDebitNote[]>();
+  if (invoiceIds.length === 0) return out;
+  const lock = conn ? " FOR UPDATE" : "";
+  const read = async (sql: string, params: string[]): Promise<RowDataPacket[]> => {
+    const [rows] = conn ? await conn.query<RowDataPacket[]>(sql, params) : await query<RowDataPacket[]>(sql, params);
+    return rows;
+  };
+  const marks = (n: number) => Array.from({ length: n }, () => "?").join(", ");
+  const docs = await read(
+    `SELECT id, relatedDocId, totalSatang, vatBaseSatang FROM acc_documents WHERE docType = 'DN' AND status = 'issued' AND relatedDocId IN (${marks(invoiceIds.length)})${lock}`,
+    [...invoiceIds]
+  );
+  if (docs.length === 0) return out;
+  const noteIds = docs.map((d) => String(d.id));
+  const lines = await read(
+    `SELECT documentId, lineType, amountSatang FROM acc_document_lines WHERE documentId IN (${marks(noteIds.length)}) ORDER BY documentId ASC, sortOrder ASC${lock}`,
+    noteIds
+  );
+  const linesOf = new Map<string, IssuedDebitNote["lines"]>();
+  for (const l of lines) {
+    const key = String(l.documentId);
+    linesOf.set(key, [...(linesOf.get(key) ?? []), { lineType: String(l.lineType ?? ""), amountSatang: num(l.amountSatang) }]);
+  }
+  for (const d of docs) {
+    const key = String(d.relatedDocId);
+    out.set(key, [...(out.get(key) ?? []), { totalSatang: num(d.totalSatang), vatBaseSatang: num(d.vatBaseSatang), lines: linesOf.get(String(d.id)) ?? [] }]);
+  }
+  return out;
+}
 
 /** Re-sums what an invoice's issued credit notes took off it. The caller holds the invoice's lock. */
 export async function recomputeCreditedTx(conn: Pick<PoolConnection, "query">, invoiceId: string): Promise<void> {

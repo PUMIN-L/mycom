@@ -301,6 +301,48 @@ describe("PaymentDialog — the account check follows the method", () => {
   });
 });
 
+// v64, step 3.2b — the dialog's suggestion divides by the withholding's POOL (the invoice and its issued debit notes) when
+// the server gives it: goods of 1,070.00 with a debit note of SERVICES 100.00 + VAT 7.00 → 1,177.00 owed, 100.00 of services.
+describe("PaymentDialog — the withholding's suggestion follows the pool (the invoice and its debit notes)", () => {
+  const BASE_CTX = { outstandingSatang: 117700, serviceBaseSatang: 10000, defaultWhtPercent: 3, receiptIsTaxInvoice: false };
+  const noop = () => {};
+  const open = (context: object) =>
+    render(
+      <PaymentDialog invoice={{ id: "inv1", docNo: "INV2026110001", issueDate: "2026-11-10", totalSatang: 107000 }} context={context as typeof BASE_CTX} bankAccounts={[BANK] as never} onCancel={noop} onRecorded={noop} />
+    );
+
+  it("uses the pool's total when it is given: 3% of the 100.00 of services = 3.00 on paying the 1,177.00", () => {
+    open({ ...BASE_CTX, whtTotalSatang: 117700 });
+    const dialog = screen.getByRole("dialog", { name: "รับชำระเงิน" });
+    expect(within(dialog).getByLabelText("ยอดที่ลูกค้าชำระ (บาท)")).toHaveValue("1,177.00");
+    expect(within(dialog).getByLabelText("ยอดที่ถูกหัก (บาท)")).toHaveValue("3.00");
+    // A part payment keeps the same proportion: half of it → half the withholding.
+    fireEvent.change(within(dialog).getByLabelText("ยอดที่ลูกค้าชำระ (บาท)"), { target: { value: "588.50" } });
+    expect(within(dialog).getByLabelText("ยอดที่ถูกหัก (บาท)")).toHaveValue("1.50");
+  });
+
+  it("falls back on the invoice's own total when the context has none (a billing note's, a deposit's, an older answer) — exactly as before", () => {
+    open(BASE_CTX);
+    const dialog = screen.getByRole("dialog", { name: "รับชำระเงิน" });
+    // 117,700 × 10,000 × 3% ÷ 107,000 = 3.30 — the old way, over the invoice's 1,070.00.
+    expect(within(dialog).getByLabelText("ยอดที่ถูกหัก (บาท)")).toHaveValue("3.30");
+  });
+
+  it("the invoice page hands the dialog what the payments route answered, whtTotalSatang included", async () => {
+    params = { id: "inv1" };
+    override = (path) =>
+      path === "/api/accounting/documents/inv1/payments" ? json({ payments: [], ...BASE_CTX, whtTotalSatang: 117700 }) : undefined;
+    render(<InvoiceDocumentPage />);
+    const button = await screen.findByRole("button", { name: "รับชำระเงิน" });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    const dialog = screen.getByRole("dialog", { name: "รับชำระเงิน" });
+    // The invoice on this page is services 20,330.00 (CONTEXT's own): the answer's figures are the ones used.
+    expect(within(dialog).getByLabelText("ยอดที่ลูกค้าชำระ (บาท)")).toHaveValue("1,177.00");
+    expect(within(dialog).getByLabelText("ยอดที่ถูกหัก (บาท)")).toHaveValue("3.00");
+  });
+});
+
 describe("the invoice's payments", () => {
   beforeEach(() => {
     params = { id: "inv1" };

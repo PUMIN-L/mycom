@@ -234,13 +234,15 @@ function BillingNote({ id, onTitle }: { id: string; onTitle: (title: string) => 
           </div>
         )}
 
+        {/* The paper's withholding is worked on the services the PAPER carries (scaled when a debit note came after the note was
+            made — step 3.2b), falling back on the invoice's own; the payment dialog below always uses the invoice's own. */}
         <BillingNotePaper
           ref={paperRef}
           doc={{ ...n, salespersonName: state.salespersonName ?? "" }}
           invoices={
             typed
               ? [state.own!]
-              : state.invoices.map((i) => ({ ...i.paper, id: i.id, docNo: i.docNo, issueDate: i.issueDate, billedSatang: i.billedSatang, serviceBaseSatang: i.serviceBaseSatang }))
+              : state.invoices.map((i) => ({ ...i.paper, id: i.id, docNo: i.docNo, issueDate: i.issueDate, billedSatang: i.billedSatang, serviceBaseSatang: i.paper.serviceBaseSatang ?? i.serviceBaseSatang }))
           }
           seller={state.seller ?? { name: "", address: "", taxId: "", branchCode: "", phone: "", email: "" }}
           whtPercent={state.defaultWhtPercent}

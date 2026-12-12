@@ -2836,8 +2836,28 @@ see "The old /billing is removed" below). Files:
     refused while an ISSUED debit note stands on the invoice ("มีใบเพิ่มหนี้ของใบนี้ — ยกเลิกใบเพิ่มหนี้ก่อน…", a locking
     read, after the credit-note check); the generic "มีเอกสารอื่นอ้างถึงใบนี้" delete refusal now names
     "(ใบเสร็จ / ใบลดหนี้ / ใบเพิ่มหนี้)". Locks: the invoice, then its debit notes / payments.
-    **Still to come**: the billing note's paper counting only the debit notes issued BEFORE the note, and the debit note's
-    service lines in the withholding's base (next step); then the pages, the paper and the accountant's Excel.
+    **The billing note's paper and the withholding's pool (step 3.2b)**: the paper shows only the debit notes issued BEFORE
+    the note was made — one issued afterwards would print as "บวกเพิ่มหนี้" and then come straight off again as
+    "หักรับชำระแล้ว", money nobody received. `billingNoteDetail` reads, in ONE query for all the note's invoices that have a
+    debit note, the sum of each one's ISSUED debit notes with `issuedAt < note.createdAt` (skipped when none has any) and sets
+    each paper's `debitedSatang` with the pure `paperDebitedSatang` ([`billingPaperTotals.ts`](./app/lib/accounting/billingPaperTotals.ts)):
+    `min(debited now, max(debited before the note, billed − (total − credited)))` — the debit notes that existed when the note
+    was made, or more where it billed more than the invoice came to without them (an invoice put on the note by an edit after
+    a debit note), so the paper never asks for less than was billed. Its services are then scaled to the paper's own net
+    (`BillingInvoicePaper.serviceBaseSatang?`, set only when the shown debit differs from the current one; the page uses
+    `i.paper.serviceBaseSatang ?? i.serviceBaseSatang`), so the paper's withholding equals what the payment dialog offers.
+    **The withholding's pool** of an invoice is the invoice PLUS its issued debit notes: `whtPoolOf(invoice, debitNotes)`
+    ([`paymentRules.ts`](./app/lib/accounting/paymentRules.ts)) → total = total + the notes' totals (gross of credit notes) and services =
+    `serviceBaseSatang` of the invoice + of each note, each over its own lines — so a debit note of services on an invoice
+    of goods brings services in, and one of goods does not scale the invoice's own up. `issuedDebitNotesOf(conn, invoiceIds)`
+    ([`creditLedger.ts`](./app/lib/accounting/creditLedger.ts)) reads the issued notes with their lines for many invoices in two
+    reads (locking with a `conn`, nothing for an empty list). `paymentContext` answers the pool's services as
+    `serviceBaseSatang` and its total as the new optional `PaymentContext.whtTotalSatang` (the dialog suggests
+    `suggestedWhtSatang(amount, context.whtTotalSatang ?? invoice.totalSatang, serviceBaseSatang, %)`; the billing-note and deposit
+    pages build their own context without it); `billedInvoices` takes the pool's services, scaled by net ÷ pool total only
+    when something was credited. Both read the debit notes only for an invoice with `debitedSatang > 0`. `InvoicePaper`,
+    `CreditNotePaper`, `deposits.ts` and the typed billing note keep their own services (a paper prints its own figures).
+    **Still to come**: the debit note's pages, its paper and the accountant's Excel.
 - **The accountant's Excel (step 9, no schema change)** — page
   [`app/accounting/export/`](./app/accounting/export/page.tsx) (tab "Excel
   นักบัญชี"), `POST /api/accounting/export` { month, password }; the rows are

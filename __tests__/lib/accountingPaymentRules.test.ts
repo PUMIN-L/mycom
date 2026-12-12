@@ -25,6 +25,7 @@ import {
   serviceBaseSatang,
   suggestedWhtSatang,
   vatShareSatang,
+  whtPoolOf,
   type PaymentInput,
   type ReceivableInvoice,
 } from "@/app/lib/accounting/paymentRules";
@@ -150,6 +151,44 @@ describe("money of a payment", () => {
     expect(serviceBaseSatang({ vatBaseSatang: 1350000, lines: [{ lineType: "goods", amountSatang: 1000000 }, { lineType: "service", amountSatang: 500000 }] })).toBe(450000);
     expect(serviceBaseSatang({ vatBaseSatang: 1900000, lines: [{ lineType: "service", amountSatang: 1900000 }] })).toBe(1900000);
     expect(serviceBaseSatang({ vatBaseSatang: 0, lines: [] })).toBe(0);
+  });
+
+  // v64, step 3.2b — the withholding's POOL of an invoice is the invoice AND its issued debit notes: a debit note of
+  // services on an invoice of goods brings services into the base, and one of goods does not scale the invoice's own up.
+  describe("whtPoolOf — the invoice and its issued debit notes", () => {
+    const goodsInvoice = { totalSatang: 107000, vatBaseSatang: 100000, lines: [{ lineType: "goods", amountSatang: 100000 }] };
+    const servicesInvoice = { totalSatang: 53500, vatBaseSatang: 50000, lines: [{ lineType: "service", amountSatang: 50000 }] };
+    const servicesNote = { totalSatang: 10700, vatBaseSatang: 10000, lines: [{ lineType: "service", amountSatang: 10000 }] };
+    const goodsNote = { totalSatang: 5350, vatBaseSatang: 5000, lines: [{ lineType: "goods", amountSatang: 5000 }] };
+
+    it("with no debit note it is the invoice's own figures — its total and its service base", () => {
+      expect(whtPoolOf(goodsInvoice, [])).toEqual({ totalSatang: 107000, serviceBaseSatang: 0 });
+      expect(whtPoolOf(servicesInvoice, [])).toEqual({ totalSatang: 53500, serviceBaseSatang: serviceBaseSatang(servicesInvoice) });
+      expect(whtPoolOf(servicesInvoice, []).serviceBaseSatang).toBe(50000);
+    });
+
+    it("a debit note of SERVICES on an invoice of goods brings its services into the pool", () => {
+      expect(whtPoolOf(goodsInvoice, [servicesNote])).toEqual({ totalSatang: 107000 + 10700, serviceBaseSatang: 10000 });
+    });
+
+    it("a debit note of GOODS on an invoice of services adds to the total only — the invoice's own services stay what they were", () => {
+      expect(whtPoolOf(servicesInvoice, [goodsNote])).toEqual({ totalSatang: 53500 + 5350, serviceBaseSatang: 50000 });
+    });
+
+    it("several debit notes add up; each shares ITS OWN VAT base over ITS lines (a bill discount on a note)", () => {
+      // A note of goods 400.00 + services 600.00 with 100.00 taken off: base 900.00, services 540.00.
+      const mixed = { totalSatang: 96300, vatBaseSatang: 90000, lines: [{ lineType: "goods", amountSatang: 40000 }, { lineType: "service", amountSatang: 60000 }] };
+      expect(whtPoolOf(goodsInvoice, [servicesNote, mixed])).toEqual({ totalSatang: 107000 + 10700 + 96300, serviceBaseSatang: 10000 + 54000 });
+    });
+
+    it("an invoice or a note without lines has no services (as serviceBaseSatang says)", () => {
+      expect(whtPoolOf({ totalSatang: 100, vatBaseSatang: 100, lines: [] }, [{ totalSatang: 50, vatBaseSatang: 50, lines: [] }])).toEqual({ totalSatang: 150, serviceBaseSatang: 0 });
+    });
+
+    it("the service base of a pool is the sum of serviceBaseSatang over the invoice and its notes — nothing re-shared across them", () => {
+      const pool = whtPoolOf(servicesInvoice, [servicesNote, goodsNote]);
+      expect(pool.serviceBaseSatang).toBe(serviceBaseSatang(servicesInvoice) + serviceBaseSatang(servicesNote) + serviceBaseSatang(goodsNote));
+    });
   });
 
   it("withholds 3% of the services before VAT — all of it on a full payment, half on half", () => {

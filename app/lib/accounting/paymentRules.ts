@@ -169,6 +169,24 @@ export function serviceBaseSatang(doc: {
 }
 
 /**
+ * The POOL the withholding of an invoice is worked on (v64): the invoice AND its issued debit notes, which are collected
+ * on the same invoice's payments. Its total is the invoice's total plus the notes' (gross of credit notes — those shrink
+ * both sides in proportion, so the callers do that on the figures they pay against), and its service base is the
+ * invoice's own services plus each note's — every document's VAT base shared over ITS OWN lines. So a note of services on
+ * an invoice of goods brings services into the base, and a note of goods does not scale the invoice's own up. With no
+ * debit note it is the invoice's own figures.
+ */
+export function whtPoolOf(
+  invoice: { totalSatang: number; vatBaseSatang: number; lines: readonly { lineType: string; amountSatang: number }[] },
+  debitNotes: readonly { totalSatang: number; vatBaseSatang: number; lines: readonly { lineType: string; amountSatang: number }[] }[]
+): { totalSatang: number; serviceBaseSatang: number } {
+  return {
+    totalSatang: debitNotes.reduce((sum, d) => sum + d.totalSatang, invoice.totalSatang),
+    serviceBaseSatang: debitNotes.reduce((sum, d) => sum + serviceBaseSatang(d), serviceBaseSatang(invoice)),
+  };
+}
+
+/**
  * Withholding for a payment of `amountSatang` on an invoice of `totalSatang`
  * whose service base is `serviceBase`: the paid share of the service base,
  * times the rate, half up at the satang. A full payment withholds

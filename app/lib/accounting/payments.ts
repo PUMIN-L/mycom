@@ -11,7 +11,7 @@ import { formatSatang } from "./money";
 import { getAccDocument, type AccDocument } from "./documents";
 import { recomputePaidSatang, syncSaleReceiptRef } from "./paymentLedger";
 import { assertDepositNotDeductedTx } from "./depositLedger";
-import { creditedOf, debitedOf } from "./creditLedger";
+import { creditedOf, debitedOf, issuedDebitNotesOf } from "./creditLedger";
 import { effectiveInvoice, owedSatang, refundDueSatang } from "./creditRules";
 import { netTotalSql, overpaidSql, owingSql } from "./netTotal";
 import { vatInsideSatang } from "./depositRules";
@@ -25,8 +25,8 @@ import {
   paymentProblems,
   receiptTitle,
   receiptVatSatang,
-  serviceBaseSatang,
   vatShareSatang,
+  whtPoolOf,
   type PaymentInput,
   type PaymentMethod,
   type ReceivableGroup,
@@ -159,8 +159,14 @@ export async function getPayment(id: string): Promise<AccPayment | null> {
 export interface PaymentContext {
   payments: AccPayment[];
   outstandingSatang: number;
-  /** The invoice's services before VAT — what withholding is computed on. */
+  /** The services before VAT of the invoice AND its issued debit notes (the withholding's pool, v64) — what withholding is computed on. */
   serviceBaseSatang: number;
+  /**
+   * What `serviceBaseSatang` is a share OF: the invoice's total plus its issued debit notes' (gross of credit notes, which
+   * shrink both sides in proportion). Optional — the billing-note and deposit pages build their own context without it,
+   * and the dialog then divides by the invoice's own total.
+   */
+  whtTotalSatang?: number;
   /** The customer's usual withholding (set on the customer), 0 when none. */
   defaultWhtPercent: number;
   /** What the system would issue: true → ใบเสร็จรับเงิน/ใบกำกับภาษี. */
@@ -176,10 +182,14 @@ export async function paymentContext(invoiceId: string): Promise<PaymentContext 
     const [company] = await run(null, "SELECT whtPercent FROM companies WHERE id = ? LIMIT 1", [doc.companyId]);
     defaultWhtPercent = num(company?.whtPercent);
   }
+  // The withholding's pool: the invoice and its issued debit notes (their service lines count). Read only when it has one.
+  const debitNotes = doc.debitedSatang > 0 ? ((await issuedDebitNotesOf(null, [invoiceId])).get(invoiceId) ?? []) : [];
+  const pool = whtPoolOf(doc, debitNotes);
   return {
     payments: await listPayments(invoiceId),
     outstandingSatang: owedSatang(doc),
-    serviceBaseSatang: serviceBaseSatang(doc),
+    serviceBaseSatang: pool.serviceBaseSatang,
+    whtTotalSatang: pool.totalSatang,
     defaultWhtPercent,
     receiptIsTaxInvoice: !doc.isTaxInvoice,
   };

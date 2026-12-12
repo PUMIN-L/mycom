@@ -51,9 +51,10 @@ import {
   voidBillingNote,
 } from "@/app/lib/accounting/billingNotes";
 import { suggestedBillingWhtSatang } from "@/app/lib/accounting/billingRules";
+import { billingPaperFigures } from "@/app/lib/accounting/billingPaperTotals";
 import { netTotalSql, owingSql } from "@/app/lib/accounting/netTotal";
 import type { InvoiceInput } from "@/app/lib/accounting/invoiceRules";
-import type { PaymentInput } from "@/app/lib/accounting/paymentRules";
+import { suggestedWhtSatang, type PaymentInput } from "@/app/lib/accounting/paymentRules";
 
 const actor = { userId: "admin-001", username: "admin" };
 
@@ -2045,12 +2046,24 @@ describe("a billing note counts an invoice's debit notes (v64)", () => {
       { id: "A", priceMode: "exclusive", vatRate: "7.00", discountSatang: 0, depositSatang: 0, vatBaseSatang: 100000, vatSatang: 7000, totalSatang: 107000, creditedSatang: 0, debitedSatang: 10700 },
       { id: "B", priceMode: "exclusive", vatRate: "7.00", discountSatang: 0, depositSatang: 0, vatBaseSatang: 50000, vatSatang: 3500, totalSatang: 53500, creditedSatang: 0, debitedSatang: 5350 },
     ];
+    // Step 3.2b: the debit notes themselves are read now — A's is of goods, B's of services — and both were issued BEFORE the
+    // note was made (the `GROUP BY` read), so the paper carries them whole.
+    const DN_DOCS = [
+      { id: "dnA", relatedDocId: "A", totalSatang: 10700, vatBaseSatang: 10000 },
+      { id: "dnB", relatedDocId: "B", totalSatang: 5350, vatBaseSatang: 5000 },
+    ];
+    const DN_LINES = [
+      { documentId: "dnA", lineType: "goods", amountSatang: 10000 },
+      { documentId: "dnB", lineType: "service", amountSatang: 5000 },
+    ];
     const detailDb = (rows: Record<string, unknown>[] = ROWS) => {
       vi.mocked(getAccDocument).mockResolvedValue(BN as never);
       vi.mocked(query).mockImplementation(router([
         [/SELECT invoiceId, amountSatang FROM acc_billing_items WHERE billingNoteId = \?/, () => [{ invoiceId: "A", amountSatang: 107000 }, { invoiceId: "B", amountSatang: 53500 }]],
         [/SELECT id, docNo, status, issueDate, dueDate, isTaxInvoice, totalSatang, vatSatang, vatBaseSatang, paidSatang, creditedSatang, creditedVatSatang, debitedSatang, debitedVatSatang\s+FROM acc_documents WHERE id IN/, () => rows],
-        [/SELECT documentId, lineType, amountSatang FROM acc_document_lines/, () => LINES],
+        [/GROUP BY relatedDocId/, () => [{ relatedDocId: "A", t: 10700 }, { relatedDocId: "B", t: 5350 }]],
+        [/docType = 'DN' AND status = 'issued'/, () => DN_DOCS],
+        [/SELECT documentId, lineType, amountSatang FROM acc_document_lines/, (params) => (params.includes("dnA") ? DN_LINES : LINES)],
         [/SELECT id, priceMode, vatRate, discountSatang, depositSatang, vatBaseSatang, vatSatang, totalSatang, creditedSatang, debitedSatang FROM acc_documents WHERE id IN/, () => PAPERS],
         [/SELECT whtPercent FROM companies/, () => [{ whtPercent: "3.00" }]],
       ]) as never);
@@ -2138,6 +2151,317 @@ describe("a billing note counts an invoice's debit notes (v64)", () => {
       noteDb();
       await expect(recordBillingPayment("bn1", { ...FULL, amountSatang: FULL.amountSatang + 1 }, actor)).rejects.toMatchObject({ status: 400 });
       expect(withTransaction).not.toHaveBeenCalled();
+    });
+  });
+});
+
+// ── Debit notes, step 3.2b (v64): the billing note's paper, and the withholding's pool ─────────────────────────────
+// (1) A debit note issued AFTER a note was made must not be printed as "บวกเพิ่มหนี้" and then taken straight off as
+//     "หักรับชำระแล้ว" — money nobody received. The paper shows the debit notes issued BEFORE the note (`createdAt`), or
+//     more where the note billed more than the invoice came to without them; its services are scaled to that, so the
+//     paper's withholding is what the payment dialog offers.
+// (2) The withholding's pool of an invoice is the invoice and its issued debit notes: the DN's service lines count.
+describe("a billing note and the debit notes issued around it (step 3.2b)", () => {
+  const CREATED = "2026-12-05T03:00:00.000Z";
+  const NOTE = { ...BN, createdAt: CREATED };
+  const A_DEBIT = { ...INV_ROWS[0], debitedSatang: 10700, debitedVatSatang: 700 };
+  const B_DEBIT = { ...INV_ROWS[1], debitedSatang: 5350, debitedVatSatang: 350 };
+  const paperRow = (id: string, over: Record<string, unknown> = {}) => ({
+    id, priceMode: "exclusive", vatRate: "7.00", discountSatang: 0, depositSatang: 0,
+    ...(id === "A" ? { vatBaseSatang: 100000, vatSatang: 7000, totalSatang: 107000 } : { vatBaseSatang: 50000, vatSatang: 3500, totalSatang: 53500 }),
+    creditedSatang: 0, ...over,
+  });
+  type Dn = { id: string; relatedDocId: string; totalSatang: number; vatBaseSatang: number; lines: { lineType: string; amountSatang: number }[] };
+  /** A debit note of 100.00 + VAT 7.00 on A (goods) — of services; and one of 50.00 + VAT 3.50 on B (services) — of goods or services. */
+  const DN_A_SERVICES: Dn = { id: "dnA", relatedDocId: "A", totalSatang: 10700, vatBaseSatang: 10000, lines: [{ lineType: "service", amountSatang: 10000 }] };
+  const DN_A_GOODS: Dn = { id: "dnA", relatedDocId: "A", totalSatang: 10700, vatBaseSatang: 10000, lines: [{ lineType: "goods", amountSatang: 10000 }] };
+  const DN_B_GOODS: Dn = { id: "dnB", relatedDocId: "B", totalSatang: 5350, vatBaseSatang: 5000, lines: [{ lineType: "goods", amountSatang: 5000 }] };
+  const DN_B_SERVICES: Dn = { id: "dnB", relatedDocId: "B", totalSatang: 5350, vatBaseSatang: 5000, lines: [{ lineType: "service", amountSatang: 5000 }] };
+
+  interface Scenario {
+    rows: Record<string, unknown>[];
+    papers: Record<string, unknown>[];
+    /** What each invoice owed when billed — the note's items. */
+    billed: Record<string, number>;
+    dns?: Dn[];
+    /** The debit notes issued BEFORE the note was made — what the GROUP BY read answers. */
+    before?: Record<string, number>;
+  }
+  /** The handlers both the plain reads and the transaction answer: the note's items, the invoices, their lines, the debit notes. */
+  const commonHandlers = (o: Scenario): Handler[] => {
+    const dns = o.dns ?? [];
+    const lineRows = [...LINES, ...dns.flatMap((d) => d.lines.map((l) => ({ documentId: d.id, ...l })))];
+    return [
+      [/SELECT invoiceId, amountSatang FROM acc_billing_items WHERE billingNoteId = \?/, () => Object.entries(o.billed).map(([invoiceId, amountSatang]) => ({ invoiceId, amountSatang }))],
+      [/SELECT id, docNo, status, issueDate, dueDate, isTaxInvoice, totalSatang, vatSatang, vatBaseSatang, paidSatang, creditedSatang, creditedVatSatang, debitedSatang, debitedVatSatang\s+FROM acc_documents WHERE id IN/, () => o.rows],
+      [/GROUP BY relatedDocId/, () => Object.entries(o.before ?? {}).map(([relatedDocId, t]) => ({ relatedDocId, t }))],
+      [/docType = 'DN' AND status = 'issued'/, (params) => dns.filter((d) => params.includes(d.relatedDocId)).map((d) => ({ id: d.id, relatedDocId: d.relatedDocId, totalSatang: d.totalSatang, vatBaseSatang: d.vatBaseSatang }))],
+      [/SELECT documentId, lineType, amountSatang FROM acc_document_lines/, (params) => lineRows.filter((l) => params.includes(l.documentId))],
+      [/SELECT id, priceMode, vatRate, discountSatang, depositSatang, vatBaseSatang, vatSatang, totalSatang, creditedSatang, debitedSatang FROM acc_documents WHERE id IN/, () => o.papers],
+      [/SELECT whtPercent FROM companies/, () => [{ whtPercent: "3.00" }]],
+    ];
+  };
+  const detailOf = async (o: Scenario) => {
+    vi.mocked(getAccDocument).mockResolvedValue(NOTE as never);
+    vi.mocked(query).mockImplementation(router(commonHandlers(o)) as never);
+    return (await billingNoteDetail("bn1"))!;
+  };
+  const plainSqls = () => vi.mocked(query).mock.calls.map(([sql]) => String(sql));
+  const beforeCall = () => vi.mocked(query).mock.calls.filter(([sql]) => String(sql).includes("GROUP BY relatedDocId"));
+  const poolCalls = () => vi.mocked(query).mock.calls.filter(([sql]) => /docType = 'DN' AND status = 'issued'/.test(String(sql)) && !String(sql).includes("GROUP BY"));
+  /** The figures the page prints on the paper, as the page builds them (`paper.serviceBaseSatang ?? the invoice's own`). */
+  const paperFigures = (detail: NonNullable<Awaited<ReturnType<typeof billingNoteDetail>>>, whtPercent: number) =>
+    billingPaperFigures(
+      detail.invoices.map((i) => ({ ...i.paper, id: i.id, docNo: i.docNo, issueDate: i.issueDate, billedSatang: i.billedSatang, serviceBaseSatang: i.paper.serviceBaseSatang ?? i.serviceBaseSatang })),
+      whtPercent
+    );
+
+  describe("the paper's debit notes (paperDebitedSatang)", () => {
+    // Worked case 1, as the database would have it: A comes to 1,070.00; 535.00 was received before the note, so the
+    // note billed 535.00; a debit note of 107.00 was issued AFTER the note was made.
+    const CASE1: Scenario = { rows: [{ ...A_DEBIT, paidSatang: 53500 }], papers: [paperRow("A", { debitedSatang: 10700 })], billed: { A: 53500 }, dns: [DN_A_GOODS], before: {} };
+
+    it("case 1 — a note made BEFORE the debit note: the paper shows none of it, and the 535.00 'earlier' is only what was really received", async () => {
+      const detail = await detailOf(CASE1);
+      expect(detail.invoices[0].paper.debitedSatang).toBe(0);
+      const f = paperFigures(detail, 0);
+      expect(f.rows.some((r) => r.key === "debited")).toBe(false);
+      expect([f.earlierSatang, f.payableSatang]).toEqual([53500, 53500]);
+      // The money side is untouched: the invoice still owes the debit note too, and the note still outstanding on it.
+      expect([detail.invoices[0].totalSatang, detail.invoices[0].outstandingSatang]).toEqual([117700, 64200]);
+    });
+
+    it("case 2 — a note made AFTER the debit note: it is shown (and asked for with the invoice)", async () => {
+      const detail = await detailOf({ ...CASE1, rows: [A_DEBIT], billed: { A: 117700 }, before: { A: 10700 } });
+      expect(detail.invoices[0].paper.debitedSatang).toBe(10700);
+      const f = paperFigures(detail, 0);
+      expect(f.rows.find((r) => r.key === "debited")?.amountSatang).toBe(10700);
+      expect(f.rows.some((r) => r.key === "earlier")).toBe(false);
+      expect(f.payableSatang).toBe(117700);
+    });
+
+    it("case 3 — made before the debit note, nothing paid, billed 1,070.00: shows nothing", async () => {
+      const detail = await detailOf({ ...CASE1, rows: [A_DEBIT], billed: { A: 107000 }, before: {} });
+      expect(detail.invoices[0].paper.debitedSatang).toBe(0);
+      expect(paperFigures(detail, 0).payableSatang).toBe(107000);
+    });
+
+    it("case 4 — an invoice put on the note by an EDIT after the debit note (billed 1,177.00, no earlier debit note): shows it, the paper never asks for less than was billed", async () => {
+      const detail = await detailOf({ ...CASE1, rows: [A_DEBIT], billed: { A: 117700 }, before: {} });
+      expect(detail.invoices[0].paper.debitedSatang).toBe(10700);
+      expect(paperFigures(detail, 0).payableSatang).toBe(117700);
+    });
+
+    it("with a credit note in the mix: billed is measured against total − credited", async () => {
+      // A: 1,070.00 − 107.00 credited = 963.00; a debit note of 107.00 issued after the note, which billed the 963.00.
+      const rows = [{ ...A_DEBIT, creditedSatang: 10700, creditedVatSatang: 700 }];
+      const papers = [paperRow("A", { creditedSatang: 10700, debitedSatang: 10700 })];
+      const detail = await detailOf({ rows, papers, billed: { A: 96300 }, dns: [DN_A_GOODS], before: {} });
+      expect(detail.invoices[0].paper.debitedSatang).toBe(0);
+      const f = paperFigures(detail, 0);
+      expect([f.creditedSatang, f.debitedSatang, f.earlierSatang, f.payableSatang]).toEqual([10700, 0, 0, 96300]);
+    });
+
+    it("asks for the debit notes issued BEFORE the note's createdAt — issued ones only — in ONE read for every invoice that has one", async () => {
+      await detailOf({
+        rows: [A_DEBIT, B_DEBIT], papers: [paperRow("A", { debitedSatang: 10700 }), paperRow("B", { debitedSatang: 5350 })],
+        billed: { A: 107000, B: 53500 }, dns: [DN_A_GOODS, DN_B_GOODS], before: { A: 10700 },
+      });
+      const calls = beforeCall();
+      expect(calls).toHaveLength(1);
+      const [sql, params] = calls[0];
+      expect(String(sql)).toContain("docType = 'DN'");
+      expect(String(sql)).toContain("status = 'issued'");
+      expect(String(sql)).toContain("issuedAt < ?");
+      expect(String(sql)).toMatch(/COALESCE\(SUM\(totalSatang\), 0\) AS t/);
+      expect(String(sql)).toMatch(/relatedDocId IN \(\?, \?\)/);
+      // The invoices' ids, then the note's own createdAt.
+      expect(params).toEqual(["A", "B", CREATED]);
+      // A plain read — the page's detail takes no lock.
+      expect(String(sql)).not.toContain("FOR UPDATE");
+    });
+
+    it("asks only for the invoices that HAVE a debit note", async () => {
+      const detail = await detailOf({
+        rows: [A_DEBIT, INV_ROWS[1]], papers: [paperRow("A", { debitedSatang: 10700 }), paperRow("B")],
+        billed: { A: 107000, B: 53500 }, dns: [DN_A_GOODS], before: {},
+      });
+      expect(beforeCall()[0][1]).toEqual(["A", CREATED]);
+      expect(detail.invoices[1].paper.debitedSatang).toBe(0);
+    });
+
+    it("is not asked at all when no invoice of the note has a debit note — the note reads exactly what it read before", async () => {
+      const detail = await detailOf({ rows: [INV_ROWS[0], INV_ROWS[1]], papers: [paperRow("A", { debitedSatang: 0 }), paperRow("B")], billed: { A: 107000, B: 53500 } });
+      expect(plainSqls().some((s) => s.includes("docType = 'DN'"))).toBe(false);
+      expect(detail.invoices.map((i) => i.paper.debitedSatang)).toEqual([0, 0]);
+      // And no scaled services on any paper.
+      for (const i of detail.invoices) expect(i.paper).not.toHaveProperty("serviceBaseSatang");
+    });
+
+    it("an invoice whose paper row the second read did not find is not asked about either (it has no debit figure)", async () => {
+      await detailOf({ rows: [A_DEBIT, INV_ROWS[1]], papers: [paperRow("B")], billed: { A: 107000, B: 53500 }, dns: [DN_A_GOODS] });
+      expect(beforeCall()).toHaveLength(0);
+    });
+  });
+
+  describe("the paper's services (so its withholding is what the payment dialog offers)", () => {
+    // B: services 500.00 + VAT = 535.00, billed 535.00 BEFORE a debit note of services 50.00 + VAT = 53.50.
+    const MADE_BEFORE: Scenario = { rows: [B_DEBIT], papers: [paperRow("B", { debitedSatang: 5350 })], billed: { B: 53500 }, dns: [DN_B_SERVICES], before: {} };
+
+    it("scaled to the paper's own net only when the shown debit differs from the current one: 550.00 of 588.50 → 500.00 of 535.00", async () => {
+      const detail = await detailOf(MADE_BEFORE);
+      const [b] = detail.invoices;
+      // The invoice now comes to 588.50 with 550.00 of services (its own 500.00 + the debit note's 50.00).
+      expect([b.totalSatang, b.serviceBaseSatang]).toEqual([58850, 55000]);
+      expect(b.paper.debitedSatang).toBe(0);
+      expect(b.paper.serviceBaseSatang).toBe(50000);
+    });
+
+    it("the paper's withholding then equals what the dialog suggests for the same billed share: suggestedWhtSatang(billed, coreNet, coreServices, rate)", async () => {
+      const detail = await detailOf(MADE_BEFORE);
+      const [b] = detail.invoices;
+      const f = paperFigures(detail, 3);
+      expect(f.whtSatang).toBe(suggestedWhtSatang(b.billedSatang, b.totalSatang, b.serviceBaseSatang, 3));
+      expect(f.whtSatang).toBe(1500);
+      expect(f.payableSatang).toBe(53500 - 1500);
+      // Without the scaling the paper would have worked 3% of 550.00 over the invoice WITHOUT its debit note.
+      expect(suggestedWhtSatang(53500, 53500, 55000, 3)).toBe(1650);
+    });
+
+    it("a note made AFTER the debit note shows all of it, so nothing is scaled — the paper uses the invoice's own services", async () => {
+      const detail = await detailOf({ ...MADE_BEFORE, billed: { B: 58850 }, before: { B: 5350 } });
+      const [b] = detail.invoices;
+      expect(b.paper.debitedSatang).toBe(5350);
+      expect(b.paper).not.toHaveProperty("serviceBaseSatang");
+      const f = paperFigures(detail, 3);
+      expect(f.whtSatang).toBe(suggestedWhtSatang(58850, 58850, 55000, 3));
+      expect(f.whtSatang).toBe(1650);
+    });
+
+    it("scaled with a credit note in it too: paperNet = total − credited + shown, over the invoice's current net", async () => {
+      // B: 535.00, 267.50 credited, a debit note of services 100.00 + VAT = 107.00 after the note; the note billed 267.50.
+      const rows = [{ ...INV_ROWS[1], creditedSatang: 26750, creditedVatSatang: 1750, debitedSatang: 10700, debitedVatSatang: 700 }];
+      const papers = [paperRow("B", { creditedSatang: 26750, debitedSatang: 10700 })];
+      const dn: Dn = { id: "dnB", relatedDocId: "B", totalSatang: 10700, vatBaseSatang: 10000, lines: [{ lineType: "service", amountSatang: 10000 }] };
+      const detail = await detailOf({ rows, papers, billed: { B: 26750 }, dns: [dn], before: {} });
+      const [b] = detail.invoices;
+      // Core: net 535.00 − 267.50 + 107.00 = 374.50; the pool (535.00 + 107.00 = 642.00) holds 600.00 of services → 350.00.
+      expect([b.totalSatang, b.serviceBaseSatang]).toEqual([37450, 35000]);
+      // Paper: net 267.50 (no debit note shown): 350.00 × 267.50 ÷ 374.50 = 250.00.
+      expect(b.paper.debitedSatang).toBe(0);
+      expect(b.paper.serviceBaseSatang).toBe(25000);
+      expect(paperFigures(detail, 3).whtSatang).toBe(suggestedWhtSatang(26750, 37450, 35000, 3));
+    });
+
+    it("an invoice a credit note took everything from still shows its debit note (the note billed more than the invoice came to without it) — nothing is scaled, nothing divided by its zero net", async () => {
+      // 535.00 + a debit note of 53.50, both credited in full: it comes to 0 now, and the note billed 535.00.
+      const rows = [{ ...INV_ROWS[1], creditedSatang: 58850, creditedVatSatang: 3850, debitedSatang: 5350, debitedVatSatang: 350 }];
+      const papers = [paperRow("B", { creditedSatang: 58850, debitedSatang: 5350 })];
+      const detail = await detailOf({ rows, papers, billed: { B: 53500 }, dns: [DN_B_SERVICES], before: {} });
+      const [b] = detail.invoices;
+      expect(b.totalSatang).toBe(0);
+      expect(b.paper.debitedSatang).toBe(5350);
+      expect(b.paper).not.toHaveProperty("serviceBaseSatang");
+    });
+  });
+
+  describe("the withholding's pool (the invoice and its issued debit notes) in billedInvoices", () => {
+    it("an invoice of GOODS with a debit note of SERVICES: the services' 100.00 are its withholding base — today it would be 0", async () => {
+      const detail = await detailOf({ rows: [A_DEBIT], papers: [paperRow("A", { debitedSatang: 10700 })], billed: { A: 117700 }, dns: [DN_A_SERVICES], before: { A: 10700 } });
+      const [a] = detail.invoices;
+      expect([a.totalSatang, a.serviceBaseSatang]).toEqual([117700, 10000]);
+      // 3% of the 100.00 of services — on paying the whole 1,177.00.
+      expect(suggestedBillingWhtSatang(detail.invoices, 117700, 3)).toBe(300);
+    });
+
+    it("an invoice of SERVICES with a debit note of GOODS keeps its own 500.00 — they are NOT scaled up to 550.00", async () => {
+      const detail = await detailOf({ rows: [B_DEBIT], papers: [paperRow("B", { debitedSatang: 5350 })], billed: { B: 58850 }, dns: [DN_B_GOODS], before: { B: 5350 } });
+      const [b] = detail.invoices;
+      expect([b.totalSatang, b.serviceBaseSatang]).toEqual([58850, 50000]);
+      expect(suggestedBillingWhtSatang(detail.invoices, 58850, 3)).toBe(1500);
+    });
+
+    it("an invoice of services with a debit note of services: both count — 550.00", async () => {
+      const detail = await detailOf({ rows: [B_DEBIT], papers: [paperRow("B", { debitedSatang: 5350 })], billed: { B: 58850 }, dns: [DN_B_SERVICES], before: { B: 5350 } });
+      expect(detail.invoices[0].serviceBaseSatang).toBe(55000);
+    });
+
+    it("with a credit note too the pool shrinks in proportion: 600.00 × 374.50 ÷ 642.00 = 350.00", async () => {
+      const rows = [{ ...INV_ROWS[1], creditedSatang: 26750, creditedVatSatang: 1750, debitedSatang: 10700, debitedVatSatang: 700 }];
+      const dn: Dn = { id: "dnB", relatedDocId: "B", totalSatang: 10700, vatBaseSatang: 10000, lines: [{ lineType: "service", amountSatang: 10000 }] };
+      const detail = await detailOf({ rows, papers: [paperRow("B", { creditedSatang: 26750, debitedSatang: 10700 })], billed: { B: 53500 }, dns: [dn], before: { B: 10700 } });
+      expect(detail.invoices[0].serviceBaseSatang).toBe(35000);
+    });
+
+    it("with no debit note the numbers are today's — a credit note alone still scales the invoice's own services: 500.00 → 250.00 — and no debit note is read", async () => {
+      const rows = [INV_ROWS[0], { ...INV_ROWS[1], creditedSatang: 26750, creditedVatSatang: 1750 }];
+      const detail = await detailOf({ rows, papers: [paperRow("A"), paperRow("B", { creditedSatang: 26750 })], billed: { A: 107000, B: 53500 } });
+      expect([detail.invoices[0].serviceBaseSatang, detail.invoices[1].serviceBaseSatang]).toEqual([0, 25000]);
+      expect(plainSqls().some((s) => s.includes("docType = 'DN'"))).toBe(false);
+    });
+
+    it("reads the debit notes of only the invoices that have one — ONE read of the documents and ONE of their lines for all of them", async () => {
+      await detailOf({
+        rows: [A_DEBIT, B_DEBIT], papers: [paperRow("A", { debitedSatang: 10700 }), paperRow("B", { debitedSatang: 5350 })],
+        billed: { A: 117700, B: 58850 }, dns: [DN_A_SERVICES, DN_B_GOODS], before: { A: 10700, B: 5350 },
+      });
+      const pool = poolCalls();
+      expect(pool).toHaveLength(1);
+      expect(pool[0][1]).toEqual(["A", "B"]);
+      const dnLines = vi.mocked(query).mock.calls.filter(([, params]) => Array.isArray(params) && params.includes("dnA"));
+      expect(dnLines).toHaveLength(1);
+      // And with one invoice without a debit note, it is not in the list.
+      vi.mocked(query).mockClear();
+      await detailOf({ rows: [A_DEBIT, INV_ROWS[1]], papers: [paperRow("A", { debitedSatang: 10700 }), paperRow("B")], billed: { A: 117700, B: 53500 }, dns: [DN_A_SERVICES], before: { A: 10700 } });
+      expect(poolCalls()[0][1]).toEqual(["A"]);
+    });
+  });
+
+  describe("recordBillingPayment — the withholding is spread by the pool's services", () => {
+    const noteDb = (o: Scenario) => {
+      vi.mocked(getAccDocument).mockResolvedValue(NOTE as never);
+      vi.mocked(query).mockImplementation(router(commonHandlers(o)) as never);
+      conn.query.mockImplementation(router([
+        [/SELECT status FROM acc_documents WHERE id = \? FOR UPDATE/, () => [{ status: "issued" }]],
+        ...commonHandlers(o),
+        [/SELECT id, documentId, amountSatang, receiptId, vatSatang FROM acc_payments WHERE documentId IN/, () => []],
+        [/COALESCE\(SUM\(amountSatang\), 0\) AS paid/, () => [{ paid: 0 }]],
+        [/SELECT salesRecordId FROM acc_documents WHERE id = \?/, (p) => [{ salesRecordId: `sale-${p[0]}` }]],
+      ]));
+    };
+    /** A (goods 1,070.00 + a debit note of SERVICES 107.00) and B (services 535.00): 1,177.00 + 535.00, nothing paid. */
+    const SCENARIO: Scenario = {
+      rows: [A_DEBIT, INV_ROWS[1]], papers: [paperRow("A", { debitedSatang: 10700 }), paperRow("B")],
+      billed: { A: 117700, B: 53500 }, dns: [DN_A_SERVICES], before: { A: 10700 },
+    };
+    const FULL = { ...PAY, amountSatang: 117700 + 53500, whtSatang: 300 + 1500 };
+
+    it("the debit note's 100.00 of services takes its 3.00 of the withholding — before this step all of it went to B", async () => {
+      noteDb(SCENARIO);
+      await recordBillingPayment("bn1", FULL, actor);
+      expect(inserts("acc_payments").map((p) => [p("documentId"), p("amountSatang"), p("whtSatang")])).toEqual([
+        ["A", 117700, 300],
+        ["B", 53500, 1500],
+      ]);
+    });
+
+    it("reads the debit notes UNDER THE LOCK in the transaction — documents, then lines — after the invoices", async () => {
+      noteDb(SCENARIO);
+      await recordBillingPayment("bn1", FULL, actor);
+      const sqls = statements();
+      const lockedInvoices = sqls.findIndex((s) => /FROM acc_documents WHERE id IN[\s\S]*FOR UPDATE$/.test(s));
+      const lockedDn = sqls.findIndex((s) => /docType = 'DN' AND status = 'issued'/.test(s));
+      expect(lockedInvoices).toBeGreaterThanOrEqual(0);
+      expect(lockedDn).toBeGreaterThan(lockedInvoices);
+      expect(sqls[lockedDn]).toMatch(/FOR UPDATE$/);
+      const lockedLines = sqls.findIndex((s, i) => i > lockedDn && /FROM acc_document_lines WHERE documentId IN/.test(s) && s.includes("ORDER BY documentId ASC, sortOrder ASC"));
+      expect(sqls[lockedLines]).toMatch(/FOR UPDATE$/);
+    });
+
+    it("an invoice of goods with a debit note of goods draws no withholding — and the note without any debit note spreads exactly as it did", async () => {
+      noteDb({ ...SCENARIO, dns: [DN_A_GOODS] });
+      await recordBillingPayment("bn1", { ...FULL, whtSatang: 1500 }, actor);
+      expect(inserts("acc_payments").map((p) => p("whtSatang"))).toEqual([0, 1500]);
     });
   });
 });

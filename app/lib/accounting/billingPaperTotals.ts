@@ -57,8 +57,17 @@ export interface BillingInvoicePaper {
   totalSatang: number;
   /** What its issued credit notes took off it, VAT included. */
   creditedSatang: number;
-  /** What its issued debit notes added to it, VAT included (v64) — absent = 0. */
+  /**
+   * What its issued debit notes added to it, VAT included (v64) — absent = 0. On a billing note's paper it is what the paper
+   * SHOWS of them (`paperDebitedSatang`): the debit notes issued after the note was made are not on it.
+   */
   debitedSatang?: number;
+  /**
+   * The services before VAT the withholding is worked on, where it differs from the invoice's own (`PaperInvoiceIn.serviceBaseSatang`):
+   * when the paper shows less debit than the invoice has now, the services are scaled to the paper's own net so the
+   * withholding equals what the payment dialog offers. Absent = use the invoice's own.
+   */
+  serviceBaseSatang?: number;
   lines: PaperLineIn[];
 }
 
@@ -155,6 +164,27 @@ export interface BillingPaperFigures {
   payableSatang: number;
   /** Every invoice's prices include VAT — the paper says so once, as the invoice's does. */
   allInclusive: boolean;
+}
+
+/**
+ * The debit notes a billing note's paper SHOWS of one invoice (v64, step 3.2b). A debit note issued after the note was made
+ * must not be printed as "บวกเพิ่มหนี้" and then taken straight off again as "หักรับชำระแล้ว" — money nobody received. So
+ * the paper shows the debit notes that existed when the note was made (`debitedBeforeSatang`) — or more, when the note
+ * billed more than the invoice came to without them (an invoice put on the note by an edit after a debit note), so the
+ * paper never asks for less than was billed. Never below 0, never above everything now debited.
+ */
+export function paperDebitedSatang(o: {
+  totalSatang: number;
+  creditedSatang: number;
+  /** All its issued debit notes now. */
+  debitedSatang: number;
+  /** Those issued before the note was made. */
+  debitedBeforeSatang: number;
+  /** What the note billed for it. */
+  billedSatang: number;
+}): number {
+  const billedBeyondInvoice = o.billedSatang - (o.totalSatang - o.creditedSatang);
+  return Math.max(0, Math.min(o.debitedSatang, Math.max(o.debitedBeforeSatang, billedBeyondInvoice)));
 }
 
 /** A VAT rate in hundredths of a percent — the same reading as money.ts. */

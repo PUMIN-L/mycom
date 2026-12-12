@@ -36,8 +36,9 @@ import {
 import { dueDateOf, type InvoiceInput } from "./invoiceRules";
 import { effectiveInvoice, owedSatang } from "./creditRules";
 import { netTotalSql, owingSql } from "./netTotal";
-import type { BillingInvoicePaper, PaperInvoiceIn, PaperLineIn } from "./billingPaperTotals";
-import { firstPaymentProblem, methodLabel, paymentProblems, receiptTitle, serviceBaseSatang, type PaymentInput } from "./paymentRules";
+import { paperDebitedSatang, type BillingInvoicePaper, type PaperInvoiceIn, type PaperLineIn } from "./billingPaperTotals";
+import { issuedDebitNotesOf } from "./creditLedger";
+import { firstPaymentProblem, methodLabel, paymentProblems, receiptTitle, serviceBaseSatang, whtPoolOf, type PaymentInput } from "./paymentRules";
 import { assertBankAccountUsable, insertPaymentTx, insertReceiptTx, listPaymentsWhere, vatOnLivePayments, type AccPayment } from "./payments";
 
 // Billing notes (ใบวางบิล, docType BN) — step 7, ARCHITECTURE.md §8g.
@@ -905,6 +906,10 @@ async function billedInvoices(conn: Exec, noteId: string): Promise<BillingNoteIn
   const lines = await run(null, `SELECT documentId, lineType, amountSatang FROM acc_document_lines WHERE documentId IN (${marks(ids.length)})`, ids);
   const linesOf = new Map<string, { lineType: string; amountSatang: number }[]>();
   for (const l of lines) linesOf.set(String(l.documentId), [...(linesOf.get(String(l.documentId)) ?? []), { lineType: str(l.lineType), amountSatang: num(l.amountSatang) }]);
+  // The withholding's pool also holds the invoice's issued debit notes (v64): their service lines count — read for the
+  // invoices that have one, all in one go (with a lock when this read does, after the invoices').
+  const debited = rows.filter((r) => num(r.debitedSatang) > 0).map((r) => String(r.id));
+  const debitNotes = await issuedDebitNotesOf(conn, debited);
   return items.flatMap((it) => {
     const r = byId.get(String(it.invoiceId));
     if (!r) return [];
@@ -919,10 +924,13 @@ async function billedInvoices(conn: Exec, noteId: string): Promise<BillingNoteIn
     });
     const total = net.totalSatang;
     const paid = num(r.paidSatang);
-    // Its services shrink (a credit note) or grow (a debit note) with it, in proportion — as its own payment dialog sees
-    // them — or the withholding worked out on what it comes to now would count services no longer there, or miss new ones.
-    const services = serviceBaseSatang({ vatBaseSatang: num(r.vatBaseSatang), lines: linesOf.get(String(r.id)) ?? [] });
-    const serviceBase = total !== num(r.totalSatang) && num(r.totalSatang) > 0 ? mulDivRound([services, Math.max(0, total)], num(r.totalSatang)) : services;
+    // The services its withholding is worked on: those of the invoice AND of its issued debit notes (each note's own lines —
+    // a note of services on an invoice of goods brings services in, a note of goods leaves the invoice's own alone). They
+    // shrink with the invoice's credit notes, in proportion — as its own payment dialog sees them — or the withholding
+    // worked out on what it comes to now would count services no longer there. They differ from the pool's total only
+    // when something was credited, so with no credit note this is the pool's services as they are.
+    const pool = whtPoolOf({ totalSatang: num(r.totalSatang), vatBaseSatang: num(r.vatBaseSatang), lines: linesOf.get(String(r.id)) ?? [] }, debitNotes.get(String(r.id)) ?? []);
+    const serviceBase = total !== pool.totalSatang && pool.totalSatang > 0 ? mulDivRound([pool.serviceBaseSatang, Math.max(0, total)], pool.totalSatang) : pool.serviceBaseSatang;
     return [
       {
         id: String(r.id),
@@ -1040,16 +1048,37 @@ async function typedBillingNoteDetail(note: AccDocument): Promise<BillingNoteDet
   };
 }
 
+/**
+ * What each of these invoices' issued debit notes came to BEFORE `before` (an ISO time — the note's `createdAt`, like every
+ * `issuedAt`): ONE read for all of them, keyed by invoice; one with none issued before is not in the map. Nothing is asked
+ * for an empty list.
+ */
+async function debitedBeforeOf(invoiceIds: string[], before: string): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  if (invoiceIds.length === 0) return out;
+  const rows = await run(
+    null,
+    `SELECT relatedDocId, COALESCE(SUM(totalSatang), 0) AS t FROM acc_documents
+       WHERE docType = 'DN' AND status = 'issued' AND relatedDocId IN (${marks(invoiceIds.length)}) AND issuedAt < ? GROUP BY relatedDocId`,
+    [...invoiceIds, before]
+  );
+  for (const r of rows) out.set(String(r.relatedDocId), num(r.t));
+  return out;
+}
+
 export async function billingNoteDetail(id: string): Promise<BillingNoteDetail | null> {
   const note = await getAccDocument(id);
   if (!note || note.docType !== "BN") return null;
   if (note.lines.length > 0) return typedBillingNoteDetail(note);
   const core = await billedInvoices(null, id);
   const papers = await paperOf(core.map((i) => i.id));
+  // The paper shows the debit notes the note was made WITH — one issued afterwards is not on it, or it would be printed as
+  // added and then taken off as "received" (see paperDebitedSatang). Asked only when an invoice has a debit note at all.
+  const debited = core.filter((i) => (papers.get(i.id)?.debitedSatang ?? 0) > 0).map((i) => i.id);
+  const debitedBefore = await debitedBeforeOf(debited, note.createdAt);
   // An invoice the second read did not find (deleted in between) keeps what the first knew, without items.
-  const invoices: BillingNoteInvoice[] = core.map((i) => ({
-    ...i,
-    paper: papers.get(i.id) ?? {
+  const invoices: BillingNoteInvoice[] = core.map((i) => {
+    const paper: BillingInvoicePaper = papers.get(i.id) ?? {
       priceMode: "exclusive",
       vatRate: 0,
       discountSatang: 0,
@@ -1059,8 +1088,24 @@ export async function billingNoteDetail(id: string): Promise<BillingNoteDetail |
       totalSatang: i.totalSatang,
       creditedSatang: 0,
       lines: [],
-    },
-  }));
+    };
+    const current = paper.debitedSatang ?? 0;
+    if (current <= 0) return { ...i, paper };
+    const shown = paperDebitedSatang({
+      totalSatang: paper.totalSatang,
+      creditedSatang: paper.creditedSatang,
+      debitedSatang: current,
+      debitedBeforeSatang: debitedBefore.get(i.id) ?? 0,
+      billedSatang: i.billedSatang,
+    });
+    if (shown === current) return { ...i, paper };
+    // The paper's net is smaller than the invoice's now, so its services are scaled to it (the invoice's own, which carry the
+    // debit notes', are for what it comes to now): the paper's withholding is then what the payment dialog offers for the same
+    // billed share. An invoice that comes to nothing now has nothing to scale by — it keeps the invoice's own.
+    const paperNet = Math.max(0, paper.totalSatang - paper.creditedSatang + shown);
+    const services = i.totalSatang > 0 ? mulDivRound([i.serviceBaseSatang, paperNet], i.totalSatang) : i.serviceBaseSatang;
+    return { ...i, paper: { ...paper, debitedSatang: shown, serviceBaseSatang: services } };
+  });
   let salespersonName = "";
   if (note.salespersonId) {
     const [sp] = await run(null, "SELECT name FROM salespeople WHERE id = ? LIMIT 1", [note.salespersonId]);
