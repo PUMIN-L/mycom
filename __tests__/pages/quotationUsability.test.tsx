@@ -338,25 +338,29 @@ describe("5 · our company's lines on a new quotation", () => {
 });
 
 // ── 6 ─────────────────────────────────────────────────────────────────────
-describe("6 · คืนค่าเริ่มต้น asks first", () => {
-  it("is off while the conditions are the defaults, and asks once they were edited", async () => {
+// (There used to be a "คืนค่าเริ่มต้น" button here that put the three default
+// conditions back. A new quotation now starts with none, so there is nothing to
+// go back to: the button is gone, on a new quotation and on a saved one.)
+describe("6 · there is no คืนค่าเริ่มต้น button any more", () => {
+  it("not on a new quotation — with no condition, with one added, or with one edited", async () => {
     await openNew();
-    const reset = screen.getByRole("button", { name: /คืนค่าเริ่มต้น/ });
-    expect(reset).toBeDisabled();
+    expect(screen.queryByRole("button", { name: /คืนค่าเริ่มต้น/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "เพิ่มเงื่อนไข" }));
     const first = document.querySelector('.quote-form input[placeholder="หัวข้อ (เช่น เงื่อนไขชำระเงิน)"]') as HTMLInputElement;
     fireEvent.change(first, { target: { value: "ชำระเป็นงวด" } });
-    expect(reset).toBeEnabled();
+    expect(screen.queryByRole("button", { name: /คืนค่าเริ่มต้น/ })).toBeNull();
+    expect(screen.queryByText(/คืนค่าเริ่มต้น|คืนค่าเงื่อนไขเริ่มต้น/)).toBeNull();
+  });
 
-    fireEvent.click(reset);
-    expect(screen.getByText("คืนค่าเงื่อนไขเริ่มต้น?")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "ยกเลิก" }));
-    expect(first.value).toBe("ชำระเป็นงวด");
-
-    fireEvent.click(reset);
-    fireEvent.click(within(screen.getByText("คืนค่าเงื่อนไขเริ่มต้น?").closest("div")!.parentElement!).getByRole("button", { name: "คืนค่าเริ่มต้น" }));
-    await waitFor(() =>
-      expect((document.querySelector('.quote-form input[placeholder="หัวข้อ (เช่น เงื่อนไขชำระเงิน)"]') as HTMLInputElement).value).toBe("เงื่อนไขชำระเงิน")
-    );
+  it("not on a saved quotation either — even an old one that opens with the three ready-made conditions", async () => {
+    await openSaved();
+    expect(screen.queryByRole("button", { name: /คืนค่าเริ่มต้น/ })).toBeNull();
+    cleanup();
+    visit("?id=qlegacy");
+    render(<QuotationPage />);
+    await waitFor(() => expect(document.body.textContent).toContain("QT010125-22"));
+    expect(document.querySelectorAll('.quote-form input[placeholder="หัวข้อ (เช่น เงื่อนไขชำระเงิน)"]')).toHaveLength(3);
+    expect(screen.queryByRole("button", { name: /คืนค่าเริ่มต้น/ })).toBeNull();
   });
 });
 
@@ -812,6 +816,23 @@ describe("adversarial review", () => {
     await openSaved();
     expect(screen.queryByTestId("draft-offer")).toBeNull();
     expect(field("ชื่อผู้ติดต่อ").value).toBe("คุณลูกค้า เดิม");
+  });
+
+  it("a draft kept with no conditions list at all comes back with the three ready-made conditions, as it always did", async () => {
+    const state: Record<string, unknown> = { ...SAVED.data, id: "d1", docNo: "QT-DRAFT" };
+    delete state.conditions;
+    plant({ new: { savedAt: now(), state } });
+    await openNew();
+    fireEvent.click(within(screen.getByTestId("draft-offer")).getByRole("button", { name: "กู้คืน" }));
+    expect(
+      Array.from(document.querySelectorAll("#quote-footer .whitespace-pre-line"))
+        .map((el) => el.textContent?.trim())
+        .filter((t) => t?.startsWith("•"))
+    ).toEqual([
+      "• เงื่อนไขชำระเงิน: ชำระเงิน 100% ก่อนส่งมอบสินค้า",
+      "• กำหนดส่งมอบ: 30-45 วัน หลังยืนยันการสั่งซื้อ",
+      "• การรับประกัน: รับประกันสินค้า 1 ปี",
+    ]);
   });
 
   it("a draft that says nothing new is dropped, not offered", async () => {

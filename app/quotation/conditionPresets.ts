@@ -1,12 +1,25 @@
 // Ready-made conditions for the quotation builder. The page offers the three
-// default conditions, and the conditions of quotations the admin saved from
+// ready-made texts, and the conditions of quotations the admin saved from
 // this browser, as chips above the condition cards — one click adds one to the
-// quotation. Pure and dependency-free: what is remembered and what is on
-// offer is decided here; the page owns localStorage.
+// quotation. A NEW quotation starts with none of them. Pure and
+// dependency-free: what is remembered and what is on offer is decided here;
+// the page owns localStorage.
 
 /** A condition as the history keeps it — text only, no id (the quotation's
  *  own copy gets a fresh id when a chip is clicked). */
 export type Condition = { label: string; value: string };
+
+/**
+ * The three ready-made texts, in the order the chips offer them first. Not on a
+ * new quotation (it starts with no condition) — only offered, and the history
+ * never keeps them. An OLD saved quotation with no `conditions` list at all
+ * still opens with these three (the page gives them fresh ids).
+ */
+export const PRESET_CONDITIONS: readonly Condition[] = [
+  { label: "เงื่อนไขชำระเงิน", value: "ชำระเงิน 100% ก่อนส่งมอบสินค้า" },
+  { label: "กำหนดส่งมอบ", value: "30-45 วัน หลังยืนยันการสั่งซื้อ" },
+  { label: "การรับประกัน", value: "รับประกันสินค้า 1 ปี" },
+];
 
 /** How many conditions the history keeps (the newest). */
 export const MAX_REMEMBERED_CONDITIONS = 12;
@@ -35,7 +48,7 @@ const sameKey = (c: Condition) => `${c.label}\u0000${c.value}`;
  * order, only those with both label and value, stored trimmed), then the older
  * history, one copy of each label + value — the newest — cut to `max`.
  * A condition equal (trimmed) to one in `skip` is never kept, in the new ones
- * or the old: the page passes the three defaults, which the chips always offer,
+ * or the old: the page passes the three ready-made texts, which the chips always offer,
  * so the history holds only what the salesperson wrote. Neither argument is
  * changed.
  */

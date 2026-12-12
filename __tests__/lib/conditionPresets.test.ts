@@ -7,6 +7,7 @@ import { describe, it, expect } from "vitest";
 import {
   CONDITION_HISTORY_KEY,
   MAX_REMEMBERED_CONDITIONS,
+  PRESET_CONDITIONS,
   conditionHistoryKey,
   parseConditionHistory,
   presetChoices,
@@ -109,6 +110,17 @@ describe("rememberConditions", () => {
     expect(Object.keys(out[0]).sort()).toEqual(["label", "value"]);
     expect(history).toEqual([c("ก", "1")]);
     expect(conds).toEqual([{ id: "abc", label: "ข", value: "2" }]);
+  });
+});
+
+describe("PRESET_CONDITIONS", () => {
+  it("is the three ready-made texts the chips offer, in this order, label + value only", () => {
+    expect(PRESET_CONDITIONS).toEqual(DEFAULTS);
+    for (const p of PRESET_CONDITIONS) expect(Object.keys(p).sort()).toEqual(["label", "value"]);
+  });
+
+  it("is what presetChoices offers first on a quotation that has no conditions", () => {
+    expect(presetChoices(PRESET_CONDITIONS, [], [])).toEqual(DEFAULTS);
   });
 });
 

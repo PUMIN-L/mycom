@@ -72,7 +72,7 @@ import {
 } from "./formStyles";
 import { partyOptions, parsePartyValue } from "./partyOptions";
 import { blankItemFields, isUntouchedItem } from "./untouchedItem";
-import { presetChoices } from "./conditionPresets";
+import { PRESET_CONDITIONS, presetChoices } from "./conditionPresets";
 import { useConditionHistory } from "./useConditionHistory";
 import { quoteFileBase } from "./quoteFileName";
 import { usePrintFileTitle } from "../accounting/usePrintFileTitle";
@@ -358,13 +358,25 @@ const emptyState = (): QuoteState => ({
   discount: 0,
   discountType: "amount",
   vatEnabled: true,
-  conditions: [
-    { id: crypto.randomUUID(), label: "เงื่อนไขชำระเงิน", value: "ชำระเงิน 100% ก่อนส่งมอบสินค้า" },
-    { id: crypto.randomUUID(), label: "กำหนดส่งมอบ", value: "30-45 วัน หลังยืนยันการสั่งซื้อ" },
-    { id: crypto.randomUUID(), label: "การรับประกัน", value: "รับประกันสินค้า 1 ปี" },
-  ],
+  // A NEW quotation starts with no condition: the three ready-made texts are
+  // only offered as chips (PRESET_CONDITIONS), and the sheet shows no "เงื่อนไข"
+  // until one is added.
+  conditions: [],
   note: "",
 });
+
+/** The three ready-made texts as conditions of a quotation (each with a fresh
+ *  id) — what an OLD saved quotation with no `conditions` list at all opens with. */
+const presetConditions = (): QuoteState["conditions"] =>
+  PRESET_CONDITIONS.map((c) => ({ id: crypto.randomUUID(), label: c.label, value: c.value }));
+
+/**
+ * What a SAVED document (or a kept draft) is spread over: `emptyState()` but
+ * with the three ready-made conditions. A new quotation has none, yet a saved
+ * one that carries no `conditions` list at all was always opened with the three
+ * — spread over a bare `emptyState()` it would silently open with none.
+ */
+const savedBase = (): QuoteState => ({ ...emptyState(), conditions: presetConditions() });
 
 const fmt = (n: number) =>
   n.toLocaleString("th-TH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -375,7 +387,7 @@ function migrateQuoteState(state: any): QuoteState {
     if (state.paymentTerms) conditions.push({ id: crypto.randomUUID(), label: "เงื่อนไขชำระเงิน", value: state.paymentTerms });
     if (state.deliveryTerms) conditions.push({ id: crypto.randomUUID(), label: "กำหนดส่งมอบ", value: state.deliveryTerms });
     if (state.warrantyTerms) conditions.push({ id: crypto.randomUUID(), label: "การรับประกัน", value: state.warrantyTerms });
-    state.conditions = conditions.length > 0 ? conditions : emptyState().conditions;
+    state.conditions = conditions.length > 0 ? conditions : presetConditions();
   }
   return state as QuoteState;
 }
@@ -489,16 +501,6 @@ function isUsableDraftState(s: unknown): s is QuoteState {
 function parseIsoDate(iso: string): Date | null {
   const [y, m, d] = (iso || "").split("-").map(Number);
   return y && m && d ? new Date(y, m - 1, d) : null;
-}
-
-/** Are these still exactly the three default conditions (ids aside)? */
-function isDefaultConditions(conds: QuoteState["conditions"] | undefined): boolean {
-  const defaults = emptyState().conditions;
-  const list = conds || [];
-  return (
-    list.length === defaults.length &&
-    list.every((c, i) => c.label === defaults[i].label && c.value === defaults[i].value)
-  );
 }
 
 /** When a draft was last kept, as the offer says it ("3 พ.ย. 2569 10:32"). */
@@ -642,16 +644,14 @@ export default function QuotationPage() {
   const companyDefaultsRef = useRef<Partial<CompanyFields> | null>(null);
   const savingRef = useRef(false);
 
-  const [confirmResetConditions, setConfirmResetConditions] = useState(false);
-  // The three defaults a new quotation starts with — the chips always offer
-  // them, so the history never keeps them.
-  const defaultConditions = useMemo(() => emptyState().conditions, []);
   // Conditions of earlier saved quotations (this admin, this browser), for the
-  // chips above the condition cards (useConditionHistory.ts).
-  const { history: conditionHistory, remember: rememberConditionHistory } = useConditionHistory(owner, defaultConditions);
+  // chips above the condition cards (useConditionHistory.ts). The three
+  // ready-made texts (PRESET_CONDITIONS, a stable module constant) come first
+  // and the chips always offer them, so the history never keeps them.
+  const { history: conditionHistory, remember: rememberConditionHistory } = useConditionHistory(owner, PRESET_CONDITIONS);
   const conditionChoices = useMemo(
-    () => presetChoices(defaultConditions, conditionHistory, q.conditions || []),
-    [defaultConditions, conditionHistory, q.conditions]
+    () => presetChoices(PRESET_CONDITIONS, conditionHistory, q.conditions || []),
+    [conditionHistory, q.conditions]
   );
   // Item cards folded to one line (not saved — a view of the form only).
   const [collapsedItems, setCollapsedItems] = useState<ReadonlySet<string>>(new Set());
@@ -858,7 +858,7 @@ export default function QuotationPage() {
           if (rec?.data && Array.isArray(rec.data.items)) {
             const isClone = params.get("action") === "clone";
             const migrated = migrateQuoteState({
-              ...emptyState(),
+              ...savedBase(),
               ...rec.data,
               id: rec.id || reopenId,
             });
@@ -1207,7 +1207,7 @@ export default function QuotationPage() {
   function restoreDraft() {
     const d = draftOffer;
     if (!d) return;
-    setQ(migrateQuoteState({ ...emptyState(), ...d.state }));
+    setQ(migrateQuoteState({ ...savedBase(), ...d.state }));
     if (draftCtx.kind === "new") {
       // A number the page issued keeps being moved past taken ones.
       isFreshRef.current = !!d.autoDocNo;
@@ -2126,7 +2126,7 @@ export default function QuotationPage() {
         showToast("ไม่พบใบเสนอราคาต้นฉบับ (อาจถูกลบไปแล้ว)", "error");
         return;
       }
-      const original = migrateQuoteState({ ...emptyState(), ...rec.data, id: rec.id || source.id });
+      const original = migrateQuoteState({ ...savedBase(), ...rec.data, id: rec.id || source.id });
       adoptState(original);
       // The new version being left is thrown away — and so is its draft.
       removeDraft(browserStorage(), draftKey({ kind: "clone", sourceId: source.id }, owner), Date.now());
@@ -2389,22 +2389,6 @@ export default function QuotationPage() {
             </div>
           </div>
         </div>
-      )}
-
-      {/* Back to the three default conditions — asked first: one click used
-          to throw away every condition written for this customer. */}
-      {confirmResetConditions && (
-        <ConfirmDialog
-          title="คืนค่าเงื่อนไขเริ่มต้น?"
-          message="เงื่อนไขที่แก้ไว้ในใบนี้จะถูกแทนด้วยค่าเริ่มต้น (เงื่อนไขชำระเงิน · กำหนดส่งมอบ · การรับประกัน)"
-          confirmText="คืนค่าเริ่มต้น"
-          cancelText="ยกเลิก"
-          onConfirm={() => {
-            setQ((prev) => ({ ...prev, conditions: emptyState().conditions }));
-            setConfirmResetConditions(false);
-          }}
-          onCancel={() => setConfirmResetConditions(false)}
-        />
       )}
 
       {/* Number inputs: typeable, no up/down spinner buttons */}
@@ -3088,17 +3072,6 @@ export default function QuotationPage() {
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
-                    onClick={() => {
-                      if (!isDefaultConditions(q.conditions)) setConfirmResetConditions(true);
-                    }}
-                    disabled={isDefaultConditions(q.conditions)}
-                    className={SMALL_TEXT_BUTTON}
-                  >
-                    <svg aria-hidden="true" className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
-                    คืนค่าเริ่มต้น
-                  </button>
-                  <button
-                    type="button"
                     onClick={() => setQ(prev => ({
                       ...prev,
                       conditions: [...(prev.conditions || []), { id: randomId(), label: "", value: "" }]
@@ -3111,7 +3084,7 @@ export default function QuotationPage() {
                 </div>
               </div>
 
-              {/* Ready-made conditions: the three defaults and what earlier saved
+              {/* Ready-made conditions: the three ready-made texts and what earlier saved
                   quotations said (conditionPresets.ts), minus what this one
                   already has. One line per chip; the whole text is its title. */}
               {conditionChoices.length > 0 && (

@@ -1043,18 +1043,28 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
     ([`conditionPresets.ts`](./app/quotation/conditionPresets.ts), pure;
     [`useConditionHistory.ts`](./app/quotation/useConditionHistory.ts), the
     storage). In the conditions area, above the cards, a row "เพิ่มเงื่อนไขสำเร็จรูป:"
-    of chips — the three defaults, then the conditions of quotations this admin
-    saved from this browser (`presetChoices`: each label + value once, and
-    nothing the quotation already has). A chip says `label: value` on one line
+    of chips — the three ready-made texts (`PRESET_CONDITIONS`: ชำระเงิน 100% /
+    ส่งมอบ 30-45 วัน / รับประกัน 1 ปี), then the conditions of quotations this
+    admin saved from this browser (`presetChoices`: each label + value once, and
+    nothing the quotation already has). **A new quotation starts with NO
+    condition** (`emptyState().conditions` is `[]`): the three are only offered
+    here, and the sheet shows no "เงื่อนไข" heading until one is added (it
+    shows only when a condition has a label or a value). There is no
+    "คืนค่าเริ่มต้น" button — nothing to go back to. An OLD saved quotation (or
+    kept draft) with no `conditions` list at all still opens with the three:
+    reopened documents are spread over `savedBase()` (`emptyState()` plus the
+    three, each with a fresh id) and `migrateQuoteState` falls back to the
+    same; one saved with `conditions: []` opens with none. A chip says
+    `label: value` on one line
     (full text in its `title`, `aria-label` "เพิ่มเงื่อนไข …"); a click appends
-    that condition with a fresh id, which takes the chip away. "เพิ่มเงื่อนไข" and
-    "คืนค่าเริ่มต้น" are as before. The history is
+    that condition with a fresh id, which takes the chip away. "เพิ่มเงื่อนไข" is
+    as before. The history is
     `quotation-condition-history-v1:<userId>` in `localStorage` (per signed-in
     user, like the remembered salesperson; a JSON array of `{ label, value }`),
     written by `afterSaved` after a save that landed — never for a failed one,
     never while merely viewing — through `rememberConditions` (newest first, both
     halves non-blank and trimmed, one copy of each, 12 at most, and never the
-    three defaults, which the chips offer anyway, so the 12 slots hold only what
+    three ready-made texts, which the chips offer anyway, so the 12 slots hold only what
     the salesperson wrote; nothing is written when the history would not
     change). It is an
     external store (`useSyncExternalStore`), so the chips follow a save here or

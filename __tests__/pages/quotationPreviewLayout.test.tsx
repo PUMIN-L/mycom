@@ -442,7 +442,11 @@ describe("data-jump on the sheet's regions", () => {
     expect(jumpEl("totals").textContent).toContain("จำนวนเงินรวมทั้งสิ้น");
     expect(jumpEl("totals").closest("#quote-footer")).not.toBeNull();
 
-    // The เงื่อนไข block and the หมายเหตุ block both go to the conditions.
+    // A new quotation starts with no condition, so only the หมายเหตุ block is there to click…
+    expect(Array.from(sheet().querySelectorAll<HTMLElement>('[data-jump="conditions"]')).map((b) => b.querySelector("div")!.textContent)).toEqual(["หมายเหตุ"]);
+    // …until a condition is added (one click on a ready-made chip). Then the เงื่อนไข
+    // block and the หมายเหตุ block both go to the conditions.
+    fireEvent.click(screen.getByRole("button", { name: /^เพิ่มเงื่อนไข เงื่อนไขชำระเงิน:/ }));
     const condBlocks = Array.from(sheet().querySelectorAll<HTMLElement>('[data-jump="conditions"]'));
     expect(condBlocks.map((b) => b.querySelector("div")!.textContent)).toEqual(["เงื่อนไข", "หมายเหตุ"]);
   });
@@ -555,6 +559,9 @@ describe("a click on the sheet jumps to the field", () => {
 
   it("the เงื่อนไข block: scrolls to the conditions area", async () => {
     await openNew();
+    // A new quotation has no condition yet, so the block is not on the sheet until one is added.
+    expect(sheet().querySelector('[data-jump="conditions"]')).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^เพิ่มเงื่อนไข เงื่อนไขชำระเงิน:/ }));
     fireEvent.click(within(jumpEl("conditions")).getByText("เงื่อนไข"));
     expect(scrolled).toHaveBeenCalled();
     expect(scrolled.mock.contexts.at(-1)).toBe(document.getElementById("quote-conditions"));

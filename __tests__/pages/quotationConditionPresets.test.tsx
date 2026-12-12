@@ -1,7 +1,9 @@
 /**
  * Ready-made conditions on the quotation builder: a row of chips above the
- * condition cards — the three defaults plus the conditions of quotations this
- * admin saved from this browser — each a click away from being added.
+ * condition cards — the three ready-made texts plus the conditions of quotations
+ * this admin saved from this browser — each a click away from being added.
+ * A NEW quotation starts with no condition (and no "เงื่อนไข" on its sheet);
+ * an old saved one with no `conditions` list at all still opens with the three.
  * (The rules for what is remembered and offered: __tests__/lib/conditionPresets.test.ts.)
  */
 import { render, screen, fireEvent, waitFor, cleanup, act } from "@testing-library/react";
@@ -33,6 +35,7 @@ vi.mock("jspdf", () => ({
 }));
 
 import QuotationPage from "@/app/quotation/page";
+import { DRAFTS_STORAGE_KEY } from "@/app/quotation/quoteDraft";
 
 // ── Fixtures ────────────────────────────────────────────────────────────────
 const PAYMENT = { label: "เงื่อนไขชำระเงิน", value: "ชำระเงิน 100% ก่อนส่งมอบสินค้า" };
@@ -57,6 +60,8 @@ const SAVED = {
 type Answer = { ok: boolean; status: number; json: () => Promise<unknown> };
 let posts: { body: { id: string; docNo: string; data: { conditions: { label: string; value: string }[] } } }[] = [];
 let postStatus = 200;
+/** What GET /api/quotations/q1 answers: a test may swap in an older shape of the record. */
+let savedRecord: { id: string; docNo: string; data: Record<string, unknown> } = SAVED;
 
 function installFetch() {
   posts = [];
@@ -68,7 +73,7 @@ function installFetch() {
       return json(postStatus < 400 ? { ok: true } : { error: "boom" }, postStatus);
     }
     if (url === "/api/quotations/company-defaults") return json({});
-    if (url === "/api/quotations/q1") return json(SAVED);
+    if (url === "/api/quotations/q1") return json(savedRecord);
     if (url === "/api/product-specs") return json({ data: [] });
     return json([]);
   }));
@@ -95,6 +100,7 @@ async function openNew() {
 
 const CAPTION = "เพิ่มเงื่อนไขสำเร็จรูป:";
 const text = (c: { label: string; value: string }) => `${c.label}: ${c.value}`;
+const THREE = [PAYMENT, DELIVERY, WARRANTY];
 /** The chip for `c` (by its aria-label — the visible text may be cut short). */
 const chip = (c: { label: string; value: string }) => screen.queryByRole("button", { name: `เพิ่มเงื่อนไข ${text(c)}` });
 const chipCount = () =>
@@ -111,6 +117,25 @@ const sheetConditions = () =>
     .map((el) => el.textContent?.trim() ?? "")
     .filter((t) => t.startsWith("•"));
 const stored = (owner = "") => JSON.parse(window.localStorage.getItem(owner ? `${KEY}:${owner}` : KEY) || "null");
+/** The aria-labels of the chips on offer, in the order they are shown. */
+const chipNames = () =>
+  screen
+    .queryAllByRole("button")
+    .map((b) => b.getAttribute("aria-label") || "")
+    .filter((n) => n.startsWith("เพิ่มเงื่อนไข "));
+/** The bold headings in the sheet's footer ("เงื่อนไข", "หมายเหตุ"). */
+const sheetHeadings = () =>
+  Array.from(document.querySelectorAll("#quote-footer .font-bold")).map((el) => el.textContent?.trim() ?? "");
+
+/** A new quotation that starts with no condition, then the three ready-made texts
+ *  added the way a salesperson does — one click on each chip. For the tests that
+ *  are about what happens to conditions on the quotation, not about how it starts. */
+async function openNewWithThree() {
+  const utils = await openNew();
+  for (const d of THREE) fireEvent.click(chip(d)!);
+  expect(cards()).toHaveLength(3);
+  return utils;
+}
 
 /** Types `c` into the condition card at `index`. */
 function typeCondition(index: number, c: { label: string; value: string }) {
@@ -136,6 +161,7 @@ async function save() {
 beforeEach(() => {
   window.localStorage.clear();
   postStatus = 200;
+  savedRecord = SAVED;
   auth.isLoggedIn = true;
   auth.isLoading = false;
   auth.user = null;
@@ -150,18 +176,126 @@ afterEach(() => {
   window.history.replaceState(null, "", "/");
 });
 
-describe("the ready-made conditions row", () => {
-  it("a new quotation holds the three defaults, so there is nothing to offer — and the two buttons stay", async () => {
+describe("a new quotation starts with no condition", () => {
+  it("has no condition card, and the sheet says nothing about เงื่อนไข — not even the heading", async () => {
     await openNew();
-    expect(cards()).toHaveLength(3);
-    expect(screen.queryByText(CAPTION)).toBeNull();
-    expect(chipCount()).toBe(0);
+    expect(cards()).toHaveLength(0);
+    expect(document.querySelectorAll("#quote-conditions .rounded-xl.bg-gray-50")).toHaveLength(0);
+    expect(sheetConditions()).toEqual([]);
+    expect(sheetHeadings()).not.toContain("เงื่อนไข");
+    expect(document.getElementById("quote-sheet")!.textContent).not.toContain("เงื่อนไข");
+    // The area itself is still there, with "เพิ่มเงื่อนไข" to write one.
+    expect(document.getElementById("quote-conditions")).not.toBeNull();
     expect(screen.getByRole("button", { name: "เพิ่มเงื่อนไข" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /คืนค่าเริ่มต้น/ })).toBeDisabled();
   });
 
-  it("deleting a default offers it as a chip, and a click brings it back", async () => {
+  it("has no คืนค่าเริ่มต้น button — there is no default set to go back to", async () => {
     await openNew();
+    expect(screen.queryByRole("button", { name: /คืนค่าเริ่มต้น/ })).toBeNull();
+    expect(screen.queryByText(/คืนค่าเริ่มต้น/)).toBeNull();
+  });
+
+  it("still offers the three ready-made texts as chips — first, in this order", async () => {
+    await openNew();
+    expect(screen.getByText(CAPTION)).toBeInTheDocument();
+    expect(chipNames()).toEqual(THREE.map((d) => `เพิ่มเงื่อนไข ${text(d)}`));
+    expect(chip(PAYMENT)).toHaveAttribute("title", text(PAYMENT));
+  });
+
+  it("a click on a chip adds ONE condition: one card, and the sheet gets its heading and the bullet", async () => {
+    await openNew();
+    fireEvent.click(chip(PAYMENT)!);
+    expect(cards()).toEqual([[PAYMENT.label, PAYMENT.value]]);
+    expect(sheetHeadings()).toContain("เงื่อนไข");
+    expect(sheetConditions()).toEqual([`• ${text(PAYMENT)}`]);
+    // It is on the quotation now, so it is off the offer; the other two stay, in order.
+    expect(chipNames()).toEqual([DELIVERY, WARRANTY].map((d) => `เพิ่มเงื่อนไข ${text(d)}`));
+    expect(screen.getByTestId("quote-status").textContent).toBe("ยังไม่ได้บันทึก");
+  });
+
+  it("taking its only condition away takes the heading off the sheet again", async () => {
+    await openNew();
+    fireEvent.click(chip(WARRANTY)!);
+    expect(sheetHeadings()).toContain("เงื่อนไข");
+    fireEvent.click(screen.getByRole("button", { name: `ลบเงื่อนไข ${WARRANTY.label}` }));
+    expect(cards()).toHaveLength(0);
+    expect(sheetHeadings()).not.toContain("เงื่อนไข");
+    expect(document.getElementById("quote-sheet")!.textContent).not.toContain("เงื่อนไข");
+  });
+
+  it("a blank card added by hand prints nothing either (no bare heading)", async () => {
+    await openNew();
+    fireEvent.click(screen.getByRole("button", { name: "เพิ่มเงื่อนไข" }));
+    expect(cards()).toEqual([["", ""]]);
+    expect(sheetHeadings()).not.toContain("เงื่อนไข");
+  });
+
+  it("an untouched new quotation is still a new, unsaved-free one: no draft, status ใบใหม่", async () => {
+    await openNew();
+    await new Promise((r) => setTimeout(r, 700));
+    expect(screen.getByTestId("quote-status").textContent).toBe("ใบใหม่");
+    expect(JSON.parse(window.localStorage.getItem(DRAFTS_STORAGE_KEY) || "{}")).toEqual({});
+  });
+});
+
+describe("a saved quotation keeps the conditions it was saved with", () => {
+  /** A record exactly as an old save left it: the `conditions` key is not there at all. */
+  const withoutTheKey = () => {
+    const data: Record<string, unknown> = { ...SAVED.data };
+    delete data.conditions;
+    return { ...SAVED, data };
+  };
+
+  it.each([
+    ["no `conditions` key at all", () => withoutTheKey()],
+    ["`conditions` undefined", () => ({ ...SAVED, data: { ...SAVED.data, conditions: undefined } })],
+  ])("an old one with %s still opens with the three ready-made conditions", async (_name, make) => {
+    savedRecord = make();
+    visit("?id=q1");
+    render(<QuotationPage />);
+    await waitFor(() => expect(document.body.textContent).toContain("QT031126-30"));
+    expect(cards()).toEqual(THREE.map((d) => [d.label, d.value]));
+    expect(sheetHeadings()).toContain("เงื่อนไข");
+    expect(sheetConditions()).toEqual(THREE.map((d) => `• ${text(d)}`));
+    // Nothing is left to offer; and a quotation nobody touched is not "unsaved".
+    expect(chipCount()).toBe(0);
+    expect(screen.getByTestId("quote-status").textContent).toBe("บันทึกแล้ว");
+  });
+
+  it("an old one with no list but the old payment / delivery / warranty fields is read the way it always was", async () => {
+    const data: Record<string, unknown> = { ...SAVED.data, paymentTerms: "เครดิต 30 วัน" };
+    delete data.conditions;
+    savedRecord = { ...SAVED, data };
+    visit("?id=q1&view=1");
+    render(<QuotationPage />);
+    await waitFor(() => expect(document.body.textContent).toContain("QT031126-30"));
+    // The three ready-made texts, as before (the old field was never read here).
+    expect(sheetConditions()).toEqual(THREE.map((d) => `• ${text(d)}`));
+  });
+
+  it("one saved with `conditions: []` opens with none", async () => {
+    savedRecord = { ...SAVED, data: { ...SAVED.data, conditions: [] } };
+    visit("?id=q1");
+    render(<QuotationPage />);
+    await waitFor(() => expect(document.body.textContent).toContain("QT031126-30"));
+    expect(cards()).toHaveLength(0);
+    expect(sheetHeadings()).not.toContain("เงื่อนไข");
+    expect(chipNames()).toEqual(THREE.map((d) => `เพิ่มเงื่อนไข ${text(d)}`));
+  });
+
+  it("one saved with its own conditions opens with exactly those", async () => {
+    savedRecord = { ...SAVED, data: { ...SAVED.data, conditions: [{ id: "k1", ...INSTALL }] } };
+    visit("?id=q1");
+    render(<QuotationPage />);
+    await waitFor(() => expect(document.body.textContent).toContain("QT031126-30"));
+    expect(cards()).toEqual([[INSTALL.label, INSTALL.value]]);
+    expect(sheetConditions()).toEqual([`• ${text(INSTALL)}`]);
+  });
+});
+
+describe("the ready-made conditions row", () => {
+  it("deleting a ready-made one offers it as a chip, and a click brings it back", async () => {
+    await openNewWithThree();
     fireEvent.click(screen.getByRole("button", { name: `ลบเงื่อนไข ${DELIVERY.label}` }));
     expect(cards()).toHaveLength(2);
     expect(sheetConditions()).toHaveLength(2);
@@ -185,7 +319,7 @@ describe("the ready-made conditions row", () => {
   });
 
   it("adding a chip is an edit: the quotation turns unsaved, and the new card is a plain editable one", async () => {
-    await openNew();
+    await openNewWithThree();
     fireEvent.click(screen.getByRole("button", { name: `ลบเงื่อนไข ${WARRANTY.label}` }));
     fireEvent.click(chip(WARRANTY)!);
     expect(screen.getByTestId("quote-status").textContent).toBe("ยังไม่ได้บันทึก");
@@ -221,8 +355,8 @@ describe("the ready-made conditions row", () => {
 });
 
 describe("what is remembered", () => {
-  it("after a save, a new quotation offers the conditions that were saved", async () => {
-    const first = await openNew();
+  it("after a save, a new quotation offers the conditions that were saved — after the three ready-made ones", async () => {
+    const first = await openNewWithThree();
     typeCondition(0, INSTALL);
     await save();
     // Only what was written: the two defaults left on the quotation are not kept.
@@ -230,18 +364,19 @@ describe("what is remembered", () => {
     first.unmount();
 
     await openNew();
-    // The new quotation holds the three defaults; the saved custom one is on offer.
+    // The new quotation holds nothing; the three ready-made texts are on offer, then the saved custom one.
+    expect(cards()).toHaveLength(0);
     expect(screen.getByText(CAPTION)).toBeInTheDocument();
-    expect(chipCount()).toBe(1);
+    expect(chipNames()).toEqual([...THREE, INSTALL].map((d) => `เพิ่มเงื่อนไข ${text(d)}`));
     fireEvent.click(chip(INSTALL)!);
-    expect(cards()).toHaveLength(4);
-    expect(cards()[3]).toEqual([INSTALL.label, INSTALL.value]);
-    expect(sheetConditions()).toContain(`• ${text(INSTALL)}`);
+    expect(cards()).toEqual([[INSTALL.label, INSTALL.value]]);
+    expect(sheetConditions()).toEqual([`• ${text(INSTALL)}`]);
     expect(chip(INSTALL)).toBeNull();
+    expect(chipCount()).toBe(3);
   });
 
   it("the chips update at once after a save — no reload needed", async () => {
-    await openNew();
+    await openNewWithThree();
     typeCondition(0, INSTALL);
     expect(chip(INSTALL)).toBeNull(); // typed, not saved: nothing remembered yet
     await save();
@@ -251,7 +386,7 @@ describe("what is remembered", () => {
   });
 
   it("is written only from what was saved: a half-typed or blank condition is skipped, text is trimmed", async () => {
-    await openNew();
+    await openNewWithThree();
     typeCondition(0, { label: "  ติดตั้ง ", value: " ฟรี \n" });
     typeCondition(1, { label: "มีแต่หัวข้อ", value: "" });
     typeCondition(2, { label: "", value: "" });
@@ -260,7 +395,7 @@ describe("what is remembered", () => {
   });
 
   it("the three defaults are never kept: the defaults plus one written condition store exactly that one", async () => {
-    await openNew();
+    await openNewWithThree();
     fireEvent.click(screen.getByRole("button", { name: "เพิ่มเงื่อนไข" }));
     expect(cards()).toHaveLength(4);
     typeCondition(3, INSTALL);
@@ -272,7 +407,7 @@ describe("what is remembered", () => {
   it("saving only the defaults remembers nothing — and writes nothing", async () => {
     const setItem = vi.spyOn(Storage.prototype, "setItem");
     try {
-      await openNew();
+      await openNewWithThree();
       await save();
       expect(window.localStorage.getItem(KEY)).toBeNull();
       expect(setItem.mock.calls.some(([k]) => String(k).startsWith(KEY))).toBe(false);
@@ -287,7 +422,7 @@ describe("what is remembered", () => {
   });
 
   it("saving again with what is already remembered writes nothing new", async () => {
-    await openNew();
+    await openNewWithThree();
     typeCondition(0, INSTALL);
     await save();
     const setItem = vi.spyOn(Storage.prototype, "setItem");
@@ -302,7 +437,7 @@ describe("what is remembered", () => {
   });
 
   it("a default whose value was edited is remembered — it is not the default any more", async () => {
-    await openNew();
+    await openNewWithThree();
     typeCondition(2, { label: WARRANTY.label, value: "รับประกันสินค้า 2 ปี" });
     await save();
     expect(stored()).toEqual([{ label: WARRANTY.label, value: "รับประกันสินค้า 2 ปี" }]);
@@ -314,14 +449,14 @@ describe("what is remembered", () => {
 
   it("a newer save moves its conditions to the front, without repeats", async () => {
     window.localStorage.setItem(KEY, JSON.stringify([{ label: "เก่า", value: "x" }, INSTALL]));
-    await openNew();
+    await openNewWithThree();
     typeCondition(0, INSTALL);
     await save();
     expect(stored()).toEqual([INSTALL, { label: "เก่า", value: "x" }]);
   });
 
   it("a save made in another tab shows up here without a reload, and is not overwritten by this tab's save", async () => {
-    await openNew();
+    await openNewWithThree();
     expect(chip(INSTALL)).toBeNull();
     window.localStorage.setItem(KEY, JSON.stringify([INSTALL]));
     act(() => {
@@ -338,7 +473,7 @@ describe("what is remembered", () => {
   });
 
   it("บันทึก + ดาวน์โหลด PDF remembers them too", async () => {
-    await openNew();
+    await openNewWithThree();
     nameTheCustomer();
     fireEvent.change(screen.getByPlaceholderText("ชื่อเครื่อง / รุ่น"), { target: { value: "เครื่องชั่ง" } });
     fireEvent.change(field("ราคา/หน่วย (฿)"), { target: { value: "1000" } });
@@ -351,7 +486,7 @@ describe("what is remembered", () => {
 
   it("a failed save remembers nothing", async () => {
     postStatus = 500;
-    const first = await openNew();
+    const first = await openNewWithThree();
     typeCondition(0, INSTALL);
     nameTheCustomer();
     fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
@@ -362,12 +497,13 @@ describe("what is remembered", () => {
     postStatus = 200;
     await openNew();
     expect(chip(INSTALL)).toBeNull();
-    expect(screen.queryByText(CAPTION)).toBeNull();
+    // Only the three ready-made texts are on offer — nothing was remembered.
+    expect(chipNames()).toEqual(THREE.map((d) => `เพิ่มเงื่อนไข ${text(d)}`));
   });
 
   it("the sheet that is printed is the same: the conditions are listed as before", async () => {
     window.localStorage.setItem(KEY, JSON.stringify([INSTALL]));
-    await openNew();
+    await openNewWithThree();
     expect(sheetConditions()).toEqual([`• ${text(PAYMENT)}`, `• ${text(DELIVERY)}`, `• ${text(WARRANTY)}`]);
     const sheet = document.getElementById("quote-sheet")!;
     expect(sheet.textContent).not.toContain(CAPTION);
@@ -378,7 +514,7 @@ describe("what is remembered", () => {
 describe("whose history it is", () => {
   it("is per signed-in user: another admin on the same browser sees none of it", async () => {
     auth.user = { userId: "u1", username: "a" };
-    const first = await openNew();
+    const first = await openNewWithThree();
     typeCondition(0, INSTALL);
     await save();
     expect(stored("u1")?.[0]).toEqual(INSTALL);
@@ -388,7 +524,7 @@ describe("whose history it is", () => {
     auth.user = { userId: "u2", username: "b" };
     const second = await openNew();
     expect(chip(INSTALL)).toBeNull();
-    expect(screen.queryByText(CAPTION)).toBeNull();
+    expect(chipNames()).toEqual(THREE.map((d) => `เพิ่มเงื่อนไข ${text(d)}`)); // only the three ready-made ones
     second.unmount();
 
     auth.user = { userId: "u1", username: "a" };
@@ -399,7 +535,7 @@ describe("whose history it is", () => {
   it("another admin's own save does not touch it", async () => {
     window.localStorage.setItem(`${KEY}:u1`, JSON.stringify([INSTALL]));
     auth.user = { userId: "u2", username: "b" };
-    await openNew();
+    await openNewWithThree();
     typeCondition(0, { label: "ราคา", value: "ยืนราคา 15 วัน" });
     await save();
     expect(stored("u1")).toEqual([INSTALL]);
@@ -413,12 +549,15 @@ describe("storage that cannot be trusted", () => {
     ["is not an array", JSON.stringify({ label: "ก", value: "1" })],
     ["is the wrong kind of array", JSON.stringify([1, "x", null, { label: 3 }])],
     ["is JSON null", "null"],
-  ])("a history that %s means no chips and no crash — and the next save replaces it", async (_name, raw) => {
+  ])("a history that %s means no chips of its own and no crash — and the next save replaces it", async (_name, raw) => {
     window.localStorage.setItem(KEY, raw);
     await openNew();
-    expect(chipCount()).toBe(0);
-    expect(screen.queryByText(CAPTION)).toBeNull();
+    // Only the three ready-made texts are on offer; nothing came from the bad history.
+    expect(chipNames()).toEqual(THREE.map((d) => `เพิ่มเงื่อนไข ${text(d)}`));
+    expect(cards()).toHaveLength(0);
+    for (const d of THREE) fireEvent.click(chip(d)!);
     expect(cards()).toHaveLength(3);
+    expect(chipCount()).toBe(0);
 
     typeCondition(0, INSTALL);
     await save();
@@ -438,7 +577,7 @@ describe("storage that cannot be trusted", () => {
       realSet.call(this, k, v);
     });
     try {
-      await openNew();
+      await openNewWithThree();
       fireEvent.click(screen.getByRole("button", { name: `ลบเงื่อนไข ${PAYMENT.label}` }));
       expect(chip(PAYMENT)).not.toBeNull();
       typeCondition(0, INSTALL);
