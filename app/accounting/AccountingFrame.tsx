@@ -14,6 +14,7 @@ export const ACCOUNTING_TABS = [
   { key: "billing", href: "/accounting/billing-notes", label: "ใบวางบิล" },
   { key: "receipts", href: "/accounting/receipts", label: "ใบเสร็จรับเงิน" },
   { key: "credits", href: "/accounting/credit-notes", label: "ใบลดหนี้" },
+  { key: "debits", href: "/accounting/debit-notes", label: "ใบเพิ่มหนี้" },
   { key: "receivables", href: "/accounting/receivables", label: "ลูกหนี้คงค้าง" },
   { key: "commission", href: "/accounting/commission", label: "ค่าคอมมิชชั่น" },
   { key: "export", href: "/accounting/export", label: "Excel นักบัญชี" },

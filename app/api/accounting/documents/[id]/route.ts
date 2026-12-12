@@ -7,6 +7,7 @@ import { cleanInvoiceInput } from "../../../../lib/accounting/invoiceRules";
 import { getSellerProfile, getSellerVersion } from "../../../../lib/accounting/settings";
 import { receiptDetail } from "../../../../lib/accounting/payments";
 import { creditContext } from "../../../../lib/accounting/creditNotes";
+import { debitContext } from "../../../../lib/accounting/debitNotes";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -18,6 +19,9 @@ type Ctx = { params: Promise<{ id: string }> };
 // withholding rate, which their papers print (the document holds neither; the receipt's paper uses the name only).
 // A credit note brings `paper` too (ผู้ขาย and the WHT column of its paper), and its `creditOf` carries the invoice's
 // credit days (the paper's เครดิต) — null when the invoice has none to give.
+// An issued (or voided) invoice also brings `debit: { debitNotes }` — the debit notes added to it (v64) — and a debit
+// note brings `debitOf`, the invoice it was added to, in the same shape as `creditOf`. A debit note's paper comes with
+// the next step, so it brings no `paper` yet.
 export const GET = withRoute("โหลดเอกสารไม่สำเร็จ", async (_request: NextRequest, { params }: Ctx) => {
   await requireAccountingUser();
   const { id } = await params;
@@ -28,8 +32,12 @@ export const GET = withRoute("โหลดเอกสารไม่สำเ�
   // An issued invoice: the billing notes it is on (step 7), its credit notes and any money due back (step 8).
   const billingNotes = doc.docType === "INV" && doc.status !== "draft" ? await billingNotesOf(id) : [];
   const credit = doc.docType === "INV" && doc.status !== "draft" ? await creditContext(id, doc) : null;
+  // …and the debit notes added to it (v64).
+  const debit = doc.docType === "INV" && doc.status !== "draft" ? await debitContext(id, doc) : null;
   // A credit note: the invoice it is set against.
   const creditOf = doc.docType === "CN" && doc.relatedDocId ? await getAccDocument(doc.relatedDocId) : null;
+  // A debit note: the invoice it is added to.
+  const debitOf = doc.docType === "DN" && doc.relatedDocId ? await getAccDocument(doc.relatedDocId) : null;
   // An invoice made from a billing note of typed items (a draft too): which note — the page links back to it.
   const madeFrom = doc.docType === "INV" && doc.relatedDocId ? await getAccDocument(doc.relatedDocId) : null;
   // An invoice's, a receipt's and a credit note's paper: ผู้ขาย and the customer's usual withholding rate.
@@ -42,6 +50,8 @@ export const GET = withRoute("โหลดเอกสารไม่สำเ�
     ...(receipt ? { receipt } : {}),
     ...(billingNotes.length > 0 ? { billingNotes } : {}),
     ...(credit ? { credit: { creditNotes: credit.creditNotes, refundDueSatang: credit.refundDueSatang } } : {}),
+    // Only the notes go out: the context's own `invoice` and `debit` figures are the editor's, and the document is here already.
+    ...(debit ? { debit: { debitNotes: debit.debitNotes } } : {}),
     ...(creditOf
       ? {
           creditOf: {
@@ -50,6 +60,17 @@ export const GET = withRoute("โหลดเอกสารไม่สำเ�
             issueDate: creditOf.issueDate,
             isTaxInvoice: creditOf.isTaxInvoice,
             creditDays: typeof creditOf.creditDays === "number" ? creditOf.creditDays : null,
+          },
+        }
+      : {}),
+    ...(debitOf
+      ? {
+          debitOf: {
+            id: debitOf.id,
+            docNo: debitOf.docNo,
+            issueDate: debitOf.issueDate,
+            isTaxInvoice: debitOf.isTaxInvoice,
+            creditDays: typeof debitOf.creditDays === "number" ? debitOf.creditDays : null,
           },
         }
       : {}),

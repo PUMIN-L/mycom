@@ -60,6 +60,8 @@ interface Loaded {
   fromBillingNote?: { id: string; docNo: string | null };
   /** Its credit notes, and money due back to the customer (step 8). */
   credit?: { creditNotes: { id: string; docNo: string | null; status: string; issueDate: string; totalSatang: number }[]; refundDueSatang: number };
+  /** Its debit notes (v64) — absent from an older answer. */
+  debit?: { debitNotes: { id: string; docNo: string | null; status: string; issueDate: string; totalSatang: number }[] };
 }
 
 export default function InvoiceDocumentPage() {
@@ -106,6 +108,10 @@ function InvoiceDocument({ id, onTitle }: { id: string; onTitle: (title: string)
           router.replace(`/accounting/credit-notes/${encodeURIComponent(id)}`);
           return;
         }
+        if (body.document.docType === "DN") {
+          router.replace(`/accounting/debit-notes/${encodeURIComponent(id)}`);
+          return;
+        }
         setState({ status: "ok", ...body });
         onTitle(body.document.status === "draft" ? "แก้ไขร่างใบแจ้งหนี้" : body.document.docNo ?? "ใบแจ้งหนี้");
       } catch {
@@ -138,7 +144,7 @@ function InvoiceDocument({ id, onTitle }: { id: string; onTitle: (title: string)
     );
   }
 
-  const { document: doc, seller, impact, paper, billingNotes = [], credit, fromBillingNote } = state;
+  const { document: doc, seller, impact, paper, billingNotes = [], credit, debit, fromBillingNote } = state;
   const { settings: accSettings } = settings.state;
   const label = doc.docNo ?? "ร่างใบแจ้งหนี้";
   const deleteDialog = deleting && (
@@ -179,6 +185,7 @@ function InvoiceDocument({ id, onTitle }: { id: string; onTitle: (title: string)
         billingNotes={billingNotes}
         fromBillingNote={fromBillingNote}
         credit={credit ?? { creditNotes: [], refundDueSatang: 0 }}
+        debit={debit ?? { debitNotes: [] }}
         bankAccounts={accSettings.bankAccounts}
         onDelete={() => setDeleting(true)}
         onChanged={() => setReload((n) => n + 1)}
@@ -368,6 +375,7 @@ function IssuedView({
   billingNotes,
   fromBillingNote,
   credit,
+  debit,
   bankAccounts,
   onDelete,
   onChanged,
@@ -379,6 +387,7 @@ function IssuedView({
   billingNotes: { id: string; docNo: string | null; issueDate: string }[];
   fromBillingNote?: { id: string; docNo: string | null };
   credit: { creditNotes: { id: string; docNo: string | null; status: string; issueDate: string; totalSatang: number }[]; refundDueSatang: number };
+  debit: { debitNotes: { id: string; docNo: string | null; status: string; issueDate: string; totalSatang: number }[] };
   bankAccounts: BankAccount[];
   onDelete: () => void;
   /** Something changed it (a payment, a corrected number): fetch it again. */
@@ -402,11 +411,12 @@ function IssuedView({
   const debited = doc.debitedSatang ?? 0;
   const [dialog, setDialog] = useState<"void" | "refund" | null>(null);
   // Offered only when the server would allow it: voiding needs no live payment,
-  // credit note or open billing note; crediting needs value left (and, when it
+  // credit note, debit note or open billing note; crediting needs value left (and, when it
   // is not the tax invoice, something still owed). What is left to credit is total − credited + debited — a debit note's
-  // value can be credited too.
+  // value can be credited too. A debit note, on the other hand, has no limit: it is offered on every issued invoice.
   const livePayments = payments.state.status === "ok" ? payments.state.payments.some((p) => !p.voidedAt) : true;
-  const voidBlocked = livePayments || credit.creditNotes.some((c) => c.status === "issued") || billingNotes.length > 0;
+  const voidBlocked =
+    livePayments || credit.creditNotes.some((c) => c.status === "issued") || debit.debitNotes.some((d) => d.status === "issued") || billingNotes.length > 0;
   const canCredit = doc.totalSatang - credited + debited > 0 && (doc.isTaxInvoice || outstanding > 0);
 
   // The history again whenever the document or its payments change.
@@ -481,6 +491,12 @@ function IssuedView({
               <>
                 <dt className="text-gray-500">ลดหนี้แล้ว</dt>
                 <dd className="text-right">{formatSatang(credited)}</dd>
+              </>
+            )}
+            {debited > 0 && (
+              <>
+                <dt className="text-gray-500">เพิ่มหนี้แล้ว</dt>
+                <dd className="text-right" data-testid="invoice-debited">{formatSatang(debited)}</dd>
               </>
             )}
             <dt className="text-gray-500">ค้างชำระ</dt>
@@ -576,6 +592,18 @@ function IssuedView({
                 ))}
               </ul>
             )}
+            {debit.debitNotes.length > 0 && (
+              <ul className="space-y-1">
+                {debit.debitNotes.map((d) => (
+                  <li key={d.id} className="flex justify-between gap-2 tabular-nums">
+                    <Link href={`/accounting/debit-notes/${d.id}`} className={`font-semibold ${d.status === "void" ? "text-gray-400 line-through" : "text-sky-700 hover:text-sky-800"}`}>
+                      ใบเพิ่มหนี้ {d.docNo}
+                    </Link>
+                    <span className={d.status === "void" ? "text-gray-400" : "text-gray-700"}>{formatSatang(d.totalSatang)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
             {credit.refundDueSatang > 0 && (
               <button type="button" onClick={() => setDialog("refund")} className="w-full px-3 py-2 rounded-xl border border-red-200 text-red-700 font-semibold hover:bg-red-50">
                 บันทึกคืนเงินลูกค้า
@@ -586,8 +614,12 @@ function IssuedView({
                 ออกใบลดหนี้
               </Link>
             )}
+            {/* Indigo, to be told from the amber credit button: a debit note adds value, so it has no upper limit and is offered on every issued invoice. */}
+            <Link href={`/accounting/debit-notes/new?invoice=${encodeURIComponent(doc.id)}`} className="block text-center px-3 py-2 rounded-xl border border-indigo-300 text-indigo-800 font-semibold hover:bg-indigo-50">
+              ออกใบเพิ่มหนี้
+            </Link>
             {voidBlocked ? (
-              <p className="text-xs text-gray-500" data-testid="invoice-void-blocked">ยกเลิกใบแจ้งหนี้ได้เมื่อไม่มีรายการรับชำระ ใบลดหนี้ หรือใบวางบิลที่ยังเปิดอยู่</p>
+              <p className="text-xs text-gray-500" data-testid="invoice-void-blocked">ยกเลิกใบแจ้งหนี้ได้เมื่อไม่มีรายการรับชำระ ใบลดหนี้ ใบเพิ่มหนี้ หรือใบวางบิลที่ยังเปิดอยู่</p>
             ) : (
               <button type="button" onClick={() => setDialog("void")} className="w-full px-3 py-2 rounded-xl border border-gray-300 text-gray-700 font-semibold hover:bg-gray-50">
                 ยกเลิกใบแจ้งหนี้

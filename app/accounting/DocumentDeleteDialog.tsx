@@ -50,6 +50,7 @@ export default function DocumentDeleteDialog({
   const isOrder = docType === "SO";
   const isBilling = docType === "BN";
   const isCredit = docType === "CN";
+  const isDebit = docType === "DN";
   const [draftBusy, setDraftBusy] = useState(false);
   const [draftError, setDraftError] = useState<string | null>(null);
   const send = async (password?: string): Promise<string | null> => {
@@ -70,7 +71,7 @@ export default function DocumentDeleteDialog({
             ? `${label}: ${impact.blockedReason}`
             : impact.livePayments > 0
               ? `${label} มีรายการรับชำระแล้ว — ยกเลิกรายการรับชำระก่อนจึงจะลบได้`
-              : `มีเอกสารอื่นอ้างถึง ${label} (ใบเสร็จ / ใบลดหนี้) — ลบเอกสารนั้นก่อน`
+              : `มีเอกสารอื่นอ้างถึง ${label} (ใบเสร็จ / ใบลดหนี้ / ใบเพิ่มหนี้) — ลบเอกสารนั้นก่อน`
         }
         confirmText="ตกลง"
         cancelText="ปิด"
@@ -132,6 +133,7 @@ export default function DocumentDeleteDialog({
           </li>
         )}
         {isCredit && <li>ยอดที่ใบนี้ลดหนี้ไว้จะกลับเป็นยอดของใบแจ้งหนี้</li>}
+        {isDebit && <li>ยอดที่ใบนี้เพิ่มหนี้ไว้จะออกจากยอดของใบแจ้งหนี้</li>}
         {impact.fromOrder && (
           <li>จำนวนที่ส่งในใบนี้จะกลับไปค้างใน PO ลูกค้า {impact.fromOrder.customerPoNo} (ยอดรอส่งของเพิ่มขึ้น)</li>
         )}
@@ -155,7 +157,12 @@ export default function DocumentDeleteDialog({
           ถ้าส่งใบลดหนี้นี้ให้ลูกค้าไปแล้ว ไม่ควรลบ — ให้กด ยกเลิกใบลดหนี้ แทน (เลขที่ยังอยู่ในทะเบียน พร้อมเหตุผล)
         </p>
       )}
-      {!isOrder && !isBilling && !isCredit && (
+      {isDebit && (
+        <p className="text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+          ถ้าส่งใบเพิ่มหนี้นี้ให้ลูกค้าไปแล้ว ไม่ควรลบ — ให้กด ยกเลิกใบเพิ่มหนี้ แทน (เลขที่ยังอยู่ในทะเบียน พร้อมเหตุผล)
+        </p>
+      )}
+      {!isOrder && !isBilling && !isCredit && !isDebit && (
         <p className="text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
           {!impact.receiptPayment
             ? "ถ้าส่งเอกสารนี้ให้ลูกค้าไปแล้ว ไม่ควรลบ — จะหายจากรายงานภาษีขาย ให้ยกเลิกหรือทำใบลดหนี้แทน"

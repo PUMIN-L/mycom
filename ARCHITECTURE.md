@@ -2691,7 +2691,10 @@ see "The old /billing is removed" below). Files:
   [`api/accounting/credit-notes/`](./app/api/accounting/credit-notes/) and
   `documents/[id]/void` · `documents/[id]/refunds`; pages under
   [`app/accounting/credit-notes/`](./app/accounting/credit-notes/) (tab
-  "ใบลดหนี้"; "ออกใบลดหนี้" on an issued invoice).
+  "ใบลดหนี้"; "ออกใบลดหนี้" on an issued invoice). The debit notes' mirror —
+  [`api/accounting/debit-notes/`](./app/api/accounting/debit-notes/), pages under
+  [`app/accounting/debit-notes/`](./app/accounting/debit-notes/) (tab "ใบเพิ่มหนี้",
+  right after "ใบลดหนี้"; "ออกใบเพิ่มหนี้" on an issued invoice) — is the debit-notes paragraph below.
   - **A credit note (ใบลดหนี้, CN)** is issued at once (CN + month + running
     number) against an issued invoice (`relatedDocId`), in the cases §86/10
     allows (picked from `CREDIT_REASONS`, or typed). It is a tax document when
@@ -2775,7 +2778,7 @@ see "The old /billing is removed" below). Files:
     delivery's quantities go back to its PO; printed, it says ยกเลิก across
     it. Deleting a CN locks its invoice first and gives the value back too.
     Locks: the invoice, then its credit notes / payments.
-  - **Debit notes (ใบเพิ่มหนี้, DN — owner 2026-12-11), v64 + issue / void / delete (step 3.2a)** — the mirror of the credit note.
+  - **Debit notes (ใบเพิ่มหนี้, DN — owner 2026-12-11), v64 + issue / void / delete (step 3.2a) + the pages (step 3.3)** — the mirror of the credit note.
     **The extra is ADDED TO THE ORIGINAL INVOICE**: what the invoice owes becomes
     **total − credited + debited − paid** (`owedSatang`), collected through the invoice's own รับชำระ,
     receipt and billing note — no invoice of its own. A debit note is a tax document when the invoice was
@@ -2800,7 +2803,7 @@ see "The old /billing is removed" below). Files:
     invoice pages — SQL through `netTotal.ts`, code through `owedSatang` / `effectiveInvoice` / `displayStatusOf`) — the
     accountant's Excel follows with the paper step; `DN` is also one of the number shapes an outside document may not
     take (`INTERNAL_NUMBER`).
-    **Issue, void, delete (step 3.2a — server side only; no page yet)** —
+    **Issue, void, delete (step 3.2a — the server side; its pages are step 3.3, below)** —
     [`debitNotes.ts`](./app/lib/accounting/debitNotes.ts), routes under
     [`api/accounting/debit-notes/`](./app/api/accounting/debit-notes/) (`GET` list `?from&to&q` · `POST` issue ·
     `GET context?invoice=` · `POST [id]/void` { reason, password } — the reason first, then the password, as a credit
@@ -2857,7 +2860,42 @@ see "The old /billing is removed" below). Files:
     pages build their own context without it); `billedInvoices` takes the pool's services, scaled by net ÷ pool total only
     when something was credited. Both read the debit notes only for an invoice with `debitedSatang > 0`. `InvoicePaper`,
     `CreditNotePaper`, `deposits.ts` and the typed billing note keep their own services (a paper prints its own figures).
-    **Still to come**: the debit note's pages, its paper and the accountant's Excel.
+    **The pages (step 3.3)** — [`app/accounting/debit-notes/`](./app/accounting/debit-notes/), the mirror of
+    `credit-notes/` (same layout, load / error states and tests; the new tests are
+    [`accountingDebitNotes.test.tsx`](./__tests__/pages/accountingDebitNotes.test.tsx)). **The tab** "ใบเพิ่มหนี้"
+    (`key: "debits"`, `/accounting/debit-notes`) sits right after "ใบลดหนี้" in `ACCOUNTING_TABS`. **The list**
+    (`page.tsx`, `tab="debits"`): range dropdown (`debit-range`), search, a table (`debit-table`) of date · number ·
+    customer · its invoice · reason · amount, voided rows grey with "ยกเลิก". **The editor** (`new/page.tsx`,
+    `?invoice=`, loads `GET debit-notes/context`, posts `POST debit-notes`): the invoice's summary (total, credited,
+    debited, paid, owed — `owedSatang` — and the §86/9 line), the reason (the three `DEBIT_REASONS` or typed by hand, a
+    detail box, the หมายเหตุ), the date, the lines, the values block (`debit-values`: original, correct, difference, VAT,
+    total — `debitValues` / `debitTotals`; the original's label says "(รวมที่ปรับครั้งก่อน)" once a credit or debit
+    note exists), and a confirm dialog that previews the number (`next-number?type=DN`). **A debit note has no upper
+    limit**, so there is no "ลดได้ไม่เกิน" line and no over-credit warning. A line is "+ {an invoice line}" (quantity **1**
+    to start — what is added is usually a few more; the line's per-unit discount follows the quantity as in the credit
+    editor) or "+ พิมพ์รายการเอง", whose type follows the reason (the second reason → service, the first → goods,
+    otherwise service only when every invoice line is a service). **Every line has a type picker** (สินค้า / บริการ,
+    the shared dropdown, labelled for screen readers with an `sr-only` label) because the withholding tax pool counts a
+    debit note's SERVICE lines (step 3.2b), so a service typed on an invoice of goods has to be markable as one.
+    **One debit note** (`[id]/page.tsx`, a `wide` page): no paper and no print button yet — the left column is an
+    on-screen details card (`debit-details`: the kind line, date, customer, the invoice it was added to — from
+    `debitOf` —, the reason, the หมายเหตุ with its line breaks, a lines table with each line's type and description, and
+    the five values: the document it was set against = `refValueSatang ?? 0`, the correct value, the difference, the VAT,
+    the total); the aside has the number, an indigo "ออกแล้ว" / grey "ยกเลิก" badge, the amount, a link to the invoice,
+    the voided box, "ยกเลิกใบเพิ่มหนี้" (`VoidDocumentDialog` → `POST debit-notes/{id}/void`; says the amount leaves the
+    invoice, the dashboard sale goes, and a paid-into note cannot be voided) and "ลบเอกสาร" (`DocumentDeleteDialog`
+    with `docType="DN"`: the invoice loses the amount, and an amber note that voiding is the way once the customer
+    has it; afterwards back to the invoice, or the list when it is unknown). **The invoice page** (`invoices/[id]`):
+    a "เพิ่มหนี้แล้ว" row in the side figures (`invoice-debited`, only when > 0), its debit notes listed in the
+    `invoice-credit` panel under the credit notes (a voided one struck through), an indigo **"ออกใบเพิ่มหนี้"** link
+    (→ `/accounting/debit-notes/new?invoice=`) on every ISSUED invoice — unlike the credit button it is never
+    withheld — and `voidBlocked` also while an issued debit note stands (the note's text names it); a DN opened at the
+    invoice URL is redirected to its own page. **`GET documents/[id]`**: an issued or voided invoice also answers
+    `debit: { debitNotes }` (from `debitContext(id, doc)`, only the notes), and a DN answers `debitOf` — the invoice
+    it was added to, shaped like `creditOf` (`id`, `docNo`, `issueDate`, `isTaxInvoice`, `creditDays` or null); a DN
+    gets no `paper` until step 3.4. The generic "other documents point at this" delete refusal now reads
+    "(ใบเสร็จ / ใบลดหนี้ / ใบเพิ่มหนี้)".
+    **Still to come**: the debit note's paper and the accountant's Excel.
 - **The accountant's Excel (step 9, no schema change)** — page
   [`app/accounting/export/`](./app/accounting/export/page.tsx) (tab "Excel
   นักบัญชี"), `POST /api/accounting/export` { month, password }; the rows are

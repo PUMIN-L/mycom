@@ -35,6 +35,8 @@ import * as docs from "@/app/lib/accounting/documents";
 vi.mock("@/app/lib/accounting/payments", () => ({ receiptDetail: vi.fn(async () => ({ payment: {}, invoice: {} })) }));
 vi.mock("@/app/lib/accounting/creditNotes", () => ({ creditContext: vi.fn(async () => null) }));
 import { creditContext } from "@/app/lib/accounting/creditNotes";
+vi.mock("@/app/lib/accounting/debitNotes", () => ({ debitContext: vi.fn(async () => null) }));
+import { debitContext } from "@/app/lib/accounting/debitNotes";
 vi.mock("@/app/lib/accounting/settings", () => ({
   getSellerProfile: vi.fn(async () => ({ seller: { name: "เรา" }, versionId: "v1" })),
   getSellerVersion: vi.fn(async () => ({ name: "เราเวอร์ชันเก่า" })),
@@ -152,6 +154,98 @@ describe("GET /api/accounting/documents/[id]", () => {
     vi.mocked(docs.deletionImpact).mockResolvedValue(impact("issued") as never);
     const body = await (await getOne(req("/api/accounting/documents/cn1"), ctx("cn1"))).json();
     expect(body.creditOf.creditDays).toBe(0);
+  });
+
+  // Debit notes (ใบเพิ่มหนี้, step 3.3): the mirror of `credit` / `creditOf`.
+  describe("debit notes", () => {
+    const NOTE = { id: "dn1", docNo: "DN2026110001", status: "issued", issueDate: "2026-11-19", totalSatang: 107000 };
+    const INVOICE_DOC = { id: "inv1", docType: "INV", docNo: "INV2026110001", issueDate: "2026-11-01", isTaxInvoice: true, status: "issued", creditDays: 30 };
+
+    it("an issued invoice brings its debit notes — read from the invoice already loaded", async () => {
+      vi.mocked(docs.getAccDocument).mockResolvedValue({ ...INVOICE_DOC, sellerVersionId: "v0" } as never);
+      vi.mocked(docs.deletionImpact).mockResolvedValue(impact("issued") as never);
+      vi.mocked(debitContext).mockResolvedValueOnce({ invoice: INVOICE_DOC, debit: {}, debitNotes: [NOTE] } as never);
+      const body = await (await getOne(req("/api/accounting/documents/inv1"), ctx("inv1"))).json();
+      expect(debitContext).toHaveBeenCalledWith("inv1", expect.objectContaining({ id: "inv1", docType: "INV" }));
+      // Only the notes go out — the context's `invoice` and `debit` figures are the editor's, not this page's.
+      expect(body.debit).toEqual({ debitNotes: [NOTE] });
+      expect(body.debitOf).toBeUndefined();
+    });
+
+    it("a voided invoice brings them too (its notes still show)", async () => {
+      vi.mocked(docs.getAccDocument).mockResolvedValue({ ...INVOICE_DOC, status: "void", sellerVersionId: "v0" } as never);
+      vi.mocked(docs.deletionImpact).mockResolvedValue(impact("void") as never);
+      vi.mocked(debitContext).mockResolvedValueOnce({ invoice: INVOICE_DOC, debit: {}, debitNotes: [{ ...NOTE, status: "void" }] } as never);
+      const body = await (await getOne(req("/api/accounting/documents/inv1"), ctx("inv1"))).json();
+      expect(body.debit.debitNotes).toHaveLength(1);
+    });
+
+    it("an invoice the context answers nothing for omits the key", async () => {
+      vi.mocked(docs.getAccDocument).mockResolvedValue({ ...INVOICE_DOC, sellerVersionId: "v0" } as never);
+      vi.mocked(docs.deletionImpact).mockResolvedValue(impact("issued") as never);
+      vi.mocked(debitContext).mockResolvedValueOnce(null);
+      const body = await (await getOne(req("/api/accounting/documents/inv1"), ctx("inv1"))).json();
+      expect(body).not.toHaveProperty("debit");
+    });
+
+    it("a draft invoice has no debit notes — nothing is read for it", async () => {
+      vi.mocked(docs.getAccDocument).mockResolvedValue({ ...INVOICE_DOC, id: "d1", status: "draft", sellerVersionId: "v0" } as never);
+      vi.mocked(docs.deletionImpact).mockResolvedValue(impact("draft") as never);
+      const body = await (await getOne(req("/api/accounting/documents/d1"), ctx("d1"))).json();
+      expect(debitContext).not.toHaveBeenCalled();
+      expect(body).not.toHaveProperty("debit");
+    });
+
+    it("a credit note gets no `debit` and no `debitOf`", async () => {
+      vi.mocked(docs.getAccDocument).mockImplementation(async (id: string) =>
+        (id === "cn1" ? { id: "cn1", docType: "CN", status: "issued", relatedDocId: "inv1", sellerVersionId: "v0" } : INVOICE_DOC) as never
+      );
+      vi.mocked(docs.deletionImpact).mockResolvedValue(impact("issued") as never);
+      const body = await (await getOne(req("/api/accounting/documents/cn1"), ctx("cn1"))).json();
+      expect(debitContext).not.toHaveBeenCalled();
+      expect(body).not.toHaveProperty("debit");
+      expect(body).not.toHaveProperty("debitOf");
+      expect(body.creditOf.id).toBe("inv1");
+    });
+
+    it("a debit note brings the invoice it was added to — with that invoice's credit days, like `creditOf`", async () => {
+      vi.mocked(docs.getAccDocument).mockImplementation(async (id: string) =>
+        (id === "dn1" ? { id: "dn1", docType: "DN", status: "issued", relatedDocId: "inv1", sellerVersionId: "v0" } : INVOICE_DOC) as never
+      );
+      vi.mocked(docs.deletionImpact).mockResolvedValue(impact("issued") as never);
+      const body = await (await getOne(req("/api/accounting/documents/dn1"), ctx("dn1"))).json();
+      expect(body.debitOf).toEqual({ id: "inv1", docNo: "INV2026110001", issueDate: "2026-11-01", isTaxInvoice: true, creditDays: 30 });
+      expect(debitContext).not.toHaveBeenCalled();
+      expect(creditContext).not.toHaveBeenCalled();
+      expect(body).not.toHaveProperty("debit");
+      expect(body).not.toHaveProperty("creditOf");
+    });
+
+    it("an invoice with no credit days to give answers creditDays: null; one paid on the spot answers 0", async () => {
+      const withoutDays: Record<string, unknown> = { ...INVOICE_DOC };
+      delete withoutDays.creditDays;
+      vi.mocked(docs.deletionImpact).mockResolvedValue(impact("issued") as never);
+      const dn = { id: "dn1", docType: "DN", status: "issued", relatedDocId: "inv1", sellerVersionId: "v0" };
+      vi.mocked(docs.getAccDocument).mockImplementation(async (id: string) => (id === "dn1" ? dn : withoutDays) as never);
+      expect((await (await getOne(req("/api/accounting/documents/dn1"), ctx("dn1"))).json()).debitOf).toHaveProperty("creditDays", null);
+      vi.mocked(docs.getAccDocument).mockImplementation(async (id: string) => (id === "dn1" ? dn : { ...INVOICE_DOC, creditDays: 0 }) as never);
+      expect((await (await getOne(req("/api/accounting/documents/dn1"), ctx("dn1"))).json()).debitOf.creditDays).toBe(0);
+    });
+
+    it("a debit note whose invoice cannot be read answers no `debitOf` — and still answers", async () => {
+      vi.mocked(docs.getAccDocument).mockImplementation(async (id: string) => (id === "dn1" ? { id: "dn1", docType: "DN", status: "issued", relatedDocId: "gone", sellerVersionId: "v0" } : null) as never);
+      vi.mocked(docs.deletionImpact).mockResolvedValue(impact("issued") as never);
+      const res = await getOne(req("/api/accounting/documents/dn1"), ctx("dn1"));
+      expect(res.status).toBe(200);
+      expect(await res.json()).not.toHaveProperty("debitOf");
+    });
+
+    it("an invoice never answers `debitOf`", async () => {
+      vi.mocked(docs.getAccDocument).mockResolvedValue({ ...INVOICE_DOC, relatedDocId: "bn1", sellerVersionId: "v0" } as never);
+      vi.mocked(docs.deletionImpact).mockResolvedValue(impact("issued") as never);
+      const body = await (await getOne(req("/api/accounting/documents/inv1"), ctx("inv1"))).json();
+      expect(body).not.toHaveProperty("debitOf");
+    });
   });
 });
 
