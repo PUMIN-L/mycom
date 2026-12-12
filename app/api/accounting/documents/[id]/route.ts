@@ -20,8 +20,8 @@ type Ctx = { params: Promise<{ id: string }> };
 // A credit note brings `paper` too (ผู้ขาย and the WHT column of its paper), and its `creditOf` carries the invoice's
 // credit days (the paper's เครดิต) — null when the invoice has none to give.
 // An issued (or voided) invoice also brings `debit: { debitNotes }` — the debit notes added to it (v64) — and a debit
-// note brings `debitOf`, the invoice it was added to, in the same shape as `creditOf`. A debit note's paper comes with
-// the next step, so it brings no `paper` yet.
+// note brings `debitOf`, the invoice it was added to, in the same shape as `creditOf` — and `paper` too, like a credit
+// note (ผู้ขาย and the WHT column of its paper), its mirror.
 export const GET = withRoute("โหลดเอกสารไม่สำเร็จ", async (_request: NextRequest, { params }: Ctx) => {
   await requireAccountingUser();
   const { id } = await params;
@@ -40,8 +40,8 @@ export const GET = withRoute("โหลดเอกสารไม่สำเ�
   const debitOf = doc.docType === "DN" && doc.relatedDocId ? await getAccDocument(doc.relatedDocId) : null;
   // An invoice made from a billing note of typed items (a draft too): which note — the page links back to it.
   const madeFrom = doc.docType === "INV" && doc.relatedDocId ? await getAccDocument(doc.relatedDocId) : null;
-  // An invoice's, a receipt's and a credit note's paper: ผู้ขาย and the customer's usual withholding rate.
-  const paper = doc.docType === "INV" || doc.docType === "RE" || doc.docType === "CN" ? await invoicePaperExtras(doc) : null;
+  // An invoice's, a receipt's, a credit note's and a debit note's paper: ผู้ขาย and the customer's usual withholding rate.
+  const paper = doc.docType === "INV" || doc.docType === "RE" || doc.docType === "CN" || doc.docType === "DN" ? await invoicePaperExtras(doc) : null;
   return noStoreJson({
     document: doc,
     seller,

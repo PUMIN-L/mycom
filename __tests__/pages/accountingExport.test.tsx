@@ -57,6 +57,14 @@ describe("the accountant's Excel", () => {
     expect(screen.getByRole("link", { name: "Excel นักบัญชี" })).toHaveAttribute("href", "/accounting/export");
   });
 
+  it("says the sales-tax sheet takes credit notes off and adds debit notes: ใบลดหนี้เป็นยอดติดลบ ใบเพิ่มหนี้เป็นยอดบวก", async () => {
+    render(<AccountingExportPage />);
+    await screen.findByRole("button", { name: "ดาวน์โหลด Excel เดือนตุลาคม 2569" });
+    const item = within(screen.getByTestId("export-sheets")).getAllByRole("listitem")[0];
+    expect(item).toHaveTextContent("ภาษีขาย");
+    expect(item).toHaveTextContent("ใบลดหนี้เป็นยอดติดลบ ใบเพิ่มหนี้เป็นยอดบวก รวมใบกำกับภาษีที่ออกจากที่อื่น");
+  });
+
   it("asks the password again, then writes the file the server built for the month picked", async () => {
     render(<AccountingExportPage />);
     await screen.findByRole("button", { name: "ดาวน์โหลด Excel เดือนตุลาคม 2569" });

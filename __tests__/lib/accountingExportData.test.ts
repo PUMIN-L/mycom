@@ -63,10 +63,27 @@ describe("monthlyWorkbookData", () => {
     expect(data.register[4]).toMatchObject({ status: "void", voidReason: "ออกผิด", relatedNo: "PO PO-77", relatedType: "SO" });
     const [sql, params] = sqlOf(/FROM acc_documents d LEFT JOIN acc_documents r/);
     expect(String(sql)).toContain("d.status <> 'draft'");
-    expect(String(sql)).toContain("d.docType IN ('INV', 'RE', 'BN', 'CN')");
+    expect(String(sql)).toContain("d.docType IN ('INV', 'RE', 'BN', 'CN', 'DN')");
     // A deposit's receipt names the customer PO it was for.
     expect(String(sql)).toContain("CONCAT('PO ', r.customerPoNo)");
     expect(params).toEqual(["2026-11-01", "2026-12-01"]);
+  });
+
+  // A debit note (ใบเพิ่มหนี้) is a tax document when its invoice was: it raises the month's output VAT, so it is in the sales-tax report.
+  it("a debit note is read with the rest — in the register always, in the sales-tax report when it is a tax document (and not when it is not)", async () => {
+    vi.mocked(query).mockImplementation(router([
+      [/FROM acc_documents d LEFT JOIN acc_documents r ON r.id = d.relatedDocId/, () => [
+        { ...DOC, docType: "DN", docNo: "DN2026110001", relatedNo: "INV2026110002", vatBaseSatang: "100000", vatSatang: "7000", totalSatang: "107000" },
+        { ...DOC, docType: "DN", docNo: "DN2026110002", isTaxInvoice: 0, relatedNo: "INV2026110003" },
+        { ...DOC, docType: "DN", docNo: "DN2026110003", status: "void", voidReason: "ออกผิดใบ", relatedNo: "INV2026110002" },
+      ]],
+    ]) as never);
+    const data = await monthlyWorkbookData("2026-11");
+    expect(data.register.map((d) => d.docNo)).toEqual(["DN2026110001", "DN2026110002", "DN2026110003"]);
+    expect(data.register[0]).toMatchObject({ docType: "DN", isTaxInvoice: true, vatBaseSatang: 100000, vatSatang: 7000, totalSatang: 107000, relatedNo: "INV2026110002" });
+    // The non-tax one is only in the register; a voided tax one stays in the report (at 0, marked — exportRules does that).
+    expect(data.salesTax.map((d) => d.docNo)).toEqual(["DN2026110001", "DN2026110003"]);
+    expect(data.salesTax[1]).toMatchObject({ status: "void", voidReason: "ออกผิดใบ" });
   });
 
   it("finds tax invoices issued elsewhere: one per receipt — a billing note's shares are one — older payments' VAT worked out", async () => {
@@ -110,21 +127,39 @@ describe("monthlyWorkbookData", () => {
     expect(params).toEqual(["2026-11-01", "2026-12-01"]);
   });
 
-  it("receivables as at the month's end: credit notes and live payments dated before the next month", async () => {
+  it("receivables as at the month's end: credit notes, debit notes and live payments dated before the next month", async () => {
     vi.mocked(query).mockImplementation(router([
       [/AS creditedSatang/, () => [
-        { id: "A", docNo: "INV2026110001", source: "internal", issueDate: "2026-11-01", dueDate: "2026-11-15", companyId: "co1", buyerName: "บริษัท เอ จำกัด", totalSatang: "214000", creditedSatang: "107000", paidSatang: "0" },
+        { id: "A", docNo: "INV2026110001", source: "internal", issueDate: "2026-11-01", dueDate: "2026-11-15", companyId: "co1", buyerName: "บริษัท เอ จำกัด", totalSatang: "214000", creditedSatang: "107000", debitedSatang: "21400", paidSatang: "0" },
       ]],
     ]) as never);
     const data = await monthlyWorkbookData("2026-11");
     expect(data.receivables).toEqual([
-      { id: "A", docNo: "INV2026110001", source: "internal", issueDate: "2026-11-01", dueDate: "2026-11-15", companyId: "co1", buyerName: "บริษัท เอ จำกัด", totalSatang: 214000, creditedSatang: 107000, paidSatang: 0 },
+      { id: "A", docNo: "INV2026110001", source: "internal", issueDate: "2026-11-01", dueDate: "2026-11-15", companyId: "co1", buyerName: "บริษัท เอ จำกัด", totalSatang: 214000, creditedSatang: 107000, debitedSatang: 21400, paidSatang: 0 },
     ]);
     const [sql, params] = sqlOf(/AS creditedSatang/);
     expect(String(sql)).toContain("c.docType = 'CN' AND c.status = 'issued' AND c.issueDate < ?");
+    // The mirror of the credit notes: issued debit notes of the invoice dated before the next month — a voided one is not counted.
+    expect(String(sql)).toContain("AS debitedSatang");
+    expect(String(sql)).toContain("c.docType = 'DN' AND c.status = 'issued' AND c.issueDate < ?");
     expect(String(sql)).toContain("p.voidedAt IS NULL AND p.paidDate < ?");
     expect(String(sql)).toContain("d.docType = 'INV' AND d.status = 'issued' AND d.issueDate < ?");
-    expect(params).toEqual(["2026-12-01", "2026-12-01", "2026-12-01"]);
+    // …in the order the placeholders stand in the query: credited, debited, paid, then the invoice's own date.
+    expect(params).toEqual(["2026-12-01", "2026-12-01", "2026-12-01", "2026-12-01"]);
+    const text = String(sql);
+    expect(text.indexOf("AS creditedSatang")).toBeLessThan(text.indexOf("AS debitedSatang"));
+    expect(text.indexOf("AS debitedSatang")).toBeLessThan(text.indexOf("AS paidSatang"));
+    expect(text.indexOf("c.docType = 'DN'")).toBeLessThan(text.indexOf("p.paidDate < ?"));
+  });
+
+  it("an invoice with no debit note reads debitedSatang as 0", async () => {
+    vi.mocked(query).mockImplementation(router([
+      [/AS creditedSatang/, () => [
+        { id: "B", docNo: "INV2026110002", source: "internal", issueDate: "2026-11-02", dueDate: null, companyId: "", buyerName: "ร้าน บี", totalSatang: "107000", creditedSatang: "0", paidSatang: "0" },
+      ]],
+    ]) as never);
+    const data = await monthlyWorkbookData("2026-11");
+    expect(data.receivables[0]).toMatchObject({ creditedSatang: 0, debitedSatang: 0 });
   });
 
   it("deposits as at the month's end: received (the receipt's value before VAT) less what delivery invoices deducted — a PO with none left out", async () => {

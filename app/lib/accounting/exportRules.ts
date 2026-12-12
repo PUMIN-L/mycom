@@ -43,6 +43,7 @@ export function docTypeLabel(docType: string, isTaxInvoice: boolean): string {
   if (docType === "RE") return isTaxInvoice ? "ใบเสร็จรับเงิน/ใบกำกับภาษี" : "ใบเสร็จรับเงิน";
   if (docType === "BN") return "ใบวางบิล";
   if (docType === "CN") return "ใบลดหนี้";
+  if (docType === "DN") return "ใบเพิ่มหนี้";
   return docType;
 }
 
@@ -50,7 +51,7 @@ const branchText = (code: string) => branchLabel(code) || "";
 
 // ── ภาษีขาย ─────────────────────────────────────────────────────────────────
 
-/** A tax document of ours dated in the month (INV / RE / CN that is a tax document), voided ones too. */
+/** A tax document of ours dated in the month (INV / RE / CN / DN that is a tax document), voided ones too. */
 export interface SalesTaxDoc {
   docType: string;
   docNo: string | null;
@@ -63,7 +64,7 @@ export interface SalesTaxDoc {
   vatBaseSatang: number;
   vatSatang: number;
   totalSatang: number;
-  /** What it refers to: a credit note's invoice; a receipt's invoice, billing note or PO. */
+  /** What it refers to: a credit or debit note's invoice; a receipt's invoice, billing note or PO. */
   relatedNo: string | null;
   /** That document's type — SO: a deposit's receipt. */
   relatedType?: string | null;
@@ -89,7 +90,8 @@ export const SALES_TAX_MONEY = ["มูลค่าสินค้าหรื�
  * The sales-tax report: every tax document dated in the month, in date and
  * number order. A voided one stays on it, its figures 0, marked ยกเลิก (the
  * running numbers stay complete); a credit note takes its figures OFF
- * (negative); a tax invoice issued elsewhere says so. A total row last.
+ * (negative) and a debit note ADDS its own (positive — it raises that month's
+ * output VAT); a tax invoice issued elsewhere says so. A total row last.
  */
 export function salesTaxRows(docs: readonly SalesTaxDoc[], external: readonly ExternalTaxReceipt[]): Record<string, unknown>[] {
   type Entry = { date: string; no: string; label: string; buyer: string; taxId: string; branch: string; base: number; vat: number; total: number; note: string };
@@ -99,6 +101,7 @@ export function salesTaxRows(docs: readonly SalesTaxDoc[], external: readonly Ex
     const notes = [
       voided ? `ยกเลิก${d.voidReason ? ` — ${d.voidReason}` : ""}` : null,
       d.docType === "CN" && d.relatedNo ? `ลดหนี้ของ ${d.relatedNo}` : null,
+      d.docType === "DN" && d.relatedNo ? `เพิ่มหนี้ของ ${d.relatedNo}` : null,
       d.docType === "RE" && d.relatedNo ? `${d.relatedType === "SO" ? "รับมัดจำ" : "รับชำระ"} ${d.relatedNo}` : null,
       d.source === "external" ? "ออกจากที่อื่น" : null,
     ].filter(Boolean);
@@ -171,9 +174,9 @@ export interface RegisterDoc extends SalesTaxDoc {
 
 export const REGISTER_MONEY = ["มูลค่าก่อน VAT", "VAT", "รวม"];
 
-/** The register: each document as issued — a credit note's figures negative, a voided one marked with its reason. */
+/** The register: each document as issued — a credit note's figures negative, a debit note's positive, a voided one marked with its reason. */
 export function registerRows(docs: readonly RegisterDoc[]): Record<string, unknown>[] {
-  const order: Record<string, number> = { INV: 0, RE: 1, CN: 2, BN: 3 };
+  const order: Record<string, number> = { INV: 0, RE: 1, CN: 2, DN: 3, BN: 4 };
   return [...docs]
     .sort((a, b) => a.issueDate.localeCompare(b.issueDate) || (order[a.docType] ?? 9) - (order[b.docType] ?? 9) || String(a.docNo).localeCompare(String(b.docNo)))
     .map((d) => {
@@ -315,20 +318,25 @@ export function withholdingRows(payments: readonly PaymentEntry[]): Record<strin
 
 // ── ลูกหนี้คงค้าง ณ สิ้นเดือน ──────────────────────────────────────────────
 
-/** An issued invoice as it stood at the month's end: its total, what credit notes and payments took off by then. */
+/** An issued invoice as it stood at the month's end: its total, what credit notes and payments took off by then, and what debit notes put on. */
 export interface ReceivableAsAt extends Omit<ReceivableInvoice, "totalSatang" | "paidSatang"> {
   totalSatang: number;
   creditedSatang: number;
+  /** What its issued debit notes added by then — collected on the invoice itself, so it is owed with it. */
+  debitedSatang: number;
   paidSatang: number;
 }
 
-export const RECEIVABLE_MONEY = ["ยอดตามใบแจ้งหนี้", "ลดหนี้", "รับชำระแล้ว", "คงค้าง"];
+export const RECEIVABLE_MONEY = ["ยอดตามใบแจ้งหนี้", "ลดหนี้", "เพิ่มหนี้", "รับชำระแล้ว", "คงค้าง"];
 
-/** What was owed at `asAt` (the month's last day), by customer, most late first, aged as on that day. */
+/**
+ * What was owed at `asAt` (the month's last day), by customer, most late first, aged as on that day: the invoice's total less its
+ * credit notes PLUS its debit notes, less what was paid.
+ */
 export function receivableRows(invoices: readonly ReceivableAsAt[], asAt: string): Record<string, unknown>[] {
   const byId = new Map(invoices.map((i) => [i.id, i]));
   const { groups, totals } = groupReceivables(
-    invoices.map((i) => ({ ...i, totalSatang: i.totalSatang - i.creditedSatang, paidSatang: i.paidSatang })),
+    invoices.map((i) => ({ ...i, totalSatang: i.totalSatang - i.creditedSatang + i.debitedSatang, paidSatang: i.paidSatang })),
     asAt
   );
   const label = new Map(AGEING_BUCKETS.map((b) => [b.key, b.label]));
@@ -342,6 +350,7 @@ export function receivableRows(invoices: readonly ReceivableAsAt[], asAt: string
         "ครบกำหนด": inv.dueDate ? formatDisplayDate(inv.dueDate) : "",
         "ยอดตามใบแจ้งหนี้": bahtOf(original.totalSatang),
         "ลดหนี้": bahtOf(original.creditedSatang),
+        "เพิ่มหนี้": bahtOf(original.debitedSatang),
         "รับชำระแล้ว": bahtOf(original.paidSatang),
         "คงค้าง": bahtOf(inv.outstandingSatang),
         "เกินกำหนด (วัน)": inv.daysOverdue,
@@ -357,6 +366,7 @@ export function receivableRows(invoices: readonly ReceivableAsAt[], asAt: string
       "ครบกำหนด": "",
       "ยอดตามใบแจ้งหนี้": "",
       "ลดหนี้": "",
+      "เพิ่มหนี้": "",
       "รับชำระแล้ว": "",
       "คงค้าง": bahtOf(totals.all),
       "เกินกำหนด (วัน)": "",

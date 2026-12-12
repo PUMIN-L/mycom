@@ -2388,7 +2388,8 @@ see "The old /billing is removed" below). Files:
     invoice in blue, [`InvoicePaper.tsx`](./app/accounting/invoices/InvoicePaper.tsx) (§8g,
     "Printing"), the receipt in green, [`ReceiptPaper.tsx`](./app/accounting/receipts/ReceiptPaper.tsx)
     (§8g, step 4), and the credit note in navy (`CREDIT_NOTE_NAVY` = #0b4792),
-    [`CreditNotePaper.tsx`](./app/accounting/credit-notes/CreditNotePaper.tsx) (§8g, step 8) — thin wrappers that
+    [`CreditNotePaper.tsx`](./app/accounting/credit-notes/CreditNotePaper.tsx) (§8g, step 8) — and the debit note
+    in the same navy, [`DebitNotePaper.tsx`](./app/accounting/debit-notes/DebitNotePaper.tsx) (`DEBIT_NOTE_NAVY`, below) — thin wrappers that
     only supply those; the CSS classes (`billing-paper`,
     `bn-…`) and `data-bn-…` markers keep their names for all of them. Options beyond the
     billing note's: `copyWords` may be null (no word under the title), `printable` false (no print
@@ -2738,7 +2739,7 @@ see "The old /billing is removed" below). Files:
     exactly as the invoice's paper has them: [`adjustmentPaperFigures`](./app/lib/accounting/adjustmentPaperTotals.ts)
     takes the CN as ONE invoice through `billingPaperFigures` (so the withholding is the invoice paper's
     rule — the customer's usual rate on the services' share — and an inclusive-price CN says so), and puts
-    the three values on top as given (the debit note will reuse it with correct = original + difference).
+    the three values on top as given (the debit note's paper reuses it with correct = original + difference).
     หมายเหตุ is "สาเหตุ: {reason}", then — only when the CN's `remark` is not blank — an empty
     line and the remark; the signatures are ผู้ส่งสินค้าคืน/ผู้รับบริการ and ผู้อนุมัติ/ผู้รับสินค้าคืน. The
     page is `wide` with ONE button "พิมพ์ / บันทึก PDF" (both copies in one file, named
@@ -2800,8 +2801,8 @@ see "The old /billing is removed" below). Files:
     **บวกเพิ่มหนี้** after หักลดหนี้ (`BillingInvoicePaper.debitedSatang?`, absent = 0). **Every place that works out what an
     invoice owes / comes to / whether it is paid now counts the debit notes** (step 3.1b: the billing notes, payments and
     receivables, the documents summary, the CRM billing-date alert, the commission's owed figure, the PO's deliveries, the
-    invoice pages — SQL through `netTotal.ts`, code through `owedSatang` / `effectiveInvoice` / `displayStatusOf`) — the
-    accountant's Excel follows with the paper step; `DN` is also one of the number shapes an outside document may not
+    invoice pages — SQL through `netTotal.ts`, code through `owedSatang` / `effectiveInvoice` / `displayStatusOf`; the
+    accountant's Excel came with the paper, step 3.4 below); `DN` is also one of the number shapes an outside document may not
     take (`INTERNAL_NUMBER`).
     **Issue, void, delete (step 3.2a — the server side; its pages are step 3.3, below)** —
     [`debitNotes.ts`](./app/lib/accounting/debitNotes.ts), routes under
@@ -2877,12 +2878,9 @@ see "The old /billing is removed" below). Files:
     otherwise service only when every invoice line is a service). **Every line has a type picker** (สินค้า / บริการ,
     the shared dropdown, labelled for screen readers with an `sr-only` label) because the withholding tax pool counts a
     debit note's SERVICE lines (step 3.2b), so a service typed on an invoice of goods has to be markable as one.
-    **One debit note** (`[id]/page.tsx`, a `wide` page): no paper and no print button yet — the left column is an
-    on-screen details card (`debit-details`: the kind line, date, customer, the invoice it was added to — from
-    `debitOf` —, the reason, the หมายเหตุ with its line breaks, a lines table with each line's type and description, and
-    the five values: the document it was set against = `refValueSatang ?? 0`, the correct value, the difference, the VAT,
-    the total); the aside has the number, an indigo "ออกแล้ว" / grey "ยกเลิก" badge, the amount, a link to the invoice,
-    the voided box, "ยกเลิกใบเพิ่มหนี้" (`VoidDocumentDialog` → `POST debit-notes/{id}/void`; says the amount leaves the
+    **One debit note** (`[id]/page.tsx`, a `wide` page): the paper on the left (`DebitNotePaper`, step 3.4 below) and an
+    aside with the number, an indigo "ออกแล้ว" / grey "ยกเลิก" badge, the amount, a link to the invoice,
+    the voided box, the print button, "ยกเลิกใบเพิ่มหนี้" (`VoidDocumentDialog` → `POST debit-notes/{id}/void`; says the amount leaves the
     invoice, the dashboard sale goes, and a paid-into note cannot be voided) and "ลบเอกสาร" (`DocumentDeleteDialog`
     with `docType="DN"`: the invoice loses the amount, and an amber note that voiding is the way once the customer
     has it; afterwards back to the invoice, or the list when it is unknown). **The invoice page** (`invoices/[id]`):
@@ -2892,10 +2890,32 @@ see "The old /billing is removed" below). Files:
     withheld — and `voidBlocked` also while an issued debit note stands (the note's text names it); a DN opened at the
     invoice URL is redirected to its own page. **`GET documents/[id]`**: an issued or voided invoice also answers
     `debit: { debitNotes }` (from `debitContext(id, doc)`, only the notes), and a DN answers `debitOf` — the invoice
-    it was added to, shaped like `creditOf` (`id`, `docNo`, `issueDate`, `isTaxInvoice`, `creditDays` or null); a DN
-    gets no `paper` until step 3.4. The generic "other documents point at this" delete refusal now reads
+    it was added to, shaped like `creditOf` (`id`, `docNo`, `issueDate`, `isTaxInvoice`, `creditDays` or null), and — from
+    step 3.4 — `paper` like a credit note's. The generic "other documents point at this" delete refusal now reads
     "(ใบเสร็จ / ใบลดหนี้ / ใบเพิ่มหนี้)".
-    **Still to come**: the debit note's paper and the accountant's Excel.
+    **The paper and the Excel (step 3.4)** — the owner gave no debit-note sample, so the paper is the credit note's mirror.
+    [`DebitNotePaper.tsx`](./app/accounting/debit-notes/DebitNotePaper.tsx) (`idPrefix` "debit", on the shared `SheetPaper`;
+    `DebitPaperDocument` is `CreditPaperDocument`'s twin): the title "ใบเพิ่มหนี้/ใบกำกับภาษี" in the large size (just "ใบเพิ่มหนี้"
+    when it is not a tax document), ต้นฉบับ + สำเนา in one print, the details เลขที่ · วันที่ · เครดิต · ครบกำหนด (the INVOICE's
+    credit days counted from the debit note's own date, `billingCreditOf`) · ผู้ขาย · อ้างอิง ("INV… (dd/mm/yyyy)", "—" when
+    unknown) with ชื่องาน under the box, the invoice's nine columns with each line's description, and the totals laid out by
+    `adjustmentPaperFigures` with **correct = original + difference** (a credit note's is original − difference) and **original =
+    `refValueSatang ?? 0`** — not the VAT base as the credit paper falls back to: every debit note keeps `refValueSatang`, so 0 is
+    the honest value for an old row; the rows under the empty one are the note taken as ONE invoice, so the withholding is the invoice
+    paper's rule (the customer's usual rate on the SERVICES' share of its lines). หมายเหตุ is "สาเหตุ: {reason}" then, only when
+    there is a remark, an empty line and the remark. The signatures are the owner's choice: "ในนาม {customer}" over
+    ผู้รับสินค้า/ผู้รับบริการ and "ในนาม {us}" over ผู้อนุมัติ. **The colour is the credit note's navy**, borrowed in one constant,
+    `DEBIT_NOTE_NAVY = CREDIT_NOTE_NAVY` ([`billingPaperStyle.ts`](./app/accounting/billing-notes/billingPaperStyle.ts)) — change
+    it there if the owner ever asks for its own. The page prints through the same ONE button "พิมพ์ / บันทึก PDF" (both copies in one
+    file, `{us}_{DN no.}_{customer}_{ชื่องาน}` via `paperFileBase` + `usePrintFileTitle`, `prepareForPrint` first), placed after the
+    voided box and before "ยกเลิกใบเพิ่มหนี้"; `GET documents/[id]` of a DN answers `paper` (ผู้ขาย + the usual WHT rate, read by
+    `invoicePaperExtras`) and `debitOf.creditDays` for it.
+    **The Excel** (`exportData.ts` / `exportRules.ts`; see "The accountant's Excel" below): a DN is read with the month's
+    documents (`docType IN ('INV','RE','BN','CN','DN')`) and is in the sales-tax report when it is a tax document; its figures are
+    **positive** (it raises that month's output VAT, where a credit note's are negative) with the note "เพิ่มหนี้ของ {invoice}", a
+    voided one 0 and marked ยกเลิก; the register lists it in the order INV · RE · CN · DN · BN, positive; the receivables sheet
+    has a new column **เพิ่มหนี้** right after ลดหนี้ and owes **total − credited + debited − paid** at the month's end (debit notes
+    issued before the next month, `ReceivableAsAt.debitedSatang`, the mirror of `creditedSatang`).
 - **The accountant's Excel (step 9, no schema change)** — page
   [`app/accounting/export/`](./app/accounting/export/page.tsx) (tab "Excel
   นักบัญชี"), `POST /api/accounting/export` { month, password }; the rows are
@@ -2905,15 +2925,18 @@ see "The old /billing is removed" below). Files:
   `moneyColumns` formatted #,##0.00). **Nothing is stored** — computed on
   click, as the owner asked.
   - **One workbook per month, six sheets**: ภาษีขาย (the sales-tax report:
-    every tax document dated in the month — INV / RE / CN that are tax
+    every tax document dated in the month — INV / RE / CN / DN that are tax
     documents, plus a services invoice's receipt issued ELSEWHERE, one row per
     receipt; a voided one stays at 0 marked ยกเลิก so the numbers run complete;
-    a credit note negative; headed with our name, tax ID, branch and the tax
+    a credit note negative and a debit note positive ("เพิ่มหนี้ของ …"); headed
+    with our name, tax ID, branch and the tax
     month in Thai), ทะเบียนเอกสาร (every document dated in the month, voided
-    and external too), รับชำระ (a voided payment at 0 with what it was; a
+    and external too; credit notes negative, debit notes positive), รับชำระ (a voided payment at 0 with what it was; a
     refund negative), หัก ณ ที่จ่าย (and whether each 50 ทวิ came in),
     ลูกหนี้คงค้าง and มัดจำคงเหลือ **as at the month's last day** (only what
-    was dated before the next month — credit notes, live payments, deductions).
+    was dated before the next month — credit notes, debit notes, live payments,
+    deductions; receivables' columns are ยอดตามใบแจ้งหนี้ · ลดหนี้ · เพิ่มหนี้ ·
+    รับชำระแล้ว · คงค้าง, owed = total − credited + debited − paid).
   - **Money is NUMBERS in baht**, summed in satang first so a total row is
     exact; dates as printed (`formatDisplayDate`). Every string goes through
     the formula-injection guard, headings too.

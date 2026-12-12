@@ -37,6 +37,12 @@ export const RECEIPT_GREEN = "#56af31";
  */
 export const CREDIT_NOTE_NAVY = "#0b4792";
 
+/**
+ * The debit note's colour. The owner gave no debit-note sample, so it wears the credit note's navy — the same family of
+ * document (an adjustment of an invoice). Change it HERE if the owner asks for its own colour: the paper reads only this.
+ */
+export const DEBIT_NOTE_NAVY = CREDIT_NOTE_NAVY;
+
 /** The sample's one rule colour: the right-hand block, the table, the totals, the signature lines. */
 export const BILLING_LINE = "#d5d5d5";
 

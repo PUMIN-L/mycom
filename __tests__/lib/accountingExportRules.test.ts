@@ -16,6 +16,7 @@ import {
   monthLabel,
   monthRange,
   paymentRows,
+  RECEIVABLE_MONEY,
   receivableRows,
   registerRows,
   salesTaxRows,
@@ -94,6 +95,11 @@ describe("monthRange / monthLabel / bahtOf / docTypeLabel", () => {
     expect(docTypeLabel("BN", false)).toBe("ใบวางบิล");
     expect(docTypeLabel("CN", true)).toBe("ใบลดหนี้");
   });
+
+  it("a debit note is ใบเพิ่มหนี้, tax document or not — the mirror of ใบลดหนี้", () => {
+    expect(docTypeLabel("DN", true)).toBe("ใบเพิ่มหนี้");
+    expect(docTypeLabel("DN", false)).toBe("ใบเพิ่มหนี้");
+  });
 });
 
 describe("salesTaxRows — รายงานภาษีขาย", () => {
@@ -127,6 +133,51 @@ describe("salesTaxRows — รายงานภาษีขาย", () => {
     expect(rows[3]["สถานประกอบการ"]).toBe("สาขาที่ 00012");
     expect(rows[4]["ประเภทเอกสาร"]).toBe("ใบเสร็จรับเงิน/ใบกำกับภาษี");
     expect(rows[6]["ชื่อผู้ซื้อ"]).toBe("รวม");
+  });
+
+  // A debit note (ใบเพิ่มหนี้) raises the output VAT of its own month, as a credit note lowers it.
+  it("a debit note adds its figures — positive — with 'เพิ่มหนี้ของ {the invoice}' beside them, and counts in the totals", () => {
+    const rows = salesTaxRows(
+      [
+        doc({}),
+        doc({ docType: "DN", docNo: "DN2026110001", issueDate: "2026-11-21", relatedNo: "INV2026110002", vatBaseSatang: 100000, vatSatang: 7000, totalSatang: 107000 }),
+      ],
+      []
+    );
+    expect(rows.map((r) => [r["เลขที่ใบกำกับภาษี"], r["ประเภทเอกสาร"], r["มูลค่าสินค้าหรือบริการ"], r["ภาษีมูลค่าเพิ่ม"], r["จำนวนเงินรวม"], r["หมายเหตุ"]])).toEqual([
+      ["INV2026110002", "ใบแจ้งหนี้/ใบกำกับภาษี", 2000, 140, 2140, ""],
+      ["DN2026110001", "ใบเพิ่มหนี้", 1000, 70, 1070, "เพิ่มหนี้ของ INV2026110002"],
+      ["", "", 3000, 210, 3210, ""],
+    ]);
+  });
+
+  it("a debit note and a credit note in one month: the VAT of the one is added, the other's taken off", () => {
+    const rows = salesTaxRows(
+      [
+        doc({ docType: "CN", docNo: "CN2026110001", issueDate: "2026-11-20", relatedNo: "INV2026110002", vatBaseSatang: 100000, vatSatang: 7000, totalSatang: 107000 }),
+        doc({ docType: "DN", docNo: "DN2026110001", issueDate: "2026-11-21", relatedNo: "INV2026110002", vatBaseSatang: 300000, vatSatang: 21000, totalSatang: 321000 }),
+      ],
+      []
+    );
+    expect(rows.map((r) => [r["เลขที่ใบกำกับภาษี"], r["ภาษีมูลค่าเพิ่ม"], r["จำนวนเงินรวม"]])).toEqual([
+      ["CN2026110001", -70, -1070],
+      ["DN2026110001", 210, 3210],
+      ["", 140, 2140],
+    ]);
+  });
+
+  it("a voided debit note stays on it at 0, marked ยกเลิก with its reason — and still says what it was added to", () => {
+    const [row] = salesTaxRows(
+      [doc({ docType: "DN", docNo: "DN2026110001", status: "void", voidReason: "ออกผิดใบ", relatedNo: "INV2026110002", vatBaseSatang: 100000, vatSatang: 7000, totalSatang: 107000 })],
+      []
+    );
+    expect([row["มูลค่าสินค้าหรือบริการ"], row["ภาษีมูลค่าเพิ่ม"], row["จำนวนเงินรวม"]]).toEqual([0, 0, 0]);
+    expect(row["หมายเหตุ"]).toBe("ยกเลิก — ออกผิดใบ · เพิ่มหนี้ของ INV2026110002");
+  });
+
+  it("a debit note with no invoice to name has no 'เพิ่มหนี้ของ' note", () => {
+    const [row] = salesTaxRows([doc({ docType: "DN", docNo: "DN2026110001", relatedNo: null })], []);
+    expect(row["หมายเหตุ"]).toBe("");
   });
 
   it("a deposit's receipt says it was a deposit on the PO", () => {
@@ -165,6 +216,29 @@ describe("registerRows — ทะเบียนเอกสาร", () => {
     expect(rows[1]["ที่มา"]).toBe("ออกจากระบบ");
     expect(rows[3]["ที่มา"]).toBe("ออกจากที่อื่น (เก็บที่: แฟ้ม 2569)");
     expect(rows[4]["อ้างถึง"]).toBe("INV2026110002");
+  });
+
+  it("a debit note is listed after the credit note and before the billing note on the same day — its figures positive, what it was added to under อ้างถึง", () => {
+    const rows = registerRows([
+      doc({ docType: "BN", docNo: "BN2026110001", isTaxInvoice: false, issueDate: "2026-11-20", vatBaseSatang: 0, vatSatang: 0, totalSatang: 160500 }),
+      doc({ docType: "DN", docNo: "DN2026110001", issueDate: "2026-11-20", relatedNo: "INV2026110002", vatBaseSatang: 100000, vatSatang: 7000, totalSatang: 107000 }),
+      doc({ docType: "CN", docNo: "CN2026110001", issueDate: "2026-11-20", relatedNo: "INV2026110002", vatBaseSatang: 100000, vatSatang: 7000, totalSatang: 107000 }),
+      doc({ docType: "RE", docNo: "RE2026110001", issueDate: "2026-11-20" }),
+      doc({ issueDate: "2026-11-20" }),
+    ]);
+    expect(rows.map((r) => [r["เลขที่"], r["ประเภทเอกสาร"], r["มูลค่าก่อน VAT"], r["VAT"], r["รวม"]])).toEqual([
+      ["INV2026110002", "ใบแจ้งหนี้/ใบกำกับภาษี", 2000, 140, 2140],
+      ["RE2026110001", "ใบเสร็จรับเงิน/ใบกำกับภาษี", 2000, 140, 2140],
+      ["CN2026110001", "ใบลดหนี้", -1000, -70, -1070],
+      ["DN2026110001", "ใบเพิ่มหนี้", 1000, 70, 1070],
+      ["BN2026110001", "ใบวางบิล", "", "", 1605],
+    ]);
+    expect(rows[3]["อ้างถึง"]).toBe("INV2026110002");
+  });
+
+  it("a voided debit note is marked with its reason, its figures as issued (the register shows what each document was)", () => {
+    const [row] = registerRows([doc({ docType: "DN", docNo: "DN2026110001", status: "void", voidReason: "ออกผิดใบ", vatBaseSatang: 100000, vatSatang: 7000, totalSatang: 107000 })]);
+    expect([row["ประเภทเอกสาร"], row["สถานะ"], row["รวม"], row["หมายเหตุ"]]).toEqual(["ใบเพิ่มหนี้", "ยกเลิก", 1070, "ยกเลิก: ออกผิดใบ"]);
   });
 });
 
@@ -216,10 +290,10 @@ describe("receivableRows — ลูกหนี้คงค้าง ณ สิ�
   it("what was owed on the month's last day — credit notes and payments by then taken off — by customer, aged on that day", () => {
     const rows = receivableRows(
       [
-        { ...base, id: "A", docNo: "INV2026110001", issueDate: "2026-11-01", dueDate: "2026-11-15", totalSatang: 214000, creditedSatang: 107000, paidSatang: 0 },
-        { ...base, id: "B", docNo: "INV2026110002", issueDate: "2026-11-02", dueDate: "2026-12-02", totalSatang: 53500, creditedSatang: 0, paidSatang: 53500 },
-        { ...base, id: "C", docNo: "INV2026110003", issueDate: "2026-11-10", dueDate: "2026-12-10", totalSatang: 100000, creditedSatang: 0, paidSatang: 40000 },
-        { ...base, id: "D", docNo: "INV2026080001", issueDate: "2026-08-01", dueDate: null, companyId: "", buyerName: "ร้าน บี", totalSatang: 10700, creditedSatang: 0, paidSatang: 0 },
+        { ...base, id: "A", docNo: "INV2026110001", issueDate: "2026-11-01", dueDate: "2026-11-15", totalSatang: 214000, creditedSatang: 107000, debitedSatang: 0, paidSatang: 0 },
+        { ...base, id: "B", docNo: "INV2026110002", issueDate: "2026-11-02", dueDate: "2026-12-02", totalSatang: 53500, creditedSatang: 0, debitedSatang: 0, paidSatang: 53500 },
+        { ...base, id: "C", docNo: "INV2026110003", issueDate: "2026-11-10", dueDate: "2026-12-10", totalSatang: 100000, creditedSatang: 0, debitedSatang: 0, paidSatang: 40000 },
+        { ...base, id: "D", docNo: "INV2026080001", issueDate: "2026-08-01", dueDate: null, companyId: "", buyerName: "ร้าน บี", totalSatang: 10700, creditedSatang: 0, debitedSatang: 0, paidSatang: 0 },
       ],
       "2026-11-30"
     );
@@ -234,7 +308,49 @@ describe("receivableRows — ลูกหนี้คงค้าง ณ สิ�
   });
 
   it("is empty when nothing was owed", () => {
-    expect(receivableRows([{ ...base, id: "B", docNo: "INV2026110002", issueDate: "2026-11-02", dueDate: null, totalSatang: 53500, creditedSatang: 0, paidSatang: 53500 }], "2026-11-30")).toEqual([]);
+    expect(receivableRows([{ ...base, id: "B", docNo: "INV2026110002", issueDate: "2026-11-02", dueDate: null, totalSatang: 53500, creditedSatang: 0, debitedSatang: 0, paidSatang: 53500 }], "2026-11-30")).toEqual([]);
+  });
+
+  // Debit notes (ใบเพิ่มหนี้) are collected on the invoice itself, so they add to what it owes — the mirror of the credit notes.
+  describe("with debit notes", () => {
+    /** 1,070.00, 107.00 credited, 214.00 debited, 500.00 paid → 677.00 still owed. */
+    const WITH_DEBIT = { ...base, id: "E", docNo: "INV2026110005", issueDate: "2026-11-10", dueDate: "2026-12-10", totalSatang: 107000, creditedSatang: 10700, debitedSatang: 21400, paidSatang: 50000 };
+
+    it("the money columns are ยอดตามใบแจ้งหนี้ · ลดหนี้ · เพิ่มหนี้ · รับชำระแล้ว · คงค้าง — เพิ่มหนี้ right after ลดหนี้", () => {
+      expect(RECEIVABLE_MONEY).toEqual(["ยอดตามใบแจ้งหนี้", "ลดหนี้", "เพิ่มหนี้", "รับชำระแล้ว", "คงค้าง"]);
+      const [row] = receivableRows([WITH_DEBIT], "2026-11-30");
+      const keys = Object.keys(row);
+      expect(keys.slice(keys.indexOf("ยอดตามใบแจ้งหนี้"), keys.indexOf("คงค้าง") + 1)).toEqual(RECEIVABLE_MONEY);
+    });
+
+    it("what is owed is the total − credited + debited − paid: 1,070.00 − 107.00 + 214.00 − 500.00 = 677.00", () => {
+      const rows = receivableRows([WITH_DEBIT], "2026-11-30");
+      expect(rows.map((r) => [r["ลูกค้า"], r["เลขที่ใบแจ้งหนี้"], r["ยอดตามใบแจ้งหนี้"], r["ลดหนี้"], r["เพิ่มหนี้"], r["รับชำระแล้ว"], r["คงค้าง"]])).toEqual([
+        ["บริษัท เอ จำกัด", "INV2026110005", 1070, 107, 214, 500, 677],
+        ["รวม", "", "", "", "", "", 677],
+      ]);
+    });
+
+    it("the total row leaves เพิ่มหนี้ empty, like its neighbours", () => {
+      const total = receivableRows([WITH_DEBIT], "2026-11-30").at(-1)!;
+      expect([total["ยอดตามใบแจ้งหนี้"], total["ลดหนี้"], total["เพิ่มหนี้"], total["รับชำระแล้ว"]]).toEqual(["", "", "", ""]);
+    });
+
+    it("an invoice paid in full is owed again once a debit note is added to it: 1,070.00 paid, 214.00 debited → 214.00", () => {
+      const rows = receivableRows([{ ...base, id: "F", docNo: "INV2026110006", issueDate: "2026-11-02", dueDate: "2026-11-20", totalSatang: 107000, creditedSatang: 0, debitedSatang: 21400, paidSatang: 107000 }], "2026-11-30");
+      expect(rows[0]).toMatchObject({ "เพิ่มหนี้": 214, "คงค้าง": 214, "เกินกำหนด (วัน)": 10, "อายุหนี้": "เกิน 1–30 วัน" });
+    });
+
+    it("an invoice with no debit note shows เพิ่มหนี้ 0 and owes what it did before — nothing changes for it", () => {
+      const rows = receivableRows([{ ...base, id: "C", docNo: "INV2026110003", issueDate: "2026-11-10", dueDate: "2026-12-10", totalSatang: 100000, creditedSatang: 0, debitedSatang: 0, paidSatang: 40000 }], "2026-11-30");
+      expect(rows[0]).toMatchObject({ "เพิ่มหนี้": 0, "คงค้าง": 600 });
+    });
+
+    it("the ageing counts what the debit note added: it is overdue as the invoice is", () => {
+      const rows = receivableRows([{ ...WITH_DEBIT, dueDate: "2026-08-01" }], "2026-11-30");
+      expect(rows[0]).toMatchObject({ "คงค้าง": 677, "อายุหนี้": "เกิน 90 วัน" });
+      expect(rows.at(-1)!["อายุหนี้"]).toBe("เกิน 90 วัน 677.00");
+    });
   });
 });
 
@@ -269,6 +385,21 @@ describe("accountantWorkbook", () => {
     expect(wb.sheets[4].title![0]).toBe("ลูกหนี้คงค้าง ณ วันที่ 30 Nov 2026");
     expect(wb.sheets[0].moneyColumns).toEqual(["มูลค่าสินค้าหรือบริการ", "ภาษีมูลค่าเพิ่ม", "จำนวนเงินรวม"]);
     expect(wb.sheets.every((s) => s.autoSizeColumns && (s.moneyColumns ?? []).length > 0)).toBe(true);
+  });
+
+  it("the receivables sheet's money columns include เพิ่มหนี้, so the accountant can add it up", () => {
+    const wb = accountantWorkbook(data);
+    expect(wb.sheets[4].moneyColumns).toEqual(["ยอดตามใบแจ้งหนี้", "ลดหนี้", "เพิ่มหนี้", "รับชำระแล้ว", "คงค้าง"]);
+  });
+
+  it("a month with a debit note: the sales-tax and register sheets carry it, positive", () => {
+    const dn = doc({ docType: "DN", docNo: "DN2026110001", issueDate: "2026-11-21", relatedNo: "INV2026110002", vatBaseSatang: 100000, vatSatang: 7000, totalSatang: 107000 });
+    const wb = accountantWorkbook({ ...data, salesTax: [dn], register: [dn] });
+    expect(wb.sheets[0].rows.map((r) => [r["เลขที่ใบกำกับภาษี"], r["จำนวนเงินรวม"], r["หมายเหตุ"]])).toEqual([
+      ["DN2026110001", 1070, "เพิ่มหนี้ของ INV2026110002"],
+      ["", 1070, ""],
+    ]);
+    expect(wb.sheets[1].rows.map((r) => [r["เลขที่"], r["ประเภทเอกสาร"], r["รวม"]])).toEqual([["DN2026110001", "ใบเพิ่มหนี้", 1070]]);
   });
 
   it("refuses a month that is not one", () => {

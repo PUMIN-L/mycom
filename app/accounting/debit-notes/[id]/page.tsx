@@ -2,16 +2,18 @@
 
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import AccountingFrame from "../../AccountingFrame";
+import DebitNotePaper, { type DebitNotePaperHandle, type DebitPaperDocument } from "../DebitNotePaper";
 import DocumentDeleteDialog, { type DeletionImpactView } from "../../DocumentDeleteDialog";
 import VoidDocumentDialog from "../../VoidDocumentDialog";
+import { usePrintFileTitle } from "../../usePrintFileTitle";
 import Spinner from "../../../components/Spinner";
 import { errorMessageOf } from "../../../lib/apiErrorMessage";
 import { bangkokDateString, formatDisplayDate } from "../../../lib/dateFormat";
-import { formatSatang, lineGrossSatang } from "../../../lib/accounting/money";
-import { debitNoteKind } from "../../../lib/accounting/debitRules";
-import type { DocLineInput } from "../../../lib/accounting/invoiceRules";
+import { paperFileBase } from "../../../lib/accounting/billingFileName";
+import { formatSatang } from "../../../lib/accounting/money";
+import type { SellerProfile } from "../../../lib/accounting/types";
 
 export default function DebitNotePage() {
   const { id } = useParams<{ id: string }>();
@@ -23,47 +25,49 @@ export default function DebitNotePage() {
   );
 }
 
-interface DebitDocument {
-  id: string;
-  docType: string;
-  docNo: string | null;
-  status: string;
-  isTaxInvoice: boolean;
-  issueDate: string;
-  buyerName: string;
-  vatRate: number;
-  /** The value of the invoice it was added to, before VAT, as it stood — null on an older row. */
-  refValueSatang: number | null;
-  vatBaseSatang: number;
-  vatSatang: number;
-  totalSatang: number;
-  /** The reason (why it was added). */
-  note: string;
-  /** The หมายเหตุ written under the reason — "" when none. */
-  remark: string;
-  voidReason: string | null;
-  voidedAt: string | null;
-  lines: (Pick<DocLineInput, "lineType" | "name" | "description" | "qty" | "unit" | "unitPriceSatang" | "discountSatang"> & { id?: string })[];
-}
-
 interface Loaded {
-  document: DebitDocument;
+  document: DebitPaperDocument & {
+    id: string;
+    docType: string;
+    voidReason: string | null;
+    voidedAt: string | null;
+  };
+  seller: SellerProfile | null;
   impact: DeletionImpactView;
-  /** The invoice it was added to — absent from an older answer. */
+  /** ผู้ขาย and the customer's usual withholding rate — what the paper prints and works its withholding from. */
+  paper?: { salespersonName: string; whtPercent: number } | null;
+  /** The invoice it was added to; `creditDays` is that invoice's เครดิต (null: none), the paper counts it from the debit note's date. Absent from an older answer. */
   debitOf?: { id: string; docNo: string | null; issueDate: string; isTaxInvoice: boolean; creditDays: number | null };
 }
 
 type State = { status: "loading" } | { status: "error"; message: string } | ({ status: "ok" } & Loaded);
 
-/**
- * One debit note, on screen: why it was made, its lines and the five values — and voiding or deleting it. Its printed
- * paper is the next step (like the credit note's), so there is no print button yet.
- */
+const EMPTY_SELLER: SellerProfile = { name: "", address: "", taxId: "", branchCode: "", phone: "", email: "" };
+
+/** One debit note: the paper to print (§86/9), and voiding or deleting it. */
 function DebitNote({ id, onTitle }: { id: string; onTitle: (title: string) => void }) {
   const router = useRouter();
   const [state, setState] = useState<State>({ status: "loading" });
   const [reload, setReload] = useState(0);
   const [dialog, setDialog] = useState<"void" | "delete" | null>(null);
+  const paperRef = useRef<DebitNotePaperHandle>(null);
+
+  // ── Printing: one button, ต้นฉบับ + สำเนา in one file, named {us}_{number}_{customer}_{ชื่องาน} ──
+  // Chrome names the PDF after document.title (see usePrintFileTitle). The hook is called before the early returns below; until
+  // the debit note has loaded the name is empty and the title is left alone.
+  const fileBase =
+    state.status === "ok"
+      ? paperFileBase({ sellerName: state.seller?.name ?? "", docNo: state.document.docNo, buyerName: state.document.buyerName, projectName: state.document.projectName, fallback: "ใบเพิ่มหนี้" })
+      : "";
+  const markPrintTitle = usePrintFileTitle(fileBase);
+  const print = () => {
+    markPrintTitle(); // some browsers read the title before `beforeprint` has run
+    // The paper cuts itself into sheets from what it measured in the real font: make sure that is done
+    // (usually it is, and this is synchronous) — if the font is still arriving, wait for it, then print.
+    const ready = paperRef.current?.prepareForPrint();
+    if (ready) void ready.then(() => window.print(), () => window.print());
+    else window.print();
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -112,83 +116,19 @@ function DebitNote({ id, onTitle }: { id: string; onTitle: (title: string) => vo
     );
   }
 
-  const { document: doc, impact, debitOf } = state;
+  const { document: doc, seller, impact, paper, debitOf } = state;
   const voided = doc.status === "void";
-  const refValueSatang = doc.refValueSatang ?? 0;
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-[1fr_20rem] gap-6 items-start">
       <div className="min-w-0">
-        <section className="bg-white rounded-2xl border border-gray-200 p-6 space-y-4 text-sm" data-testid="debit-details" aria-label="ข้อมูลใบเพิ่มหนี้">
-          <div>
-            <h2 className="text-lg font-bold text-gray-900">ใบเพิ่มหนี้</h2>
-            <p className="text-xs text-gray-500">{debitNoteKind(doc.isTaxInvoice)}</p>
-          </div>
-          <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1">
-            <dt className="text-gray-500">วันที่</dt>
-            <dd className="tabular-nums">{formatDisplayDate(doc.issueDate)}</dd>
-            <dt className="text-gray-500">ลูกค้า</dt>
-            <dd>{doc.buyerName}</dd>
-            <dt className="text-gray-500">อ้างอิง</dt>
-            <dd className="tabular-nums">
-              {debitOf ? (
-                <Link href={`/accounting/invoices/${debitOf.id}`} className="font-semibold text-sky-700 hover:text-sky-800">{debitOf.docNo}</Link>
-              ) : "—"}
-            </dd>
-            <dt className="text-gray-500">เหตุที่เพิ่มหนี้</dt>
-            <dd>{doc.note}</dd>
-            {doc.remark.trim() !== "" && (
-              <>
-                <dt className="text-gray-500">หมายเหตุ</dt>
-                {/* Written with line breaks: kept as they were. */}
-                <dd className="whitespace-pre-line">{doc.remark}</dd>
-              </>
-            )}
-          </dl>
-
-          <div className="overflow-x-auto">
-            <table className="w-full tabular-nums">
-              <thead>
-                <tr className="text-gray-600 border-b border-gray-200">
-                  <th className="py-2 pr-2 text-left font-semibold">รายการ</th>
-                  <th className="py-2 pr-2 text-left font-semibold">ประเภท</th>
-                  <th className="py-2 pr-2 text-right font-semibold">จำนวน</th>
-                  <th className="py-2 pr-2 text-left font-semibold">หน่วย</th>
-                  <th className="py-2 pr-2 text-right font-semibold">ราคา/หน่วย</th>
-                  <th className="py-2 text-right font-semibold">จำนวนเงิน</th>
-                </tr>
-              </thead>
-              <tbody>
-                {doc.lines.map((l, i) => (
-                  <tr key={l.id ?? i} className="border-b border-gray-100 align-top">
-                    <td className="py-2 pr-2">
-                      <span>{l.name}</span>
-                      {l.description?.trim() && <p className="text-xs text-gray-500 whitespace-pre-line">{l.description}</p>}
-                    </td>
-                    <td className="py-2 pr-2">{l.lineType === "service" ? "บริการ" : "สินค้า"}</td>
-                    <td className="py-2 pr-2 text-right">{l.qty}</td>
-                    <td className="py-2 pr-2">{l.unit}</td>
-                    <td className="py-2 pr-2 text-right">{formatSatang(l.unitPriceSatang)}</td>
-                    <td className="py-2 text-right">{formatSatang(lineGrossSatang(l) - l.discountSatang)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          <dl className="grid grid-cols-[1fr_auto] gap-x-6 gap-y-1 tabular-nums max-w-md ml-auto">
-            <dt>มูลค่าตามเอกสารเดิม</dt>
-            <dd className="text-right">{formatSatang(refValueSatang)}</dd>
-            <dt>มูลค่าที่ถูกต้อง</dt>
-            <dd className="text-right">{formatSatang(refValueSatang + doc.vatBaseSatang)}</dd>
-            <dt>ผลต่าง</dt>
-            <dd className="text-right">{formatSatang(doc.vatBaseSatang)}</dd>
-            <dt>ภาษีมูลค่าเพิ่ม {doc.vatRate}%</dt>
-            <dd className="text-right">{formatSatang(doc.vatSatang)}</dd>
-            <dt className="font-bold border-t border-gray-200 pt-1">รวมเพิ่มหนี้ทั้งสิ้น</dt>
-            <dd className="font-bold text-right border-t border-gray-200 pt-1">{formatSatang(doc.totalSatang)}</dd>
-          </dl>
-        </section>
+        <DebitNotePaper
+          ref={paperRef}
+          doc={{ ...doc, salespersonName: paper?.salespersonName ?? "" }}
+          invoice={debitOf ?? null}
+          seller={seller ?? EMPTY_SELLER}
+          whtPercent={paper?.whtPercent ?? 0}
+        />
       </div>
       <aside className="space-y-4 xl:sticky xl:top-6" aria-label="รายละเอียดใบเพิ่มหนี้">
         <div className="bg-white rounded-2xl border border-gray-200 p-5 space-y-3 text-sm">
@@ -214,6 +154,10 @@ function DebitNote({ id, onTitle }: { id: string; onTitle: (title: string) => vo
               {doc.voidReason && <p>เหตุผล: {doc.voidReason}</p>}
             </div>
           )}
+          <button type="button" onClick={print} title="ต้นฉบับ + สำเนา ในไฟล์เดียว" className="w-full px-3 py-2.5 rounded-xl bg-sky-600 text-white font-semibold hover:bg-sky-700">
+            พิมพ์ / บันทึก PDF
+          </button>
+          <p className="text-xs text-gray-500">ได้ต้นฉบับ + สำเนาในไฟล์เดียว — เลือกเครื่องพิมพ์ «Save as PDF» เพื่อบันทึกเป็นไฟล์ PDF</p>
           {!voided && (
             <button type="button" onClick={() => setDialog("void")} className="w-full px-3 py-2.5 rounded-xl border border-gray-300 text-gray-700 font-semibold hover:bg-gray-50">
               ยกเลิกใบเพิ่มหนี้

@@ -3,11 +3,11 @@
  *  • writing one: the invoice's own lines picked (quantity 1) or a line typed, each with a type (สินค้า / บริการ),
  *    why (a case §86/9 allows), the values the paper will print, and the number it will get — nothing sent while
  *    something is wrong, and NO upper limit on what it adds;
- *  • one debit note: its details on screen (no paper yet — step 3.4), voided with a reason and the password, deleted;
+ *  • one debit note: its paper (§86/9) with the one print button (step 3.4), voided with a reason and the password, deleted;
  *  • the list; the tab beside ใบลดหนี้;
  *  • the invoice a debit note was added to: เพิ่มหนี้แล้ว, its debit notes, the button, voiding held back.
  */
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within, act } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const router = { push: vi.fn(), replace: vi.fn(), prefetch: vi.fn(), back: vi.fn() };
@@ -59,6 +59,10 @@ const DN = {
 const DN_IMPACT = { ...IMPACT, docNo: "DN2026110001", sale: { id: "debit-sale-1", costSatang: 0, sharedWithOtherDocs: false } };
 /** The invoice it adds to — what the page answers as `debitOf`. */
 const DEBIT_OF = { id: "inv1", docNo: "INV2026110001", issueDate: "2026-11-01", isTaxInvoice: true, creditDays: 30 };
+/** What its paper needs of the document: ผู้ขาย and the customer's usual withholding rate. */
+const PAPER = { salespersonName: "Pumin Lomwong", whtPercent: 0 };
+/** What the page answers for the debit note, with its paper's extras. */
+const DN_ANSWER = { document: DN, seller: SELLER, impact: DN_IMPACT, paper: PAPER, debitOf: DEBIT_OF };
 const CONTEXT = { outstandingSatang: 0, serviceBaseSatang: 0, defaultWhtPercent: 0, receiptIsTaxInvoice: false };
 const NOTE_ROW = { id: "dn1", docNo: "DN2026110001", status: "issued", issueDate: "2026-11-19", totalSatang: 107000 };
 
@@ -100,7 +104,7 @@ beforeEach(() => {
       case "/api/accounting/debit-notes/context": return json({ invoice: INVOICE, debit: DEBIT, debitNotes: [] });
       case "/api/accounting/documents/next-number": return json({ docNo: "DN2026110001" });
       case "/api/accounting/debit-notes": return init?.method === "POST" ? json({ id: "dn1" }, 201) : json([]);
-      case "/api/accounting/documents/dn1": return json({ document: DN, seller: SELLER, impact: DN_IMPACT, debitOf: DEBIT_OF });
+      case "/api/accounting/documents/dn1": return json(DN_ANSWER);
       case "/api/accounting/documents/inv1": return json({ document: INVOICE, seller: SELLER, impact: IMPACT });
       case "/api/accounting/documents/inv1/payments": return json({ payments: [], ...CONTEXT });
       default: return json([]);
@@ -141,7 +145,7 @@ describe("the ใบเพิ่มหนี้ tab", () => {
     unmount();
     params = { id: "dn1" };
     render(<DebitNotePage />);
-    await screen.findByTestId("debit-details");
+    await screen.findByTestId("debit-copy-original");
     expect(screen.getByRole("link", { name: "ใบเพิ่มหนี้" })).toHaveAttribute("aria-current", "page");
   });
 });
@@ -748,106 +752,219 @@ describe("one debit note", () => {
   beforeEach(() => {
     params = { id: "dn1" };
   });
-  const details = () => screen.getByTestId("debit-details");
   const aside = () => screen.getByRole("complementary", { name: "รายละเอียดใบเพิ่มหนี้" });
-  /** What sits beside a label (`dt`) in the details card. */
-  const valueOf = (label: string) => within(details()).getByText(label, { selector: "dt" }).nextElementSibling as HTMLElement;
+  /** Waits for the paper: its original's copy. */
   const open = async () => {
     render(<DebitNotePage />);
-    return screen.findByTestId("debit-details");
+    return screen.findByTestId("debit-copy-original");
+  };
+  /** The totals' amounts of the paper's original copy, by row. */
+  const totalsOf = (root: HTMLElement) =>
+    Object.fromEntries([...root.querySelectorAll<HTMLElement>('[data-testid="debit-paper-totals"] [data-row]')].map((r) => [r.getAttribute("data-row"), r.querySelector("[data-amount]")?.textContent ?? null]));
+  /** The answer for the debit note, with the document (or the rest) changed. */
+  const answer = (over: Record<string, unknown> = {}, document: Record<string, unknown> = {}) => {
+    override = (path) => (path === "/api/accounting/documents/dn1" ? json({ ...DN_ANSWER, ...over, document: { ...DN, ...document } }) : undefined);
   };
 
   it("is titled ใบเพิ่มหนี้ and its number, loads the document, and is a wide page like the credit note's", async () => {
     const { container } = render(<DebitNotePage />);
-    await screen.findByTestId("debit-details");
+    await screen.findByTestId("debit-copy-original");
     expect(screen.getByRole("heading", { level: 1, name: "ใบเพิ่มหนี้ DN2026110001" })).toBeInTheDocument();
     expect(calls("/api/accounting/documents/dn1")).toHaveLength(1);
     expect(container.querySelector('[class*="max-w-[100rem]"]')).not.toBeNull();
   });
 
-  describe("the details on screen", () => {
-    it("a tax debit note: headed ใบเพิ่มหนี้ with the line saying it is a tax document (§86/9)", async () => {
-      await open();
-      expect(within(details()).getByRole("heading", { name: "ใบเพิ่มหนี้" })).toBeInTheDocument();
-      expect(details()).toHaveTextContent("เอกสารทางภาษี ตามมาตรา 86/9 แห่งประมวลรัษฎากร");
+  describe("the paper", () => {
+    it("prints what §86/9 asks, on the paper: the invoice it was added to, the original, correct and difference values, the VAT on it, and why", async () => {
+      const original = await open();
+      // A tax debit note: the title says so.
+      expect(within(original).getByText("ใบเพิ่มหนี้/ใบกำกับภาษี")).toBeInTheDocument();
+      expect(totalsOf(original)).toEqual({
+        original: "2,000.00", correct: "3,400.00", difference: "1,400.00", gap: null,
+        subtotal: "1,400.00", exempt: "0.00", taxable: "1,400.00", vat: "98.00", grand: "1,498.00", wht: "0.00", payable: "1,498.00",
+      });
+      expect(original).toHaveTextContent(`สาเหตุ: ${DEBIT_REASONS[0]} — เครื่อง 1 เครื่อง`);
+      // The invoice it was added to — its number and date — in the details box; the aside still links to it.
+      expect(within(original).getByText("อ้างอิง", { selector: "dt" }).nextElementSibling).toHaveTextContent("INV2026110001 (01/11/2026)");
+      expect(within(aside()).getByRole("link", { name: "INV2026110001" })).toHaveAttribute("href", "/accounting/invoices/inv1");
     });
 
-    it("one that is not a tax document says so", async () => {
-      override = (path) => (path === "/api/accounting/documents/dn1" ? json({ document: { ...DN, isTaxInvoice: false }, seller: SELLER, impact: DN_IMPACT, debitOf: { ...DEBIT_OF, isTaxInvoice: false } }) : undefined);
+    it("the temporary on-screen details card is gone — the paper is the page's left column", async () => {
       await open();
-      expect(details()).toHaveTextContent("ไม่ใช่เอกสารทางภาษี — เพิ่มยอดที่ต้องชำระ");
-      expect(details()).not.toHaveTextContent("มาตรา 86/9");
+      expect(screen.queryByTestId("debit-details")).not.toBeInTheDocument();
+      expect(screen.queryByText("เหตุที่เพิ่มหนี้")).not.toBeInTheDocument();
     });
 
-    it("the date, the customer, the invoice it adds to (linked) and the reason", async () => {
-      await open();
-      expect(valueOf("วันที่")).toHaveTextContent("19 Nov 2026");
-      expect(valueOf("ลูกค้า")).toHaveTextContent("บริษัท เอ จำกัด");
-      expect(within(valueOf("อ้างอิง")).getByRole("link", { name: "INV2026110001" })).toHaveAttribute("href", "/accounting/invoices/inv1");
-      expect(valueOf("เหตุที่เพิ่มหนี้")).toHaveTextContent(`${DEBIT_REASONS[0]} — เครื่อง 1 เครื่อง`);
+    it("one that is not a tax document is titled just ใบเพิ่มหนี้", async () => {
+      answer({ debitOf: { ...DEBIT_OF, isTaxInvoice: false } }, { isTaxInvoice: false });
+      const original = within(await open());
+      expect(original.getByText("ใบเพิ่มหนี้", { selector: ".bn-title" })).toBeInTheDocument();
+      expect(original.queryByText(/ใบกำกับภาษี/)).not.toBeInTheDocument();
     });
 
-    it("the หมายเหตุ shows only when there is one, and keeps its line breaks", async () => {
-      await open();
-      expect(within(details()).queryByText("หมายเหตุ", { selector: "dt" })).not.toBeInTheDocument();
+    it("takes ผู้ขาย from the answer's paper, and เครดิต / ครบกำหนด from the invoice's credit days counted from the debit note's own date", async () => {
+      const original = within(await open());
+      const detail = (label: string) => original.getByText(label, { selector: "dt" }).nextElementSibling;
+      expect(detail("ผู้ขาย")).toHaveTextContent("Pumin Lomwong");
+      expect(detail("เครดิต")).toHaveTextContent("30 วัน");
+      // 30 days from 19 Nov 2026 (the debit note's date), not from the invoice's 1 Nov.
+      expect(detail("ครบกำหนด")).toHaveTextContent("19/12/2026");
+      expect(detail("เลขที่")).toHaveTextContent("DN2026110001");
+      expect(detail("วันที่")).toHaveTextContent("19/11/2026");
+      expect(detail("ชื่องาน")).toHaveTextContent("เทสโปรเจค");
     });
 
-    it("a หมายเหตุ keeps the lines it was written in", async () => {
-      override = (path) => (path === "/api/accounting/documents/dn1" ? json({ document: { ...DN, remark: "ส่งของวันที่ 5\nรับของโดยคุณสมชาย" }, seller: SELLER, impact: DN_IMPACT, debitOf: DEBIT_OF }) : undefined);
-      await open();
-      const remark = valueOf("หมายเหตุ");
-      expect(remark.textContent).toBe("ส่งของวันที่ 5\nรับของโดยคุณสมชาย");
-      expect(remark).toHaveClass("whitespace-pre-line");
-    });
-
-    it("the lines: name with its description under it, type, quantity, unit, price and amount after its own discount", async () => {
-      await open();
-      const table = within(details()).getByRole("table");
-      expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["รายการ", "ประเภท", "จำนวน", "หน่วย", "ราคา/หน่วย", "จำนวนเงิน"]);
-      const rows = within(table).getAllByRole("row");
-      expect(rows).toHaveLength(3);
-      const cells = (row: HTMLElement) => within(row).getAllByRole("cell");
-      expect(cells(rows[1])[0]).toHaveTextContent("เครื่องวัดความดัน");
-      expect(within(cells(rows[1])[0]).getByText(/เครื่อง Thickness/)).toHaveClass("text-xs");
-      expect(cells(rows[1]).slice(1).map((c) => c.textContent)).toEqual(["สินค้า", "1", "เครื่อง", "1,000.00", "1,000.00"]);
-      expect(cells(rows[2])[0]).toHaveTextContent("ค่าบริการติดตั้ง");
+    it("the lines: each name with its description under it, then quantity, unit, price, VAT and value after its own discount", async () => {
+      const original = within(await open());
+      const rows = [...original.getByTestId("debit-paper-items").querySelectorAll("tbody tr.bn-row")];
+      expect(rows).toHaveLength(2);
+      const cells = (row: Element) => [...row.querySelectorAll("td")].map((c) => c.textContent);
+      expect(cells(rows[0])).toEqual(["1", "เครื่องวัดความดันเครื่อง Thickness\n0.001 ความละเอียด", "1", "เครื่อง", "1,000.00", "", "7 %", "ไม่หัก", "1,000.00"]);
       // 500.00 less its own 100.00.
-      expect(cells(rows[2]).slice(1).map((c) => c.textContent)).toEqual(["บริการ", "1", "งาน", "500.00", "400.00"]);
+      expect(cells(rows[1])[1]).toBe("ค่าบริการติดตั้ง");
+      expect(cells(rows[1]).slice(2)).toEqual(["1", "งาน", "500.00", "100.00", "7 %", "ไม่หัก", "400.00"]);
     });
 
-    it("a line without a description has nothing under its name", async () => {
-      await open();
-      const rows = within(within(details()).getByRole("table")).getAllByRole("row");
-      expect(rows[2].querySelectorAll("td")[0].querySelectorAll("p")).toHaveLength(0);
+    it("the customer's usual withholding rate (the answer's paper) comes off the SERVICES' share: 3 % of 400.00 is 12.00", async () => {
+      answer({ paper: { ...PAPER, whtPercent: 3 } });
+      const totals = totalsOf(await open());
+      expect(totals.wht).toBe("12.00");
+      expect(totals.payable).toBe("1,486.00");
     });
 
-    it("the five values: the document it was set against, the correct value, the difference, the VAT, the total", async () => {
-      await open();
-      expect(valueOf("มูลค่าตามเอกสารเดิม")).toHaveTextContent("2,000.00");
-      expect(valueOf("มูลค่าที่ถูกต้อง")).toHaveTextContent("3,400.00");
-      expect(valueOf("ผลต่าง")).toHaveTextContent("1,400.00");
-      expect(valueOf("ภาษีมูลค่าเพิ่ม 7%")).toHaveTextContent("98.00");
-      expect(valueOf("รวมเพิ่มหนี้ทั้งสิ้น")).toHaveTextContent("1,498.00");
+    it("an older document with no value it was set against: the original is 0.00 and the correct value is the difference", async () => {
+      answer({}, { refValueSatang: null });
+      const totals = totalsOf(await open());
+      expect(totals.original).toBe("0.00");
+      expect(totals.correct).toBe("1,400.00");
+      expect(totals.difference).toBe("1,400.00");
     });
 
-    it("an older document with no value it was set against counts it as 0.00", async () => {
-      override = (path) => (path === "/api/accounting/documents/dn1" ? json({ document: { ...DN, refValueSatang: null }, seller: SELLER, impact: DN_IMPACT, debitOf: DEBIT_OF }) : undefined);
-      await open();
-      expect(valueOf("มูลค่าตามเอกสารเดิม")).toHaveTextContent("0.00");
-      expect(valueOf("มูลค่าที่ถูกต้อง")).toHaveTextContent("1,400.00");
-    });
-
-    it("an older answer with no invoice says — beside อ้างอิง", async () => {
+    it("an older answer with no paper and no invoice: ผู้ขาย —, อ้างอิง —, เครดิต — — and nothing withheld", async () => {
       override = (path) => (path === "/api/accounting/documents/dn1" ? json({ document: DN, seller: SELLER, impact: DN_IMPACT }) : undefined);
-      await open();
-      expect(valueOf("อ้างอิง").textContent).toBe("—");
+      const original = await open();
+      for (const label of ["ผู้ขาย", "อ้างอิง", "เครดิต", "ครบกำหนด"]) expect(within(original).getByText(label, { selector: "dt" }).nextElementSibling!.textContent, label).toBe("—");
+      expect(totalsOf(original).wht).toBe("0.00");
     });
 
-    it("has no paper and no print button yet — that is the next step", async () => {
-      await open();
-      expect(screen.queryByRole("button", { name: /พิมพ์/ })).not.toBeInTheDocument();
-      expect(screen.queryByText(/บันทึก PDF/)).not.toBeInTheDocument();
-      expect(screen.queryByTestId("debit-copy-original")).not.toBeInTheDocument();
+    it("the หมายเหตุ the debit note was written with prints under the reason, after an empty line — keeping its own lines", async () => {
+      answer({}, { remark: "ส่งของวันที่ 5\nรับของโดยคุณสมชาย" });
+      const original = await open();
+      expect(original.querySelector(".bn-note p.whitespace-pre-line")!.textContent).toBe(`สาเหตุ: ${DN.note}\n\nส่งของวันที่ 5\nรับของโดยคุณสมชาย`);
+    });
+
+    it("with no หมายเหตุ the note is just the reason", async () => {
+      const original = await open();
+      expect(original.querySelector(".bn-note p.whitespace-pre-line")!.textContent).toBe(`สาเหตุ: ${DN.note}`);
+    });
+
+    it("the signatures: ผู้รับสินค้า/ผู้รับบริการ for the customer and ผู้อนุมัติ for us", async () => {
+      const original = within(await open());
+      expect(original.getByText("ในนาม บริษัท เอ จำกัด")).toBeInTheDocument();
+      expect(original.getByText("ผู้รับสินค้า/ผู้รับบริการ")).toBeInTheDocument();
+      expect(original.getByText("ในนาม บริษัท โปรฟิน แล็บ จำกัด")).toBeInTheDocument();
+      expect(original.getByText("ผู้อนุมัติ")).toBeInTheDocument();
+    });
+  });
+
+  describe("printing — ONE button, both copies in one file, named {our company}_{number}_{customer}_{ชื่องาน}", () => {
+    const PAGE_TITLE = "หน้าใบเพิ่มหนี้";
+    const FILE = "บริษัท โปรฟิน แล็บ จำกัด_DN2026110001_บริษัท เอ จำกัด_เทสโปรเจค";
+    let titleAtPrint: string[];
+    let printSpy: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => {
+      document.title = PAGE_TITLE;
+      titleAtPrint = [];
+      printSpy = vi.spyOn(window, "print").mockImplementation(() => { titleAtPrint.push(document.title); });
+    });
+    afterEach(() => {
+      printSpy.mockRestore();
+    });
+    const printButton = () => screen.findByRole("button", { name: "พิมพ์ / บันทึก PDF" });
+
+    it("ONE button — พิมพ์ / บันทึก PDF, saying ต้นฉบับ + สำเนา come in one file — in the aside, as on the credit note's page", async () => {
+      render(<DebitNotePage />);
+      const button = await printButton();
+      expect(button).toHaveAttribute("title", "ต้นฉบับ + สำเนา ในไฟล์เดียว");
+      expect(button.className).toContain("w-full");
+      expect(button.className).toContain("bg-sky-600");
+      expect(aside()).toContainElement(button);
+      expect(screen.getAllByRole("button", { name: /พิมพ์/ })).toHaveLength(1);
+      expect(screen.queryByRole("button", { name: "พิมพ์ต้นฉบับ" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "พิมพ์สำเนา" })).not.toBeInTheDocument();
+      const hint = screen.getByText("ได้ต้นฉบับ + สำเนาในไฟล์เดียว — เลือกเครื่องพิมพ์ «Save as PDF» เพื่อบันทึกเป็นไฟล์ PDF");
+      expect(hint.className).toContain("text-xs");
+    });
+
+    it("sits after the voided box and before ยกเลิกใบเพิ่มหนี้", async () => {
+      render(<DebitNotePage />);
+      const button = await printButton();
+      const cancel = screen.getByRole("button", { name: "ยกเลิกใบเพิ่มหนี้" });
+      expect(button.compareDocumentPosition(cancel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it("prints once; the file is named while print() runs, and the page's title is put back at afterprint", async () => {
+      render(<DebitNotePage />);
+      fireEvent.click(await printButton());
+      expect(printSpy).toHaveBeenCalledTimes(1);
+      expect(titleAtPrint).toEqual([FILE]);
+      window.dispatchEvent(new Event("afterprint"));
+      expect(document.title).toBe(PAGE_TITLE);
+    });
+
+    it("a blank ชื่องาน is left out of the name", async () => {
+      answer({}, { projectName: "" });
+      render(<DebitNotePage />);
+      fireEvent.click(await printButton());
+      expect(titleAtPrint).toEqual(["บริษัท โปรฟิน แล็บ จำกัด_DN2026110001_บริษัท เอ จำกัด"]);
+    });
+
+    it("the paper's font still arriving: the button waits for it (the sheets are cut from the real font), THEN prints — once, the file already named", async () => {
+      render(<DebitNotePage />);
+      const button = await printButton();
+      let arrive!: () => void;
+      const ready = new Promise<void>((resolve) => { arrive = resolve; });
+      Object.defineProperty(document, "fonts", { configurable: true, value: { status: "loading", ready, addEventListener: () => {}, removeEventListener: () => {} } });
+      try {
+        fireEvent.click(button);
+        expect(printSpy).not.toHaveBeenCalled();
+        expect(document.title).toBe(FILE);
+        arrive();
+        await act(async () => { await ready; });
+        await waitFor(() => expect(printSpy).toHaveBeenCalledTimes(1));
+        expect(titleAtPrint).toEqual([FILE]);
+      } finally {
+        delete (document as unknown as { fonts?: unknown }).fonts;
+      }
+    });
+
+    it("plain Ctrl+P (no button): beforeprint sets the name, afterprint gives the title back", async () => {
+      render(<DebitNotePage />);
+      await printButton();
+      expect(document.title).toBe(PAGE_TITLE);
+      window.dispatchEvent(new Event("beforeprint"));
+      expect(document.title).toBe(FILE);
+      window.dispatchEvent(new Event("afterprint"));
+      expect(document.title).toBe(PAGE_TITLE);
+    });
+
+    it("leaving the page during a print gives the title back, and the listeners go", async () => {
+      const { unmount } = render(<DebitNotePage />);
+      await printButton();
+      window.dispatchEvent(new Event("beforeprint"));
+      expect(document.title).toBe(FILE);
+      unmount();
+      expect(document.title).toBe(PAGE_TITLE);
+      window.dispatchEvent(new Event("beforeprint"));
+      expect(document.title).toBe(PAGE_TITLE);
+    });
+
+    it("a voided debit note still prints — stamped ยกเลิก on both copies", async () => {
+      answer({}, { status: "void", voidReason: "ออกผิดใบ", voidedAt: "2026-11-19T05:00:00.000Z" });
+      render(<DebitNotePage />);
+      fireEvent.click(await printButton());
+      expect(printSpy).toHaveBeenCalledTimes(1);
+      expect(screen.getAllByTestId("debit-void-mark")).toHaveLength(2);
     });
   });
 
@@ -983,7 +1100,7 @@ describe("one debit note", () => {
       override = (path) => (path === "/api/accounting/documents/dn1" ? json({ document: { ...DN, docType: "CN" }, seller: SELLER, impact: DN_IMPACT }) : undefined);
       render(<DebitNotePage />);
       expect(await screen.findByRole("alert")).toHaveTextContent("เอกสารนี้ไม่ใช่ใบเพิ่มหนี้");
-      expect(screen.queryByTestId("debit-details")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("debit-copy-original")).not.toBeInTheDocument();
     });
 
     it("an invoice opened at this address says so too", async () => {

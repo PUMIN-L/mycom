@@ -39,7 +39,7 @@ export async function monthlyWorkbookData(month: string): Promise<WorkbookData> 
             d.vatBaseSatang, d.vatSatang, d.totalSatang, d.voidReason, r.docType AS relatedType,
             COALESCE(r.docNo, CASE WHEN r.docType = 'SO' THEN CONCAT('PO ', r.customerPoNo) END) AS relatedNo
        FROM acc_documents d LEFT JOIN acc_documents r ON r.id = d.relatedDocId
-      WHERE d.docType IN ('INV', 'RE', 'BN', 'CN') AND d.status <> 'draft' AND d.issueDate >= ? AND d.issueDate < ?
+      WHERE d.docType IN ('INV', 'RE', 'BN', 'CN', 'DN') AND d.status <> 'draft' AND d.issueDate >= ? AND d.issueDate < ?
       ORDER BY d.issueDate ASC, d.docNo ASC`,
     [range.from, range.to]
   );
@@ -61,7 +61,8 @@ export async function monthlyWorkbookData(month: string): Promise<WorkbookData> 
     relatedType: strOrNull(r.relatedType),
     voidReason: strOrNull(r.voidReason),
   }));
-  const salesTax = register.filter((d) => d.isTaxInvoice && (d.docType === "INV" || d.docType === "RE" || d.docType === "CN"));
+  // A debit note is a tax document when its invoice was (§86/9): it raises the month's output VAT, as a credit note lowers it.
+  const salesTax = register.filter((d) => d.isTaxInvoice && (d.docType === "INV" || d.docType === "RE" || d.docType === "CN" || d.docType === "DN"));
 
   // Tax invoices issued ELSEWHERE for money received in the month: a services
   // invoice (not the tax invoice itself) paid against a receipt from another
@@ -133,16 +134,19 @@ export async function monthlyWorkbookData(month: string): Promise<WorkbookData> 
   }));
 
   // What was owed at the month's end: each issued invoice dated by then, less
-  // the credit notes and live payments dated by then.
+  // the credit notes and live payments dated by then, plus the debit notes dated by then.
+  // The placeholders stand in the order of the query: credited, debited, paid, the invoice's own date.
   const owedRows = await run(
     `SELECT d.id, d.docNo, d.source, d.issueDate, d.dueDate, d.companyId, d.buyerName, d.totalSatang,
             COALESCE((SELECT SUM(c.totalSatang) FROM acc_documents c
                        WHERE c.relatedDocId = d.id AND c.docType = 'CN' AND c.status = 'issued' AND c.issueDate < ?), 0) AS creditedSatang,
+            COALESCE((SELECT SUM(c.totalSatang) FROM acc_documents c
+                       WHERE c.relatedDocId = d.id AND c.docType = 'DN' AND c.status = 'issued' AND c.issueDate < ?), 0) AS debitedSatang,
             COALESCE((SELECT SUM(p.amountSatang) FROM acc_payments p
                        WHERE p.documentId = d.id AND p.voidedAt IS NULL AND p.paidDate < ?), 0) AS paidSatang
        FROM acc_documents d
       WHERE d.docType = 'INV' AND d.status = 'issued' AND d.issueDate < ?`,
-    [range.to, range.to, range.to]
+    [range.to, range.to, range.to, range.to]
   );
   const receivables: ReceivableAsAt[] = owedRows.map((r) => ({
     id: String(r.id),
@@ -154,6 +158,7 @@ export async function monthlyWorkbookData(month: string): Promise<WorkbookData> 
     buyerName: str(r.buyerName),
     totalSatang: num(r.totalSatang),
     creditedSatang: num(r.creditedSatang),
+    debitedSatang: num(r.debitedSatang),
     paidSatang: num(r.paidSatang),
   }));
 

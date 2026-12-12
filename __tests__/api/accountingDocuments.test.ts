@@ -286,6 +286,29 @@ describe("GET /api/accounting/documents/[id] — the invoice's paper extras", ()
     expect(body.paper).toEqual({ salespersonName: "Pumin Lomwong", whtPercent: 3 });
   });
 
+  // The debit note's paper (step 3.4) is the credit note's mirror: ผู้ขาย and the WHT column come from the same two reads.
+  it("a debit note answers it too: ผู้ขาย and the customer's usual withholding rate, read for its own salesperson and company", async () => {
+    vi.mocked(docs.invoicePaperExtras).mockResolvedValueOnce({ salespersonName: "Pumin Lomwong", whtPercent: 3 });
+    const body = await read({ id: "dn1", docType: "DN", status: "issued", salespersonId: "sp1", companyId: "co1", relatedDocId: null });
+    expect(docs.invoicePaperExtras).toHaveBeenCalledWith(expect.objectContaining({ salespersonId: "sp1", companyId: "co1" }));
+    expect(body.paper).toEqual({ salespersonName: "Pumin Lomwong", whtPercent: 3 });
+  });
+
+  it("a debit note answers its paper beside `debitOf` — and still no `debit` or `creditOf`", async () => {
+    vi.mocked(docs.invoicePaperExtras).mockResolvedValueOnce({ salespersonName: "Pumin Lomwong", whtPercent: 3 });
+    vi.mocked(docs.getAccDocument).mockImplementation(async (id: string) =>
+      (id === "dn1"
+        ? { id: "dn1", docType: "DN", status: "issued", relatedDocId: "inv1", salespersonId: "sp1", companyId: "co1", sellerVersionId: "v0" }
+        : { id: "inv1", docType: "INV", docNo: "INV2026110001", issueDate: "2026-11-01", isTaxInvoice: true, status: "issued", creditDays: 30 }) as never
+    );
+    vi.mocked(docs.deletionImpact).mockResolvedValue(impact("issued") as never);
+    const body = await (await getOne(req("/api/accounting/documents/dn1"), ctx("dn1"))).json();
+    expect(body.paper).toEqual({ salespersonName: "Pumin Lomwong", whtPercent: 3 });
+    expect(body.debitOf).toEqual({ id: "inv1", docNo: "INV2026110001", issueDate: "2026-11-01", isTaxInvoice: true, creditDays: 30 });
+    expect(body).not.toHaveProperty("debit");
+    expect(body).not.toHaveProperty("creditOf");
+  });
+
   // The receipt's paper (the owner's FlowAccount receipt sample, 2026-12-10) prints ผู้ขาย too — the name only.
   it("a receipt answers it too: ผู้ขาย for its paper, read for the receipt's own salesperson and company", async () => {
     vi.mocked(docs.invoicePaperExtras).mockResolvedValueOnce({ salespersonName: "Pumin Lomwong", whtPercent: 3 });
