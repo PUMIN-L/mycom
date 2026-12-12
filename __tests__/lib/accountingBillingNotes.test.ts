@@ -51,6 +51,7 @@ import {
   voidBillingNote,
 } from "@/app/lib/accounting/billingNotes";
 import { suggestedBillingWhtSatang } from "@/app/lib/accounting/billingRules";
+import { netTotalSql, owingSql } from "@/app/lib/accounting/netTotal";
 import type { InvoiceInput } from "@/app/lib/accounting/invoiceRules";
 import type { PaymentInput } from "@/app/lib/accounting/paymentRules";
 
@@ -103,7 +104,7 @@ beforeEach(() => {
 describe("openInvoicesFor", () => {
   it("lists a customer's invoices still owing, oldest first, with the open billing notes each is on", async () => {
     vi.mocked(query).mockImplementation(router([
-      [/FROM acc_documents\s+WHERE docType = 'INV' AND status = 'issued' AND paidSatang \+ creditedSatang < totalSatang/, () => INV_ROWS],
+      [/FROM acc_documents\s+WHERE docType = 'INV' AND status = 'issued'/, () => INV_ROWS],
       [/FROM acc_billing_items bi JOIN acc_documents b/, () => [{ invoiceId: "A", id: "bn0", docNo: "BN2026100003" }]],
     ]) as never);
     const rows = await openInvoicesFor({ companyId: "co1", buyerName: "" });
@@ -408,7 +409,7 @@ describe("recordBillingPayment", () => {
   function noteDb(paidB = 0) {
     const common: Handler[] = [
       [/SELECT invoiceId, amountSatang FROM acc_billing_items WHERE billingNoteId = \?/, () => [{ invoiceId: "A", amountSatang: 107000 }, { invoiceId: "B", amountSatang: 53500 }]],
-      [/SELECT id, docNo, status, issueDate, dueDate, isTaxInvoice, totalSatang, vatSatang, vatBaseSatang, paidSatang, creditedSatang, creditedVatSatang\s+FROM acc_documents WHERE id IN/, () => INV_ROWS],
+      [/SELECT id, docNo, status, issueDate, dueDate, isTaxInvoice, totalSatang, vatSatang, vatBaseSatang, paidSatang, creditedSatang, creditedVatSatang, debitedSatang, debitedVatSatang\s+FROM acc_documents WHERE id IN/, () => INV_ROWS],
       [/SELECT documentId, lineType, amountSatang FROM acc_document_lines/, () => LINES],
     ];
     vi.mocked(getAccDocument).mockResolvedValue(BN as never);
@@ -483,7 +484,7 @@ describe("a billing note's invoice credited after it was billed", () => {
   const creditedDb = () => {
     const common: Handler[] = [
       [/SELECT invoiceId, amountSatang FROM acc_billing_items WHERE billingNoteId = \?/, () => [{ invoiceId: "A", amountSatang: 107000 }, { invoiceId: "B", amountSatang: 53500 }]],
-      [/SELECT id, docNo, status, issueDate, dueDate, isTaxInvoice, totalSatang, vatSatang, vatBaseSatang, paidSatang, creditedSatang, creditedVatSatang\s+FROM acc_documents WHERE id IN/, () => CREDITED_ROWS],
+      [/SELECT id, docNo, status, issueDate, dueDate, isTaxInvoice, totalSatang, vatSatang, vatBaseSatang, paidSatang, creditedSatang, creditedVatSatang, debitedSatang, debitedVatSatang\s+FROM acc_documents WHERE id IN/, () => CREDITED_ROWS],
       [/SELECT documentId, lineType, amountSatang FROM acc_document_lines/, () => LINES],
     ];
     vi.mocked(getAccDocument).mockResolvedValue(BN as never);
@@ -535,9 +536,9 @@ describe("billingNoteDetail — what the paper needs", () => {
     vi.mocked(getAccDocument).mockResolvedValue(BN_NEW as never);
     vi.mocked(query).mockImplementation(router([
       [/SELECT invoiceId, amountSatang FROM acc_billing_items WHERE billingNoteId = \?/, () => [{ invoiceId: "A", amountSatang: 107000 }, { invoiceId: "B", amountSatang: 53500 }]],
-      [/SELECT id, docNo, status, issueDate, dueDate, isTaxInvoice, totalSatang, vatSatang, vatBaseSatang, paidSatang, creditedSatang, creditedVatSatang\s+FROM acc_documents WHERE id IN/, () => INV_ROWS],
+      [/SELECT id, docNo, status, issueDate, dueDate, isTaxInvoice, totalSatang, vatSatang, vatBaseSatang, paidSatang, creditedSatang, creditedVatSatang, debitedSatang, debitedVatSatang\s+FROM acc_documents WHERE id IN/, () => INV_ROWS],
       [/SELECT documentId, lineType, amountSatang FROM acc_document_lines/, () => LINES],
-      [/SELECT id, priceMode, vatRate, discountSatang, depositSatang, vatBaseSatang, vatSatang, totalSatang, creditedSatang FROM acc_documents WHERE id IN/, () => o.paperRows ?? PAPER_ROWS],
+      [/SELECT id, priceMode, vatRate, discountSatang, depositSatang, vatBaseSatang, vatSatang, totalSatang, creditedSatang, debitedSatang FROM acc_documents WHERE id IN/, () => o.paperRows ?? PAPER_ROWS],
       [/SELECT documentId, lineType, name, qty, unit, unitPriceSatang, discountSatang, description FROM acc_document_lines WHERE documentId IN/, () => o.itemLines ?? ITEM_LINES],
       [/SELECT name FROM salespeople WHERE id = \?/, () => o.salesperson ?? [{ name: "Pumin Lomwong" }]],
       [/SELECT whtPercent FROM companies/, () => [{ whtPercent: "3.00" }]],
@@ -1547,7 +1548,7 @@ describe("a note of typed items", () => {
       vi.mocked(getAccDocument).mockResolvedValue({ ...BN, lines: [] } as never);
       vi.mocked(query).mockImplementation(router([
         [/SELECT invoiceId, amountSatang FROM acc_billing_items WHERE billingNoteId = \?/, () => [{ invoiceId: "A", amountSatang: 107000 }]],
-        [/SELECT id, docNo, status, issueDate, dueDate, isTaxInvoice, totalSatang, vatSatang, vatBaseSatang, paidSatang, creditedSatang, creditedVatSatang\s+FROM acc_documents WHERE id IN/, () => [INV_ROWS[0]]],
+        [/SELECT id, docNo, status, issueDate, dueDate, isTaxInvoice, totalSatang, vatSatang, vatBaseSatang, paidSatang, creditedSatang, creditedVatSatang, debitedSatang, debitedVatSatang\s+FROM acc_documents WHERE id IN/, () => [INV_ROWS[0]]],
       ]) as never);
       const detail = (await billingNoteDetail("bn1"))!;
       expect([detail.kind, detail.own]).toEqual(["invoices", null]);
@@ -1830,6 +1831,30 @@ describe("a note of typed items", () => {
         expect((await billingNoteDetail("bn1"))!.billingStatus).toBe("paid");
       });
 
+      it("its debit notes (v64) are ADDED — what it comes to now: paid in full but for a debit note of 267.50 it is not paid, and owes that", async () => {
+        readDb(madeRow({ debitedSatang: 26750, paidSatang: 267500 }));
+        const detail = (await billingNoteDetail("bn1"))!;
+        expect(detail.madeInvoice).toMatchObject({ totalSatang: 294250, paidSatang: 267500, outstandingSatang: 26750 });
+        expect(detail.billingStatus).toBe("partial");
+        // Paid up to the debit note too: paid.
+        readDb(madeRow({ debitedSatang: 26750, paidSatang: 294250 }));
+        expect((await billingNoteDetail("bn1"))!.billingStatus).toBe("paid");
+      });
+
+      it("a credit note and a debit note together: 2,675.00 − 675.00 + 267.50 = 2,267.50, less 2,000.00 paid owes 267.50", async () => {
+        readDb(madeRow({ creditedSatang: 67500, debitedSatang: 26750, paidSatang: 200000 }));
+        const detail = (await billingNoteDetail("bn1"))!;
+        expect(detail.madeInvoice).toMatchObject({ totalSatang: 226750, paidSatang: 200000, outstandingSatang: 26750 });
+        expect(detail.billingStatus).toBe("partial");
+      });
+
+      it("the invoice made from it is read with its debit notes' sum beside its credit notes'", async () => {
+        readDb(madeRow());
+        await billingNoteDetail("bn1");
+        const call = vi.mocked(query).mock.calls.find(([sql]) => MADE.test(String(sql)))!;
+        expect(String(call[0]).split("FROM acc_documents")[0]).toMatch(/creditedSatang, debitedSatang|debitedSatang, creditedSatang/);
+      });
+
       it("a cancelled note stays ยกเลิก; the note still owes and has received nothing itself (money goes through the invoice)", async () => {
         readDb(madeRow({ paidSatang: 267500 }), { ...TYPED_NOTE, status: "void" });
         const detail = (await billingNoteDetail("bn1"))!;
@@ -1841,7 +1866,7 @@ describe("a note of typed items", () => {
         vi.mocked(getAccDocument).mockResolvedValue({ ...BN, lines: [] } as never);
         vi.mocked(query).mockImplementation(router([
           [/SELECT invoiceId, amountSatang FROM acc_billing_items WHERE billingNoteId = \?/, () => [{ invoiceId: "A", amountSatang: 107000 }]],
-          [/SELECT id, docNo, status, issueDate, dueDate, isTaxInvoice, totalSatang, vatSatang, vatBaseSatang, paidSatang, creditedSatang, creditedVatSatang\s+FROM acc_documents WHERE id IN/, () => [INV_ROWS[0]]],
+          [/SELECT id, docNo, status, issueDate, dueDate, isTaxInvoice, totalSatang, vatSatang, vatBaseSatang, paidSatang, creditedSatang, creditedVatSatang, debitedSatang, debitedVatSatang\s+FROM acc_documents WHERE id IN/, () => [INV_ROWS[0]]],
         ]) as never);
         const detail = (await billingNoteDetail("bn1"))!;
         expect(detail.madeInvoice).toBeNull();
@@ -1870,7 +1895,7 @@ describe("a note of typed items", () => {
         expect(byId.bn5).toMatchObject({ kind: "items", billingStatus: "statement", outstandingSatang: 0 });
         const reads = vi.mocked(query).mock.calls.filter(([sql]) => String(sql).includes("relatedDocId IN"));
         expect(reads).toHaveLength(1);
-        expect(String(reads[0][0])).toContain("totalSatang - creditedSatang AS totalSatang");
+        expect(String(reads[0][0])).toContain(`${netTotalSql()} AS totalSatang`);
         // Only the typed notes of the page — the note of invoices is not asked about.
         expect(reads[0][1]).toEqual(["bn2", "bn3", "bn4", "bn5"]);
       });
@@ -1909,6 +1934,210 @@ describe("a note of typed items", () => {
       expect(conn.query).not.toHaveBeenCalled();
       expect(allocateDocNo).not.toHaveBeenCalled();
       expect(writeAudit).not.toHaveBeenCalled();
+    });
+  });
+});
+
+// ── Debit notes (v64, the owner 2026-12-11): a debit note is ADDED to the original invoice ──────────────────────
+// What an invoice comes to is total − credited + debited, and a billing note works out what its invoices owe, what
+// each comes to, its VAT and its services from that. Nothing can issue a debit note yet, so on real data every
+// figure is what it was; each place must be right the moment one exists.
+describe("a billing note counts an invoice's debit notes (v64)", () => {
+  /** Goods of 10,700.00 (VAT 700.00). */
+  const BIG = { ...INV_ROWS[0], totalSatang: 1070000, vatSatang: 70000, vatBaseSatang: 1000000 };
+  /** Paid in full, then given a debit note of 1,070.00 (VAT 70.00): it owes that again. */
+  const DEBITED = { ...BIG, paidSatang: 1070000, debitedSatang: 107000, debitedVatSatang: 7000 };
+  /** A credit note of 535.00 (VAT 35.00) and a debit note of 1,070.00 (VAT 70.00), 10,000.00 paid: owes 1,235.00. */
+  const BOTH = { ...BIG, paidSatang: 1000000, creditedSatang: 53500, creditedVatSatang: 3500, debitedSatang: 107000, debitedVatSatang: 7000 };
+  /** What a SELECT reads — the column list, before its FROM. */
+  const columnsOf = (sql: unknown) => String(sql).split(/\sFROM\s/)[0];
+  const INPUT = { companyId: "co1", buyerName: "", invoiceIds: ["A", "B"], issueDate: "2026-11-19", creditDays: 11, note: "" };
+
+  describe("openInvoicesFor", () => {
+    it("asks which invoices still owe by the ONE net form (total − credit notes + debit notes) — never the old 'paid + credited < total'", async () => {
+      vi.mocked(query).mockImplementation(router([]) as never);
+      await openInvoicesFor({ companyId: "co1", buyerName: "" });
+      const sql = String(vi.mocked(query).mock.calls[0][0]);
+      expect(sql).toContain(owingSql());
+      expect(sql).not.toContain("paidSatang + creditedSatang");
+      expect(columnsOf(sql)).toContain("debitedSatang");
+    });
+
+    it("an invoice paid in full whose debit note is unpaid is on the list, owing the debit note: 1,070.00", async () => {
+      vi.mocked(query).mockImplementation(router([[/FROM acc_documents\s+WHERE docType = 'INV' AND status = 'issued'/, () => [{ ...DEBITED, id: "A" }]]]) as never);
+      const [row] = await openInvoicesFor({ companyId: "co1", buyerName: "" });
+      expect([row.id, row.paidSatang, row.outstandingSatang]).toEqual(["A", 1070000, 107000]);
+    });
+
+    it("with a credit note too: 10,700.00 − 535.00 + 1,070.00 − 10,000.00 = 1,235.00", async () => {
+      vi.mocked(query).mockImplementation(router([[/FROM acc_documents\s+WHERE docType = 'INV' AND status = 'issued'/, () => [{ ...BOTH, id: "A" }]]]) as never);
+      const [row] = await openInvoicesFor({ companyId: "co1", buyerName: "" });
+      expect(row.outstandingSatang).toBe(123500);
+    });
+
+    it("the note being edited: its own invoices are read with their debit sums too, so one a debit note made owe again shows what it owes", async () => {
+      vi.mocked(query).mockImplementation(router([
+        [/FROM acc_documents\s+WHERE docType = 'INV' AND status = 'issued'/, () => []],
+        [/JOIN acc_documents i ON i\.id = bi\.invoiceId/, () => [{ ...DEBITED, id: "A", invoiceId: "A", amountSatang: 1070000 }]],
+      ]) as never);
+      const rows = await openInvoicesFor({ companyId: "co1", buyerName: "" }, "bn1");
+      expect(rows.map((r) => [r.id, r.outstandingSatang, r.billedOnThisNoteSatang])).toEqual([["A", 107000, 1070000]]);
+      const items = vi.mocked(query).mock.calls.find(([sql]) => String(sql).includes("JOIN acc_documents i ON i.id = bi.invoiceId"))!;
+      expect(columnsOf(items[0])).toContain("i.debitedSatang");
+    });
+  });
+
+  describe("createBillingNote", () => {
+    const lockedDb = (rows: Record<string, unknown>[]) => conn.query.mockImplementation(router([[/FROM acc_documents WHERE id IN \(\?, \?\) FOR UPDATE/, () => rows]]));
+    const billedAt = () => {
+      const items = conn.query.mock.calls.find(([sql]) => String(sql).startsWith("INSERT INTO acc_billing_items"))!;
+      return (items[1] as unknown[]).filter((_, i) => i % 5 >= 2);
+    };
+
+    it("reads each invoice's debit sum under its lock — and an invoice paid in full but for a debit note is NOT 'ชำระครบแล้ว': it is billed at the debit note's 1,070.00", async () => {
+      lockedDb([{ ...DEBITED, id: "A" }, INV_ROWS[1]]);
+      vi.mocked(getAccDocument).mockResolvedValue(BN as never);
+      await createBillingNote(INPUT, actor);
+      expect(columnsOf(statements()[0])).toContain("debitedSatang");
+      expect(billedAt()).toEqual(["A", 0, 107000, "B", 1, 53500]);
+      expect(inserts("acc_documents")[0]("totalSatang")).toBe(107000 + 53500);
+    });
+
+    it("with a credit note too, it is billed at 1,235.00", async () => {
+      lockedDb([{ ...BOTH, id: "A" }, INV_ROWS[1]]);
+      vi.mocked(getAccDocument).mockResolvedValue(BN as never);
+      await createBillingNote(INPUT, actor);
+      expect(billedAt()).toEqual(["A", 0, 123500, "B", 1, 53500]);
+    });
+
+    it("one paid in full with no debit note is still refused — and so is one paid in full that a credit note and a debit note left even", async () => {
+      lockedDb([{ ...BIG, id: "A", paidSatang: 1070000 }, INV_ROWS[1]]);
+      await expect(createBillingNote(INPUT, actor)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("ชำระครบแล้ว") });
+      // 10,700.00 − 535.00 + 1,070.00 = 11,235.00 paid in full.
+      lockedDb([{ ...BOTH, id: "A", paidSatang: 1123500 }, INV_ROWS[1]]);
+      await expect(createBillingNote(INPUT, actor)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("ชำระครบแล้ว") });
+      expect(allocateDocNo).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("listBillingNotes", () => {
+    it("reads its invoices' totals by the net form (credit notes off, debit notes on) — so an invoice paid but for a debit note is not 'paid'", async () => {
+      vi.mocked(query).mockImplementation(router([
+        [/FROM acc_documents WHERE docType = 'BN'/, () => [BN]],
+        [/FROM acc_billing_items bi JOIN acc_documents i/, () => [{ billingNoteId: "bn1", invoiceId: "A", amountSatang: 107000, totalSatang: 117700, paidSatang: 107000, status: "issued" }]],
+      ]) as never);
+      const [row] = await listBillingNotes({});
+      expect(row).toMatchObject({ billingStatus: "partial", outstandingSatang: 10700 });
+      const sql = vi.mocked(query).mock.calls.map(([s]) => String(s)).find((s) => s.includes("FROM acc_billing_items bi JOIN acc_documents i"))!;
+      expect(sql).toContain(`${netTotalSql("i.")} AS totalSatang`);
+      // Not the old form, which stopped at the credit notes.
+      expect(sql).not.toContain("i.creditedSatang AS totalSatang");
+    });
+  });
+
+  describe("billingNoteDetail — each billed invoice as it stands now", () => {
+    /** A: goods 1,070.00 paid, a debit note of 107.00 (VAT 7.00). B: services 500.00, a debit note of 53.50 (VAT 3.50) — 10% on each. */
+    const ROWS = [
+      { ...INV_ROWS[0], paidSatang: 107000, debitedSatang: 10700, debitedVatSatang: 700 },
+      { ...INV_ROWS[1], debitedSatang: 5350, debitedVatSatang: 350 },
+    ];
+    const PAPERS = [
+      { id: "A", priceMode: "exclusive", vatRate: "7.00", discountSatang: 0, depositSatang: 0, vatBaseSatang: 100000, vatSatang: 7000, totalSatang: 107000, creditedSatang: 0, debitedSatang: 10700 },
+      { id: "B", priceMode: "exclusive", vatRate: "7.00", discountSatang: 0, depositSatang: 0, vatBaseSatang: 50000, vatSatang: 3500, totalSatang: 53500, creditedSatang: 0, debitedSatang: 5350 },
+    ];
+    const detailDb = (rows: Record<string, unknown>[] = ROWS) => {
+      vi.mocked(getAccDocument).mockResolvedValue(BN as never);
+      vi.mocked(query).mockImplementation(router([
+        [/SELECT invoiceId, amountSatang FROM acc_billing_items WHERE billingNoteId = \?/, () => [{ invoiceId: "A", amountSatang: 107000 }, { invoiceId: "B", amountSatang: 53500 }]],
+        [/SELECT id, docNo, status, issueDate, dueDate, isTaxInvoice, totalSatang, vatSatang, vatBaseSatang, paidSatang, creditedSatang, creditedVatSatang, debitedSatang, debitedVatSatang\s+FROM acc_documents WHERE id IN/, () => rows],
+        [/SELECT documentId, lineType, amountSatang FROM acc_document_lines/, () => LINES],
+        [/SELECT id, priceMode, vatRate, discountSatang, depositSatang, vatBaseSatang, vatSatang, totalSatang, creditedSatang, debitedSatang FROM acc_documents WHERE id IN/, () => PAPERS],
+        [/SELECT whtPercent FROM companies/, () => [{ whtPercent: "3.00" }]],
+      ]) as never);
+    };
+
+    it("an invoice's total and VAT are the net ones — credit notes off, debit notes ON — and what it owes is that less what was paid", async () => {
+      detailDb();
+      const detail = (await billingNoteDetail("bn1"))!;
+      const [a, b] = detail.invoices;
+      expect([a.totalSatang, a.vatSatang, a.paidSatang, a.outstandingSatang]).toEqual([117700, 7700, 107000, 10700]);
+      expect([b.totalSatang, b.vatSatang, b.paidSatang, b.outstandingSatang]).toEqual([58850, 3850, 0, 58850]);
+      expect(detail.outstandingSatang).toBe(10700 + 58850);
+    });
+
+    it("its services grow with it, in proportion — as they shrink after a credit note: 500.00 of 535.00 becomes 550.00 of 588.50", async () => {
+      detailDb();
+      const [a, b] = (await billingNoteDetail("bn1"))!.invoices;
+      expect([a.serviceBaseSatang, b.serviceBaseSatang]).toEqual([0, 55000]);
+    });
+
+    it("a credit note and a debit note together: the VAT and the owing are both net", async () => {
+      detailDb([{ ...INV_ROWS[0], paidSatang: 100000, creditedSatang: 10700, creditedVatSatang: 700, debitedSatang: 5350, debitedVatSatang: 350 }, INV_ROWS[1]]);
+      const [a] = (await billingNoteDetail("bn1"))!.invoices;
+      // 1,070.00 − 107.00 + 53.50 = 1,016.50, VAT 70.00 − 7.00 + 3.50 = 66.50; 1,000.00 paid.
+      expect([a.totalSatang, a.vatSatang, a.outstandingSatang]).toEqual([101650, 6650, 1650]);
+    });
+
+    it("the note is not 'paid' while a debit note is unpaid — a note whose invoices are all paid up is", async () => {
+      detailDb();
+      expect((await billingNoteDetail("bn1"))!.billingStatus).toBe("partial");
+      detailDb([{ ...INV_ROWS[0], paidSatang: 117700, debitedSatang: 10700, debitedVatSatang: 700 }, { ...INV_ROWS[1], paidSatang: 58850, debitedSatang: 5350, debitedVatSatang: 350 }]);
+      expect((await billingNoteDetail("bn1"))!.billingStatus).toBe("paid");
+    });
+
+    it("the paper reads each invoice's debit sum and carries it — its 'บวกเพิ่มหนี้' row", async () => {
+      detailDb();
+      const [a, b] = (await billingNoteDetail("bn1"))!.invoices;
+      expect([a.paper.debitedSatang, b.paper.debitedSatang]).toEqual([10700, 5350]);
+      const sql = vi.mocked(query).mock.calls.map(([s]) => String(s)).find((s) => s.includes("priceMode, vatRate"))!;
+      expect(columnsOf(sql)).toContain("debitedSatang");
+    });
+
+    it("an invoice with no debit note carries 0 on its paper (an old answer, a fixture without the column)", async () => {
+      vi.mocked(getAccDocument).mockResolvedValue(BN as never);
+      vi.mocked(query).mockImplementation(router([
+        [/SELECT invoiceId, amountSatang FROM acc_billing_items WHERE billingNoteId = \?/, () => [{ invoiceId: "A", amountSatang: 107000 }]],
+        [/SELECT id, priceMode, vatRate/, () => [{ id: "A", priceMode: "exclusive", vatRate: "7.00", discountSatang: 0, depositSatang: 0, vatBaseSatang: 100000, vatSatang: 7000, totalSatang: 107000, creditedSatang: 0 }]],
+        [/FROM acc_documents WHERE id IN/, () => [INV_ROWS[0]]],
+        [/SELECT documentId, lineType, amountSatang FROM acc_document_lines/, () => LINES],
+      ]) as never);
+      const [a] = (await billingNoteDetail("bn1"))!.invoices;
+      expect(a.paper.debitedSatang).toBe(0);
+    });
+  });
+
+  describe("recordBillingPayment", () => {
+    /** A (goods 1,070.00 + debit note 107.00 → 1,177.00) and B (services 535.00), nothing paid. */
+    const A = { ...INV_ROWS[0], debitedSatang: 10700, debitedVatSatang: 700 };
+    const noteDb = () => {
+      const common: Handler[] = [
+        [/SELECT invoiceId, amountSatang FROM acc_billing_items WHERE billingNoteId = \?/, () => [{ invoiceId: "A", amountSatang: 107000 }, { invoiceId: "B", amountSatang: 53500 }]],
+        [/SELECT id, docNo, status, issueDate, dueDate, isTaxInvoice, totalSatang, vatSatang, vatBaseSatang, paidSatang, creditedSatang, creditedVatSatang, debitedSatang, debitedVatSatang\s+FROM acc_documents WHERE id IN/, () => [A, INV_ROWS[1]]],
+        [/SELECT documentId, lineType, amountSatang FROM acc_document_lines/, () => LINES],
+      ];
+      vi.mocked(getAccDocument).mockResolvedValue(BN as never);
+      vi.mocked(query).mockImplementation(router([...common, [/SELECT whtPercent FROM companies/, () => [{ whtPercent: "3.00" }]]]) as never);
+      conn.query.mockImplementation(router([
+        [/SELECT status FROM acc_documents WHERE id = \? FOR UPDATE/, () => [{ status: "issued" }]],
+        ...common,
+        [/COALESCE\(SUM\(amountSatang\), 0\) AS paid/, () => [{ paid: 0 }]],
+        [/SELECT salesRecordId FROM acc_documents WHERE id = \?/, (p) => [{ salesRecordId: `sale-${p[0]}` }]],
+      ]));
+    };
+    const FULL = { ...PAY, amountSatang: 117700 + 53500, whtSatang: 0 };
+
+    it("takes what the invoices owe WITH the debit note — 1,177.00 + 535.00 — and spreads it, each receipt declaring the VAT left on it (A: 77.00)", async () => {
+      noteDb();
+      await recordBillingPayment("bn1", FULL, actor);
+      const [goods, services] = inserts("acc_documents");
+      expect([goods("totalSatang"), goods("vatSatang"), services("totalSatang"), services("vatSatang")]).toEqual([117700, 7700, 53500, 3500]);
+      expect(inserts("acc_payments").map((p) => [p("documentId"), p("amountSatang"), p("vatSatang")])).toEqual([["A", 117700, 7700], ["B", 53500, 3500]]);
+    });
+
+    it("refuses one satang more than they owe", async () => {
+      noteDb();
+      await expect(recordBillingPayment("bn1", { ...FULL, amountSatang: FULL.amountSatang + 1 }, actor)).rejects.toMatchObject({ status: 400 });
+      expect(withTransaction).not.toHaveBeenCalled();
     });
   });
 });

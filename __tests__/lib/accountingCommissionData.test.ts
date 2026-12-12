@@ -328,3 +328,52 @@ describe("commissionCostsFor — many POs' costs in one go (the Excel, the PDF)"
     expect(calls).toHaveLength(0);
   });
 });
+
+// v64 (the owner, 2026-12-11): a debit note is ADDED to the original invoice, so what the customer still owes counts
+// it — a PO whose invoice is paid in full but for an unpaid debit note is not paid in full, and its commission waits.
+// (Only what is OWED here; the debit note's own share of the PO's profit comes with the issuing step.)
+describe("commissionMonth — a debit note added to the PO's invoice", () => {
+  const debitedInvoice = (total: number, paid: number, o: { credited?: number; debited?: number } = {}) => ({
+    ...inv("A", total, paid, o.credited ?? 0),
+    debitedSatang: o.debited ?? 0,
+  });
+  const monthOf = async (invoices: Record<string, unknown>[]) => {
+    vi.mocked(query).mockImplementation(
+      route([
+        [/FROM acc_commission_rates/, () => []],
+        [/FROM acc_documents WHERE docType = 'SO' AND issueDate >= \?/, () => [po("A", "2026-11-03", "ford")]],
+        [/FROM acc_document_lines/, () => [line("A", 1, 1)]],
+        [/docType = 'INV' AND status = 'issued' AND salesOrderId IN/, () => invoices],
+        [/FROM sales_records sr/, () => [sale("a1", "A", "100000.00", "20000.00")]],
+        [/salesOrderId IS NULL/, () => [{ n: 0 }]],
+      ]) as never
+    );
+    return (await commissionMonth("2026-11"))!.rows[0];
+  };
+
+  it("reads each invoice's debit sum beside its credit sum", async () => {
+    await monthOf([]);
+    const read = calls.find((c) => /docType = 'INV' AND status = 'issued' AND salesOrderId IN/.test(c.sql))!;
+    expect(read.sql.split(/\sFROM\s/)[0]).toMatch(/creditedSatang,\s*debitedSatang/);
+  });
+
+  it("paid in full but for a debit note of 1,070.00: it still owes 1,070.00 — not paid in full, so awaiting payment", async () => {
+    const row = await monthOf([debitedInvoice(1_070_000, 1_070_000, { debited: 107_000 })]);
+    expect(row).toMatchObject({ owedSatang: 107_000, paidInFull: false, commissionStatus: "awaiting-payment" });
+  });
+
+  it("with a credit note too (535.00 off, 1,070.00 on, 10,000.00 paid): it owes 1,235.00", async () => {
+    const row = await monthOf([debitedInvoice(1_070_000, 1_000_000, { credited: 53_500, debited: 107_000 })]);
+    expect(row).toMatchObject({ owedSatang: 123_500, paidInFull: false });
+  });
+
+  it("once the debit note is paid too, the PO is paid in full again — payable", async () => {
+    const row = await monthOf([debitedInvoice(1_070_000, 1_177_000, { debited: 107_000 })]);
+    expect(row).toMatchObject({ owedSatang: 0, paidInFull: true, commissionStatus: "payable" });
+  });
+
+  it("an invoice with no debit note is as it was (the column absent from an old row = 0)", async () => {
+    const row = await monthOf([inv("A", 1_070_000, 1_070_000)]);
+    expect(row).toMatchObject({ owedSatang: 0, paidInFull: true, commissionStatus: "payable" });
+  });
+});

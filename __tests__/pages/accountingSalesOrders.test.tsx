@@ -665,6 +665,43 @@ describe("deposits on a customer PO", () => {
   });
 });
 
+// v64 (the owner, 2026-12-11): a debit note is ADDED to the original invoice — a delivery paid in full but for a debit note still owes.
+describe("the plan's 'receive on the invoice' link counts a delivery's debit notes", () => {
+  /** The one delivery: 866.70 (86,670 satang), as the plan's collected-on-the-invoices item would be received on. */
+  const delivery = (o: { paidSatang: number; creditedSatang?: number; debitedSatang?: number }) => ({
+    id: "inv1", docNo: "INV2026110001", status: "issued", source: "internal", issueDate: "2026-11-12", totalSatang: 86670, depositSatang: 0, creditedSatang: 0, ...o,
+  });
+  async function planWith(d: ReturnType<typeof delivery>) {
+    params = { id: "so1" };
+    override = (path, init) => {
+      if (path === "/api/accounting/sales-orders/so1" && !init?.method) return json({ ...DEPOSITED, deliveries: [d] });
+      if (path === "/api/accounting/sales-orders/so1/deposits" && !init?.method) return json(DEPOSIT_CONTEXT);
+      return undefined;
+    };
+    render(<SalesOrderPage />);
+    await screen.findByTestId("order-lines");
+    await screen.findByTestId("deposit-summary");
+    return within(screen.getByText("ส่วนที่เหลือ 70%").closest("li")!);
+  }
+
+  it("paid in full but for a debit note: the delivery still owes — 'รับเงินที่ INV…', not 'ส่งของ ▸'", async () => {
+    const item = await planWith(delivery({ paidSatang: 86670, debitedSatang: 10000 }));
+    expect(item.getByRole("link", { name: "รับเงินที่ INV2026110001" })).toHaveAttribute("href", "/accounting/invoices/inv1");
+    expect(item.queryByRole("link", { name: "ส่งของ ▸" })).not.toBeInTheDocument();
+  });
+
+  it("with a credit note too (200.00 off, 100.00 on): 866.70 − 200.00 + 100.00 = 766.70, so 666.70 paid still owes", async () => {
+    const item = await planWith(delivery({ paidSatang: 66670, creditedSatang: 20000, debitedSatang: 10000 }));
+    expect(item.getByRole("link", { name: "รับเงินที่ INV2026110001" })).toBeInTheDocument();
+  });
+
+  it("paid in full with no debit note (an answer without the field, as an older one) owes nothing — the link is 'ส่งของ ▸', as it was", async () => {
+    const item = await planWith(delivery({ paidSatang: 86670 }));
+    expect(item.queryByRole("link", { name: /รับเงินที่/ })).not.toBeInTheDocument();
+    expect(item.getByRole("link", { name: "ส่งของ ▸" })).toBeInTheDocument();
+  });
+});
+
 describe("a delivery deducting the deposit", () => {
   beforeEach(() => {
     search = new URLSearchParams("fromOrder=so1");

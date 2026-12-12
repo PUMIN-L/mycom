@@ -34,6 +34,8 @@ import {
   type TypedBillingState,
 } from "./billingRules";
 import { dueDateOf, type InvoiceInput } from "./invoiceRules";
+import { effectiveInvoice, owedSatang } from "./creditRules";
+import { netTotalSql, owingSql } from "./netTotal";
 import type { BillingInvoicePaper, PaperInvoiceIn, PaperLineIn } from "./billingPaperTotals";
 import { firstPaymentProblem, methodLabel, paymentProblems, receiptTitle, serviceBaseSatang, type PaymentInput } from "./paymentRules";
 import { assertBankAccountUsable, insertPaymentTx, insertReceiptTx, listPaymentsWhere, vatOnLivePayments, type AccPayment } from "./payments";
@@ -130,8 +132,8 @@ export async function openInvoicesFor(customer: { companyId: string; buyerName: 
   if (!byCompany && !name) return [];
   const owing = await run(
     null,
-    `SELECT id, docNo, issueDate, dueDate, creditDays, salespersonId, totalSatang, paidSatang, creditedSatang FROM acc_documents
-      WHERE docType = 'INV' AND status = 'issued' AND paidSatang + creditedSatang < totalSatang
+    `SELECT id, docNo, issueDate, dueDate, creditDays, salespersonId, totalSatang, paidSatang, creditedSatang, debitedSatang FROM acc_documents
+      WHERE docType = 'INV' AND status = 'issued' AND ${owingSql()}
         AND ${byCompany ? "companyId = ?" : "(companyId IS NULL OR companyId = '') AND LOWER(TRIM(buyerName)) = ?"}
       ORDER BY issueDate ASC, docNo ASC LIMIT 500`,
     [byCompany ? customer.companyId : name]
@@ -143,7 +145,7 @@ export async function openInvoicesFor(customer: { companyId: string; buyerName: 
     const items = await run(
       null,
       `SELECT bi.invoiceId, bi.amountSatang, i.id, i.docNo, i.status, i.issueDate, i.dueDate, i.creditDays, i.salespersonId, i.companyId, i.buyerName,
-              i.totalSatang, i.paidSatang, i.creditedSatang
+              i.totalSatang, i.paidSatang, i.creditedSatang, i.debitedSatang
          FROM acc_billing_items bi JOIN acc_documents i ON i.id = bi.invoiceId
         WHERE bi.billingNoteId = ? ORDER BY bi.sortOrder ASC`,
       [forNoteId]
@@ -181,7 +183,7 @@ export async function openInvoicesFor(customer: { companyId: string; buyerName: 
     dueDate: strOrNull(r.dueDate),
     totalSatang: num(r.totalSatang),
     paidSatang: num(r.paidSatang),
-    outstandingSatang: Math.max(0, num(r.totalSatang) - num(r.creditedSatang) - num(r.paidSatang)),
+    outstandingSatang: owingOf(r),
     creditDays: num(r.creditDays),
     salespersonId: str(r.salespersonId),
     billedOn: billed.get(String(r.id)) ?? [],
@@ -193,8 +195,12 @@ export async function openInvoicesFor(customer: { companyId: string; buyerName: 
 
 const sameName = (a: unknown, b: unknown) => str(a).trim().toLowerCase() === str(b).trim().toLowerCase();
 
-/** What an invoice owes right now: its total less its credit notes and what was paid. */
-const owingOf = (r: RowDataPacket) => num(r.totalSatang) - num(r.creditedSatang) - num(r.paidSatang);
+/**
+ * What an invoice owes right now: its total less its credit notes, plus its debit notes (v64), less what was paid —
+ * never below 0. The row must carry `creditedSatang` and `debitedSatang` (a column a row lacks counts as 0).
+ */
+const owingOf = (r: RowDataPacket) =>
+  owedSatang({ totalSatang: num(r.totalSatang), creditedSatang: num(r.creditedSatang), debitedSatang: num(r.debitedSatang), paidSatang: num(r.paidSatang) });
 
 /**
  * The invoices a note is made of, locked (one statement) and checked: each must be
@@ -210,7 +216,7 @@ async function lockedInvoicesFor(
   const rows = await run(
     conn,
     `SELECT id, docType, status, docNo, issueDate, companyId, customerId, salespersonId, buyerName, buyerAddress, buyerTaxId, buyerBranch,
-            vatRate, totalSatang, paidSatang, creditedSatang
+            vatRate, totalSatang, paidSatang, creditedSatang, debitedSatang
        FROM acc_documents WHERE id IN (${marks(input.invoiceIds.length)}) FOR UPDATE`,
     input.invoiceIds
   );
@@ -219,7 +225,8 @@ async function lockedInvoicesFor(
     const r = byId.get(invoiceId);
     if (!r || r.docType !== "INV") throw new ApiError(404, "ไม่พบใบแจ้งหนี้บางใบ — กรุณาเปิดหน้านี้ใหม่");
     if (r.status !== "issued") throw new ApiError(409, `ใบแจ้งหนี้ ${str(r.docNo) || "ร่าง"} ยังไม่ได้ออกหรือถูกยกเลิกแล้ว`);
-    if (!kept.has(invoiceId) && num(r.paidSatang) + num(r.creditedSatang) >= num(r.totalSatang)) throw new ApiError(409, `ใบแจ้งหนี้ ${str(r.docNo)} ชำระครบแล้ว`);
+    // Paid up = owing nothing now (a debit note added to it that is unpaid keeps it owing).
+    if (!kept.has(invoiceId) && owingOf(r) <= 0) throw new ApiError(409, `ใบแจ้งหนี้ ${str(r.docNo)} ชำระครบแล้ว`);
     const ours = input.companyId ? str(r.companyId) === input.companyId : !str(r.companyId) && sameName(r.buyerName, input.buyerName);
     if (!ours) throw new ApiError(400, `ใบแจ้งหนี้ ${str(r.docNo)} เป็นของลูกค้ารายอื่น — ใบวางบิลหนึ่งใบเป็นของลูกค้ารายเดียว`);
     return r;
@@ -463,7 +470,7 @@ export interface MadeInvoice {
   /** null while it is a draft. */
   docNo: string | null;
   status: "draft" | "issued";
-  /** What it comes to now — its credit notes taken off. */
+  /** What it comes to now — its credit notes taken off, its debit notes added. */
   totalSatang: number;
   paidSatang: number;
   /** What it still owes — nothing while it is a draft. */
@@ -478,12 +485,13 @@ export interface MadeInvoice {
 async function madeInvoiceOf(conn: Exec, noteId: string): Promise<MadeInvoice | null> {
   const [r] = await run(
     conn,
-    `SELECT id, docNo, status, totalSatang, creditedSatang, paidSatang FROM acc_documents WHERE relatedDocId = ? AND docType = 'INV' AND status <> 'void' ORDER BY createdAt DESC LIMIT 1${conn ? " FOR UPDATE" : ""}`,
+    `SELECT id, docNo, status, totalSatang, creditedSatang, debitedSatang, paidSatang FROM acc_documents WHERE relatedDocId = ? AND docType = 'INV' AND status <> 'void' ORDER BY createdAt DESC LIMIT 1${conn ? " FOR UPDATE" : ""}`,
     [noteId]
   );
   if (!r) return null;
   const issued = r.status === "issued";
-  const total = num(r.totalSatang) - num(r.creditedSatang);
+  // What it comes to now: its credit notes taken off, its debit notes (v64) added.
+  const total = num(r.totalSatang) - num(r.creditedSatang) + num(r.debitedSatang);
   const paid = num(r.paidSatang);
   return { id: String(r.id), docNo: strOrNull(r.docNo), status: issued ? "issued" : "draft", totalSatang: total, paidSatang: paid, outstandingSatang: issued ? Math.max(0, total - paid) : 0 };
 }
@@ -764,7 +772,7 @@ async function itemsOf(noteIds: string[]) {
   if (noteIds.length === 0) return new Map<string, { invoiceId: string; billedSatang: number; totalSatang: number; paidSatang: number; status: string }[]>();
   const rows = await run(
     null,
-    `SELECT bi.billingNoteId, bi.invoiceId, bi.amountSatang, i.totalSatang - i.creditedSatang AS totalSatang, i.paidSatang, i.status
+    `SELECT bi.billingNoteId, bi.invoiceId, bi.amountSatang, ${netTotalSql("i.")} AS totalSatang, i.paidSatang, i.status
        FROM acc_billing_items bi JOIN acc_documents i ON i.id = bi.invoiceId
       WHERE bi.billingNoteId IN (${marks(noteIds.length)}) ORDER BY bi.sortOrder ASC`,
     noteIds
@@ -817,7 +825,7 @@ export async function listBillingNotes(opts: { from?: string; to?: string; q?: s
   if (typedIds.length > 0) {
     const made = await run(
       null,
-      `SELECT relatedDocId, totalSatang - creditedSatang AS totalSatang, paidSatang FROM acc_documents WHERE docType = 'INV' AND status = 'issued' AND relatedDocId IN (${marks(typedIds.length)})`,
+      `SELECT relatedDocId, ${netTotalSql()} AS totalSatang, paidSatang FROM acc_documents WHERE docType = 'INV' AND status = 'issued' AND relatedDocId IN (${marks(typedIds.length)})`,
       typedIds
     );
     for (const m of made) issuedOf.set(String(m.relatedDocId), { totalSatang: num(m.totalSatang), paidSatang: num(m.paidSatang) });
@@ -845,7 +853,7 @@ export async function listBillingNotes(opts: { from?: string; to?: string; q?: s
   });
 }
 
-/** A billed invoice as the payment side sees it — its totals NET of its credit notes. */
+/** A billed invoice as the payment side sees it — its totals NET of its credit notes and its debit notes (v64). */
 export interface BillingNoteInvoiceCore extends BilledInvoice {
   docNo: string | null;
   issueDate: string;
@@ -889,7 +897,7 @@ async function billedInvoices(conn: Exec, noteId: string): Promise<BillingNoteIn
   const ids = items.map((r) => String(r.invoiceId));
   const rows = await run(
     conn,
-    `SELECT id, docNo, status, issueDate, dueDate, isTaxInvoice, totalSatang, vatSatang, vatBaseSatang, paidSatang, creditedSatang, creditedVatSatang
+    `SELECT id, docNo, status, issueDate, dueDate, isTaxInvoice, totalSatang, vatSatang, vatBaseSatang, paidSatang, creditedSatang, creditedVatSatang, debitedSatang, debitedVatSatang
        FROM acc_documents WHERE id IN (${marks(ids.length)})${conn ? " FOR UPDATE" : ""}`,
     ids
   );
@@ -900,11 +908,19 @@ async function billedInvoices(conn: Exec, noteId: string): Promise<BillingNoteIn
   return items.flatMap((it) => {
     const r = byId.get(String(it.invoiceId));
     if (!r) return [];
-    // What it comes to now: its credit notes taken off (step 8).
-    const total = num(r.totalSatang) - num(r.creditedSatang);
+    // What it comes to now: its credit notes taken off (step 8), its debit notes added (v64) — total and VAT.
+    const net = effectiveInvoice({
+      totalSatang: num(r.totalSatang),
+      vatSatang: num(r.vatSatang),
+      creditedSatang: num(r.creditedSatang),
+      creditedVatSatang: num(r.creditedVatSatang),
+      debitedSatang: num(r.debitedSatang),
+      debitedVatSatang: num(r.debitedVatSatang),
+    });
+    const total = net.totalSatang;
     const paid = num(r.paidSatang);
-    // Its services shrink with it, in proportion — as its own payment dialog sees them — or
-    // the withholding worked out on what is left would count services no longer there.
+    // Its services shrink (a credit note) or grow (a debit note) with it, in proportion — as its own payment dialog sees
+    // them — or the withholding worked out on what it comes to now would count services no longer there, or miss new ones.
     const services = serviceBaseSatang({ vatBaseSatang: num(r.vatBaseSatang), lines: linesOf.get(String(r.id)) ?? [] });
     const serviceBase = total !== num(r.totalSatang) && num(r.totalSatang) > 0 ? mulDivRound([services, Math.max(0, total)], num(r.totalSatang)) : services;
     return [
@@ -916,7 +932,7 @@ async function billedInvoices(conn: Exec, noteId: string): Promise<BillingNoteIn
         dueDate: strOrNull(r.dueDate),
         billedSatang: num(it.amountSatang),
         totalSatang: total,
-        vatSatang: num(r.vatSatang) - num(r.creditedVatSatang),
+        vatSatang: net.vatSatang,
         paidSatang: paid,
         vatPaidSatang: 0,
         outstandingSatang: r.status === "issued" ? Math.max(0, total - paid) : 0,
@@ -936,7 +952,7 @@ async function paperOf(invoiceIds: string[]): Promise<Map<string, BillingInvoice
   if (invoiceIds.length === 0) return out;
   const docs = await run(
     null,
-    `SELECT id, priceMode, vatRate, discountSatang, depositSatang, vatBaseSatang, vatSatang, totalSatang, creditedSatang FROM acc_documents WHERE id IN (${marks(invoiceIds.length)})`,
+    `SELECT id, priceMode, vatRate, discountSatang, depositSatang, vatBaseSatang, vatSatang, totalSatang, creditedSatang, debitedSatang FROM acc_documents WHERE id IN (${marks(invoiceIds.length)})`,
     invoiceIds
   );
   const lines = await run(
@@ -964,6 +980,7 @@ async function paperOf(invoiceIds: string[]): Promise<Map<string, BillingInvoice
       vatSatang: num(d.vatSatang),
       totalSatang: num(d.totalSatang),
       creditedSatang: num(d.creditedSatang),
+      debitedSatang: num(d.debitedSatang),
       lines: linesOf.get(String(d.id)) ?? [],
     });
   }

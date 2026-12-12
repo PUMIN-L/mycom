@@ -117,6 +117,30 @@ describe("the invoice list", () => {
     expect(table().getByText("บริษัท ร่าง จำกัด").nextElementSibling).toBeNull();
   });
 
+  // v64 (the owner, 2026-12-11): a debit note is ADDED to the original invoice — paid in full but for it, the invoice is not "paid".
+  it("an invoice paid in full but for a debit note is ชำระบางส่วน, not เก็บเงินแล้ว — and one with nothing added is เก็บเงินแล้ว", async () => {
+    const settled = { id: "d4", docNo: "INV2026110040", status: "issued", source: "internal", isTaxInvoice: true, issueDate: "2026-11-06", dueDate: "2026-12-06", buyerName: "บริษัท เอ จำกัด", projectName: "", customerPoNo: "", totalSatang: 1070000, paidSatang: 1070000 };
+    override = (path) =>
+      path === "/api/accounting/documents"
+        ? json([{ ...settled, debitedSatang: 107000 }, { ...settled, id: "d5", docNo: "INV2026110041", debitedSatang: 0 }, { ...settled, id: "d6", docNo: "INV2026110042" }])
+        : undefined;
+    await loaded();
+    const rowOf = (no: string) => within(table().getByText(no).closest("tr")!);
+    expect(rowOf("INV2026110040").getByText("ชำระบางส่วน")).toBeInTheDocument();
+    expect(rowOf("INV2026110041").getByText("เก็บเงินแล้ว")).toBeInTheDocument();
+    // An answer without the field (an older one) is read as no debit note.
+    expect(rowOf("INV2026110042").getByText("เก็บเงินแล้ว")).toBeInTheDocument();
+  });
+
+  it("with a credit note too: 10,700.00 − 535.00 + 1,070.00, paid 10,235.00, is ชำระบางส่วน; paid 11,235.00 it is เก็บเงินแล้ว", async () => {
+    const base = { id: "d4", docNo: "INV2026110040", status: "issued", source: "internal", isTaxInvoice: true, issueDate: "2026-11-06", dueDate: "2026-12-06", buyerName: "บริษัท เอ จำกัด", projectName: "", customerPoNo: "", totalSatang: 1070000, creditedSatang: 53500, debitedSatang: 107000 };
+    override = (path) =>
+      path === "/api/accounting/documents" ? json([{ ...base, paidSatang: 1023500 }, { ...base, id: "d5", docNo: "INV2026110041", paidSatang: 1123500 }]) : undefined;
+    await loaded();
+    expect(within(table().getByText("INV2026110040").closest("tr")!).getByText("ชำระบางส่วน")).toBeInTheDocument();
+    expect(within(table().getByText("INV2026110041").closest("tr")!).getByText("เก็บเงินแล้ว")).toBeInTheDocument();
+  });
+
   it("shows what is owed and overdue across every invoice", async () => {
     await loaded();
     const cards = within(screen.getByTestId("invoice-summary"));

@@ -2630,7 +2630,7 @@ see "The old /billing is removed" below). Files:
     INV 404, issued 409, the customer's 400). **Items**: an invoice already on the
     note keeps the amount it was billed at and need not still owe (it may have
     been paid directly since); a NEW one must still owe (409) and is billed at what
-    it owes now (total − credited − paid); the rows are deleted and re-inserted
+    it owes now (total − credited + debited − paid); the rows are deleted and re-inserted
     in the order given (`sortOrder` 0..n), `totalSatang` is their sum, and the buyer
     snapshot (customer, address, tax ID with the companies-record fallback, branch,
     VAT rate) is re-taken from the LATEST invoice of the new set (`buyerSnapshotOf`,
@@ -2744,7 +2744,8 @@ see "The old /billing is removed" below). Files:
     (`creditedSatang` / `creditedVatSatang`, v54) — a cache with ONE writer,
     `recomputeCreditedTx`, a full re-sum like `paidSatang` (issue, void and
     delete of a CN all call it, under the invoice's lock). Everything that asks
-    what an invoice owes takes it off: **owed = total − credited − paid**
+    what an invoice owes takes it off: **owed = total − credited + debited − paid**
+    (`debited` is the debit notes' sum, v64 — see the debit-notes paragraph below)
     (`owedSatang`; receivables, the summary cards, the invoice list's status,
     billing notes, the PO page). Its payments see the invoice as
     `effectiveInvoice` (total and VAT less what was credited), so the receipt
@@ -2793,9 +2794,13 @@ see "The old /billing is removed" below). Files:
     (`creditNoteProblems`: what is left to credit is total − credited + **debited**; read under the invoice's lock
     in `issueCreditNote`) count the debit notes, `effectiveInvoice` and `refundDueSatang` take them into account,
     `displayStatusOf` is "paid" only when paid + credited ≥ total + debited, and the billing note's paper has a row
-    **บวกเพิ่มหนี้** after หักลดหนี้ (`BillingInvoicePaper.debitedSatang?`, absent = 0). **Still to come (steps 3.1b
-    onward)**: every other place that works out what an invoice owes (receivables, the summary cards, the lists, the
-    PO page, payments, the dashboard), issuing / voiding / deleting a debit note, its pages and its paper.
+    **บวกเพิ่มหนี้** after หักลดหนี้ (`BillingInvoicePaper.debitedSatang?`, absent = 0). **Every place that works out what an
+    invoice owes / comes to / whether it is paid now counts the debit notes** (step 3.1b: the billing notes, payments and
+    receivables, the documents summary, the CRM billing-date alert, the commission's owed figure, the PO's deliveries, the
+    invoice pages — SQL through `netTotal.ts`, code through `owedSatang` / `effectiveInvoice` / `displayStatusOf`) — the
+    accountant's Excel follows with the paper step; `DN` is also one of the number shapes an outside document may not
+    take (`INTERNAL_NUMBER`). **Still to come (steps 3.2 onward)**: issuing / voiding / deleting a debit note, its pages and
+    its paper, the dashboard sale, and the debit note's own lines in the withholding's service base.
 - **The accountant's Excel (step 9, no schema change)** — page
   [`app/accounting/export/`](./app/accounting/export/page.tsx) (tab "Excel
   นักบัญชี"), `POST /api/accounting/export` { month, password }; the rows are

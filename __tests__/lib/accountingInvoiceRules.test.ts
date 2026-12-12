@@ -233,6 +233,14 @@ describe("externalProblems / cleanExternalFields", () => {
     expect(externalProblems({ ...ok, docNo: "INV-2026110001" }, 0).docNo).toBeUndefined();
   });
 
+  it("refuses a number shaped like a debit note's (DN, v64) as it does INV…, RE…, BN… and CN… — and still lets DN-… through", () => {
+    for (const own of ["INV2026120001", "RE2026120001", "BN2026120001", "CN2026120001", "DN2026120001"]) {
+      expect(externalProblems({ ...ok, docNo: own }, 0).docNo).toContain("รูปแบบเดียวกับเลขที่ระบบออกเอง");
+    }
+    expect(externalProblems({ ...ok, docNo: "DN-2026120001" }, 0).docNo).toBeUndefined();
+    expect(externalProblems({ ...ok, docNo: "DN202612001" }, 0).docNo).toBeUndefined();
+  });
+
   it("takes the VAT as printed within a baht of the system's, and refuses more (a typo)", () => {
     expect(externalProblems({ ...ok, vatSatangOverride: 406003 }, 406000)).toEqual({});
     expect(externalProblems({ ...ok, vatSatangOverride: 406100 }, 406000)).toEqual({});

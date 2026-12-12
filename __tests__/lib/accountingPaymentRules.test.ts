@@ -95,6 +95,13 @@ describe("paymentProblems", () => {
     expect(paymentProblems(payment({ externalReceiptNo: "เล่ม 3 เลขที่ 45" }), ctx).externalReceiptNo).toBeUndefined();
   });
 
+  it("refuses an outside receipt number shaped like a debit note's (DN, v64) as it does INV…, RE…, BN… and CN…", () => {
+    for (const own of ["INV2026120001", "RE2026120001", "BN2026120001", "CN2026120001", "DN2026120001"]) {
+      expect(paymentProblems(payment({ externalReceiptNo: own }), ctx).externalReceiptNo).toMatch(/รูปแบบเดียวกับเลขที่ระบบออกเอง/);
+    }
+    expect(paymentProblems(payment({ externalReceiptNo: "DN-2026120001" }), ctx).externalReceiptNo).toBeUndefined();
+  });
+
   it("names the first problem in the dialog's order", () => {
     expect(firstPaymentProblem(paymentProblems(payment({ paidDate: "", amountSatang: 0 }), ctx))).toBe("กรุณาเลือกวันที่รับเงิน");
     expect(firstPaymentProblem({})).toBeNull();

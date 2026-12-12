@@ -3,6 +3,7 @@ import type { RowDataPacket, ResultSetHeader } from "mysql2";
 import { sanitizePlainText } from "./sanitizeHtml";
 import { bangkokDateString } from "./dateFormat";
 import { isAccountingEnabled } from "./accounting/flags";
+import { netTotalSql, owingSql } from "./accounting/netTotal";
 import type {
   CustomerEquipment,
   ServiceSchedule,
@@ -1314,8 +1315,9 @@ export async function getAlerts(
 /**
  * "วางบิล" (v56, the owner, 2026-11-23): the invoices whose วันวางบิล is
  * BILLING_REMINDER_LEAD_DAYS away or already past, still owed (total less
- * credit notes less payments), not yet on an ISSUED billing note — the same
- * rule `billingNotesOf` reads — and not snoozed. Nothing closes one but
+ * credit notes, plus debit notes — v64, `netTotal.ts` — less payments), not yet
+ * on an ISSUED billing note — the same rule `billingNotesOf` reads — and not
+ * snoozed. Nothing closes one but
  * billing, payment or cancelling, so the list is capped and the true count
  * travels separately. While the accounting module is switched off nothing is
  * asked of its tables.
@@ -1328,12 +1330,12 @@ async function billingDueAlerts(nowIso: string): Promise<{ billingDue: BillingDu
      LEFT JOIN alert_snoozes sno ON sno.alertType = 'billing_date' AND sno.referenceId = d.id
      WHERE d.docType = 'INV' AND d.status = 'issued'
        AND d.billingDate IS NOT NULL AND d.billingDate <= ?
-       AND d.paidSatang + d.creditedSatang < d.totalSatang
+       AND ${owingSql("d.")}
        AND NOT EXISTS (SELECT 1 FROM acc_billing_items bi JOIN acc_documents bn ON bn.id = bi.billingNoteId WHERE bi.invoiceId = d.id AND bn.status = 'issued')
        AND (sno.snoozeUntil IS NULL OR sno.snoozeUntil <= ?)`;
   const [rows] = await query<RowDataPacket[]>(
     `SELECT d.id, d.docNo, d.buyerName, d.companyId, d.billingDate,
-            (d.totalSatang - d.creditedSatang - d.paidSatang) AS owed
+            (${netTotalSql("d.")} - d.paidSatang) AS owed
      ${FROM}
      ORDER BY d.billingDate ASC LIMIT ${ALERT_LIST_DISPLAY_LIMIT}`,
     [cutoff, nowIso]

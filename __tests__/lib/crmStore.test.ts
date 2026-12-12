@@ -31,6 +31,7 @@ import {
   declineWarrantyRenewal,
 } from '@/app/lib/crmStore';
 import { ALERT_LIST_DISPLAY_LIMIT } from '@/app/lib/alertThresholds';
+import { netTotalSql, owingSql } from '@/app/lib/accounting/netTotal';
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -2583,7 +2584,7 @@ describe('getAlerts — วางบิล', () => {
     const sql = String(list[0]).replace(/\s+/g, ' ');
     expect(sql).toContain("d.docType = 'INV' AND d.status = 'issued'");
     expect(sql).toContain('d.billingDate IS NOT NULL AND d.billingDate <= ?');
-    expect(sql).toContain('d.paidSatang + d.creditedSatang < d.totalSatang');
+    expect(sql).toContain(owingSql('d.'));
     expect(sql).toContain(
       "NOT EXISTS (SELECT 1 FROM acc_billing_items bi JOIN acc_documents bn ON bn.id = bi.billingNoteId WHERE bi.invoiceId = d.id AND bn.status = 'issued')"
     );
@@ -2612,6 +2613,22 @@ describe('getAlerts — วางบิล', () => {
       { id: 'd3', docNo: 'INV2026110033', buyerName: 'บริษัท เอ จำกัด', companyId: 'co1', billingDate: '2026-11-25', owedSatang: 2033000 },
     ]);
     expect(alerts.billingDueTotal).toBe(143);
+  });
+
+  // v64 (the owner, 2026-12-11): a debit note is ADDED to the original invoice, as a credit note is taken off it.
+  it('works out what is owed by the ONE net form — credit notes off, debit notes on: an invoice paid in full but for an unpaid debit note still asks for วางบิล, owing the debit note', async () => {
+    topQuery.mockResolvedValue([[]]);
+    await getAlerts();
+    const list = billingCalls().find(([s]) => !/COUNT\(\*\)/.test(String(s)))!;
+    const sql = String(list[0]).replace(/\s+/g, ' ');
+    // The filter and the figure both come from netTotal.ts — no hand-written "total less credit".
+    expect(sql).toContain(owingSql('d.'));
+    expect(sql).toContain(`${netTotalSql('d.')} - d.paidSatang`);
+    expect(sql).not.toContain('d.paidSatang + d.creditedSatang');
+    expect(sql).not.toContain('d.totalSatang - d.creditedSatang - d.paidSatang');
+    // The counting twin shares the same rule, so the total and the list never disagree.
+    const count = billingCalls().find(([s]) => /COUNT\(\*\)/.test(String(s)))!;
+    expect(String(count[0]).replace(/\s+/g, ' ')).toContain(owingSql('d.'));
   });
 
   it('asks nothing of the accounting tables while the module is switched off', async () => {

@@ -53,7 +53,7 @@ export interface PaymentInput {
 
 export const PAYMENT_LIMITS = { cert50Note: 255, externalReceiptNo: 60, note: 500, whtPercentMax: 15, voidReason: 300 } as const;
 
-const INTERNAL_NUMBER = /^(INV|RE|BN|CN)\d{10}$/;
+const INTERNAL_NUMBER = /^(INV|RE|BN|CN|DN)\d{10}$/;
 
 const text = (v: unknown, max: number) => (typeof v === "string" || typeof v === "number" ? String(v).trim().slice(0, max) : "");
 const int = (v: unknown, fallback: number) => {

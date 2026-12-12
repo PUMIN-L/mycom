@@ -34,6 +34,9 @@ type LoadedDocument = EditorDocument &
     paidSatang: number;
     /** What its issued credit notes took off it (step 8). */
     creditedSatang?: number;
+    /** What its issued debit notes added to it, VAT included and its VAT (v64) — absent from an older answer = 0. */
+    debitedSatang?: number;
+    debitedVatSatang?: number;
     voidReason?: string | null;
     salesRecordId: string | null;
     issuedAt: string | null;
@@ -393,16 +396,18 @@ function IssuedView({
   const [auditKey, setAuditKey] = useState(0);
   const payments = useInvoicePayments(doc.id);
   const status = displayStatusOf(doc, bangkokDateString(new Date()));
-  // What it owes now: its credit notes taken off (step 8).
+  // What it owes now: its credit notes taken off (step 8), its debit notes added (v64).
   const outstanding = owedSatang(doc);
   const credited = doc.creditedSatang ?? 0;
+  const debited = doc.debitedSatang ?? 0;
   const [dialog, setDialog] = useState<"void" | "refund" | null>(null);
   // Offered only when the server would allow it: voiding needs no live payment,
   // credit note or open billing note; crediting needs value left (and, when it
-  // is not the tax invoice, something still owed).
+  // is not the tax invoice, something still owed). What is left to credit is total − credited + debited — a debit note's
+  // value can be credited too.
   const livePayments = payments.state.status === "ok" ? payments.state.payments.some((p) => !p.voidedAt) : true;
   const voidBlocked = livePayments || credit.creditNotes.some((c) => c.status === "issued") || billingNotes.length > 0;
-  const canCredit = doc.totalSatang - credited > 0 && (doc.isTaxInvoice || outstanding > 0);
+  const canCredit = doc.totalSatang - credited + debited > 0 && (doc.isTaxInvoice || outstanding > 0);
 
   // The history again whenever the document or its payments change.
   useEffect(() => {

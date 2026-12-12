@@ -31,6 +31,8 @@ interface Row {
   paidSatang: number;
   /** What its credit notes took off it — counts as settled in its status (step 8). */
   creditedSatang?: number;
+  /** What its debit notes added to it — it is not paid until that is paid too (v64); absent from an older answer = 0. */
+  debitedSatang?: number;
   /** An issued billing note carries it — absent from an older answer (= not billed). */
   onBillingNote?: boolean;
   /** Its items' names, in their order — absent from an older answer. */

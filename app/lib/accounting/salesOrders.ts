@@ -420,6 +420,8 @@ export interface OrderDelivery {
   paidSatang: number;
   /** What its credit notes took off it (step 8). */
   creditedSatang: number;
+  /** What its debit notes added to it (v64) — the PO page counts it as still owed until it is paid. */
+  debitedSatang: number;
   /** The PO's deposit it deducts, ex VAT. */
   depositSatang: number;
 }
@@ -460,7 +462,7 @@ export async function salesOrderDetail(id: string, today: string = bangkokDateSt
   if (!order || order.docType !== "SO") return null;
   const invoiceRows = await run(
     null,
-    "SELECT id, docNo, status, source, issueDate, totalSatang, paidSatang, creditedSatang, discountSatang, depositSatang FROM acc_documents WHERE salesOrderId = ? AND docType = 'INV' ORDER BY issueDate ASC, createdAt ASC",
+    "SELECT id, docNo, status, source, issueDate, totalSatang, paidSatang, creditedSatang, debitedSatang, discountSatang, depositSatang FROM acc_documents WHERE salesOrderId = ? AND docType = 'INV' ORDER BY issueDate ASC, createdAt ASC",
     [id]
   );
   const issued = invoiceRows.filter((r) => r.status === "issued");
@@ -497,6 +499,7 @@ export async function salesOrderDetail(id: string, today: string = bangkokDateSt
       totalSatang: num(r.totalSatang),
       paidSatang: num(r.paidSatang),
       creditedSatang: num(r.creditedSatang),
+      debitedSatang: num(r.debitedSatang),
       depositSatang: num(r.depositSatang),
     })),
     invoicedLineDiscounts,

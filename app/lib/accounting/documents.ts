@@ -13,6 +13,7 @@ import { recomputePaidSatang, syncSaleReceiptRef } from "./paymentLedger";
 import { checkDeliveryTx, draftDeliveryProblem, lockOrderTx, recomputeDeliveredTx } from "./orderDelivery";
 import { assertDepositNotDeductedTx } from "./depositLedger";
 import { recomputeCreditedTx } from "./creditLedger";
+import { netTotalSql, owingSql } from "./netTotal";
 import { getSellerProfile, getVatRate } from "./settings";
 import { allocateProportionally, computeTotals, formatSatang, lineAmountSatang, satangToBaht, withVatOverride, type DocTotals } from "./money";
 import {
@@ -390,13 +391,14 @@ export interface DocumentSummary {
 
 /** What is still owed across every issued invoice (whatever the list's filter), and what was issued in [monthStart, monthEnd). */
 export async function documentSummary(today: string, monthStart: string, monthEnd: string): Promise<DocumentSummary> {
-  // What is owed takes the credit notes off (step 8).
-  const owed = "status = 'issued' AND paidSatang + creditedSatang < totalSatang";
+  // What is owed takes the credit notes off (step 8) and adds the debit notes (v64) — netTotal.ts, the one form.
+  const owed = `status = 'issued' AND ${owingSql()}`;
+  const left = `${netTotalSql()} - paidSatang`;
   const [rows] = await query<RowDataPacket[]>(
     `SELECT
-       COALESCE(SUM(CASE WHEN ${owed} THEN totalSatang - creditedSatang - paidSatang END), 0) AS outstanding,
+       COALESCE(SUM(CASE WHEN ${owed} THEN ${left} END), 0) AS outstanding,
        COALESCE(SUM(CASE WHEN ${owed} THEN 1 ELSE 0 END), 0) AS outstandingCount,
-       COALESCE(SUM(CASE WHEN ${owed} AND dueDate IS NOT NULL AND dueDate < ? THEN totalSatang - creditedSatang - paidSatang END), 0) AS overdue,
+       COALESCE(SUM(CASE WHEN ${owed} AND dueDate IS NOT NULL AND dueDate < ? THEN ${left} END), 0) AS overdue,
        COALESCE(SUM(CASE WHEN ${owed} AND dueDate IS NOT NULL AND dueDate < ? THEN 1 ELSE 0 END), 0) AS overdueCount,
        COALESCE(SUM(CASE WHEN status = 'issued' AND issueDate >= ? AND issueDate < ? THEN totalSatang END), 0) AS issuedInMonth
      FROM acc_documents WHERE docType = 'INV'`,

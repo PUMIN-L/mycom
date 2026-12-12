@@ -116,7 +116,7 @@ export async function commissionMonth(month: string): Promise<CommissionMonth | 
   const linesOf = groupBy(await rows(`SELECT documentId, qty, deliveredQty FROM acc_document_lines WHERE documentId IN (${marks(ids.length)})`, ids), "documentId");
   const invoicesOf = groupBy(
     await rows(
-      `SELECT salesOrderId, totalSatang, paidSatang, creditedSatang FROM acc_documents WHERE docType = 'INV' AND status = 'issued' AND salesOrderId IN (${marks(ids.length)})`,
+      `SELECT salesOrderId, totalSatang, paidSatang, creditedSatang, debitedSatang FROM acc_documents WHERE docType = 'INV' AND status = 'issued' AND salesOrderId IN (${marks(ids.length)})`,
       ids
     ),
     "salesOrderId"
@@ -161,8 +161,10 @@ export async function commissionMonth(month: string): Promise<CommissionMonth | 
     if (status === "void" && !delivered && !payoutOf.has(id)) continue;
     const orderStatus = orderStatusOf({ status, lines });
     const complete = orderStatus === "complete" || (status === "void" && delivered);
+    // What each invoice still owes — its credit notes off, its debit notes (v64) on. (The debit note's own share of the
+    // PO's profit comes with the issuing step; only what is OWED is counted here.)
     const invoices = (invoicesOf.get(id) ?? []).map((i) =>
-      owedSatang({ totalSatang: num(i.totalSatang), creditedSatang: num(i.creditedSatang), paidSatang: num(i.paidSatang) })
+      owedSatang({ totalSatang: num(i.totalSatang), creditedSatang: num(i.creditedSatang), debitedSatang: num(i.debitedSatang), paidSatang: num(i.paidSatang) })
     );
     const sales = salesOf.get(id) ?? [];
     let salesSatang = 0;

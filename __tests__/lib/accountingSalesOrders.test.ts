@@ -370,6 +370,21 @@ describe("salesOrderDetail", () => {
       { id: "i2", label: "ส่งของ 70%", stage: "invoice", amountSatang: 7490000, dueDate: "2026-11-15", receivedSatang: 5000000, status: "partial", late: true },
     ]);
   });
+
+  // v64 (the owner, 2026-12-11): a debit note is ADDED to the original invoice — the PO page needs it to say what still owes.
+  it("each delivery carries what its debit notes added (a number — BIGINT comes as a string — 0 when there is none), read in the SELECT beside the credit sum", async () => {
+    vi.mocked(query).mockImplementation(router([
+      ...stored(),
+      [/FROM acc_documents WHERE salesOrderId = \? AND docType = 'INV'/, () => [
+        { id: "inv1", docNo: "INV2026110001", status: "issued", source: "internal", issueDate: "2026-11-12", totalSatang: 1070000, paidSatang: 1070000, creditedSatang: "0", debitedSatang: "107000", discountSatang: 0, depositSatang: 0 },
+        { id: "inv2", docNo: "INV2026110002", status: "issued", source: "internal", issueDate: "2026-11-13", totalSatang: 535000, paidSatang: 0, creditedSatang: 0, discountSatang: 0, depositSatang: 0 },
+      ]],
+    ]) as never);
+    const detail = (await salesOrderDetail("so1"))!;
+    expect(detail.deliveries.map((d) => [d.id, d.creditedSatang, d.debitedSatang])).toEqual([["inv1", 0, 107000], ["inv2", 0, 0]]);
+    const read = vi.mocked(query).mock.calls.map(([sql]) => String(sql)).find((sql) => /FROM acc_documents WHERE salesOrderId = \? AND docType = 'INV'/.test(sql))!;
+    expect(read.split(/\sFROM\s/)[0]).toMatch(/creditedSatang,\s*debitedSatang/);
+  });
 });
 
 describe("saveSalesOrderPlan", () => {

@@ -625,6 +625,46 @@ describe("an invoice a credit note lowered", () => {
   });
 });
 
+// v64 (the owner, 2026-12-11): a debit note is ADDED to the original invoice, as a credit note is taken off it.
+describe("an invoice a debit note was added to", () => {
+  beforeEach(() => {
+    params = { id: "inv1" };
+  });
+  const withDocument = (document: Record<string, unknown>, credit = { creditNotes: [], refundDueSatang: 0 }) => {
+    override = (path, init) =>
+      path === "/api/accounting/documents/inv1" && !init?.method ? json({ document, seller: SELLER, impact: IMPACT, credit }) : undefined;
+  };
+
+  it("paid in full but for a debit note of 1,070.00: it owes that, offers รับชำระเงิน, and is ชำระบางส่วน — not paid", async () => {
+    withDocument({ ...INVOICE, debitedSatang: 107000, debitedVatSatang: 7000 });
+    render(<InvoiceDocumentPage />);
+    expect(await screen.findByTestId("invoice-owed")).toHaveTextContent("1,070.00");
+    expect(screen.getByRole("button", { name: "รับชำระเงิน" })).toBeInTheDocument();
+    expect(screen.getByText("ชำระบางส่วน")).toBeInTheDocument();
+  });
+
+  it("with a credit note too: 2,140.00 − 535.00 + 1,070.00 − 2,000.00 paid = 675.00 owed", async () => {
+    withDocument({ ...INVOICE, paidSatang: 200000, creditedSatang: 53500, debitedSatang: 107000 });
+    render(<InvoiceDocumentPage />);
+    expect(await screen.findByTestId("invoice-owed")).toHaveTextContent("675.00");
+  });
+
+  it("a credit note can still be made while a debit note left value to take off — what is left is total − credited + debited", async () => {
+    // Every baht of the invoice's own was credited; the debit note's 1,070.00 is still there to credit.
+    withDocument({ ...INVOICE, creditedSatang: 214000, debitedSatang: 107000, debitedVatSatang: 7000 }, { creditNotes: [], refundDueSatang: 107000 });
+    render(<InvoiceDocumentPage />);
+    await screen.findByTestId("invoice-refund-due");
+    expect(screen.getByRole("link", { name: "ออกใบลดหนี้" })).toHaveAttribute("href", "/accounting/credit-notes/new?invoice=inv1");
+  });
+
+  it("with the debit note credited too (nothing left), no further credit note is offered", async () => {
+    withDocument({ ...INVOICE, creditedSatang: 321000, debitedSatang: 107000 }, { creditNotes: [], refundDueSatang: 107000 });
+    render(<InvoiceDocumentPage />);
+    await screen.findByTestId("invoice-refund-due");
+    expect(screen.queryByRole("link", { name: "ออกใบลดหนี้" })).not.toBeInTheDocument();
+  });
+});
+
 describe("voiding an invoice", () => {
   beforeEach(() => {
     params = { id: "inv1" };

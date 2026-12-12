@@ -49,6 +49,7 @@ import {
   createInvoiceDraft,
   deleteAccDocument,
   deletionImpact,
+  documentSummary,
   issueInvoice,
   listAccDocuments,
   recordExternalInvoice,
@@ -63,6 +64,7 @@ import {
   type AccDocument,
 } from "@/app/lib/accounting/documents";
 import type { InvoiceInput } from "@/app/lib/accounting/invoiceRules";
+import { netTotalSql, owingSql } from "@/app/lib/accounting/netTotal";
 
 const actor = { userId: "admin-001", username: "admin" };
 
@@ -606,6 +608,30 @@ describe("listAccDocuments", () => {
     const rows = await listAccDocuments({ type: "INV" });
     expect(rows.map((r) => [r.creditedSatang, r.debitedSatang])).toEqual([[20, 35], [0, 0], [0, 0]]);
     expect(String(vi.mocked(query).mock.calls[0][0])).toMatch(/creditedSatang,\s*debitedSatang/);
+  });
+});
+
+// v64 — what is still owed across the invoices (the cards on the list) counts the debit notes, by the ONE net form.
+describe("documentSummary", () => {
+  it("asks for what is owed and overdue by the net form (total − credit notes + debit notes) — never the old 'paid + credited < total'", async () => {
+    vi.mocked(query).mockResolvedValue([[{ outstanding: "107000", outstandingCount: "1", overdue: "107000", overdueCount: "1", issuedInMonth: "1070000" }], []] as never);
+    const summary = await documentSummary("2026-12-12", "2026-12-01", "2027-01-01");
+    // 10,700.00 paid in full but for a debit note of 1,070.00: it is owed, and it is counted.
+    expect(summary).toEqual({ outstandingSatang: 107000, outstandingCount: 1, overdueSatang: 107000, overdueCount: 1, issuedInMonthSatang: 1070000 });
+    const sql = String(vi.mocked(query).mock.calls[0][0]);
+    expect(sql).toContain(`status = 'issued' AND ${owingSql()}`);
+    // The sums add up what is owed: the net total less what was paid, for the outstanding and the overdue alike.
+    expect(sql.split(`THEN ${netTotalSql()} - paidSatang END`)).toHaveLength(3);
+    expect(sql).not.toContain("paidSatang + creditedSatang");
+    expect(sql).not.toContain("totalSatang - creditedSatang - paidSatang");
+    expect(vi.mocked(query).mock.calls[0][1]).toEqual(["2026-12-12", "2026-12-12", "2026-12-01", "2027-01-01"]);
+  });
+
+  it("answers 0 for everything when there is no invoice at all", async () => {
+    vi.mocked(query).mockResolvedValue([[], []] as never);
+    expect(await documentSummary("2026-12-12", "2026-12-01", "2027-01-01")).toEqual({
+      outstandingSatang: 0, outstandingCount: 0, overdueSatang: 0, overdueCount: 0, issuedInMonthSatang: 0,
+    });
   });
 });
 

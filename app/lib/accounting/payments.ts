@@ -11,8 +11,9 @@ import { formatSatang } from "./money";
 import { getAccDocument, type AccDocument } from "./documents";
 import { recomputePaidSatang, syncSaleReceiptRef } from "./paymentLedger";
 import { assertDepositNotDeductedTx } from "./depositLedger";
-import { creditedOf } from "./creditLedger";
+import { creditedOf, debitedOf } from "./creditLedger";
 import { effectiveInvoice, owedSatang, refundDueSatang } from "./creditRules";
+import { netTotalSql, overpaidSql, owingSql } from "./netTotal";
 import { vatInsideSatang } from "./depositRules";
 import type { ReceiptPaysRef } from "./receiptPaperTotals";
 import {
@@ -350,9 +351,17 @@ export async function recordPayment(invoiceId: string, input: PaymentInput, acto
   const done = await withTransaction(async (conn) => {
     const [inv] = await run(conn, "SELECT status, totalSatang, vatSatang FROM acc_documents WHERE id = ? FOR UPDATE", [invoiceId]);
     if (!inv || inv.status !== "issued") throw new ApiError(409, "ใบแจ้งหนี้นี้เปลี่ยนไปแล้ว — กรุณาเปิดหน้านี้ใหม่");
-    // What it comes to now: its credit notes taken off (step 8) — read with locks, under the invoice's.
+    // What it comes to now: its credit notes taken off (step 8), its debit notes added (v64) — read with locks, under the invoice's.
     const credited = await creditedOf(conn, invoiceId);
-    const invoice = effectiveInvoice({ totalSatang: num(inv.totalSatang), vatSatang: num(inv.vatSatang), creditedSatang: credited.totalSatang, creditedVatSatang: credited.vatSatang });
+    const debited = await debitedOf(conn, invoiceId);
+    const invoice = effectiveInvoice({
+      totalSatang: num(inv.totalSatang),
+      vatSatang: num(inv.vatSatang),
+      creditedSatang: credited.totalSatang,
+      creditedVatSatang: credited.vatSatang,
+      debitedSatang: debited.totalSatang,
+      debitedVatSatang: debited.vatSatang,
+    });
     const live = await run(conn, "SELECT id, amountSatang, receiptId, vatSatang FROM acc_payments WHERE documentId = ? AND voidedAt IS NULL FOR UPDATE", [invoiceId]);
     const paidBefore = live.reduce((sum, p) => sum + num(p.amountSatang), 0);
     const owed = invoice.totalSatang - paidBefore;
@@ -727,10 +736,10 @@ export interface Receivables {
 export async function receivables(today: string): Promise<Receivables> {
   const rows = await run(
     null,
-    // What is owed takes the credit notes off (step 8).
-    `SELECT id, docNo, source, issueDate, dueDate, companyId, buyerName, totalSatang - creditedSatang AS totalSatang, paidSatang
+    // What is owed takes the credit notes off (step 8) and adds the debit notes (v64) — netTotal.ts, the one form.
+    `SELECT id, docNo, source, issueDate, dueDate, companyId, buyerName, ${netTotalSql()} AS totalSatang, paidSatang
        FROM acc_documents
-      WHERE docType = 'INV' AND status = 'issued' AND paidSatang + creditedSatang < totalSatang
+      WHERE docType = 'INV' AND status = 'issued' AND ${owingSql()}
       ORDER BY issueDate ASC LIMIT 5000`,
     []
   );
@@ -792,15 +801,15 @@ export async function receivables(today: string): Promise<Receivables> {
   }
   const refundRows = await run(
     null,
-    `SELECT id, docNo, buyerName, totalSatang, creditedSatang, paidSatang FROM acc_documents
-      WHERE docType = 'INV' AND status = 'issued' AND paidSatang + creditedSatang > totalSatang ORDER BY issueDate ASC LIMIT 500`,
+    `SELECT id, docNo, buyerName, totalSatang, creditedSatang, debitedSatang, paidSatang FROM acc_documents
+      WHERE docType = 'INV' AND status = 'issued' AND ${overpaidSql()} ORDER BY issueDate ASC LIMIT 500`,
     []
   );
   const refundsDue = refundRows.map((r) => ({
     invoiceId: String(r.id),
     invoiceNo: strOrNull(r.docNo),
     buyerName: str(r.buyerName),
-    refundDueSatang: refundDueSatang({ totalSatang: num(r.totalSatang), creditedSatang: num(r.creditedSatang), paidSatang: num(r.paidSatang) }),
+    refundDueSatang: refundDueSatang({ totalSatang: num(r.totalSatang), creditedSatang: num(r.creditedSatang), debitedSatang: num(r.debitedSatang), paidSatang: num(r.paidSatang) }),
   })).filter((r) => r.refundDueSatang > 0);
   return { today, groups, totals, missingCert50, missingCert50Satang: missingCert50.reduce((s, m) => s + m.whtSatang, 0), refundsDue };
 }

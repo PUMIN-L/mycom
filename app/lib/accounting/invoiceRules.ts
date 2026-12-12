@@ -269,7 +269,7 @@ export interface ExternalFields {
 export const EXTERNAL_LIMITS = { docNo: 60, externalNote: 255, vatToleranceSatang: 100 } as const;
 
 /** Our own numbers' shape — an outside number must not look like one, or the two series could collide. */
-const INTERNAL_NUMBER = /^(INV|RE|BN|CN)\d{10}$/;
+const INTERNAL_NUMBER = /^(INV|RE|BN|CN|DN)\d{10}$/;
 
 export function cleanExternalFields(raw: unknown): ExternalFields {
   const body = (raw ?? {}) as Record<string, unknown>;
