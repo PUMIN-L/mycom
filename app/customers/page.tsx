@@ -8,6 +8,7 @@ import EquipmentTab from "./EquipmentTab";
 import DeleteDialog from "./DeleteDialog";
 import { CompanyForm, CustomerForm, SalespersonForm } from "./EntityForms";
 import { CompanyWindow, SalespersonWindow } from "./ViewWindows";
+import { DefaultApproverPicker, DefaultApproverPill, SignaturePill } from "./DefaultApproverPicker";
 import { KIND_NOUN, caretakerNotice, type DeleteKind } from "./linkHelpers";
 import type { Company, Salesperson } from "./types";
 // ค้นหาในบันทึกลูกค้า (search only — the replace was removed 2026-12-04) — an
@@ -303,6 +304,9 @@ function CustomersInner() {
   const [companyForm, setCompanyForm] = useState<Partial<Company> | null>(null);
   const [customerForm, setCustomerForm] = useState<Partial<Customer> | null>(null);
   const [salespersonForm, setSalespersonForm] = useState<Partial<Salesperson> | null>(null);
+  // The default ผู้อนุมัติ of a new quotation (one salesperson's id, or none),
+  // as the picker last loaded or saved it — it marks that row and its window.
+  const [defaultApproverId, setDefaultApproverId] = useState<string | null>(null);
 
   const [viewingCompany, setViewingCompany] = useState<Company | null>(null);
   const [viewingCustomer, setViewingCustomer] = useState<Customer | null>(null);
@@ -484,6 +488,9 @@ function CustomersInner() {
     } else {
       setSalespeople((prev) => prev.filter((s) => s.id !== id));
       setViewingSalesperson((v) => (v?.id === id ? null : v));
+      // The server cleared the default when it was this salesperson (in the
+      // same transaction as the delete): the page's copy must say so too.
+      setDefaultApproverId((current) => (current === id ? null : current));
     }
     setDeleteTarget(null);
     showToast(KIND_NOUN[kind].done, "success");
@@ -1109,6 +1116,14 @@ function CustomersInner() {
                 </button>
               </div>
 
+              <DefaultApproverPicker
+                salespeople={salespeople}
+                listStatus={listStatus.salespeople}
+                value={defaultApproverId}
+                onChange={setDefaultApproverId}
+                showToast={showToast}
+              />
+
               <SearchBox
                 className="mb-4 w-full md:max-w-md"
                 label="ค้นหาพนักงานขาย"
@@ -1150,6 +1165,12 @@ function CustomersInner() {
                       >
                         <td className={TD}>
                           <p className="font-semibold text-gray-900">{s.name}</p>
+                          {(s.id === defaultApproverId || s.signatureUrl) && (
+                            <div className="mt-1 flex flex-wrap gap-1.5">
+                              {s.id === defaultApproverId && <DefaultApproverPill />}
+                              {s.signatureUrl && <SignaturePill />}
+                            </div>
+                          )}
                         </td>
                         <td className={`${TD} text-gray-600 tabular-nums`}>
                           <CopyText value={formatThaiPhone(s.phone)} onCopied={copied} onFailed={copyFailed} />
@@ -1251,6 +1272,7 @@ function CustomersInner() {
       {viewingSalesperson && (
         <SalespersonWindow
           salesperson={viewingSalesperson}
+          isDefaultApprover={viewingSalesperson.id === defaultApproverId}
           onClose={() => setViewingSalesperson(null)}
           onEdit={() => {
             const salesperson = viewingSalesperson;

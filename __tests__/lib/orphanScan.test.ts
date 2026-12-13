@@ -23,6 +23,7 @@ vi.mock("@/app/lib/imageUsageHelper", async (importOriginal) => ({
   getAllUsedImageUrls: vi.fn(),
 }));
 
+import { query } from "@/app/lib/db";
 import { listAllCloudinaryAssets, type CloudinaryAsset } from "@/app/lib/cloudinaryHelper";
 import { getAllUsedImageUrls, UnreadableImageDataError } from "@/app/lib/imageUsageHelper";
 import { ApiError } from "@/app/lib/apiHelpers";
@@ -215,5 +216,62 @@ describe("guard 3 — unreadable data stops the scan", () => {
     vi.mocked(getAllUsedImageUrls).mockResolvedValue(new Set());
     vi.mocked(listAllCloudinaryAssets).mockRejectedValue(new Error("rate limited"));
     await expect(scanOrphans(NOW)).rejects.toThrow("rate limited");
+  });
+});
+
+// A salesperson's signature picture is listed by the scan like every other
+// file (it lives in samples/mycom/signatures, under the prefix the scan
+// lists), so the database read must count it as used — otherwise the scan would
+// offer a signature that is printed on quotations for deletion. This runs the
+// REAL getAllUsedImageUrls against a stand-in database.
+describe("a salesperson's signature picture is in use", () => {
+  const signature = (createdAt: string): CloudinaryAsset => ({
+    publicId: "samples/mycom/signatures/sig-somchai",
+    secureUrl: "https://res.cloudinary.com/demo/image/upload/v1/samples/mycom/signatures/sig-somchai.png",
+    format: "png",
+    bytes: 20_000,
+    resourceType: "image",
+    createdAt,
+  });
+  const EIGHT_DAYS_AGO = new Date(NOW - 8 * DAY).toISOString();
+
+  /** products and salespeople answer; every other table is empty. */
+  async function readRealDatabase(salespeople: { signatureUrl: string | null }[], productImages: string[]) {
+    const actual = await vi.importActual<typeof import("@/app/lib/imageUsageHelper")>("@/app/lib/imageUsageHelper");
+    vi.mocked(getAllUsedImageUrls).mockImplementation(actual.getAllUsedImageUrls);
+    vi.mocked(query).mockImplementation((async (sql: string) => {
+      if (sql.includes("FROM salespeople")) return [salespeople];
+      if (sql.includes("FROM products")) return [productImages.map((image) => ({ image }))];
+      return [[]];
+    }) as never);
+  }
+
+  it("a signature a salesperson has — 8 days old — is NOT an orphan", async () => {
+    const sig = signature(EIGHT_DAYS_AGO);
+    vi.mocked(listAllCloudinaryAssets).mockResolvedValue([sig, asset("k1"), asset("k2")]);
+    await readRealDatabase([{ signatureUrl: sig.secureUrl }], [usedUrl("k1"), usedUrl("k2")]);
+    const scan = await scanOrphans(NOW);
+    expect(scan.orphans).toEqual([]);
+    expect(scan.recent).toEqual([]);
+    expect(scan.inUse).toBe(3);
+  });
+
+  it("the same file that no salesperson has any more IS an orphan", async () => {
+    const sig = signature(EIGHT_DAYS_AGO);
+    vi.mocked(listAllCloudinaryAssets).mockResolvedValue([sig, asset("k1"), asset("k2")]);
+    await readRealDatabase([{ signatureUrl: null }, { signatureUrl: "" }], [usedUrl("k1"), usedUrl("k2")]);
+    const scan = await scanOrphans(NOW);
+    expect(scan.orphans.map((o) => o.publicId)).toEqual(["samples/mycom/signatures/sig-somchai"]);
+    expect(scan.inUse).toBe(2);
+  });
+
+  it("a signature kept by a salesperson is matched by public id too (a stored address with another version)", async () => {
+    const sig = signature(EIGHT_DAYS_AGO);
+    vi.mocked(listAllCloudinaryAssets).mockResolvedValue([sig, asset("k1"), asset("k2")]);
+    await readRealDatabase(
+      [{ signatureUrl: "https://res.cloudinary.com/demo/image/upload/v9/samples/mycom/signatures/sig-somchai.png" }],
+      [usedUrl("k1"), usedUrl("k2")]
+    );
+    expect((await scanOrphans(NOW)).orphans).toEqual([]);
   });
 });

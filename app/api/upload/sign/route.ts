@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireAuth, withRoute } from "../../../lib/apiHelpers";
 import { createRateLimiter } from "../../../lib/rateLimit";
 import { signUploadParams } from "../../../lib/cloudinaryHelper";
-import { ALLOWED_IMAGE_FORMATS, UPLOAD_FOLDER } from "../../../lib/uploadLimits";
+import { ALLOWED_IMAGE_FORMATS, uploadFolderFor } from "../../../lib/uploadLimits";
 
 // POST /api/upload/sign — permission for the BROWSER to upload one file
 // straight to Cloudinary (login required).
@@ -16,7 +16,10 @@ import { ALLOWED_IMAGE_FORMATS, UPLOAD_FOLDER } from "../../../lib/uploadLimits"
 // chosen here. Same shape of result as /api/upload once the browser is done
 // (lib/uploadClient.ts), and the same two uploads for a PDF.
 //
-// Body: { kind: "image" | "document" }
+// Body: { kind: "image" | "document", purpose?: "signature" }
+// A purpose picks another folder (a salesperson's signature picture:
+// samples/mycom/signatures, an image only). The folder is part of what is
+// signed, so the browser cannot move the file anywhere else.
 // → { cloudName, apiKey, uploads: [{ resourceType, params, signature }] }
 
 // Per account, like /api/upload: signing is cheap, the uploads it permits are
@@ -43,20 +46,31 @@ export const POST = withRoute(
       return NextResponse.json({ error: "kind ต้องเป็น \"image\" หรือ \"document\"" }, { status: 400 });
     }
 
+    // Where it goes — judged before anything is signed. An unknown purpose is
+    // refused, never signed for the usual folder; a signature is a picture.
+    const purpose = (body as { purpose?: unknown } | null)?.purpose;
+    const folder = uploadFolderFor(purpose);
+    if (folder === null) {
+      return NextResponse.json({ error: "ประเภทการอัปโหลดไม่ถูกต้อง" }, { status: 400 });
+    }
+    if (purpose === "signature" && kind === "document") {
+      return NextResponse.json({ error: "ลายเซ็นต้องเป็นไฟล์รูปเท่านั้น" }, { status: 400 });
+    }
+
     // Cloudinary rejects a signature older than an hour; the upload starts
     // right after this answer.
     const timestamp = Math.floor(Date.now() / 1000);
     const specs: Array<{ resourceType: "image" | "raw"; params: Record<string, string | number> }> =
       kind === "image"
-        ? [{ resourceType: "image", params: { folder: UPLOAD_FOLDER, timestamp, allowed_formats: ALLOWED_IMAGE_FORMATS } }]
+        ? [{ resourceType: "image", params: { folder, timestamp, allowed_formats: ALLOWED_IMAGE_FORMATS } }]
         : [
             // The image copy makes the cover (…pdf → …jpg), as /api/upload does.
-            { resourceType: "image", params: { folder: UPLOAD_FOLDER, timestamp, allowed_formats: "pdf" } },
+            { resourceType: "image", params: { folder, timestamp, allowed_formats: "pdf" } },
             // The raw copy is the document itself; its name is chosen here.
             {
               resourceType: "raw",
               params: {
-                folder: UPLOAD_FOLDER,
+                folder,
                 timestamp,
                 public_id: `doc_${Date.now()}_${Math.random().toString(36).slice(2)}.pdf`,
               },

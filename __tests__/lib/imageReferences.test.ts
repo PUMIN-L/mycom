@@ -16,7 +16,7 @@ import { getAllUsedImageUrls } from "@/app/lib/imageUsageHelper";
 const CLD = "https://res.cloudinary.com/demo/image/upload/v1/";
 
 type Rows = Record<string, unknown>[];
-let tables: { contents: Rows; products: Rows; documents: Rows; quotations: Rows };
+let tables: { contents: Rows; products: Rows; documents: Rows; quotations: Rows; salespeople: Rows };
 
 /** Answers each query from `tables`, paging quotations like the store asks. Any
  *  other table — the old billing_documents among them — is an error. */
@@ -33,13 +33,16 @@ function fakeDb() {
     if (/FROM products/.test(sql)) return [tables.products, []];
     if (/FROM documents/.test(sql)) return [tables.documents, []];
     if (/FROM quotations/.test(sql)) return [params.length ? page(tables.quotations) : tables.quotations, []];
+    // getAllUsedImageUrls also protects a salesperson's signature picture (v65).
+    // Nothing SHOWS it on a page yet, so listImageReferences never asks.
+    if (/FROM salespeople/.test(sql)) return [tables.salespeople, []];
     throw new Error(`unexpected SQL: ${sql}`);
   }) as never);
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
-  tables = { contents: [], products: [], documents: [], quotations: [] };
+  tables = { contents: [], products: [], documents: [], quotations: [], salespeople: [] };
   fakeDb();
 });
 

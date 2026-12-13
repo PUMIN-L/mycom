@@ -5,6 +5,7 @@ import { formatThaiPhone } from "../lib/phone";
 import { branchLabel, formatTaxId } from "../lib/thaiTaxId";
 import type { Customer } from "../lib/types";
 import { companyAddressLines, companyAddressText } from "./companyAddress";
+import { DefaultApproverPill } from "./DefaultApproverPicker";
 import { thCompare } from "./listHelpers";
 import type { Company, Salesperson } from "./types";
 import ViewModal from "./ViewModal";
@@ -166,12 +167,15 @@ export function CompanyWindow({
 
 export function SalespersonWindow({
   salesperson,
+  isDefaultApprover = false,
   onClose,
   onEdit,
   onCopied,
   onCopyFailed,
 }: {
   salesperson: Salesperson;
+  /** The default ผู้อนุมัติ of a new quotation — marked beside the signature. */
+  isDefaultApprover?: boolean;
   onClose: () => void;
   onEdit: () => void;
   onCopied: () => void;
@@ -207,6 +211,21 @@ export function SalespersonWindow({
             <p className="text-xs font-semibold text-gray-400 uppercase">เบอร์โทรศัพท์</p>
             <p className="text-gray-900 font-medium tabular-nums"><CopyText value={formatThaiPhone(salesperson.phone)} onCopied={onCopied} onFailed={onCopyFailed} /></p>
           </div>
+        </div>
+
+        <div className="p-4 bg-gray-50 rounded-2xl border border-gray-100">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <p className="text-xs font-semibold text-gray-400 uppercase">ลายเซ็น</p>
+            {isDefaultApprover && <DefaultApproverPill />}
+          </div>
+          {salesperson.signatureUrl ? (
+            <div className="inline-block bg-white border border-gray-200 rounded-xl p-2">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={salesperson.signatureUrl} alt={`ลายเซ็นของ ${salesperson.name}`} className="h-24 w-auto max-w-64 object-contain" />
+            </div>
+          ) : (
+            <p className="text-gray-500">ยังไม่มีรูปลายเซ็น</p>
+          )}
         </div>
 
         {salesperson.note && (

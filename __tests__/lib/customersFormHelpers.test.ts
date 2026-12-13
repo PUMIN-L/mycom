@@ -29,7 +29,7 @@ describe("drafts", () => {
   });
 
   it("keep only the fields the form edits", () => {
-    expect(toSalespersonDraft({ id: "sp1", name: "ก", createdAt: "x" })).toEqual({ name: "ก", phone: "", email: "", note: "" });
+    expect(toSalespersonDraft({ id: "sp1", name: "ก", createdAt: "x" })).toEqual({ name: "ก", phone: "", email: "", note: "", signatureUrl: "" });
     expect(Object.keys(toCompanyDraft({ id: "co1", name: "บริษัท", companyName: "x" }))).toEqual([
       "name", "addressNo", "moo", "soi", "road", "subDistrict", "district", "province", "postalCode", "phone", "note",
       "taxId", "branchCode", "whtPercent", "salespersonId",
@@ -41,6 +41,30 @@ describe("drafts", () => {
     // No salesperson (NULL) is an empty pick, "— ไม่ระบุ —".
     expect(toCompanyDraft({ name: "x", salespersonId: null }).salespersonId).toBe("");
     expect(Object.values(toCustomerDraft(null))).toEqual(Array(6).fill(""));
+  });
+});
+
+describe("toSalespersonDraft — the signature picture", () => {
+  const SIGNATURE = "https://res.cloudinary.com/demo/image/upload/v1/samples/mycom/signatures/a.png";
+
+  it("is its address as text; none (NULL or missing) is empty", () => {
+    expect(toSalespersonDraft({ name: "ก", signatureUrl: SIGNATURE }).signatureUrl).toBe(SIGNATURE);
+    expect(toSalespersonDraft({ name: "ก", signatureUrl: null }).signatureUrl).toBe("");
+    expect(toSalespersonDraft({ name: "ก" }).signatureUrl).toBe("");
+    expect(toSalespersonDraft().signatureUrl).toBe("");
+  });
+
+  it("a changed, new or removed picture makes the form dirty; putting it back does not", () => {
+    const original = toSalespersonDraft({ name: "ก", signatureUrl: SIGNATURE });
+    expect(isDraftDirty(original, { ...original })).toBe(false);
+    expect(isDraftDirty(original, { ...original, signatureUrl: "" })).toBe(true);
+    expect(isDraftDirty(original, { ...original, signatureUrl: SIGNATURE.replace("a.png", "b.png") })).toBe(true);
+    expect(isDraftDirty(toSalespersonDraft({ name: "ก" }), { ...original, signatureUrl: SIGNATURE })).toBe(true);
+    expect(isDraftDirty(original, { ...original, signatureUrl: SIGNATURE })).toBe(false);
+  });
+
+  it("is not something the form can complain about — salespersonErrors does not look at it", () => {
+    expect(salespersonErrors(toSalespersonDraft({ name: "ก", signatureUrl: "anything" }))).toEqual({});
   });
 });
 

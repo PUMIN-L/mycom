@@ -31,4 +31,6 @@ export interface Salesperson {
   phone: string;
   email: string;
   note: string;
+  /** v65: the address of their signature picture, NULL for none. */
+  signatureUrl?: string | null;
 }

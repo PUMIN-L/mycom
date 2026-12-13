@@ -241,6 +241,7 @@ manual auth checks — that's the duplication this replaced.
 | `POST /api/contact` (sends email)               | all `/api/quotations/**` (GET/POST/[id]/docnos) | `cleanup` = **cron** (`CRON_SECRET`) |
 | `GET /api/health`                               | `GET`/`PUT /api/settings/contact-email` | |
 | —                                               | all `/api/admin/**`, incl. `POST`/`GET /api/admin/sales` + `[id]/items` and `GET /api/admin/equipments/serial-check` (§8a), plus the task board's `/api/admin/tasks/**` + `/api/admin/task-topics/**` (§8c), and the asset register / stock's `/api/admin/inventory/[kind]/**` (§8d), and the missing-image scan's `/api/admin/missing-images` + `/check` (§7) | |
+| —                                               | `GET`/`PUT /api/salespeople/default-approver` — the salesperson a NEW quotation names as ผู้อนุมัติ until it is changed (§5c) | |
 | —                                               | `GET /api/{customers,companies,salespeople}/[id]/links` — what still points at a record, for /customers' delete dialog (§5c) | |
 
 A public read returns only what a visitor may see: `GET /api/products/[id]`
@@ -645,6 +646,50 @@ lists and which window is open; the windows live beside it.
   กรุงเทพมหานคร); a column right after บริษัท (sortable by that name, then
   company; none last), the search box under any of its names
   (`provinceSearchText` — "กทม" finds กรุงเทพมหานคร), and the Excel export.
+- **A salesperson's signature picture and the default approver (schema v65, the
+  owner 2026-12-13 — step Q5.1 of the quotation paper; the quotation itself
+  prints it in step 5.2)** —
+  - `salespeople.signatureUrl` (VARCHAR(1000), NULL = none): ONE Cloudinary
+    picture of the person's signature. The form's section
+    ([`SignatureField.tsx`](./app/customers/SignatureField.tsx), after อีเมล)
+    uploads through `uploadFormData()` with `purpose = "signature"` (§7), so it
+    lands in `samples/mycom/signatures`, and only an image is taken. The form
+    waits while a picture is on its way (`saving={saving || uploading}`).
+    **ลบรูป only empties the field** — it never deletes from Cloudinary: the
+    file is still referenced until the form is SAVED, and a cancelled edit would
+    otherwise point at a file that is gone (the 2026-07-25 loss, §7); the orphan
+    scan lists it after 7 days and the owner deletes it with the emailed code
+    (deletes work on the live site only; a saved quotation will keep its own
+    copy of the address, step 5.2). `salespersonInputError` and the store refuse a
+    value that is not a signature picture of ours: `isSignatureUrl` checks the
+    SHAPE (Cloudinary's host with any cloud name, the signatures folder, an image
+    extension — the browser cannot know our cloud), and the server (`salesStore`)
+    also checks that it is OUR cloud (`CLOUDINARY_CLOUD_NAME`, read when asked;
+    nothing is accepted when it is not set, like the quotation save). A pasted
+    link to anything else is a 400. The picture is
+    not text: it is not run through `sanitizePlainText` and not in
+    `PLAIN_TEXT_COLUMNS`. `PUT` writes it only when sent (`undefined` = leave
+    alone, `""` / null = none), like `companies.salespersonId`.
+  - **The default approver** — ONE salesperson, kept in `settings`
+    (`quotation_default_approver`, `DEFAULT_APPROVER_SETTING` in
+    [`salesStore.ts`](./app/lib/salesStore.ts)), no FK like the other
+    salesperson links. `getDefaultApproverId` answers null when nothing is set
+    OR the id names nobody any more; `setDefaultApproverId(null)` clears it.
+    `GET`/`PUT /api/salespeople/default-approver` (admin; a static segment
+    beside `[id]`) — `{ salespersonId: string | null }`; an id that does not
+    exist is a 400, a request without the field is a 400 too (a slip must not
+    drop the default). `deleteSalesperson` empties the setting in the same
+    transaction when it names the deleted person.
+    [`DefaultApproverPicker.tsx`](./app/customers/DefaultApproverPicker.tsx)
+    (a `SearchableDropdown`, ไม่ตั้ง first) sits above the salespeople list; the
+    list and the window show an orange "ผู้อนุมัติค่าเริ่มต้น" pill and a green
+    "มีรูปลายเซ็น" one, and the window shows the picture. A default without a
+    picture is allowed — the paper leaves a line to sign by hand. The dropdown
+    shows a value and works only when BOTH the picker's own load and the page's
+    salespeople list (`listStatus.salespeople`) are `ok` — a deep link opens
+    the tab before the list has loaded, and the default must not look "unknown"
+    meanwhile; "(ไม่พบในรายชื่อพนักงานขาย)" is added only for a LOADED list that
+    lacks the id.
 - **Loading** — each list has its own status (`loading | ok | error`). A list
   that has never loaded shows "โหลดรายชื่อ…ไม่สำเร็จ" + ลองใหม่ in its table —
   not "ยังไม่มีข้อมูล…", no "0" on its tab or heading, Export off; a reload
@@ -774,6 +819,24 @@ straight to Cloudinary with signatures from `POST /api/upload/sign` (login
 required; the signature fixes the folder, the allowed formats and — for a PDF's
 raw copy — the public id). Same answer shape either way: `{ url }`, or
 `{ url, coverUrl }` for a PDF.
+
+**A salesperson's signature picture** (schema v65, §5c) goes to its own
+sub-folder, `SIGNATURE_FOLDER` = `samples/mycom/signatures` — a child of
+`UPLOAD_FOLDER`, so the orphan scan's prefix listing sees it too.
+`uploadFormData` takes a `purpose` field on the FormData and `/api/upload` and
+`/api/upload/sign` both read it through `uploadFolderFor` (`lib/uploadLimits.ts`):
+none / empty → `UPLOAD_FOLDER`; `"signature"` → `SIGNATURE_FOLDER`; any other word
+→ 400 (never quietly the usual folder); `"signature"` with a PDF (`isDocument` /
+`kind: "document"`) → 400 — a signature is an image only. It is judged before the
+file is read. `isSignatureUrl` is the strict SHAPE check for a stored value (any
+cloud name — it is pure and also runs in the browser); `salesStore` adds that the
+address is on OUR cloud (`CLOUDINARY_CLOUD_NAME`), so another cloud's address is
+refused when a salesperson is saved.
+`isCloudinaryImageInUse` and `getAllUsedImageUrls` count `salespeople.signatureUrl`
+(a signature must never look unused to the scan or to a delete). **Not yet in
+`listImageReferences`** (the missing-image scan): no page SHOWS a signature until
+the quotation paper prints it (step 5.2), which should add it there and to
+`imageReferences.test.ts`.
 
 **Image-deletion safety invariant:** deleting a quotation must never destroy a
 Cloudinary image still referenced by a product or content block. `quotationStore`
@@ -4185,6 +4248,7 @@ the public pages follow; `__tests__/components/MobileLayout.test.tsx` pins them:
   skipped when `VERCEL_ENV === "preview"`, because previews share the production
   database — a branch bumping `SCHEMA_VERSION` must not alter prod before merge.
   Set `ALLOW_DB_BOOTSTRAP=1` for an environment with its own throwaway DB.
+- **v65** adds `salespeople.signatureUrl` (`VARCHAR(1000) DEFAULT NULL`) — an `ALTER … ADD COLUMN IF NOT EXISTS`, additive only, nothing is read back or rewritten. A preview deploy of the branch never bootstraps (below), so it meets the live database WITHOUT the column until production's first cold start after the merge runs v65 — saving a salesperson or asking whether a picture is in use would fail on that preview until then.
 - Tables (`db.ts` is the authoritative list): `users`, `product_categories`,
   `products`, `product_specs`, `contents`, `documents`, `settings`, `quotations`,
   `used_docnos`, `contact_messages`, `revisions`, plus the CRM/sales family —

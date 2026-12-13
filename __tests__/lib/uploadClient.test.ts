@@ -151,3 +151,81 @@ describe("uploadFormData — large files go straight to Cloudinary", () => {
     expect(res.status).toBe(502);
   });
 });
+
+// A salesperson's signature picture is uploaded with a `purpose` field in the
+// SAME FormData. A small file still goes through /api/upload (which reads it);
+// a large one asks /api/upload/sign for permission, naming the purpose so the
+// signature fixes the signatures folder.
+describe("uploadFormData — a purpose", () => {
+  const SIGNED_SIGNATURE = {
+    cloudName: "demo-cloud",
+    apiKey: "key-123",
+    uploads: [
+      { resourceType: "image", params: { folder: "samples/mycom/signatures", timestamp: 1700000000, allowed_formats: "jpg,png" }, signature: "sig-signature" },
+    ],
+  };
+  const withPurpose = (file: File, purpose: string) => {
+    const fd = form(file);
+    fd.append("purpose", purpose);
+    return fd;
+  };
+
+  it("a small file: the very same FormData — purpose in it — reaches /api/upload", async () => {
+    const fetchMock = stubFetch({
+      "/api/upload": { status: 200, body: { url: "https://res.cloudinary.com/demo-cloud/image/upload/v1/samples/mycom/signatures/a.png" } },
+    });
+    const fd = withPurpose(fileOf(1024, "sig.png", "image/png"), "signature");
+    const res = await uploadFormData(fd);
+    expect(res.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const sent = fetchMock.mock.calls[0][1]!.body as FormData;
+    expect(sent).toBe(fd);
+    expect(sent.get("purpose")).toBe("signature");
+  });
+
+  it('a large image with a purpose: the sign request is { kind: "image", purpose: "signature" }', async () => {
+    const fetchMock = stubFetch({
+      "/api/upload/sign": { status: 200, body: SIGNED_SIGNATURE },
+      [CLOUD_IMAGE]: { status: 200, body: { secure_url: "https://res.cloudinary.com/demo-cloud/image/upload/v1/samples/mycom/signatures/big.png" } },
+    });
+    const file = fileOf(DIRECT_UPLOAD_THRESHOLD + 1, "big.png", "image/png");
+    const res = await uploadFormData(withPurpose(file, "signature"));
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ url: "https://res.cloudinary.com/demo-cloud/image/upload/v1/samples/mycom/signatures/big.png" });
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]!.body))).toEqual({ kind: "image", purpose: "signature" });
+    // What goes to Cloudinary is what the server signed — the folder is its.
+    const sent = fetchMock.mock.calls.find(([u]) => u === CLOUD_IMAGE)![1]!.body as FormData;
+    expect(sent.get("folder")).toBe("samples/mycom/signatures");
+    expect(sent.get("signature")).toBe("sig-signature");
+    expect(sent.get("purpose")).toBeNull(); // not a Cloudinary parameter
+  });
+
+  it("without a purpose the sign request does not mention one", async () => {
+    const fetchMock = stubFetch({
+      "/api/upload/sign": { status: 200, body: SIGNED_IMAGE },
+      [CLOUD_IMAGE]: { status: 200, body: { secure_url: "https://res.cloudinary.com/demo-cloud/image/upload/v1/big.jpg" } },
+    });
+    await uploadFormData(form(fileOf(DIRECT_UPLOAD_THRESHOLD + 1, "big.jpg", "image/jpeg")));
+    const signBody = JSON.parse(String(fetchMock.mock.calls[0][1]!.body));
+    expect(Object.keys(signBody)).toEqual(["kind"]);
+  });
+
+  it("an empty purpose counts as none", async () => {
+    const fetchMock = stubFetch({
+      "/api/upload/sign": { status: 200, body: SIGNED_IMAGE },
+      [CLOUD_IMAGE]: { status: 200, body: { secure_url: "https://res.cloudinary.com/demo-cloud/image/upload/v1/big.jpg" } },
+    });
+    await uploadFormData(withPurpose(fileOf(DIRECT_UPLOAD_THRESHOLD + 1, "big.jpg", "image/jpeg"), ""));
+    expect(Object.keys(JSON.parse(String(fetchMock.mock.calls[0][1]!.body)))).toEqual(["kind"]);
+  });
+
+  it("passes the signing route's refusal through (a document cannot be a signature)", async () => {
+    stubFetch({ "/api/upload/sign": { status: 400, body: { error: "ลายเซ็นต้องเป็นไฟล์รูปเท่านั้น" } } });
+    const fd = form(fileOf(8 * MB, "c.pdf", "application/pdf"), true);
+    fd.append("purpose", "signature");
+    const res = await uploadFormData(fd);
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toBe("ลายเซ็นต้องเป็นไฟล์รูปเท่านั้น");
+  });
+});

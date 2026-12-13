@@ -51,6 +51,8 @@ export interface SalespersonDraft {
   phone: string;
   email: string;
   note: string;
+  /** The signature picture's address, "" for none (the API stores NULL). */
+  signatureUrl: string;
 }
 
 /** A column as the form shows it: a DB NULL (or a number, for a house number
@@ -68,7 +70,7 @@ const COMPANY_FIELDS = [
   "taxId", "branchCode", "whtPercent", "salespersonId",
 ] as const;
 const CUSTOMER_FIELDS = ["name", "companyId", "department", "phone", "email", "note"] as const;
-const SALESPERSON_FIELDS = ["name", "phone", "email", "note"] as const;
+const SALESPERSON_FIELDS = ["name", "phone", "email", "note", "signatureUrl"] as const;
 
 function pick<K extends string>(fields: readonly K[], source: Source): Record<K, string> {
   const out = {} as Record<K, string>;

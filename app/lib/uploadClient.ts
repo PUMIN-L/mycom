@@ -1,7 +1,9 @@
 // Upload a file the way /api/upload does, from the browser — whatever its size.
 //
 // A drop-in for `fetch("/api/upload", { method: "POST", body: formData })`:
-// the same FormData in ("file", optional isDocument = "true"), a Response of
+// the same FormData in ("file", optional isDocument = "true", optional
+// purpose = "signature" — a salesperson's signature picture, which goes to its
+// own Cloudinary folder), a Response of
 // the same shape out ({ url } or { url, coverUrl }, or { error } with a status),
 // so the callers' handling does not change.
 //
@@ -36,6 +38,10 @@ function jsonResponse(status: number, body: unknown): Response {
 export async function uploadFormData(formData: FormData): Promise<Response> {
   const file = formData.get("file");
   const isDocument = formData.get("isDocument") === "true";
+  // Said to the signing route too, which fixes the folder with its signature.
+  // Empty is none; anything else goes along as it is, for the route to accept
+  // or refuse — what it does not know is refused there, not decided here.
+  const purpose = formData.get("purpose");
 
   if (!(file instanceof Blob) || file.size <= DIRECT_UPLOAD_THRESHOLD) {
     return fetch("/api/upload", { method: "POST", body: formData });
@@ -57,7 +63,10 @@ export async function uploadFormData(formData: FormData): Promise<Response> {
   const signRes = await fetch("/api/upload/sign", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ kind: isDocument ? "document" : "image" }),
+    body: JSON.stringify({
+      kind: isDocument ? "document" : "image",
+      ...(purpose !== null && purpose !== "" ? { purpose } : {}),
+    }),
   });
   if (!signRes.ok) return signRes; // 401, 429, … — as /api/upload would answer
 

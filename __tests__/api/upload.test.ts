@@ -4,6 +4,7 @@ import { NextRequest } from 'next/server';
 import { POST } from '@/app/api/upload/route';
 import { DELETE } from '@/app/api/upload/delete/route';
 import { CLOUDINARY_DELETE_BLOCKED } from '@/app/lib/cloudinaryDeleteGuard';
+import { MAX_IMAGE_BYTES, SIGNATURE_FOLDER, UPLOAD_FOLDER } from '@/app/lib/uploadLimits';
 
 // Both routes go through cloudinaryHelper — keep Cloudinary inert.
 vi.mock('@/app/lib/cloudinaryHelper', () => ({
@@ -126,6 +127,119 @@ describe('Upload API Route', () => {
         coverUrl: imageUrl.replace(/\.pdf$/i, '.jpg'),
       });
       expect(uploadImage).toHaveBeenCalledTimes(2);
+    });
+
+    // A salesperson's signature picture goes to its own subfolder
+    // (samples/mycom/signatures), picked by a `purpose` field. Without one,
+    // everything is as it always was.
+    describe('purpose', () => {
+      const secureUrl = 'https://res.cloudinary.com/demo/image/upload/v1/samples/mycom/signatures/sig.png';
+
+      it('"signature" + an image uploads into the signatures folder, pinned to image', async () => {
+        vi.mocked(getSession).mockResolvedValue(adminSession);
+        vi.mocked(uploadImage).mockResolvedValue(secureUrl);
+        const fd = new FormData();
+        fd.set('file', imageFile('image/png'));
+        fd.set('purpose', 'signature');
+
+        const res = await POST(uploadRequest(fd));
+        expect(res.status).toBe(200);
+        expect(await res.json()).toEqual({ url: secureUrl });
+        expect(uploadImage).toHaveBeenCalledTimes(1);
+        expect(uploadImage).toHaveBeenCalledWith(expect.any(Buffer), SIGNATURE_FOLDER, 'image');
+        expect(SIGNATURE_FOLDER).toBe('samples/mycom/signatures');
+      });
+
+      it.each([undefined, ''])('no purpose (%j) still uploads into samples/mycom', async (purpose) => {
+        vi.mocked(getSession).mockResolvedValue(adminSession);
+        vi.mocked(uploadImage).mockResolvedValue('https://res.cloudinary.com/demo/image/upload/v1/pic.png');
+        const fd = new FormData();
+        fd.set('file', imageFile('image/png'));
+        if (purpose !== undefined) fd.set('purpose', purpose);
+
+        expect((await POST(uploadRequest(fd))).status).toBe(200);
+        expect(uploadImage).toHaveBeenCalledWith(expect.any(Buffer), UPLOAD_FOLDER, 'image');
+      });
+
+      it('a signature must be a picture: with isDocument=true it is 400 and nothing is uploaded', async () => {
+        vi.mocked(getSession).mockResolvedValue(adminSession);
+        const fd = new FormData();
+        fd.set('file', new File([new Uint8Array([37, 80, 68, 70])], 'doc.pdf', { type: 'application/pdf' }));
+        fd.set('isDocument', 'true');
+        fd.set('purpose', 'signature');
+
+        const res = await POST(uploadRequest(fd));
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toBe('ลายเซ็นต้องเป็นไฟล์รูปเท่านั้น');
+        expect(uploadImage).not.toHaveBeenCalled();
+      });
+
+      it('a signature that is not an image type is refused like any other picture, and nothing is uploaded', async () => {
+        vi.mocked(getSession).mockResolvedValue(adminSession);
+        const fd = new FormData();
+        fd.set('file', imageFile('application/pdf', 'sig.pdf'));
+        fd.set('purpose', 'signature');
+
+        const res = await POST(uploadRequest(fd));
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toContain('ไม่รองรับไฟล์รูปประเภทนี้');
+        expect(uploadImage).not.toHaveBeenCalled();
+      });
+
+      it.each(['logo', 'Signature', 'documents'])('an unknown purpose (%s) is 400 and nothing is uploaded', async (purpose) => {
+        vi.mocked(getSession).mockResolvedValue(adminSession);
+        const fd = new FormData();
+        fd.set('file', imageFile('image/png'));
+        fd.set('purpose', purpose);
+
+        const res = await POST(uploadRequest(fd));
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toBe('ประเภทการอัปโหลดไม่ถูกต้อง');
+        expect(uploadImage).not.toHaveBeenCalled();
+      });
+
+      it('an unknown purpose on a PDF upload is refused too — it does not fall back to the usual folder', async () => {
+        vi.mocked(getSession).mockResolvedValue(adminSession);
+        const fd = new FormData();
+        fd.set('file', new File([new Uint8Array([37, 80, 68, 70])], 'doc.pdf', { type: 'application/pdf' }));
+        fd.set('isDocument', 'true');
+        fd.set('purpose', 'logo');
+
+        const res = await POST(uploadRequest(fd));
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toBe('ประเภทการอัปโหลดไม่ถูกต้อง');
+        expect(uploadImage).not.toHaveBeenCalled();
+      });
+
+      it('a purpose that is a file, not text, is refused', async () => {
+        vi.mocked(getSession).mockResolvedValue(adminSession);
+        const fd = new FormData();
+        fd.set('file', imageFile('image/png'));
+        fd.set('purpose', imageFile('image/png', 'purpose.png'));
+
+        expect((await POST(uploadRequest(fd))).status).toBe(400);
+        expect(uploadImage).not.toHaveBeenCalled();
+      });
+
+      it('the purpose is judged before the file is looked at: an oversized file with an unknown purpose is 400, not 413', async () => {
+        vi.mocked(getSession).mockResolvedValue(adminSession);
+        const fd = new FormData();
+        fd.set('file', new File([new Uint8Array(MAX_IMAGE_BYTES + 1)], 'big.png', { type: 'image/png' }));
+        fd.set('purpose', 'logo');
+
+        expect((await POST(uploadRequest(fd))).status).toBe(400);
+        expect(uploadImage).not.toHaveBeenCalled();
+      });
+
+      it('an anonymous caller is still 401, purpose or not', async () => {
+        vi.mocked(getSession).mockResolvedValue(null);
+        const fd = new FormData();
+        fd.set('file', imageFile('image/png'));
+        fd.set('purpose', 'signature');
+
+        expect((await POST(uploadRequest(fd))).status).toBe(401);
+        expect(uploadImage).not.toHaveBeenCalled();
+      });
     });
   });
 

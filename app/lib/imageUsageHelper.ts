@@ -10,8 +10,8 @@ export type ExcludeSource = {
 
 /**
  * Checks if a given Cloudinary image URL is still referenced by any product,
- * document, content block or quotation (uploaded images or line items) in
- * the database.
+ * document, content block, quotation (uploaded images or line items) or
+ * salesperson (their signature picture) in the database.
  * @param imageUrl The URL to check
  * @param excludeSource The entity currently being deleted (to ignore it in the check)
  */
@@ -71,6 +71,16 @@ export async function isCloudinaryImageInUse(
   quotationSql += " LIMIT 1";
   const [quotationRows] = await query<RowDataPacket[]>(quotationSql, quotationParams);
   if (quotationRows.length > 0) return true;
+
+  // 5. Check salespeople — a signature picture (samples/mycom/signatures, v65).
+  // It is printed on quotations, so /api/upload/delete (which asks this) must
+  // never delete it while a salesperson still has it. No exclusion: nothing
+  // that is being deleted through here owns a signature.
+  const [salespersonRows] = await query<RowDataPacket[]>(
+    "SELECT id FROM salespeople WHERE signatureUrl = ? LIMIT 1",
+    [imageUrl]
+  );
+  if (salespersonRows.length > 0) return true;
 
   return false;
 }
@@ -178,8 +188,8 @@ function readJson(value: unknown, place: string): unknown {
 
 /**
  * Collect every Cloudinary URL currently referenced anywhere in the database
- * (products, documents, contents, quotations). Returns a
- * Set for O(1) lookup.
+ * (products, documents, contents, quotations, salespeople's signature
+ * pictures). Returns a Set for O(1) lookup.
  *
  * Throws {@link UnreadableImageDataError} when a content's blocks or a
  * quotation's data cannot be read — see there.
@@ -231,6 +241,17 @@ export async function getAllUsedImageUrls(): Promise<Set<string>> {
     }
     if (quotRows.length < QUOTATION_PAGE) break;
     after = String(quotRows[quotRows.length - 1].id);
+  }
+
+  // 5. Salespeople's signature pictures (v65). They live in
+  // samples/mycom/signatures, which the scan lists with every other file (it
+  // lists by the prefix samples/mycom) — left out here, a signature printed on
+  // quotations would be offered for deletion.
+  const [signatureRows] = await query<RowDataPacket[]>(
+    "SELECT signatureUrl FROM salespeople WHERE signatureUrl IS NOT NULL AND signatureUrl != ''"
+  );
+  for (const row of signatureRows) {
+    if (row.signatureUrl && row.signatureUrl.includes("cloudinary.com")) urls.add(row.signatureUrl);
   }
 
   return urls;

@@ -17,6 +17,7 @@ process.env.CLOUDINARY_API_KEY = "key-123";
 process.env.CLOUDINARY_API_SECRET = "secret-xyz";
 
 import { POST } from "@/app/api/upload/sign/route";
+import { SIGNATURE_FOLDER } from "@/app/lib/uploadLimits";
 
 const req = (body: unknown) =>
   new NextRequest("http://localhost:3000/api/upload/sign", {
@@ -73,6 +74,61 @@ describe("POST /api/upload/sign", () => {
     expect(raw.params.folder).toBe("samples/mycom");
     expect(raw.params.public_id).toMatch(/^doc_\d+_[a-z0-9]+\.pdf$/);
     for (const u of body.uploads) expect(u.signature).toBe(expectedSignature(u.params));
+  });
+
+  // A salesperson's signature picture: the same signed image upload, into the
+  // signatures subfolder. The folder is part of what is signed, so the browser
+  // cannot move the file anywhere else.
+  describe("purpose", () => {
+    it('{ kind: "image", purpose: "signature" } signs an upload into the signatures folder, and the signature covers that folder', async () => {
+      const res = await POST(req({ kind: "image", purpose: "signature" }));
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.uploads).toHaveLength(1);
+      const [u] = body.uploads;
+      expect(u.resourceType).toBe("image");
+      expect(u.params).toMatchObject({ folder: SIGNATURE_FOLDER, allowed_formats: "jpg,jpeg,png,webp,gif" });
+      expect(u.params.folder).toBe("samples/mycom/signatures");
+      // Signed over THESE params — change the folder after the fact and Cloudinary refuses it.
+      expect(u.signature).toBe(expectedSignature(u.params));
+      expect(u.signature).not.toBe(expectedSignature({ ...u.params, folder: "samples/mycom" }));
+      expect(JSON.stringify(body)).not.toContain("secret-xyz");
+    });
+
+    it.each([undefined, null, ""])("no purpose (%j) is as before: our usual folder", async (purpose) => {
+      const body = await (await POST(req({ kind: "image", purpose }))).json();
+      expect(body.uploads[0].params.folder).toBe("samples/mycom");
+      expect(body.uploads[0].signature).toBe(expectedSignature(body.uploads[0].params));
+    });
+
+    it("a signature is a picture: a document with purpose signature is 400, nothing signed", async () => {
+      const res = await POST(req({ kind: "document", purpose: "signature" }));
+      expect(res.status).toBe(400);
+      const body = await res.json();
+      expect(body.error).toBe("ลายเซ็นต้องเป็นไฟล์รูปเท่านั้น");
+      expect(body.uploads).toBeUndefined();
+    });
+
+    it.each(["logo", "Signature", 5, true, {}, ["signature"]])("an unknown purpose (%j) is 400 for an image, and for a document", async (purpose) => {
+      for (const kind of ["image", "document"]) {
+        const res = await POST(req({ kind, purpose }));
+        expect(res.status, `${kind} ${JSON.stringify(purpose)}`).toBe(400);
+        const body = await res.json();
+        expect(body.error).toBe("ประเภทการอัปโหลดไม่ถูกต้อง");
+        expect(body.uploads).toBeUndefined();
+      }
+    });
+
+    it("a document without a purpose is still signed twice into our usual folder", async () => {
+      const body = await (await POST(req({ kind: "document" }))).json();
+      expect(body.uploads).toHaveLength(2);
+      for (const u of body.uploads) expect(u.params.folder).toBe("samples/mycom");
+    });
+
+    it("an anonymous caller is still 401", async () => {
+      vi.mocked(getSession).mockResolvedValue(null);
+      expect((await POST(req({ kind: "image", purpose: "signature" }))).status).toBe(401);
+    });
   });
 
   it("says so when Cloudinary is not configured", async () => {

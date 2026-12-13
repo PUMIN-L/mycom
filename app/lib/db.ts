@@ -13,7 +13,7 @@ import { repairTruncatedRichText } from "./sanitizeHtml";
 // did not lower the 33 already written to `settings`, so the next change to
 // reuse 33 was skipped entirely and its tables were never created in
 // production. Reverting a migration means moving FORWARD to a new number.
-const SCHEMA_VERSION = 64;
+const SCHEMA_VERSION = 65;
 
 type DbPool = ReturnType<typeof mysql.createPool>;
 
@@ -1984,6 +1984,23 @@ async function bootstrapSchemaOnce(): Promise<void> {
     for (const statement of [
       "ALTER TABLE acc_documents ADD COLUMN IF NOT EXISTS debitedSatang BIGINT NOT NULL DEFAULT 0",
       "ALTER TABLE acc_documents ADD COLUMN IF NOT EXISTS debitedVatSatang BIGINT NOT NULL DEFAULT 0",
+    ]) {
+      try {
+        await connection.query(statement);
+      } catch (error) {
+        if (!isBenignSchemaError(error)) throw error;
+      }
+    }
+
+    // ── v65: a salesperson's signature picture (the owner, 2026-12-13) ──
+    // The address of a picture in the Cloudinary folder samples/mycom/signatures
+    // (lib/uploadLimits.ts isSignatureUrl is its shape), printed on the
+    // quotation. NULL = none, which is every row until someone uploads one.
+    // An ALTER only — the CREATE TABLE above is unchanged, so a fresh database
+    // gets the column the way an existing one does. Not in PLAIN_TEXT_COLUMNS:
+    // it is an address, checked by shape, never entity-escaped.
+    for (const statement of [
+      "ALTER TABLE salespeople ADD COLUMN IF NOT EXISTS signatureUrl VARCHAR(1000) DEFAULT NULL",
     ]) {
       try {
         await connection.query(statement);

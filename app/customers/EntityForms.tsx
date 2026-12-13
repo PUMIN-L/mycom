@@ -6,6 +6,7 @@ import { errorMessageOf } from "../lib/apiErrorMessage";
 import { thCompare } from "../lib/thCompare";
 import { taxIdWarning } from "../lib/thaiTaxId";
 import FormModal from "./FormModal";
+import SignatureField from "./SignatureField";
 import type { Company, Salesperson } from "./types";
 import type { Customer } from "../lib/types";
 import {
@@ -675,6 +676,10 @@ export function SalespersonForm({
   const [original] = useState<SalespersonDraft>(() => toSalespersonDraft(salesperson as Record<string, unknown> | null));
   const [draft, setDraft] = useState<SalespersonDraft>(original);
   const [submitAttempted, setSubmitAttempted] = useState(false);
+  // A signature picture on its way to Cloudinary: the form cannot be saved or
+  // closed meanwhile (saved now, it would go without the picture; closed, the
+  // upload would finish into a form that is gone).
+  const [uploading, setUploading] = useState(false);
   const { saving, savingRef, error, run } = useSave();
   const set = (patch: Partial<SalespersonDraft>) => setDraft((d) => ({ ...d, ...patch }));
 
@@ -683,7 +688,7 @@ export function SalespersonForm({
   const sameName = sameNameAs(salespeople, draft.name, editId);
 
   const save = async () => {
-    if (savingRef.current) return;
+    if (savingRef.current || uploading) return;
     setSubmitAttempted(true);
     if (focusFirstProblem<SalespersonDraft>("salesperson", SALESPERSON_ORDER, errors)) return;
     const payload: SalespersonDraft = { ...draft, name: draft.name.trim(), phone: draft.phone.trim(), email: draft.email.trim() };
@@ -702,7 +707,7 @@ export function SalespersonForm({
       title={editId ? "แก้ไขข้อมูลพนักงานขาย" : "เพิ่มพนักงานขายใหม่"}
       subject={editId ? original.name : undefined}
       dirty={isDraftDirty(original, draft)}
-      saving={saving}
+      saving={saving || uploading}
       error={error}
       onSubmit={save}
       onClose={onClose}
@@ -743,6 +748,16 @@ export function SalespersonForm({
             onChange={(e) => set({ email: e.target.value })}
           />
           {problem("email") && <Problem id="salesperson-email-error">{problem("email")}</Problem>}
+        </div>
+        <div className="md:col-span-2">
+          <SignatureField
+            id="salesperson-signature"
+            value={draft.signatureUrl}
+            personName={draft.name}
+            uploading={uploading}
+            onUploadingChange={setUploading}
+            onChange={(signatureUrl) => set({ signatureUrl })}
+          />
         </div>
         <div className="md:col-span-2">
           <NoteField
