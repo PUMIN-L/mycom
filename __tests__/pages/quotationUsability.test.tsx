@@ -870,3 +870,133 @@ describe("adversarial review", () => {
     expect(screen.getByTestId("draft-offer").textContent).toContain("QT-DRAFT");
   });
 });
+
+// ── เครดิต (วัน) — the fourth box of ① เอกสาร (step 4.2) ──────────────────────────────────────────────
+// `creditDays` is OPTIONAL on the saved blob, like `customerId` / `noCompany`: written only when a number is typed, REMOVED when
+// the box is emptied, so a quotation saved before it existed opens, compares and saves exactly as it was.
+describe("เครดิต (วัน)", () => {
+  const credit = () => field("เครดิต (วัน)") as HTMLInputElement;
+  const type = (value: string) => fireEvent.change(credit(), { target: { value } });
+  const saveNow = async () => {
+    const before = posts.length;
+    fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
+    await waitFor(() => expect(posts).toHaveLength(before + 1));
+    return posts[before].body.data;
+  };
+  const WITH_CREDIT = { ...SAVED, data: { ...SAVED.data, creditDays: 45 } };
+
+  it("is the fourth box of ① เอกสาร, after ยืนราคา (วัน): a text input for digits, empty on a new quotation", async () => {
+    await openNew();
+    const box = credit();
+    expect(box.id).toBe("quote-credit-days");
+    expect(box.type).toBe("text");
+    expect(box.getAttribute("inputmode")).toBe("numeric");
+    expect(box.value).toBe("");
+    // The labels of the section, in order (the grid is the box's parent's parent).
+    const grid = box.parentElement!.parentElement!;
+    expect([...grid.querySelectorAll("label")].map((l) => l.textContent?.trim())).toEqual(["เลขที่ (No.)", "วันที่ (Date)", "ยืนราคา (วัน)", "เครดิต (วัน)"]);
+    expect(grid.className).toContain("sm:grid-cols-[1fr_1fr_76px_76px]");
+  });
+
+  it("typing 30 and saving sends creditDays: 30 — a NUMBER — in the saved data", async () => {
+    await openNew();
+    nameTheCustomer();
+    type("30");
+    expect(credit().value).toBe("30");
+    expect((await saveNow()).creditDays).toBe(30);
+  });
+
+  it("anything but digits is ignored", async () => {
+    await openNew();
+    nameTheCustomer();
+    type("3");
+    type("3a");
+    expect(credit().value).toBe("3");
+    type("abc");
+    expect(credit().value).toBe("");
+    type("2 5");
+    expect(credit().value).toBe("25");
+    expect((await saveNow()).creditDays).toBe(25);
+  });
+
+  it("at most three digits are kept", async () => {
+    await openNew();
+    nameTheCustomer();
+    type("123456");
+    expect(credit().value).toBe("123");
+    expect((await saveNow()).creditDays).toBe(123);
+  });
+
+  it("0 is kept as 0 (pay at once), not mistaken for an empty box", async () => {
+    await openNew();
+    nameTheCustomer();
+    type("0");
+    expect(credit().value).toBe("0");
+    expect((await saveNow()).creditDays).toBe(0);
+  });
+
+  it("emptying the box REMOVES the key from the saved data — never null, never NaN", async () => {
+    await openNew();
+    nameTheCustomer();
+    type("30");
+    type("");
+    expect(credit().value).toBe("");
+    const data = await saveNow();
+    expect("creditDays" in data).toBe(false);
+  });
+
+  it("a quotation nobody typed a เครดิต into saves with no creditDays key at all", async () => {
+    await openNew();
+    nameTheCustomer();
+    expect("creditDays" in (await saveNow())).toBe(false);
+  });
+
+  it("an OLD saved quotation (no creditDays) opens with the box empty and is NOT unsaved — and saved again it still has no such key", async () => {
+    await openSaved();
+    expect(credit().value).toBe("");
+    expect(status()).toBe("บันทึกแล้ว");
+    // Clicking into the box and out again changes nothing.
+    fireEvent.focus(credit());
+    fireEvent.blur(credit());
+    expect(status()).toBe("บันทึกแล้ว");
+    expect("creditDays" in (await saveNow())).toBe(false);
+  });
+
+  it("a saved เครดิต opens in the box, clean, and is saved back as it was", async () => {
+    savedRecord = WITH_CREDIT;
+    await openSaved();
+    expect(credit().value).toBe("45");
+    expect(status()).toBe("บันทึกแล้ว");
+    expect((await saveNow()).creditDays).toBe(45);
+  });
+
+  it("changing it makes the document unsaved; changing it back to what it was makes it clean again", async () => {
+    savedRecord = WITH_CREDIT;
+    await openSaved();
+    type("60");
+    expect(status()).toBe("ยังไม่ได้บันทึก");
+    type("45");
+    expect(status()).toBe("บันทึกแล้ว");
+  });
+
+  it("it is kept in the browser draft with the rest of the document", async () => {
+    await openNew();
+    type("30");
+    await waitFor(() => expect(drafts().new?.state.creditDays).toBe(30), { timeout: 2000 });
+  });
+
+  it("แก้ไข (New Ver.) carries it into the new version", async () => {
+    savedRecord = WITH_CREDIT;
+    visit("?id=q1&action=clone");
+    render(<QuotationPage />);
+    await waitFor(() => expect(document.body.textContent).toContain("QT031126-30v1"));
+    expect(credit().value).toBe("45");
+  });
+
+  it("the page's present sheet is NOT changed by it (step 4.3 swaps the sheet, not this one)", async () => {
+    savedRecord = WITH_CREDIT;
+    await openSaved();
+    expect(sheet().textContent).not.toContain("เครดิต");
+    expect(sheet().textContent).toContain("ยืนราคา (Valid)");
+  });
+});

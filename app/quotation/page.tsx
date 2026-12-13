@@ -75,6 +75,10 @@ import { blankItemFields, isUntouchedItem } from "./untouchedItem";
 import { PRESET_CONDITIONS, presetChoices } from "./conditionPresets";
 import { useConditionHistory } from "./useConditionHistory";
 import { quoteFileBase } from "./quoteFileName";
+import type { QuoteItem, QuoteState } from "./quoteTypes";
+import { COMPANY } from "./quoteCompany";
+import { formatPhone } from "./formatPhone";
+import { withCreditDays } from "./creditDays";
 import { usePrintFileTitle } from "../accounting/usePrintFileTitle";
 
 // ── ใบเสนอราคา (Quotation builder) ──────────────────────────────────────────
@@ -84,83 +88,8 @@ import { usePrintFileTitle } from "../accounting/usePrintFileTitle";
 // app on Vercel once). An unsaved document is kept as a draft in the browser
 // (quoteDraft.ts) and offered back when the page is opened again.
 
-// Seller identity (fixed per the business):
-const COMPANY = {
-  name: "บริษัท โปรฟิน แล็บสเกล จำกัด",
-  nameEn: "PROFIN LAB SCALE CO., LTD.",
-  address:
-    "93 ซอยงามวงศ์วาน 6 แยก 19 ถนนงามวงศ์วาน\nตำบลบางเขน อำเภอเมืองนนทบุรี จ.นนทบุรี 11000",
-};
-
-interface QuoteItem {
-  id: string;
-  productId?: string; // Links back to product for specs
-  name: string; // ชื่อเครื่อง / รุ่น
-  description: string; // สเปค / รายละเอียดเพิ่มเติม
-  imageUrl: string;
-  imageUploaded: boolean; // true = uploaded for this quote (deletable); false = from catalog
-  qty: number;
-  unit: string; // เครื่อง / ชุด / ตัว
-  unitPrice: number;
-  // ── ส่วนลดรายรายการ (task 7) ────────────────────────────────────────────
-  // OPTIONAL on purpose. A quotation is one JSON blob, so every quote saved
-  // before per-line discounts existed simply has NO such key — that is
-  // `undefined`, which `computeLineTotal` reads as "no discount" and passes the
-  // line amount through untouched. The keys are therefore never written unless
-  // the user actually types a discount, so reopening an old quote leaves its
-  // blob (and its unsaved-changes fingerprint) byte-for-byte unchanged.
-  discount?: number;
-  /** How to read `discount` — mirrors the document-level field. */
-  discountType?: "amount" | "percent";
-}
-
-interface QuoteState {
-  id: string; // stable key for the saved-quotation record
-  docNo: string;
-  docDate: string; // yyyy-mm-dd (input[type=date])
-  validDays: number; // ยืนราคา (วัน)
-  sellerId?: string;
-  sellerName: string;
-  sellerPhone: string;
-  sellerEmail: string;
-  companyPhone: string;
-  companyEmail: string;
-  companyTaxId: string;
-  customerContact: string;
-  customerCompany: string;
-  // Soft links back to the rows in `customers` / `companies` the two names were
-  // picked from (task 14.1). OPTIONAL on purpose: the whole document is stored
-  // as one JSON blob in `quotations.data`, so every quotation saved before this
-  // existed simply has no such key — that is `undefined`, never an error, and
-  // the sale form falls back to matching by name (task 14.4). An id is only
-  // ever written together with the name it belongs to, and is cleared the
-  // moment the name is typed over, so the two can never disagree.
-  customerId?: string;
-  companyId?: string;
-  // "ไม่มีบริษัท": the customer is a person with no company, so only the
-  // contact's name is required to save, print or download (quoteChecks.ts).
-  // OPTIONAL like the two ids, for the same reason — and written as `true` or
-  // not at all, NEVER `false`: ticking and unticking must give back the same
-  // document, so an untouched quotation saved before this existed is never
-  // "unsaved" and its fingerprint never changes.
-  noCompany?: boolean;
-  customerAddress: string;
-  customerPhone: string;
-  customerEmail: string;
-  items: QuoteItem[];
-  discount: number;
-  discountType: "amount" | "percent";
-  vatEnabled: boolean;
-  /** Which arithmetic this document was issued under (lib/quotationTotals.ts).
-   *  A FRESH document gets the current one (2026-10-07 on); a new version keeps
-   *  its source's, so a saved document without it keeps the original for good. */
-  totalsVersion?: number;
-  paymentTerms?: string;
-  deliveryTerms?: string;
-  warrantyTerms?: string;
-  conditions: { id: string; label: string; value: string }[];
-  note: string;
-}
+// The seller's identity (COMPANY), what a quotation is (QuoteItem, QuoteState) and
+// the phone's format live in their own modules, so the orange paper can use them too.
 
 interface ProductItem {
   id: string;
@@ -550,18 +479,6 @@ function formatAddress(comp: any) {
   if (comp.province) parts.push(`จ.${comp.province}`);
   if (comp.postalCode) parts.push(comp.postalCode);
   return parts.join(' ');
-}
-
-function formatPhone(phone: string) {
-  if (!phone) return phone;
-  const digits = phone.replace(/\D/g, '');
-  if (digits.length === 10) {
-    return `${digits.slice(0, 3)}-${digits.slice(3, 6)}-${digits.slice(6)}`;
-  }
-  if (digits.length === 9) {
-    return `${digits.slice(0, 2)}-${digits.slice(2, 5)}-${digits.slice(5)}`;
-  }
-  return phone;
 }
 
 export default function QuotationPage() {
@@ -2694,7 +2611,7 @@ export default function QuotationPage() {
             <SectionHeading n={1}>เอกสาร</SectionHeading>
             {/* On a phone the number has a row of its own: in a third of the
                 width "QT031126-30" was cut off. */}
-            <div className="grid grid-cols-2 sm:grid-cols-[1fr_1fr_76px] gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-[1fr_1fr_76px_76px] gap-3">
               <div className="col-span-2 sm:col-span-1">
                 <label className={LABEL}>เลขที่ (No.)</label>
                 <input
@@ -2724,6 +2641,24 @@ export default function QuotationPage() {
                 <label className={LABEL}>ยืนราคา (วัน)</label>
                 <input type="number" min={0} className={INPUT} value={q.validDays}
                   onChange={(e) => set("validDays", Math.max(0, Number(e.target.value)))} />
+              </div>
+              <div>
+                {/* How many days the customer has to pay. Digits only, three at most; the key is written
+                    only when a number is typed and goes again when the box is emptied (withCreditDays), so
+                    a quotation saved before this box existed opens, compares and saves as it was. A phone
+                    keeps the row the number has, the date and ยืนราคา share the next, and this one the row after. */}
+                <label className={LABEL}>เครดิต (วัน)</label>
+                <input
+                  id="quote-credit-days"
+                  type="text"
+                  inputMode="numeric"
+                  className={INPUT}
+                  value={q.creditDays ?? ""}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    setQ((prev) => withCreditDays(prev, raw));
+                  }}
+                />
               </div>
             </div>
             {docNoDup && (

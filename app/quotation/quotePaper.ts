@@ -1,0 +1,190 @@
+// The quotation as the orange paper prints it (the owner's FlowAccount quotation sample, 2026-12-11) — pure, so every rule is
+// pinned by a unit test instead of being read off a rendered page. `QuotationPaper.tsx` hands these parts to the shared
+// SheetPaper; this file only decides WHAT is printed, never how it is drawn.
+//
+// What the owner decided: the paper prints both เครดิต and ยืนราคา; our salesperson's phone and e-mail and the customer's phone
+// and e-mail stay on it; the conditions and the note go under หมายเหตุ only when filled; nothing is in English (the owner
+// dropped "QUOTATION" and the company's English name); "ในนาม …" names the customer's COMPANY — the contact when there is none
+// (the "ไม่มีบริษัท" tick); the withholding is "ไม่หัก" on every row, 0.00 in total. The quotation's own arithmetic
+// (`computeQuoteTotals`, with its `totalsVersion`) prints unchanged.
+import type { SheetPaperProps, SheetPaperRow } from "../accounting/SheetPaper";
+import type { BillingPaperFigures, PaperRow, PaperTotalsRow } from "../lib/accounting/billingPaperTotals";
+import type { SellerProfile } from "../lib/accounting/types";
+import { formatSlashDate } from "../lib/dateFormat";
+import { computeQuoteTotals, round2 } from "../lib/quotationTotals";
+import { COMPANY } from "./quoteCompany";
+import { formatPhone } from "./formatPhone";
+import type { QuoteState } from "./quoteTypes";
+
+/** What the sheet prints for a value there is not. */
+const NONE = "—";
+
+/** The head office's branch code — the sample prints "(สำนักงานใหญ่)" after our name. */
+const HEAD_OFFICE = "00000";
+
+/** A saved quotation of an older shape may lack a text field altogether: that reads as empty. Always trimmed. */
+const text = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
+
+/**
+ * A baht figure as satang. `round2` first — the very rounding the stored totals use — so the paper shows the satang the
+ * stored total has: a bare `Math.round(1.005 * 100)` is 100, where `round2(1.005)` is 1.01.
+ */
+const satang = (baht: number): number => Math.round(round2(baht) * 100);
+
+/** "30 วัน" for a number of days from 0 up; anything else (an old quotation has no เครดิต) is —. */
+const daysText = (days: unknown): string => (typeof days === "number" && Number.isFinite(days) && days >= 0 ? `${days} วัน` : NONE);
+
+export interface QuotePaperParts {
+  /** The ruled box under the title. */
+  details: SheetPaperRow[];
+  /** Our block. */
+  seller: SellerProfile;
+  /** The customer's block. */
+  buyer: SheetPaperProps["buyer"];
+  /** The items and the totals. */
+  figures: BillingPaperFigures;
+  /** หมายเหตุ — "" when there is nothing to say. */
+  note: string;
+  /** [the customer's, ours]. */
+  signatures: SheetPaperProps["signatures"];
+}
+
+export function quotePaperParts(q: QuoteState): QuotePaperParts {
+  // The customer: the company, or the contact's name when there is no company (nothing typed, or the "ไม่มีบริษัท" tick —
+  // a company still typed behind a ticked box is not printed).
+  const company = q.noCompany === true ? "" : text(q.customerCompany);
+  const contact = text(q.customerContact);
+
+  // ── The ruled box: the salesperson's phone and e-mail are rows only when filled.
+  const details: SheetPaperRow[] = [
+    { label: "เลขที่", value: text(q.docNo) || NONE },
+    { label: "วันที่", value: formatSlashDate(text(q.docDate)) || NONE },
+    { label: "เครดิต", value: daysText(q.creditDays) },
+    { label: "ยืนราคา", value: daysText(q.validDays) },
+    { label: "ผู้ขาย", value: text(q.sellerName) || NONE },
+  ];
+  const sellerPhone = formatPhone(text(q.sellerPhone));
+  if (sellerPhone) details.push({ label: "โทร.", value: sellerPhone });
+  const sellerEmail = text(q.sellerEmail);
+  if (sellerEmail) details.push({ label: "อีเมล", value: sellerEmail });
+
+  // ── Our block. The sheet breaks the address before the district itself, as on the accounting papers — so the stored line
+  // break (and any run of blanks) becomes ONE space here. Never the English name.
+  const seller: SellerProfile = {
+    name: COMPANY.name,
+    address: COMPANY.address.replace(/\s+/g, " ").trim(),
+    taxId: text(q.companyTaxId),
+    branchCode: HEAD_OFFICE,
+    phone: text(q.companyPhone),
+    email: text(q.companyEmail),
+  };
+
+  // ── The customer's block: "ผู้ติดต่อ …" under the company's name (only when there are both), "โทร. … · …" at the end. A
+  // quotation keeps no customer tax id, so the tax id and the branch are empty.
+  const customerPhone = formatPhone(text(q.customerPhone));
+  const customerEmail = text(q.customerEmail);
+  const lastLine = [customerPhone && `โทร. ${customerPhone}`, customerEmail].filter(Boolean).join(" · ");
+  const buyer: SheetPaperProps["buyer"] = {
+    name: company || contact,
+    address: text(q.customerAddress),
+    taxId: "",
+    branch: "",
+    ...(company && contact ? { linesAfterName: [`ผู้ติดต่อ ${contact}`] } : {}),
+    ...(lastLine ? { linesAtEnd: [lastLine] } : {}),
+  };
+
+  // ── The figures, from the quotation's own arithmetic.
+  const items = Array.isArray(q.items) ? q.items : [];
+  const totals = computeQuoteTotals({
+    items,
+    discount: q.discount,
+    discountType: q.discountType,
+    vatEnabled: q.vatEnabled,
+    totalsVersion: q.totalsVersion,
+  });
+  const rows: PaperRow[] = items.map((item, i) => {
+    const line = totals.lines[i];
+    const description = typeof item.description === "string" ? item.description : "";
+    const picture = text(item.imageUrl);
+    return {
+      number: i + 1,
+      // A line with no name prints "-", as today's sheet does.
+      name: text(item.name) || "-",
+      qty: Number(item.qty) || 0,
+      unit: text(item.unit),
+      unitPriceSatang: satang(Number(item.unitPrice) || 0),
+      discountSatang: satang(line.discountValue),
+      vatText: q.vatEnabled ? "7 %" : "-",
+      whtText: "ไม่หัก",
+      valueSatang: satang(line.netAmount),
+      // The description under the name, its own line breaks kept; a blank one is none. Likewise the picture's address.
+      ...(description.trim() !== "" ? { detailLines: [description] } : {}),
+      ...(picture !== "" ? { imageUrl: picture } : {}),
+    };
+  });
+
+  const subtotalSatang = satang(totals.afterLineDiscounts);
+  const discountSatang = satang(totals.discountValue);
+  const baseSatang = satang(totals.afterDiscount);
+  const vatSatang = satang(totals.vat);
+  const grandTotalSatang = satang(totals.grandTotal);
+  // With VAT the base is "มูลค่าที่คำนวณภาษี"; without it, "มูลค่าที่ไม่มี/ยกเว้นภาษี" — the other row says 0.00.
+  const exemptSatang = q.vatEnabled ? 0 : baseSatang;
+  const taxableSatang = q.vatEnabled ? baseSatang : 0;
+
+  const totalRows: PaperTotalsRow[] = [{ key: "subtotal", label: "รวมเป็นเงิน", amountSatang: subtotalSatang }];
+  // A bill discount that takes nothing off has no row; one in percent says how many.
+  if (discountSatang > 0) {
+    totalRows.push({ key: "discount", label: q.discountType === "percent" ? `หักส่วนลด ${q.discount}%` : "หักส่วนลด", amountSatang: discountSatang });
+  }
+  totalRows.push(
+    { key: "exempt", label: "มูลค่าที่ไม่มี/ยกเว้นภาษี", amountSatang: exemptSatang },
+    { key: "taxable", label: "มูลค่าที่คำนวณภาษี", amountSatang: taxableSatang },
+    { key: "vat", label: "ภาษีมูลค่าเพิ่ม", amountSatang: vatSatang },
+    { key: "grand", label: "จำนวนเงินรวมทั้งสิ้น", amountSatang: grandTotalSatang },
+    // Nothing is withheld on a quotation: 0.00, and the amount to pay is the total.
+    { key: "wht", label: "หักภาษี ณ ที่จ่ายทั้งสิ้น", amountSatang: 0 },
+    { key: "payable", label: "ยอดจ่าย", amountSatang: grandTotalSatang },
+  );
+
+  const figures: BillingPaperFigures = {
+    // ONE group, so the sheet puts no sub-heading above the items.
+    groups: [{ invoiceId: q.id || "quotation", docNo: null, issueDate: q.docDate, inclusive: false, rows }],
+    rows: totalRows,
+    subtotalSatang,
+    discountSatang,
+    depositSatang: 0,
+    exemptSatang,
+    taxableSatang,
+    vatSatang,
+    grandTotalSatang,
+    creditedSatang: 0,
+    debitedSatang: 0,
+    earlierSatang: 0,
+    whtSatang: 0,
+    payableSatang: grandTotalSatang,
+    allInclusive: false,
+  };
+
+  // ── หมายเหตุ: the conditions that have text, one bullet each; then — after an EMPTY line — the note. Each part only when filled.
+  const bullets = (Array.isArray(q.conditions) ? q.conditions : [])
+    .map((c) => ({ label: text(c?.label), value: text(c?.value) }))
+    .filter((c) => c.label !== "" || c.value !== "")
+    .map((c) => (c.label !== "" && c.value !== "" ? `• ${c.label}: ${c.value}` : `• ${c.label || c.value}`));
+  const noteParts: string[] = [];
+  if (bullets.length > 0) noteParts.push(bullets.join("\n"));
+  if (typeof q.note === "string" && q.note.trim() !== "") noteParts.push(q.note);
+  const note = noteParts.join("\n\n");
+
+  return {
+    details,
+    seller,
+    buyer,
+    figures,
+    note,
+    signatures: [
+      { party: `ในนาม ${company || contact || NONE}`, role: "ผู้สั่งซื้อสินค้า" },
+      { party: `ในนาม ${COMPANY.name}`, role: "ผู้อนุมัติ" },
+    ],
+  };
+}

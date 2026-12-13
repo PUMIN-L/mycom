@@ -43,6 +43,13 @@ export const CREDIT_NOTE_NAVY = "#0b4792";
  */
 export const DEBIT_NOTE_NAVY = CREDIT_NOTE_NAVY;
 
+/**
+ * The orange of the owner's FlowAccount quotation sample (2026-12-11, read off its PDF): the same sheet as the other papers',
+ * in this colour — the title, every label (the details, ลูกค้า, the totals, หมายเหตุ) and the triangle at the top right (the
+ * quotation is ONE paper, so it has no copy's triangle). One constant.
+ */
+export const QUOTATION_ORANGE = "#f49739";
+
 /** The sample's one rule colour: the right-hand block, the table, the totals, the signature lines. */
 export const BILLING_LINE = "#d5d5d5";
 

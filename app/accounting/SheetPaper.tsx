@@ -105,7 +105,23 @@ export interface SheetPaperProps {
   /** Rows UNDER the ruled box, in the same label / value columns and with no rules (the invoice's ชื่องาน). */
   detailsAfter?: SheetPaperRow[];
   seller: SellerProfile;
-  buyer: { name: string; address: string; taxId: string; branch: string };
+  buyer: {
+    name: string;
+    address: string;
+    taxId: string;
+    branch: string;
+    /**
+     * Lines of the customer's block right UNDER the name, before the address — each its own `<p>` (the quotation's
+     * "ผู้ติดต่อ …"). Empty (and blank) strings are skipped. Absent on every accounting paper, whose markup is then what it
+     * always was.
+     */
+    linesAfterName?: string[];
+    /**
+     * Lines AFTER the tax ID line, at the end of the block — each its own `<p>` (the quotation's "โทร. … · …"). Empty (and
+     * blank) strings are skipped. Absent on every accounting paper.
+     */
+    linesAtEnd?: string[];
+  };
   figures: BillingPaperFigures;
   /** Another table in place of the items' (the receipt's documents); `figures.groups` is then not used. */
   table?: SheetPaperTable;
@@ -667,6 +683,15 @@ function Sheet({
   );
 }
 
+/**
+ * The customer block's optional lines (`buyer.linesAfterName` / `linesAtEnd`): each non-blank one a plain `<p>`. A paper that
+ * gives none (every accounting paper) renders nothing here, so its markup stays byte for byte what it was.
+ */
+function extraLines(lines: string[] | undefined): ReactNode {
+  if (!lines) return null;
+  return lines.map((line, i) => (line.trim() === "" ? null : <p key={i}>{line}</p>));
+}
+
 /** The heading every sheet repeats: our company and the customer on the left, the title and the details on the right. */
 function Heading({ ctx, original, ids }: { ctx: PaperContext; original: boolean; ids: boolean }) {
   const { idPrefix, accentStyle, title, titleSize, copyWords, details, detailsAfter, seller, buyer } = ctx;
@@ -695,12 +720,14 @@ function Heading({ ctx, original, ids }: { ctx: PaperContext; original: boolean;
             {buyer.name || "—"}
             {buyerBranch && <> <span>({buyerBranch})</span></>}
           </p>
+          {extraLines(buyer.linesAfterName)}
           {buyer.address && (
             <p data-testid={id("buyer-address")} className="whitespace-pre-line">
               {breakAtDistrict(spaceAddressLabels(buyer.address))}
             </p>
           )}
           {buyer.taxId && <p className="tabular-nums">เลขประจำตัวผู้เสียภาษี {formatTaxIdPlain(buyer.taxId)}</p>}
+          {extraLines(buyer.linesAtEnd)}
         </div>
       </div>
 

@@ -482,7 +482,10 @@ describe("the same look for the same thing", () => {
     await openSaved();
     const box = document.getElementById("quote-doc-no")!.parentElement!;
     expect(classes(box)).toEqual(expect.arrayContaining(["col-span-2", "sm:col-span-1"]));
-    expect(classes(box.parentElement!)).toEqual(expect.arrayContaining(["grid", "grid-cols-2", "sm:grid-cols-[1fr_1fr_76px]"]));
+    // Four boxes from sm up (number, date, ยืนราคา, เครดิต — the last two 76 px); on a phone the number keeps its row, the date and
+    // ยืนราคา share the next and เครดิต goes on the one after.
+    expect(classes(box.parentElement!)).toEqual(expect.arrayContaining(["grid", "grid-cols-2", "sm:grid-cols-[1fr_1fr_76px_76px]"]));
+    expect(box.parentElement!.contains(document.getElementById("quote-credit-days"))).toBe(true);
   });
 
   it("the label + box sibling structure `field(label)` relies on is intact", async () => {

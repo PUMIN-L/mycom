@@ -982,8 +982,8 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
   step keeps: the PDF clones and MEASURES `#quote-sheet` (its ids, row
   heights, `offsetWidth`), so the sheet is never `display:none` and never
   transformed itself, and nothing visible is added inside it; no new fields
-  on `QuoteState` (the saved blob, the dirty fingerprint) — the one exception
-  is step H's optional `noCompany`.
+  on `QuoteState` (the saved blob, the dirty fingerprint) — the exceptions
+  are step H's optional `noCompany` and step I's optional `creditDays`.
   - **A — the summary bar** ([`QuoteSummaryBar.tsx`](./app/quotation/QuoteSummaryBar.tsx)),
     stuck to the bottom of the FORM: รวม · ส่วนลด · VAT · สุทธิ from
     `computeQuoteTotals`, and "ยังขาด n อย่าง" — `quoteProblems`
@@ -1250,6 +1250,64 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
     missing combination, the tick, the pop-up, the print notice) and
     `__tests__/lib/quoteChecks.test.ts`; any test that saves, prints or
     downloads must name the customer first (several set-ups changed for that).
+  - **I — เครดิต (วัน), and the orange paper (the owner, 2026-12-11; step 4.2 —
+    built and tested, put on the page in step 4.3).** The quotation is to be
+    printed like the owner's ORANGE FlowAccount sample, on the shared A4 sheet
+    (§8g, "The sheet machinery is shared"). Until step 4.3 swaps it in,
+    `#quote-sheet` and everything that measures it are exactly as they were.
+    - **The field.** `QuoteState.creditDays?` — how many days the customer has to
+      pay — is a fourth box in section ① เอกสาร, after ยืนราคา (วัน): a text input
+      (`id="quote-credit-days"`, `inputMode="numeric"`), digits only, three at most.
+      **Optional like `noCompany`, for the same reason:** the key is written only
+      when a number is typed and REMOVED when the box is emptied — never
+      `undefined`, `null` or `NaN` (a `null` would survive the JSON) — through
+      `withCreditDays` ([`creditDays.ts`](./app/quotation/creditDays.ts), pure,
+      the same object back when nothing changes), so a quotation saved before
+      this opens with the box empty, is never "unsaved" because of it, and saves
+      with no such key. `emptyState()` does not carry it. It travels with the
+      whole document — saved, kept in the browser draft, copied by "New Ver." —
+      because all of those copy the state as it is.
+    - **What the paper prints, from what** (`quotePaperParts(q)` in
+      [`quotePaper.ts`](./app/quotation/quotePaper.ts), pure and unit-tested;
+      [`QuotationPaper.tsx`](./app/quotation/QuotationPaper.tsx) hands the parts to
+      `SheetPaper` with `idPrefix="quotation"`, `QUOTATION_ORANGE` = #f49739 in
+      `billingPaperStyle.ts`, `copyWords={null}` and `single`). Details box: เลขที่,
+      วันที่ (dd/mm/yyyy), เครดิต, ยืนราคา (each "{n} วัน", — when it is not a
+      number from 0 up), ผู้ขาย, then โทร. and อีเมล of the salesperson only when
+      filled. Our block: `COMPANY.name` and its address on ONE line (the sheet
+      breaks it at the district itself), head office "00000", tax id, phone and
+      e-mail from the quotation — never the English name. The customer: the
+      COMPANY, or the contact when there is none (nothing typed, or the
+      "ไม่มีบริษัท" tick even with a company still typed behind it); "ผู้ติดต่อ …"
+      under the company's name only when both exist, and one last line
+      "โทร. … · …" from the customer's phone and e-mail (just the one that is
+      filled); no tax id (a quotation keeps none). The figures are the
+      quotation's own arithmetic — `computeQuoteTotals` with the document's
+      `totalsVersion` — every baht figure turned into satang by
+      `Math.round(round2(x) * 100)`, the rounding the stored totals use, so an
+      old quotation prints the satang its stored total has. One group (no
+      sub-heading); each item: name ("-" when blank), quantity, unit, price, its
+      own line discount, VAT "7 %" / "-", withholding "ไม่หัก" on every row, value
+      = the line's net amount, the description as a detail line and the picture
+      as the picture row when not blank. Totals: รวมเป็นเงิน, หักส่วนลด (only when
+      the bill discount takes something off; "… 10%" when a percent), the base
+      under มูลค่าที่คำนวณภาษี with VAT or มูลค่าที่ไม่มี/ยกเว้นภาษี without (the
+      other row 0.00), ภาษีมูลค่าเพิ่ม, จำนวนเงินรวมทั้งสิ้น, หักภาษี ณ ที่จ่ายทั้งสิ้น
+      0.00, ยอดจ่าย = the total. หมายเหตุ: the conditions that have text, one
+      "• label: value" each, then — after an EMPTY line — the note; each only when
+      filled, and no หมายเหตุ at all when neither is. Signatures: "ในนาม {customer}"
+      ผู้สั่งซื้อสินค้า and "ในนาม {us}" ผู้อนุมัติ. Nothing on it is in English.
+    - **Shared out of the page** so the paper can use them (a `page.tsx` exports
+      only its page): the types
+      ([`quoteTypes.ts`](./app/quotation/quoteTypes.ts): `QuoteItem`,
+      `QuoteState`), `COMPANY` ([`quoteCompany.ts`](./app/quotation/quoteCompany.ts))
+      and `formatPhone` ([`formatPhone.ts`](./app/quotation/formatPhone.ts)) —
+      moved verbatim.
+    Tests: `__tests__/lib/quotePaper.test.ts`, `quotationCreditDays.test.ts`,
+    `quotationFormatPhone.test.ts`, `__tests__/pages/quotationPaper.test.tsx`
+    (the paper rendered), the box in `quotationUsability.test.tsx` (typing,
+    digits only, saving, emptying, an old quotation clean, a draft, New Ver.),
+    and the customer's two new lines in `accountingSheetPaper.test.tsx`.
 
 **The saved list (`/quotation/saved`)** lists the saved quotations, with a
 search box and a **date range** — it was a tab of the old `/billing/saved` until
@@ -2416,8 +2474,13 @@ see "The old /billing is removed" below). Files:
     `tr.bn-pic` right under the item's row — an empty first cell and one cell over the other eight — kept with that row by
     `keepWithPrevious`, the row giving up its rule (`bn-row-pic`) when the picture follows it on the same sheet; the
     measuring copy measures again when a picture loads or fails, and `prepareForPrint` waits for the pictures still
-    loading — `img[data-bn-picture]` only, never the logo — for 5 s at the most, `PICTURE_WAIT_MS`). What follows
-    describes the billing note's paper itself.
+    loading — `img[data-bn-picture]` only, never the logo — for 5 s at the most, `PICTURE_WAIT_MS`). The quotation's paper
+    also gives the customer's block two optional lines — `buyer.linesAfterName` (each its own `<p>` right under the
+    customer's name, before the address: its "ผู้ติดต่อ …") and `buyer.linesAtEnd` (each a `<p>` after the tax ID line: its
+    "โทร. … · …"); an empty or blank string is skipped, and where they are absent — every accounting paper — the markup is byte
+    for byte what it was (the hash tests). The paper is
+    [`QuotationPaper.tsx`](./app/quotation/QuotationPaper.tsx) in orange (`QUOTATION_ORANGE` = #f49739; §8, step I). What
+    follows describes the billing note's paper itself.
   - **The paper** ([`BillingNotePaper.tsx`](./app/accounting/billing-notes/BillingNotePaper.tsx),
     the owner's FlowAccount sample, 2026-12-07; no FlowAccount branding):
     our name followed by our branch, tax IDs without dashes, DD/MM/YYYY dates

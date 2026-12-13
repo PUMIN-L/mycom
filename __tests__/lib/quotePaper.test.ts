@@ -1,0 +1,484 @@
+/**
+ * `quotePaperParts` (app/quotation/quotePaper.ts) — the quotation as the orange paper prints it (the owner's FlowAccount
+ * quotation sample, 2026-12-11): the ruled box, our block, the customer's block, the figures, หมายเหตุ and the two signatures,
+ * all in Thai — "QUOTATION" and the company's English name are gone from the paper.
+ *
+ * The quotation's own arithmetic (`computeQuoteTotals`, with its `totalsVersion`) prints unchanged: every baht figure becomes
+ * satang through `Math.round(round2(x) * 100)`, the same rounding the stored totals use.
+ */
+import { describe, it, expect } from "vitest";
+import { quotePaperParts } from "@/app/quotation/quotePaper";
+import { COMPANY } from "@/app/quotation/quoteCompany";
+import type { QuoteItem, QuoteState } from "@/app/quotation/quoteTypes";
+import { computeQuoteTotals, round2 } from "@/app/lib/quotationTotals";
+
+const sat = (baht: number) => Math.round(round2(baht) * 100);
+
+const item = (over: Partial<QuoteItem> = {}): QuoteItem => ({
+  id: "i1",
+  name: "เครื่องชั่ง",
+  description: "",
+  imageUrl: "",
+  imageUploaded: false,
+  qty: 1,
+  unit: "เครื่อง",
+  unitPrice: 1000,
+  ...over,
+});
+
+const quote = (over: Partial<QuoteState> = {}): QuoteState => ({
+  id: "q1",
+  docNo: "QT071226-22",
+  docDate: "2026-12-07",
+  validDays: 30,
+  creditDays: 15,
+  sellerName: "คุณวิชัย ยอดขาย",
+  sellerPhone: "0861111111",
+  sellerEmail: "wichai@profinlab.co.th",
+  companyPhone: "062-012-9895",
+  companyEmail: "sales@profinlab.co.th",
+  companyTaxId: "0-1255-69024-42-4",
+  customerContact: "คุณสมใจ ใจดี",
+  customerCompany: "บริษัท ทดสอบ จำกัด",
+  customerAddress: "157,159 ซอยเอกชัย 85 แขวงท่าข้าม เขตบางขุนเทียน กรุงเทพมหานคร 10150",
+  customerPhone: "0812345678",
+  customerEmail: "somjai@test.co.th",
+  items: [item()],
+  discount: 0,
+  discountType: "amount",
+  vatEnabled: true,
+  totalsVersion: 2,
+  conditions: [],
+  note: "",
+  ...over,
+});
+
+/** Two nice lines: 2,000.00 and 2 × 500.00 less 50.00 — 2,950.00 together; 10 % off the bill; 7 % VAT on the rest. */
+const NICE_ITEMS = [
+  item({ id: "a", name: "เครื่อง A", qty: 1, unitPrice: 2000 }),
+  item({ id: "b", name: "เครื่อง B", qty: 2, unitPrice: 500, discount: 50 }),
+];
+
+describe("quotePaperParts — the details box", () => {
+  const labels = (q: QuoteState) => quotePaperParts(q).details.map((r) => r.label);
+
+  it("เลขที่, วันที่ (dd/mm/yyyy), เครดิต, ยืนราคา, ผู้ขาย, then โทร. and อีเมล — in that order", () => {
+    expect(quotePaperParts(quote()).details).toEqual([
+      { label: "เลขที่", value: "QT071226-22" },
+      { label: "วันที่", value: "07/12/2026" },
+      { label: "เครดิต", value: "15 วัน" },
+      { label: "ยืนราคา", value: "30 วัน" },
+      { label: "ผู้ขาย", value: "คุณวิชัย ยอดขาย" },
+      { label: "โทร.", value: "086-111-1111" },
+      { label: "อีเมล", value: "wichai@profinlab.co.th" },
+    ]);
+  });
+
+  it("the number and the seller's name are trimmed", () => {
+    const rows = quotePaperParts(quote({ docNo: "  QT1  ", sellerName: "  คุณวิชัย " })).details;
+    expect(rows[0].value).toBe("QT1");
+    expect(rows[4].value).toBe("คุณวิชัย");
+  });
+
+  it("เครดิต says — when the quotation has none (an old one), and 0 days is 0 วัน", () => {
+    const old = quote();
+    delete old.creditDays;
+    expect(quotePaperParts(old).details[2]).toEqual({ label: "เครดิต", value: "—" });
+    expect(quotePaperParts(quote({ creditDays: 0 })).details[2]).toEqual({ label: "เครดิต", value: "0 วัน" });
+    // Anything that is not a number from 0 up is none.
+    expect(quotePaperParts(quote({ creditDays: Number.NaN })).details[2].value).toBe("—");
+    expect(quotePaperParts(quote({ creditDays: -3 })).details[2].value).toBe("—");
+    expect(quotePaperParts(quote({ creditDays: Number.POSITIVE_INFINITY })).details[2].value).toBe("—");
+    expect(quotePaperParts({ ...quote(), creditDays: null as unknown as number }).details[2].value).toBe("—");
+  });
+
+  it("ยืนราคา is the quotation's days; none or a bad value is —", () => {
+    expect(quotePaperParts(quote({ validDays: 45 })).details[3]).toEqual({ label: "ยืนราคา", value: "45 วัน" });
+    expect(quotePaperParts(quote({ validDays: 0 })).details[3].value).toBe("0 วัน");
+    expect(quotePaperParts(quote({ validDays: Number.NaN })).details[3].value).toBe("—");
+    expect(quotePaperParts(quote({ validDays: -1 })).details[3].value).toBe("—");
+    expect(quotePaperParts({ ...quote(), validDays: undefined as unknown as number }).details[3].value).toBe("—");
+  });
+
+  it("empty values say —: number, date, seller", () => {
+    const rows = quotePaperParts(quote({ docNo: "", docDate: "", sellerName: "   ", sellerPhone: "", sellerEmail: "" })).details;
+    expect(rows.map((r) => [r.label, r.value])).toEqual([
+      ["เลขที่", "—"],
+      ["วันที่", "—"],
+      ["เครดิต", "15 วัน"],
+      ["ยืนราคา", "30 วัน"],
+      ["ผู้ขาย", "—"],
+    ]);
+  });
+
+  it("the seller's phone and e-mail are rows only when filled — each on its own", () => {
+    expect(labels(quote({ sellerPhone: "", sellerEmail: "" }))).toEqual(["เลขที่", "วันที่", "เครดิต", "ยืนราคา", "ผู้ขาย"]);
+    expect(labels(quote({ sellerPhone: "", sellerEmail: "a@b.co" }))).toEqual(["เลขที่", "วันที่", "เครดิต", "ยืนราคา", "ผู้ขาย", "อีเมล"]);
+    expect(labels(quote({ sellerPhone: "0861111111", sellerEmail: "   " }))).toEqual(["เลขที่", "วันที่", "เครดิต", "ยืนราคา", "ผู้ขาย", "โทร."]);
+    // Blanks only is not filled; the e-mail is trimmed, the phone is formatted (3-3-4 / 2-3-4, else as typed).
+    expect(quotePaperParts(quote({ sellerPhone: "   ", sellerEmail: "  a@b.co " })).details.at(-1)).toEqual({ label: "อีเมล", value: "a@b.co" });
+    expect(quotePaperParts(quote({ sellerPhone: "021234567" })).details.find((r) => r.label === "โทร.")!.value).toBe("02-123-4567");
+    expect(quotePaperParts(quote({ sellerPhone: "ต่อ 123" })).details.find((r) => r.label === "โทร.")!.value).toBe("ต่อ 123");
+  });
+});
+
+describe("quotePaperParts — our block", () => {
+  it("our name, the address on ONE line, head office, tax id, phone and e-mail", () => {
+    const { seller } = quotePaperParts(quote());
+    expect(seller.name).toBe(COMPANY.name);
+    expect(seller.address).toBe("93 ซอยงามวงศ์วาน 6 แยก 19 ถนนงามวงศ์วาน ตำบลบางเขน อำเภอเมืองนนทบุรี จ.นนทบุรี 11000");
+    expect(seller.address).not.toMatch(/[\r\n]/);
+    expect(seller.branchCode).toBe("00000");
+    expect(seller.taxId).toBe("0-1255-69024-42-4");
+    expect(seller.phone).toBe("062-012-9895");
+    expect(seller.email).toBe("sales@profinlab.co.th");
+  });
+
+  it("the tax id, phone and e-mail are trimmed; blank ones stay empty", () => {
+    const { seller } = quotePaperParts(quote({ companyTaxId: " 0125569024424 ", companyPhone: " 062 ", companyEmail: "  x@y.co " }));
+    expect([seller.taxId, seller.phone, seller.email]).toEqual(["0125569024424", "062", "x@y.co"]);
+    const none = quotePaperParts(quote({ companyTaxId: "", companyPhone: "  ", companyEmail: "" })).seller;
+    expect([none.taxId, none.phone, none.email]).toEqual(["", "", ""]);
+  });
+
+  it("never the English name", () => {
+    const text = JSON.stringify(quotePaperParts(quote()));
+    expect(text).not.toContain(COMPANY.nameEn);
+    expect(text).not.toMatch(/PROFIN LAB SCALE|QUOTATION/i);
+  });
+});
+
+describe("quotePaperParts — the customer's block", () => {
+  const buyer = (over: Partial<QuoteState>) => quotePaperParts(quote(over)).buyer;
+
+  it("the company is the name; the contact is the first line under it; address; phone · e-mail at the end", () => {
+    expect(buyer({})).toEqual({
+      name: "บริษัท ทดสอบ จำกัด",
+      address: "157,159 ซอยเอกชัย 85 แขวงท่าข้าม เขตบางขุนเทียน กรุงเทพมหานคร 10150",
+      taxId: "",
+      branch: "",
+      linesAfterName: ["ผู้ติดต่อ คุณสมใจ ใจดี"],
+      linesAtEnd: ["โทร. 081-234-5678 · somjai@test.co.th"],
+    });
+  });
+
+  it("no company (nothing typed): the contact is the name, and there is no ผู้ติดต่อ line", () => {
+    const b = buyer({ customerCompany: "   " });
+    expect(b.name).toBe("คุณสมใจ ใจดี");
+    expect(b.linesAfterName).toBeUndefined();
+  });
+
+  it("the tick ไม่มีบริษัท: the contact is the name even when a company is still typed", () => {
+    const b = buyer({ noCompany: true, customerCompany: "บริษัท ที่ยังค้างอยู่ จำกัด" });
+    expect(b.name).toBe("คุณสมใจ ใจดี");
+    expect(b.linesAfterName).toBeUndefined();
+    expect(JSON.stringify(b)).not.toContain("ค้างอยู่");
+  });
+
+  it("a company and no contact: the company alone, no ผู้ติดต่อ line", () => {
+    const b = buyer({ customerContact: "  " });
+    expect(b.name).toBe("บริษัท ทดสอบ จำกัด");
+    expect(b.linesAfterName).toBeUndefined();
+  });
+
+  it("neither: the name is empty (the sheet prints —)", () => {
+    const b = buyer({ customerCompany: "", customerContact: "" });
+    expect(b.name).toBe("");
+    expect(b.linesAfterName).toBeUndefined();
+  });
+
+  it("the names and the address are trimmed", () => {
+    const b = buyer({ customerCompany: "  บริษัท เอ จำกัด ", customerContact: " คุณบี ", customerAddress: "  12 ถนนสุขุมวิท  " });
+    expect(b.name).toBe("บริษัท เอ จำกัด");
+    expect(b.linesAfterName).toEqual(["ผู้ติดต่อ คุณบี"]);
+    expect(b.address).toBe("12 ถนนสุขุมวิท");
+  });
+
+  it("a quotation keeps no customer tax id: the tax id and the branch are empty", () => {
+    const b = buyer({});
+    expect(b.taxId).toBe("");
+    expect(b.branch).toBe("");
+  });
+
+  it("phone only, e-mail only, both, neither", () => {
+    expect(buyer({ customerPhone: "0812345678", customerEmail: "" }).linesAtEnd).toEqual(["โทร. 081-234-5678"]);
+    expect(buyer({ customerPhone: "", customerEmail: "somjai@test.co.th" }).linesAtEnd).toEqual(["somjai@test.co.th"]);
+    expect(buyer({ customerPhone: "0812345678", customerEmail: "somjai@test.co.th" }).linesAtEnd).toEqual(["โทร. 081-234-5678 · somjai@test.co.th"]);
+    expect(buyer({ customerPhone: "  ", customerEmail: " " }).linesAtEnd).toBeUndefined();
+    // Trimmed, and the phone formatted like ours.
+    expect(buyer({ customerPhone: " 021234567 ", customerEmail: " a@b.co " }).linesAtEnd).toEqual(["โทร. 02-123-4567 · a@b.co"]);
+  });
+});
+
+describe("quotePaperParts — the figures", () => {
+  it("one group with no docNo; a row per item, numbered from 1, with the name, quantity, unit, price and the line's own figures", () => {
+    const { figures } = quotePaperParts(quote({ id: "q9", docDate: "2026-12-07", items: NICE_ITEMS }));
+    expect(figures.groups).toHaveLength(1);
+    const g = figures.groups[0];
+    expect([g.invoiceId, g.docNo, g.issueDate, g.inclusive]).toEqual(["q9", null, "2026-12-07", false]);
+    expect(g.rows).toEqual([
+      { number: 1, name: "เครื่อง A", qty: 1, unit: "เครื่อง", unitPriceSatang: 200_000, discountSatang: 0, vatText: "7 %", whtText: "ไม่หัก", valueSatang: 200_000 },
+      { number: 2, name: "เครื่อง B", qty: 2, unit: "เครื่อง", unitPriceSatang: 50_000, discountSatang: 5_000, vatText: "7 %", whtText: "ไม่หัก", valueSatang: 95_000 },
+    ]);
+  });
+
+  it("a quotation with no id still has a group id", () => {
+    expect(quotePaperParts(quote({ id: "" })).figures.groups[0].invoiceId).toBe("quotation");
+  });
+
+  it("an item with no name is '-' (as today's sheet prints it); a name is trimmed", () => {
+    const rows = quotePaperParts(quote({ items: [item({ name: "   " }), item({ id: "i2", name: "  เครื่อง ก  " })] })).figures.groups[0].rows;
+    expect(rows.map((r) => r.name)).toEqual(["-", "เครื่อง ก"]);
+  });
+
+  describe("(a) version 2: a line discount, a % bill discount and VAT", () => {
+    const items = [
+      item({ id: "a", name: "A", qty: 3, unitPrice: 1234.56, discount: 10, discountType: "percent" }),
+      item({ id: "b", name: "B", qty: 7, unitPrice: 0.015 }),
+      item({ id: "c", name: "C", qty: 2, unitPrice: 999.99, discount: 33.33 }),
+      item({ id: "d", name: "D", qty: 1, unitPrice: 19.995 }),
+    ];
+    const q = quote({ items, discount: 7.5, discountType: "percent", vatEnabled: true, totalsVersion: 2 });
+    const t = computeQuoteTotals({ items, discount: 7.5, discountType: "percent", vatEnabled: true, totalsVersion: 2 });
+    const { figures } = quotePaperParts(q);
+
+    it("every row of the totals is the stored arithmetic's figure, through round2, in satang", () => {
+      expect(figures.rows).toEqual([
+        { key: "subtotal", label: "รวมเป็นเงิน", amountSatang: sat(t.afterLineDiscounts) },
+        { key: "discount", label: "หักส่วนลด 7.5%", amountSatang: sat(t.discountValue) },
+        { key: "exempt", label: "มูลค่าที่ไม่มี/ยกเว้นภาษี", amountSatang: 0 },
+        { key: "taxable", label: "มูลค่าที่คำนวณภาษี", amountSatang: sat(t.afterDiscount) },
+        { key: "vat", label: "ภาษีมูลค่าเพิ่ม", amountSatang: sat(t.vat) },
+        { key: "grand", label: "จำนวนเงินรวมทั้งสิ้น", amountSatang: sat(t.grandTotal) },
+        { key: "wht", label: "หักภาษี ณ ที่จ่ายทั้งสิ้น", amountSatang: 0 },
+        { key: "payable", label: "ยอดจ่าย", amountSatang: sat(t.grandTotal) },
+      ]);
+    });
+
+    it("the number fields match those rows", () => {
+      expect(figures).toMatchObject({
+        subtotalSatang: sat(t.afterLineDiscounts),
+        discountSatang: sat(t.discountValue),
+        exemptSatang: 0,
+        taxableSatang: sat(t.afterDiscount),
+        vatSatang: sat(t.vat),
+        grandTotalSatang: sat(t.grandTotal),
+        payableSatang: sat(t.grandTotal),
+        depositSatang: 0,
+        creditedSatang: 0,
+        debitedSatang: 0,
+        earlierSatang: 0,
+        whtSatang: 0,
+        allInclusive: false,
+      });
+    });
+
+    it("each line's figures are the line's own, and the value column adds up to รวมเป็นเงิน", () => {
+      const rows = figures.groups[0].rows;
+      expect(rows.map((r) => r.valueSatang)).toEqual(t.lines.map((l) => sat(l.netAmount)));
+      expect(rows.map((r) => r.discountSatang)).toEqual(t.lines.map((l) => sat(l.discountValue)));
+      expect(rows.map((r) => r.unitPriceSatang)).toEqual(items.map((it) => sat(it.unitPrice)));
+      expect(rows.reduce((sum, r) => sum + r.valueSatang, 0)).toBe(figures.subtotalSatang);
+      // …and the rows reconcile: base − bill discount, plus VAT, is the total.
+      expect(figures.subtotalSatang - figures.discountSatang).toBe(figures.taxableSatang);
+      expect(figures.taxableSatang + figures.vatSatang).toBe(figures.grandTotalSatang);
+    });
+  });
+
+  describe("nice numbers, checked by hand", () => {
+    it("2,950.00 less 10 % is 2,655.00; VAT 185.85; 2,840.85 in all", () => {
+      const { figures } = quotePaperParts(quote({ items: NICE_ITEMS, discount: 10, discountType: "percent" }));
+      expect(figures.rows.map((r) => [r.key, r.amountSatang])).toEqual([
+        ["subtotal", 295_000],
+        ["discount", 29_500],
+        ["exempt", 0],
+        ["taxable", 265_500],
+        ["vat", 18_585],
+        ["grand", 284_085],
+        ["wht", 0],
+        ["payable", 284_085],
+      ]);
+      expect(figures.rows.find((r) => r.key === "discount")!.label).toBe("หักส่วนลด 10%");
+    });
+
+    it("a bill discount in baht is just หักส่วนลด", () => {
+      const { figures } = quotePaperParts(quote({ items: NICE_ITEMS, discount: 295, discountType: "amount" }));
+      const row = figures.rows.find((r) => r.key === "discount")!;
+      expect(row).toEqual({ key: "discount", label: "หักส่วนลด", amountSatang: 29_500 });
+    });
+  });
+
+  describe("(b) VAT off", () => {
+    it("มูลค่าที่ไม่มี/ยกเว้นภาษี carries the base, the taxable value and the VAT are 0, and the rows say '-'", () => {
+      const { figures } = quotePaperParts(quote({ items: NICE_ITEMS, discount: 10, discountType: "percent", vatEnabled: false }));
+      expect(figures.rows.map((r) => [r.key, r.amountSatang])).toEqual([
+        ["subtotal", 295_000],
+        ["discount", 29_500],
+        ["exempt", 265_500],
+        ["taxable", 0],
+        ["vat", 0],
+        ["grand", 265_500],
+        ["wht", 0],
+        ["payable", 265_500],
+      ]);
+      expect(figures).toMatchObject({ exemptSatang: 265_500, taxableSatang: 0, vatSatang: 0, grandTotalSatang: 265_500, payableSatang: 265_500 });
+      expect(figures.groups[0].rows.map((r) => r.vatText)).toEqual(["-", "-"]);
+    });
+  });
+
+  describe("(c) an OLD quotation — no totalsVersion, float dust in the prices", () => {
+    const old = (items: QuoteItem[], over: Partial<QuoteState> = {}) => {
+      const q = quote({ items, vatEnabled: false, ...over });
+      delete q.totalsVersion;
+      return q;
+    };
+
+    it("0.1 + 0.2 is 0.30: the same satang the stored total has", () => {
+      const items = [item({ id: "a", unitPrice: 0.1 }), item({ id: "b", unitPrice: 0.2 })];
+      expect(0.1 + 0.2).not.toBe(0.3); // the dust itself
+      const { figures } = quotePaperParts(old(items));
+      expect(figures.groups[0].rows.map((r) => r.valueSatang)).toEqual([10, 20]);
+      expect(figures.subtotalSatang).toBe(30);
+      expect(figures.grandTotalSatang).toBe(30);
+      const stored = computeQuoteTotals({ items, discount: 0, discountType: "amount", vatEnabled: false });
+      expect(figures.grandTotalSatang).toBe(Math.round(round2(stored.grandTotal) * 100));
+    });
+
+    it("VAT on an odd base leaves dust under the old arithmetic: the satang are still the ones round2 gives", () => {
+      const items = [item({ id: "a", qty: 3, unitPrice: 19.99 }), item({ id: "b", qty: 1, unitPrice: 0.1 }), item({ id: "c", qty: 1, unitPrice: 0.2 })];
+      const q = old(items, { vatEnabled: true, discount: 5, discountType: "percent" });
+      const t = computeQuoteTotals({ items, discount: 5, discountType: "percent", vatEnabled: true });
+      const { figures } = quotePaperParts(q);
+      expect(figures.subtotalSatang).toBe(sat(t.afterLineDiscounts));
+      expect(figures.discountSatang).toBe(sat(t.discountValue));
+      expect(figures.taxableSatang).toBe(sat(t.afterDiscount));
+      expect(figures.vatSatang).toBe(sat(t.vat));
+      expect(figures.grandTotalSatang).toBe(sat(t.grandTotal));
+      expect(figures.payableSatang).toBe(sat(t.grandTotal));
+    });
+
+    it("rounds with round2, not a bare Math.round: 1.005 is 1.01 (101 satang), where Math.round(1.005 * 100) is 100", () => {
+      expect(Math.round(1.005 * 100)).toBe(100);
+      const { figures } = quotePaperParts(old([item({ unitPrice: 1.005 })]));
+      expect(figures.groups[0].rows[0].unitPriceSatang).toBe(101);
+      expect(figures.groups[0].rows[0].valueSatang).toBe(101);
+      expect(figures.subtotalSatang).toBe(101);
+      expect(figures.grandTotalSatang).toBe(101);
+    });
+  });
+
+  describe("(d) no bill discount", () => {
+    it("there is no หักส่วนลด row at all", () => {
+      const { figures } = quotePaperParts(quote({ items: NICE_ITEMS, discount: 0 }));
+      expect(figures.rows.map((r) => r.key)).toEqual(["subtotal", "exempt", "taxable", "vat", "grand", "wht", "payable"]);
+      expect(figures.discountSatang).toBe(0);
+    });
+
+    it("a discount that comes to nothing (no lines to take it off) is none either", () => {
+      const { figures } = quotePaperParts(quote({ items: [], discount: 10, discountType: "percent" }));
+      expect(figures.rows.some((r) => r.key === "discount")).toBe(false);
+      expect(figures.groups[0].rows).toEqual([]);
+      expect(figures.grandTotalSatang).toBe(0);
+    });
+  });
+
+  describe("(e) a description and a picture", () => {
+    it("the description is a detail line when it is not blank, its own line breaks kept; blank or none: no detailLines key", () => {
+      const rows = quotePaperParts(
+        quote({
+          items: [
+            item({ id: "a", description: "ละเอียด 0.001 g\nRS-232" }),
+            item({ id: "b", description: "   \n  " }),
+            item({ id: "c", description: "" }),
+          ],
+        }),
+      ).figures.groups[0].rows;
+      expect(rows[0].detailLines).toEqual(["ละเอียด 0.001 g\nRS-232"]);
+      expect("detailLines" in rows[1]).toBe(false);
+      expect("detailLines" in rows[2]).toBe(false);
+    });
+
+    it("the picture's address is passed on when it is not blank; blank or none: no imageUrl key", () => {
+      const url = "https://res.cloudinary.com/demo/image/upload/a.jpg";
+      const rows = quotePaperParts(quote({ items: [item({ id: "a", imageUrl: url }), item({ id: "b", imageUrl: "   " }), item({ id: "c", imageUrl: "" })] })).figures.groups[0].rows;
+      expect(rows[0].imageUrl).toBe(url);
+      expect("imageUrl" in rows[1]).toBe(false);
+      expect("imageUrl" in rows[2]).toBe(false);
+    });
+  });
+});
+
+describe("quotePaperParts — หมายเหตุ", () => {
+  const conds = [
+    { id: "1", label: "เงื่อนไขชำระเงิน", value: "ชำระเงิน 100% ก่อนส่งมอบสินค้า" },
+    { id: "2", label: "การรับประกัน", value: "รับประกันสินค้า 1 ปี" },
+  ];
+
+  it("the conditions only: one bullet each, joined by line breaks", () => {
+    expect(quotePaperParts(quote({ conditions: conds })).note).toBe("• เงื่อนไขชำระเงิน: ชำระเงิน 100% ก่อนส่งมอบสินค้า\n• การรับประกัน: รับประกันสินค้า 1 ปี");
+  });
+
+  it("a condition with only a label, or only a value, is printed without the ': '; one with neither is left out", () => {
+    const note = quotePaperParts(
+      quote({
+        conditions: [
+          { id: "1", label: "เฉพาะหัวข้อ", value: "" },
+          { id: "2", label: "", value: "เฉพาะข้อความ" },
+          { id: "3", label: "  ", value: "  " },
+          { id: "4", label: "ครบ", value: "ทั้งคู่" },
+        ],
+      }),
+    ).note;
+    expect(note).toBe("• เฉพาะหัวข้อ\n• เฉพาะข้อความ\n• ครบ: ทั้งคู่");
+  });
+
+  it("the note only", () => {
+    expect(quotePaperParts(quote({ note: "ราคานี้ไม่รวมค่าขนส่ง\nขอบคุณครับ" })).note).toBe("ราคานี้ไม่รวมค่าขนส่ง\nขอบคุณครับ");
+  });
+
+  it("both: the conditions, an EMPTY line, then the note", () => {
+    expect(quotePaperParts(quote({ conditions: conds, note: "ขอบคุณครับ" })).note).toBe(
+      "• เงื่อนไขชำระเงิน: ชำระเงิน 100% ก่อนส่งมอบสินค้า\n• การรับประกัน: รับประกันสินค้า 1 ปี\n\nขอบคุณครับ",
+    );
+  });
+
+  it("neither: an empty string (the sheet then prints no หมายเหตุ at all)", () => {
+    expect(quotePaperParts(quote({ conditions: [], note: "" })).note).toBe("");
+    expect(quotePaperParts(quote({ conditions: [{ id: "1", label: " ", value: "" }], note: "   " })).note).toBe("");
+  });
+
+  it("an old quotation that holds no conditions list at all does not break it", () => {
+    const q = quote({ note: "x" });
+    delete (q as { conditions?: unknown }).conditions;
+    expect(quotePaperParts(q).note).toBe("x");
+  });
+});
+
+describe("quotePaperParts — the signatures", () => {
+  it("the customer's company signs ผู้สั่งซื้อสินค้า, we sign ผู้อนุมัติ", () => {
+    expect(quotePaperParts(quote()).signatures).toEqual([
+      { party: "ในนาม บริษัท ทดสอบ จำกัด", role: "ผู้สั่งซื้อสินค้า" },
+      { party: `ในนาม ${COMPANY.name}`, role: "ผู้อนุมัติ" },
+    ]);
+  });
+
+  it("no company: the contact; the tick ไม่มีบริษัท: the contact even with a company still typed; nobody: —", () => {
+    expect(quotePaperParts(quote({ customerCompany: "" })).signatures[0].party).toBe("ในนาม คุณสมใจ ใจดี");
+    expect(quotePaperParts(quote({ noCompany: true, customerCompany: "บริษัท ค้าง จำกัด" })).signatures[0].party).toBe("ในนาม คุณสมใจ ใจดี");
+    expect(quotePaperParts(quote({ customerCompany: "", customerContact: "" })).signatures[0].party).toBe("ในนาม —");
+  });
+});
+
+describe("quotePaperParts — Thai only, and it never changes the quotation", () => {
+  it("no 'QUOTATION' and no English company name anywhere in what it makes", () => {
+    const parts = quotePaperParts(quote({ items: NICE_ITEMS, discount: 10, discountType: "percent", conditions: [{ id: "1", label: "ชำระ", value: "ทันที" }], note: "ขอบคุณ" }));
+    expect(JSON.stringify(parts)).not.toMatch(/QUOTATION|PROFIN LAB SCALE|CO\., LTD/i);
+  });
+
+  it("leaves the quotation it was given exactly as it was", () => {
+    const q = quote({ items: NICE_ITEMS, discount: 10, discountType: "percent", conditions: [{ id: "1", label: "ชำระ", value: "ทันที" }], note: "ขอบคุณ" });
+    const before = JSON.stringify(q);
+    quotePaperParts(q);
+    expect(JSON.stringify(q)).toBe(before);
+  });
+});

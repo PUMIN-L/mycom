@@ -1573,3 +1573,91 @@ describe("BILLING_PAPER_CSS — what the quotation's sheet added (a picture row,
     expect(crypto.createHash("sha256").update(PAPER_PRINT_CSS, "utf8").digest("hex")).toBe("b1dbcb9bc8237c62b6a88aeb72e1f4e6a90ebc88bd2e1f870dc4f0d13939d601");
   });
 });
+
+// ── The customer's block: two optional lines (the quotation's paper) ───────────────────────────────────────────
+// `buyer.linesAfterName` — each its own <p> right under the customer's name (the quotation's "ผู้ติดต่อ …"); `buyer.linesAtEnd` —
+// each its own <p> after the tax ID line (its "โทร. … · …"). Empty strings are skipped; absent (every accounting paper) the markup is
+// what it always was — the hashes above pin that.
+
+describe("SheetPaper — the customer's block: linesAfterName and linesAtEnd", () => {
+  const BUYER = { name: "บริษัท ทดสอบ จำกัด", address: "99/9 อาคารเอ ชั้น 5", taxId: "0105551132071", branch: "" };
+  /** The text of every <p> of the customer's block, in order. */
+  const linesOf = (root: ParentNode) => [...root.querySelectorAll(".bn-customer > p")].map((p) => p.textContent);
+  const withBuyer = (extra: { linesAfterName?: string[]; linesAtEnd?: string[] }) => props({ buyer: { ...BUYER, ...extra } });
+
+  it("the lines after the name come right under it, before the address; the lines at the end come after the tax ID — in order", () => {
+    render(<SheetPaper {...withBuyer({ linesAfterName: ["ผู้ติดต่อ คุณสมใจ", "แผนกจัดซื้อ"], linesAtEnd: ["โทร. 081-234-5678 · a@b.co", "แฟกซ์ 02-123-4567"] })} />);
+    const expected = [
+      "ลูกค้า",
+      "บริษัท ทดสอบ จำกัด",
+      "ผู้ติดต่อ คุณสมใจ",
+      "แผนกจัดซื้อ",
+      "99/9 อาคารเอ ชั้น 5",
+      "เลขประจำตัวผู้เสียภาษี 0105551132071",
+      "โทร. 081-234-5678 · a@b.co",
+      "แฟกซ์ 02-123-4567",
+    ];
+    expect(linesOf(document.querySelector('[data-testid="invoice-copy-original"]')!)).toEqual(expected);
+    expect(linesOf(document.querySelector('[data-testid="invoice-copy-duplicate"]')!)).toEqual(expected);
+  });
+
+  it("each line is a <p> of its own, in the block's ink (no class, no style)", () => {
+    render(<SheetPaper {...withBuyer({ linesAfterName: ["ผู้ติดต่อ คุณสมใจ"], linesAtEnd: ["โทร. 081-234-5678"] })} />);
+    const block = document.querySelector('[data-testid="invoice-copy-original"] .bn-customer') as HTMLElement;
+    for (const text of ["ผู้ติดต่อ คุณสมใจ", "โทร. 081-234-5678"]) {
+      const p = [...block.querySelectorAll("p")].find((el) => el.textContent === text)!;
+      expect(p.parentElement).toBe(block);
+      expect(p.getAttribute("style")).toBeNull();
+      expect(p.className).not.toMatch(/text-|font-/);
+    }
+  });
+
+  it("with no address and no tax ID the lines still come in order: name, lines after, lines at the end", () => {
+    render(<SheetPaper {...props({ buyer: { name: "คุณสมใจ", address: "", taxId: "", branch: "", linesAfterName: ["ผู้ติดต่อ ก"], linesAtEnd: ["โทร. 081"] } })} />);
+    expect(linesOf(document.querySelector('[data-testid="invoice-copy-original"]')!)).toEqual(["ลูกค้า", "คุณสมใจ", "ผู้ติดต่อ ก", "โทร. 081"]);
+  });
+
+  it("empty strings (and blanks only) are skipped", () => {
+    render(<SheetPaper {...withBuyer({ linesAfterName: ["", "ผู้ติดต่อ คุณสมใจ", "   "], linesAtEnd: ["", ""] })} />);
+    expect(linesOf(document.querySelector('[data-testid="invoice-copy-original"]')!)).toEqual([
+      "ลูกค้า",
+      "บริษัท ทดสอบ จำกัด",
+      "ผู้ติดต่อ คุณสมใจ",
+      "99/9 อาคารเอ ชั้น 5",
+      "เลขประจำตัวผู้เสียภาษี 0105551132071",
+    ]);
+  });
+
+  it("is part of what is measured: the measuring copy carries the lines too", () => {
+    const { container } = render(<SheetPaper {...withBuyer({ linesAfterName: ["ผู้ติดต่อ คุณสมใจ"], linesAtEnd: ["โทร. 081-234-5678"] })} />);
+    const measurer = container.querySelector('[data-testid="invoice-measurer"]')!;
+    expect(linesOf(measurer)).toEqual([
+      "ลูกค้า",
+      "บริษัท ทดสอบ จำกัด",
+      "ผู้ติดต่อ คุณสมใจ",
+      "99/9 อาคารเอ ชั้น 5",
+      "เลขประจำตัวผู้เสียภาษี 0105551132071",
+      "โทร. 081-234-5678",
+    ]);
+  });
+
+  it("changing a line measures again, and the same lines in new arrays do not", () => {
+    const { rerender } = render(<SheetPaper {...withBuyer({ linesAfterName: ["ผู้ติดต่อ ก"] })} />);
+    const afterFirst = measure.mock.calls.length;
+    rerender(<SheetPaper {...withBuyer({ linesAfterName: ["ผู้ติดต่อ ก"] })} />);
+    expect(measure.mock.calls.length).toBe(afterFirst);
+    rerender(<SheetPaper {...withBuyer({ linesAfterName: ["ผู้ติดต่อ ข"] })} />);
+    expect(measure.mock.calls.length).toBeGreaterThan(afterFirst);
+  });
+
+  it("none, or empty lists, is byte for byte the markup without them (what every accounting paper has)", () => {
+    const html = (extra: { linesAfterName?: string[]; linesAtEnd?: string[] }) => {
+      cleanup();
+      return render(<SheetPaper {...withBuyer(extra)} />).container.innerHTML;
+    };
+    const plain = html({});
+    expect(html({ linesAfterName: [], linesAtEnd: [] })).toBe(plain);
+    expect(html({ linesAfterName: ["", " "], linesAtEnd: [""] })).toBe(plain);
+    expect(html({ linesAfterName: ["ผู้ติดต่อ คุณสมใจ"] })).not.toBe(plain);
+  });
+});
