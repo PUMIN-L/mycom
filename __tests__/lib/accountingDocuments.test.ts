@@ -17,6 +17,7 @@ vi.mock("@/app/lib/db", () => ({
   withTransaction: vi.fn(async (fn: (c: typeof conn) => Promise<unknown>) => fn(conn)),
 }));
 import { query, withTransaction } from "@/app/lib/db";
+import { ApiError } from "@/app/lib/apiHelpers";
 
 vi.mock("@/app/lib/salesDashboardStore", () => ({
   prepareSaleWithLineItems: vi.fn(async (input: { sale: Record<string, unknown>; items: unknown[]; equipments: unknown[] }) => ({
@@ -422,18 +423,99 @@ describe("warrantyEndOf", () => {
 describe("deleteAccDocument", () => {
   const issuedRow = { id: "d1", docType: "INV", status: "issued", docNo: "INV2026110005", salesRecordId: "sale-1", buyerName: "บริษัท เอ", totalSatang: 6206000 };
 
-  it("deletes a draft with no password and no number to give back", async () => {
+  it("deletes a draft with no code and no number to give back", async () => {
     conn.query.mockImplementation(router([[/FOR UPDATE/, () => [{ ...issuedRow, status: "draft", docNo: null, salesRecordId: null }]]]));
-    const result = await deleteAccDocument("d1", actor, { passwordChecked: false });
+    const result = await deleteAccDocument("d1", actor, { confirmed: false });
     expect(result).toMatchObject({ releasedNumber: false, saleDeleted: false });
     expect(statements()).toContain("DELETE FROM acc_documents WHERE id = ?");
     expect(releaseDocNoIfLatest).not.toHaveBeenCalled();
   });
 
-  it("will not delete an issued document without the password", async () => {
+  // The route saw a draft (so asked for no code); another tab issued it before the lock was taken.
+  it("will not delete a draft that was issued in another tab since the route looked — it needs the emailed code now", async () => {
     conn.query.mockImplementation(router([[/FOR UPDATE/, () => [issuedRow]]]));
-    await expect(deleteAccDocument("d1", actor, { passwordChecked: false })).rejects.toMatchObject({ status: 409 });
+    await expect(deleteAccDocument("d1", actor, { confirmed: false })).rejects.toMatchObject({
+      status: 409,
+      message: "เอกสารนี้เพิ่งถูกออกเป็นเอกสารจริง — กดลบอีกครั้ง (ต้องใช้รหัสยืนยันจากอีเมล)",
+    });
     expect(statements()).not.toContain("DELETE FROM acc_documents WHERE id = ?");
+  });
+
+  // Q6 (the owner, 2026-12-13): the emailed code is SPENT in the delete's own transaction — two tabs with one code
+  // delete once, and a delete refused inside the transaction rolls the spend back with it.
+  describe("the emailed code", () => {
+    const freeRouter = (row: Record<string, unknown> = issuedRow) =>
+      router([
+        [/FROM acc_documents WHERE id = \? FOR UPDATE/, () => [row]],
+        [/FROM acc_payments/, () => [{ n: 0 }]],
+        [/WHERE relatedDocId/, () => [{ n: 0 }]],
+        [/FROM acc_counters/, () => [{ lastNo: 5 }]],
+      ]);
+    const callOrder = (sql: string) => {
+      const at = vi.mocked(conn.query).mock.calls.findIndex(([s]) => String(s) === sql);
+      return at < 0 ? -1 : vi.mocked(conn.query).mock.invocationCallOrder[at];
+    };
+
+    it("is spent inside the transaction, with its connection — after the row is locked and the blocks checked, before anything is deleted", async () => {
+      conn.query.mockImplementation(freeRouter({ ...issuedRow, salesRecordId: null }));
+      const spendCode = vi.fn(async () => {});
+      await deleteAccDocument("d1", actor, { confirmed: true, spendCode });
+      expect(withTransaction).toHaveBeenCalledTimes(1);
+      expect(spendCode).toHaveBeenCalledTimes(1);
+      expect(spendCode).toHaveBeenCalledWith(conn);
+      const spent = spendCode.mock.invocationCallOrder[0];
+      expect(callOrder("SELECT COUNT(*) AS n FROM acc_payments WHERE documentId = ? AND voidedAt IS NULL FOR UPDATE")).toBeLessThan(spent);
+      expect(callOrder("SELECT id, docType, status, docNo, salesRecordId, relatedDocId, salesOrderId, customerPoNo, buyerName, totalSatang, vatBaseSatang FROM acc_documents WHERE id = ? FOR UPDATE")).toBeLessThan(spent);
+      for (const sql of ["DELETE FROM acc_payments WHERE documentId = ?", "DELETE FROM acc_document_lines WHERE documentId = ?", "DELETE FROM acc_documents WHERE id = ?"]) {
+        expect(callOrder(sql)).toBeGreaterThan(spent);
+      }
+    });
+
+    it("a delete that is blocked never spends it — the code stays good for the next try", async () => {
+      conn.query.mockImplementation(router([
+        [/FROM acc_documents WHERE id = \? FOR UPDATE/, () => [issuedRow]],
+        [/FROM acc_payments/, () => [{ n: 1 }]],
+      ]));
+      const spendCode = vi.fn(async () => {});
+      await expect(deleteAccDocument("d1", actor, { confirmed: true, spendCode })).rejects.toMatchObject({ status: 409, message: expect.stringContaining("รับชำระ") });
+      expect(spendCode).not.toHaveBeenCalled();
+    });
+
+    it("a code that cannot be spent (already used by another tab) deletes nothing", async () => {
+      conn.query.mockImplementation(freeRouter({ ...issuedRow, salesRecordId: null }));
+      const spendCode = vi.fn(async () => {
+        throw new ApiError(409, "รหัสนี้ถูกใช้ไปแล้ว กรุณาขอรหัสใหม่");
+      });
+      await expect(deleteAccDocument("d1", actor, { confirmed: true, spendCode })).rejects.toMatchObject({ status: 409, message: "รหัสนี้ถูกใช้ไปแล้ว กรุณาขอรหัสใหม่" });
+      expect(statements()).not.toContain("DELETE FROM acc_documents WHERE id = ?");
+      expect(writeAudit).not.toHaveBeenCalled();
+    });
+
+    it("a draft spends nothing (it never needed a code)", async () => {
+      conn.query.mockImplementation(router([[/FOR UPDATE/, () => [{ ...issuedRow, status: "draft", docNo: null, salesRecordId: null }]]]));
+      const spendCode = vi.fn(async () => {});
+      await deleteAccDocument("d1", actor, { confirmed: false, spendCode });
+      expect(spendCode).not.toHaveBeenCalled();
+    });
+
+    it("a voided document needs it too: spent before it is deleted", async () => {
+      conn.query.mockImplementation(freeRouter({ ...issuedRow, status: "void", salesRecordId: null }));
+      const spendCode = vi.fn(async () => {});
+      await deleteAccDocument("d1", actor, { confirmed: true, spendCode });
+      expect(spendCode).toHaveBeenCalledTimes(1);
+      expect(statements()).toContain("DELETE FROM acc_documents WHERE id = ?");
+    });
+
+    it("the audit line of the delete says it was confirmed with the emailed code — and a draft's does not", async () => {
+      conn.query.mockImplementation(freeRouter({ ...issuedRow, salesRecordId: null }));
+      await deleteAccDocument("d1", actor, { confirmed: true, spendCode: vi.fn(async () => {}) });
+      expect(writeAudit).toHaveBeenCalledWith(conn, expect.objectContaining({ action: "doc.delete", documentId: "d1", detail: expect.stringContaining("(ยืนยันด้วยรหัสจากอีเมล)") }));
+
+      vi.mocked(writeAudit).mockClear();
+      conn.query.mockImplementation(router([[/FOR UPDATE/, () => [{ ...issuedRow, status: "draft", docNo: null, salesRecordId: null }]]]));
+      await deleteAccDocument("d1", actor, { confirmed: false });
+      expect(vi.mocked(writeAudit).mock.calls.some(([, a]) => String(a.detail).includes("รหัสจากอีเมล"))).toBe(false);
+    });
   });
 
   it("refuses while a payment is recorded against it", async () => {
@@ -441,7 +523,7 @@ describe("deleteAccDocument", () => {
       [/FROM acc_documents WHERE id = \? FOR UPDATE/, () => [issuedRow]],
       [/FROM acc_payments/, () => [{ n: 1 }]],
     ]));
-    await expect(deleteAccDocument("d1", actor, { passwordChecked: true })).rejects.toMatchObject({ status: 409, message: expect.stringContaining("รับชำระ") });
+    await expect(deleteAccDocument("d1", actor, { confirmed: true })).rejects.toMatchObject({ status: 409, message: expect.stringContaining("รับชำระ") });
   });
 
   it("counts payments and receipts with LOCKING reads — the snapshot would miss one committed while it waited", async () => {
@@ -449,7 +531,7 @@ describe("deleteAccDocument", () => {
       [/FROM acc_documents WHERE id = \? FOR UPDATE/, () => [issuedRow]],
       [/FROM acc_payments/, () => [{ n: 1 }]],
     ]));
-    await expect(deleteAccDocument("d1", actor, { passwordChecked: true })).rejects.toMatchObject({ status: 409 });
+    await expect(deleteAccDocument("d1", actor, { confirmed: true })).rejects.toMatchObject({ status: 409 });
     expect(statements()).toContain("SELECT COUNT(*) AS n FROM acc_payments WHERE documentId = ? AND voidedAt IS NULL FOR UPDATE");
     // Receipts / credit notes pointing at it, and — for a customer PO — the invoices delivered from it.
     expect(statements()).toContain("SELECT COUNT(*) AS n FROM acc_documents WHERE relatedDocId = ? OR salesOrderId = ? FOR UPDATE");
@@ -465,7 +547,7 @@ describe("deleteAccDocument", () => {
       [/WHERE salesRecordId = \? AND id <>/, () => [{ n: 0 }]],
       [/FROM customer_equipments e/, () => [{ id: "m1", hasHistory: 0 }, { id: "m2", hasHistory: 1 }]],
     ]));
-    const result = await deleteAccDocument("d1", actor, { passwordChecked: true });
+    const result = await deleteAccDocument("d1", actor, { confirmed: true });
     expect(result).toEqual({ docNo: "INV2026110005", releasedNumber: true, machinesDeleted: 1, machinesKept: 1, saleDeleted: true });
     const calls = vi.mocked(conn.query).mock.calls;
     expect(calls).toContainEqual(["DELETE FROM customer_equipments WHERE id = ?", ["m1"]]);
@@ -487,7 +569,7 @@ describe("deleteAccDocument", () => {
       [/COUNT\(\*\) AS n FROM acc_payments/, () => [{ n: 0 }]],
       [/WHERE relatedDocId/, () => [{ n: 0 }]],
     ]));
-    await deleteAccDocument("d1", actor, { passwordChecked: true });
+    await deleteAccDocument("d1", actor, { confirmed: true });
     expect(vi.mocked(conn.query).mock.calls).toContainEqual(["DELETE FROM acc_payments WHERE documentId = ?", ["d1"]]);
   });
 
@@ -511,7 +593,7 @@ describe("deleteAccDocument", () => {
 
     it("deletes its payment, so the invoice owes that again, and the sale loses the receipt number — invoice locked first", async () => {
       receiptDb();
-      const result = await deleteAccDocument("re1", actor, { passwordChecked: true });
+      const result = await deleteAccDocument("re1", actor, { confirmed: true });
       expect(result).toMatchObject({ docNo: "RE2026110003", releasedNumber: true, saleDeleted: false });
       const calls = vi.mocked(conn.query).mock.calls;
       expect(calls).toContainEqual(["DELETE FROM acc_payments WHERE receiptId = ?", ["re1"]]);
@@ -828,7 +910,7 @@ describe("delivering from a customer PO", () => {
       [/FROM acc_counters/, () => [{ lastNo: 9 }]],
       [/SELECT id, name, unit, qty FROM acc_document_lines/, () => PO_LINES],
     ]));
-    await deleteAccDocument("d1", actor, { passwordChecked: true });
+    await deleteAccDocument("d1", actor, { confirmed: true });
     const order = statements();
     const invoiceLock = order.findIndex((s) => s.startsWith("SELECT id, docType, status"));
     const orderLock = order.indexOf("SELECT id FROM acc_documents WHERE id = ? FOR UPDATE");
@@ -937,13 +1019,13 @@ describe("delivering from a customer PO", () => {
 
     it("cannot be deleted while an invoice has deducted that deposit", async () => {
       receiptDb(1000000);
-      await expect(deleteAccDocument("re1", actor, { passwordChecked: true })).rejects.toMatchObject({ status: 409, message: expect.stringContaining("ลบใบแจ้งหนี้ที่หักมัดจำก่อน") });
+      await expect(deleteAccDocument("re1", actor, { confirmed: true })).rejects.toMatchObject({ status: 409, message: expect.stringContaining("ลบใบแจ้งหนี้ที่หักมัดจำก่อน") });
       expect(statements()).not.toContain("DELETE FROM acc_documents WHERE id = ?");
     });
 
     it("goes with its deposit otherwise — the PO's history says so", async () => {
       receiptDb(0);
-      await deleteAccDocument("re1", actor, { passwordChecked: true });
+      await deleteAccDocument("re1", actor, { confirmed: true });
       const calls = vi.mocked(conn.query).mock.calls;
       expect(calls).toContainEqual(["DELETE FROM acc_payments WHERE receiptId = ?", ["re1"]]);
       expect(calls).toContainEqual(["UPDATE acc_documents SET paidSatang = ? WHERE id = ?", [0, "so1"]]);
@@ -979,7 +1061,7 @@ describe("delivering from a customer PO", () => {
 
     it("cannot be deleted once a commission was marked paid on it — undone or not, its history stays", async () => {
       soDb(0, 0, 0, 1);
-      await expect(deleteAccDocument("so1", actor, { passwordChecked: true })).rejects.toMatchObject({
+      await expect(deleteAccDocument("so1", actor, { confirmed: true })).rejects.toMatchObject({
         status: 409,
         message: "มีประวัติการจ่ายค่าคอมของ PO นี้ — ลบไม่ได้ กด ยกเลิก PO แทน",
       });
@@ -988,7 +1070,7 @@ describe("delivering from a customer PO", () => {
 
     it("cannot be deleted while an invoice delivers from it — cancelling is the way", async () => {
       soDb(1);
-      await expect(deleteAccDocument("so1", actor, { passwordChecked: true })).rejects.toMatchObject({
+      await expect(deleteAccDocument("so1", actor, { confirmed: true })).rejects.toMatchObject({
         status: 409,
         message: "มีใบแจ้งหนี้ที่ส่งของจาก PO นี้แล้ว — ลบใบแจ้งหนี้นั้นก่อน หรือกด ยกเลิก PO แทน",
       });
@@ -997,12 +1079,12 @@ describe("delivering from a customer PO", () => {
 
     it("cannot be deleted while it holds a deposit, or a deposit's receipt", async () => {
       soDb(0, 1, 1);
-      await expect(deleteAccDocument("so1", actor, { passwordChecked: true })).rejects.toMatchObject({
+      await expect(deleteAccDocument("so1", actor, { confirmed: true })).rejects.toMatchObject({
         status: 409,
         message: "PO นี้มีเงินมัดจำแล้ว — ยกเลิกรายการมัดจำก่อนจึงจะลบได้",
       });
       soDb(0, 1, 0);
-      await expect(deleteAccDocument("so1", actor, { passwordChecked: true })).rejects.toMatchObject({
+      await expect(deleteAccDocument("so1", actor, { confirmed: true })).rejects.toMatchObject({
         status: 409,
         message: expect.stringContaining("มีใบเสร็จมัดจำของ PO นี้"),
       });
@@ -1010,7 +1092,7 @@ describe("delivering from a customer PO", () => {
 
     it("goes with its lines and its plan otherwise, named by the customer's PO number — no number of ours to give back", async () => {
       soDb(0);
-      const result = await deleteAccDocument("so1", actor, { passwordChecked: true });
+      const result = await deleteAccDocument("so1", actor, { confirmed: true });
       expect(result).toMatchObject({ releasedNumber: false, saleDeleted: false });
       expect(statements()).toContain("DELETE FROM acc_document_lines WHERE documentId = ?");
       expect(vi.mocked(conn.query).mock.calls).toContainEqual(["DELETE FROM acc_plan_items WHERE salesOrderId = ?", ["so1"]]);
@@ -1031,7 +1113,7 @@ describe("deleting around a billing note", () => {
       [/COUNT\(\*\) AS n/, () => [{ n: 0 }]],
       [/FROM acc_billing_items bi JOIN acc_documents b/, () => [{ docNo: "BN2026110001" }]],
     ]));
-    await expect(deleteAccDocument("d1", actor, { passwordChecked: true })).rejects.toMatchObject({
+    await expect(deleteAccDocument("d1", actor, { confirmed: true })).rejects.toMatchObject({
       status: 409,
       message: "ใบนี้อยู่ในใบวางบิล BN2026110001 — ยกเลิกหรือลบใบวางบิลนั้นก่อน",
     });
@@ -1050,14 +1132,14 @@ describe("deleting around a billing note", () => {
 
   it("refuses to delete a billing note money came in against, or one with its receipts left", async () => {
     noteDb(2);
-    await expect(deleteAccDocument("bn1", actor, { passwordChecked: true })).rejects.toMatchObject({ status: 409, message: expect.stringContaining("มีการรับชำระแล้ว") });
+    await expect(deleteAccDocument("bn1", actor, { confirmed: true })).rejects.toMatchObject({ status: 409, message: expect.stringContaining("มีการรับชำระแล้ว") });
     noteDb(0, 1);
-    await expect(deleteAccDocument("bn1", actor, { passwordChecked: true })).rejects.toMatchObject({ status: 409, message: expect.stringContaining("มีใบเสร็จตามใบวางบิลนี้") });
+    await expect(deleteAccDocument("bn1", actor, { confirmed: true })).rejects.toMatchObject({ status: 409, message: expect.stringContaining("มีใบเสร็จตามใบวางบิลนี้") });
   });
 
   it("deletes a billing note with its list; the payments voided on it stop pointing at it; its number goes back", async () => {
     noteDb(0);
-    const result = await deleteAccDocument("bn1", actor, { passwordChecked: true });
+    const result = await deleteAccDocument("bn1", actor, { confirmed: true });
     const calls = vi.mocked(conn.query).mock.calls;
     expect(calls).toContainEqual(["DELETE FROM acc_billing_items WHERE billingNoteId = ?", ["bn1"]]);
     expect(calls).toContainEqual(["UPDATE acc_payments SET billingNoteId = NULL WHERE billingNoteId = ?", ["bn1"]]);
@@ -1081,7 +1163,7 @@ describe("deleting around a billing note", () => {
       [/COALESCE\(SUM\(amountSatang\), 0\) AS paid/, () => [{ paid: 0 }]],
       [/SELECT docNo, salesRecordId FROM acc_documents WHERE id = \? FOR UPDATE/, (p) => [{ docNo: p[0] === "A" ? "INV2026110001" : "INV2026110002", salesRecordId: null }]],
     ]));
-    await deleteAccDocument("re1", actor, { passwordChecked: true });
+    await deleteAccDocument("re1", actor, { confirmed: true });
     const calls = vi.mocked(conn.query).mock.calls;
     expect(calls).toContainEqual(["DELETE FROM acc_payments WHERE receiptId = ?", ["re1"]]);
     expect(calls).toContainEqual(["UPDATE acc_documents SET paidSatang = ? WHERE id = ?", [0, "A"]]);
@@ -1202,7 +1284,7 @@ describe("deleting a credit note", () => {
       [/FROM customer_equipments e/, () => []],
       [/SUM\(totalSatang\), 0\) AS t, COALESCE\(SUM\(vatSatang\), 0\) AS v/, () => [{ t: 0, v: 0, b: 0 }]],
     ]));
-    const result = await deleteAccDocument("cn1", actor, { passwordChecked: true });
+    const result = await deleteAccDocument("cn1", actor, { confirmed: true });
     expect(result).toMatchObject({ docNo: "CN2026110001", releasedNumber: true, saleDeleted: true });
     const calls = vi.mocked(conn.query).mock.calls;
     expect(calls).toContainEqual(["DELETE FROM sales_records WHERE id = ?", ["credit-sale-1"]]);
@@ -1227,7 +1309,7 @@ describe("deleting a credit note", () => {
       [/COUNT\(\*\) AS n FROM acc_payments/, () => [{ n: 0 }]],
       [/WHERE relatedDocId = \? OR salesOrderId = \?/, () => [{ n: 1 }]],
     ]));
-    await expect(deleteAccDocument("inv1", actor, { passwordChecked: true })).rejects.toMatchObject({ status: 409, message: expect.stringContaining("ใบลดหนี้") });
+    await expect(deleteAccDocument("inv1", actor, { confirmed: true })).rejects.toMatchObject({ status: 409, message: expect.stringContaining("ใบลดหนี้") });
   });
 
   it("an invoice with a debit note (or a credit note, or a receipt) hanging off it names all three", async () => {
@@ -1239,7 +1321,7 @@ describe("deleting a credit note", () => {
       [/COUNT\(\*\) AS n FROM acc_payments/, () => [{ n: 0 }]],
       [/WHERE relatedDocId = \? OR salesOrderId = \?/, () => [{ n: 1 }]],
     ]));
-    await expect(deleteAccDocument("inv1", actor, { passwordChecked: true })).rejects.toMatchObject({
+    await expect(deleteAccDocument("inv1", actor, { confirmed: true })).rejects.toMatchObject({
       status: 409,
       message: "มีเอกสารอื่นอ้างถึงใบนี้ (ใบเสร็จ / ใบลดหนี้ / ใบเพิ่มหนี้) — ลบเอกสารนั้นก่อน",
     });
@@ -1275,7 +1357,7 @@ describe("deleting a debit note", () => {
 
   it("locks its invoice first, gives the invoice back what it added — its sale goes with it, costs typed on it too", async () => {
     dnDb();
-    const result = await deleteAccDocument("dn1", actor, { passwordChecked: true });
+    const result = await deleteAccDocument("dn1", actor, { confirmed: true });
     expect(result).toMatchObject({ docNo: "DN2026110001", releasedNumber: true, saleDeleted: true });
     const calls = vi.mocked(conn.query).mock.calls;
     expect(calls).toContainEqual(["DELETE FROM sales_record_items WHERE salesRecordId = ?", ["debit-sale-1"]]);
@@ -1303,7 +1385,7 @@ describe("deleting a debit note", () => {
 
   it("is NOT a receipt: no payment is taken, no paid figure re-summed, no 'ลบใบเสร็จ' written, the credited sum untouched", async () => {
     dnDb();
-    await deleteAccDocument("dn1", actor, { passwordChecked: true });
+    await deleteAccDocument("dn1", actor, { confirmed: true });
     const calls = vi.mocked(conn.query).mock.calls;
     expect(calls).not.toContainEqual(["DELETE FROM acc_payments WHERE receiptId = ?", ["dn1"]]);
     expect(statements().some((s) => s.startsWith("UPDATE acc_documents SET paidSatang"))).toBe(false);
@@ -1312,16 +1394,16 @@ describe("deleting a debit note", () => {
     expect(vi.mocked(writeAudit).mock.calls.some(([, a]) => String(a.detail).includes("ลบใบเสร็จ"))).toBe(false);
   });
 
-  it("will not delete an issued debit note without the password", async () => {
+  it("will not delete an issued debit note unconfirmed (no emailed code)", async () => {
     dnDb();
-    await expect(deleteAccDocument("dn1", actor, { passwordChecked: false })).rejects.toMatchObject({ status: 409 });
+    await expect(deleteAccDocument("dn1", actor, { confirmed: false })).rejects.toMatchObject({ status: 409 });
     expect(statements()).not.toContain("DELETE FROM acc_documents WHERE id = ?");
   });
 
   describe("one the customer has paid into", () => {
     it("is refused: paid more than the invoice comes to without it (2,140.00) — nothing deleted, nothing re-summed", async () => {
       dnDb({ paid: 214001 });
-      await expect(deleteAccDocument("dn1", actor, { passwordChecked: true })).rejects.toMatchObject({ status: 409, message: REFUSAL });
+      await expect(deleteAccDocument("dn1", actor, { confirmed: true })).rejects.toMatchObject({ status: 409, message: REFUSAL });
       expect(statements()).not.toContain("DELETE FROM acc_documents WHERE id = ?");
       expect(statements().some((s) => s.startsWith("DELETE FROM sales_records"))).toBe(false);
       expect(statements().some((s) => s.startsWith("UPDATE acc_documents SET debitedSatang"))).toBe(false);
@@ -1330,22 +1412,22 @@ describe("deleting a debit note", () => {
 
     it("is allowed when paid exactly up to what the invoice comes to without it", async () => {
       dnDb({ paid: 214000 });
-      await deleteAccDocument("dn1", actor, { passwordChecked: true });
+      await deleteAccDocument("dn1", actor, { confirmed: true });
       expect(statements()).toContain("DELETE FROM acc_documents WHERE id = ?");
     });
 
     it("counts what a credit note took off: 2,140.00 − 535.00 credited → 1,605.00 is the most that may be paid", async () => {
       dnDb({ paid: 160501, credited: 53500 });
-      await expect(deleteAccDocument("dn1", actor, { passwordChecked: true })).rejects.toMatchObject({ status: 409, message: REFUSAL });
+      await expect(deleteAccDocument("dn1", actor, { confirmed: true })).rejects.toMatchObject({ status: 409, message: REFUSAL });
       conn.query.mockReset();
       dnDb({ paid: 160500, credited: 53500 });
-      await deleteAccDocument("dn1", actor, { passwordChecked: true });
+      await deleteAccDocument("dn1", actor, { confirmed: true });
       expect(statements()).toContain("DELETE FROM acc_documents WHERE id = ?");
     });
 
     it("reads the invoice's payments and sums with LOCKING reads inside the delete (the snapshot would miss a payment committed meanwhile)", async () => {
       dnDb({ paid: 214001 });
-      await expect(deleteAccDocument("dn1", actor, { passwordChecked: true })).rejects.toMatchObject({ status: 409 });
+      await expect(deleteAccDocument("dn1", actor, { confirmed: true })).rejects.toMatchObject({ status: 409 });
       expect(statements()).toContain("SELECT COALESCE(SUM(amountSatang), 0) AS p FROM acc_payments WHERE documentId = ? AND voidedAt IS NULL FOR UPDATE");
       const sums = statements().filter((s) => s.includes("AS t, COALESCE(SUM(vatSatang)"));
       expect(sums.length).toBeGreaterThanOrEqual(2);
@@ -1355,7 +1437,7 @@ describe("deleting a debit note", () => {
 
   it("a VOIDED debit note deletes freely — even when the invoice has been paid in full since", async () => {
     dnDb({ dn: { status: "void", salesRecordId: null }, paid: 999999, debitedBefore: 0 });
-    const result = await deleteAccDocument("dn1", actor, { passwordChecked: true });
+    const result = await deleteAccDocument("dn1", actor, { confirmed: true });
     expect(result).toMatchObject({ docNo: "DN2026110001", saleDeleted: false });
     expect(statements()).toContain("DELETE FROM acc_documents WHERE id = ?");
     // Nothing to weigh: the payments were never even read for it.
@@ -1549,33 +1631,33 @@ describe("deleting a billing note that has an invoice made from it", () => {
 
   it("is refused: the invoice made from it goes first — whatever its status, void included", async () => {
     noteDb({ invoices: 1, dependents: 1 });
-    await expect(deleteAccDocument("bn1", actor, { passwordChecked: true })).rejects.toMatchObject({ status: 409, message: INV_MESSAGE });
+    await expect(deleteAccDocument("bn1", actor, { confirmed: true })).rejects.toMatchObject({ status: 409, message: INV_MESSAGE });
     expect(statements()).not.toContain("DELETE FROM acc_documents WHERE id = ?");
   });
 
   it("counts them with a LOCKING read inside the delete — and on any status, not only the live ones", async () => {
     noteDb({ invoices: 1, dependents: 1 });
-    await expect(deleteAccDocument("bn1", actor, { passwordChecked: true })).rejects.toMatchObject({ status: 409 });
+    await expect(deleteAccDocument("bn1", actor, { confirmed: true })).rejects.toMatchObject({ status: 409 });
     expect(statements()).toContain("SELECT COUNT(*) AS n FROM acc_documents WHERE relatedDocId = ? AND docType = 'INV' FOR UPDATE");
   });
 
   it("the order of the reasons: money received first, then the invoice, then the receipts left", async () => {
     noteDb({ live: 1, invoices: 1, dependents: 2 });
-    await expect(deleteAccDocument("bn1", actor, { passwordChecked: true })).rejects.toMatchObject({ status: 409, message: expect.stringContaining("มีการรับชำระแล้ว") });
+    await expect(deleteAccDocument("bn1", actor, { confirmed: true })).rejects.toMatchObject({ status: 409, message: expect.stringContaining("มีการรับชำระแล้ว") });
     noteDb({ invoices: 1, dependents: 2 });
-    await expect(deleteAccDocument("bn1", actor, { passwordChecked: true })).rejects.toMatchObject({ status: 409, message: INV_MESSAGE });
+    await expect(deleteAccDocument("bn1", actor, { confirmed: true })).rejects.toMatchObject({ status: 409, message: INV_MESSAGE });
   });
 
   it("a billing note with only a voided receipt keeps the old message — no invoice made from it", async () => {
     noteDb({ invoices: 0, dependents: 1 });
-    await expect(deleteAccDocument("bn1", actor, { passwordChecked: true })).rejects.toMatchObject({
+    await expect(deleteAccDocument("bn1", actor, { confirmed: true })).rejects.toMatchObject({
       status: 409, message: "มีใบเสร็จตามใบวางบิลนี้ (ที่ยกเลิกแล้ว) — ลบใบเสร็จนั้นก่อน",
     });
   });
 
   it("with nothing hanging off it, it is deleted as before", async () => {
     noteDb({});
-    const result = await deleteAccDocument("bn1", actor, { passwordChecked: true });
+    const result = await deleteAccDocument("bn1", actor, { confirmed: true });
     expect(result.docNo).toBe("BN2026120001");
     expect(statements()).toContain("DELETE FROM acc_documents WHERE id = ?");
   });

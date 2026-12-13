@@ -1,11 +1,13 @@
 // @vitest-environment node
 /**
  * /api/accounting/documents… — behind the same gate as the rest of the
- * module; a draft deleted as is, an ISSUED one only with the password again;
+ * module; a draft deleted as is, an ISSUED (or voided) one only with the 6-digit code emailed to the owner
+ * (Q6, the owner 2026-12-13 — it replaces the password here; voiding keeps the password);
  * dates and types checked before anything is read.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest } from "next/server";
+import { ApiError } from "@/app/lib/apiHelpers";
 
 vi.mock("@/app/lib/db", () => ({ query: vi.fn(), withTransaction: vi.fn() }));
 vi.mock("@/app/lib/session", () => ({ getSession: vi.fn() }));
@@ -14,6 +16,12 @@ vi.mock("@/app/lib/twoFactor", () => ({ getTwoFactorUser: vi.fn() }));
 import { getTwoFactorUser } from "@/app/lib/twoFactor";
 vi.mock("@/app/lib/twoFactorReauth", () => ({ requirePassword: vi.fn() }));
 import { requirePassword } from "@/app/lib/twoFactorReauth";
+vi.mock("@/app/lib/accounting/deleteCode", () => ({
+  checkDeleteCode: vi.fn(async () => "RAW-STATE"),
+  spendDeleteCodeTx: vi.fn(async () => {}),
+  clearDeleteCodeAttempts: vi.fn(async () => {}),
+}));
+import { checkDeleteCode, clearDeleteCodeAttempts, spendDeleteCodeTx } from "@/app/lib/accounting/deleteCode";
 
 vi.mock("@/app/lib/accounting/documents", () => ({
   listAccDocuments: vi.fn(async () => []),
@@ -66,6 +74,7 @@ beforeEach(() => {
   vi.mocked(getSession).mockResolvedValue(admin);
   vi.mocked(getTwoFactorUser).mockResolvedValue(user);
   vi.mocked(requirePassword).mockResolvedValue(null);
+  vi.mocked(checkDeleteCode).mockResolvedValue("RAW-STATE");
 });
 
 describe("the gate", () => {
@@ -331,33 +340,108 @@ describe("PUT /api/accounting/documents/[id]", () => {
 });
 
 describe("DELETE /api/accounting/documents/[id]", () => {
-  it("deletes a draft without asking for the password", async () => {
+  const ACTOR = { userId: "admin-001", username: "admin" };
+
+  it("deletes a draft at once — no code, no password", async () => {
     vi.mocked(docs.deletionImpact).mockResolvedValue(impact("draft") as never);
     const res = await remove(req("/api/accounting/documents/d1", { method: "DELETE" }), ctx("d1"));
     expect(res.status).toBe(200);
     expect(requirePassword).not.toHaveBeenCalled();
-    expect(docs.deleteAccDocument).toHaveBeenCalledWith("d1", expect.anything(), { passwordChecked: false });
+    expect(checkDeleteCode).not.toHaveBeenCalled();
+    expect(docs.deleteAccDocument).toHaveBeenCalledWith("d1", ACTOR, { confirmed: false });
   });
 
-  it("asks for the password for an issued one, and deletes nothing on a wrong one", async () => {
+  it("an issued one needs the emailed code, checked against THIS document and THIS user, and the password is no longer asked", async () => {
     vi.mocked(docs.deletionImpact).mockResolvedValue(impact("issued") as never);
-    vi.mocked(requirePassword).mockResolvedValue(NextResponse.json({ error: "รหัสผ่านปัจจุบันไม่ถูกต้อง" }, { status: 403 }));
-    const res = await remove(req("/api/accounting/documents/d1", { method: "DELETE", body: { password: "wrong" } }), ctx("d1"));
-    expect(res.status).toBe(403);
+    const res = await remove(req("/api/accounting/documents/d1", { method: "DELETE", body: { code: "123456" } }), ctx("d1"));
+    expect(res.status).toBe(200);
+    expect(checkDeleteCode).toHaveBeenCalledWith("123456", "d1", ACTOR);
+    expect(requirePassword).not.toHaveBeenCalled();
+    expect(docs.deleteAccDocument).toHaveBeenCalledWith("d1", ACTOR, { confirmed: true, spendCode: expect.any(Function) });
+  });
+
+  it("a password in the body opens nothing — an issued one without a code is refused and nothing is deleted", async () => {
+    vi.mocked(docs.deletionImpact).mockResolvedValue(impact("issued") as never);
+    vi.mocked(checkDeleteCode).mockRejectedValue(new ApiError(400, "กรุณากรอกรหัส 6 หลักจากอีเมล"));
+    const res = await remove(req("/api/accounting/documents/d1", { method: "DELETE", body: { password: "right" } }), ctx("d1"));
+    expect(res.status).toBe(400);
+    expect(checkDeleteCode).toHaveBeenCalledWith(undefined, "d1", ACTOR);
+    expect(requirePassword).not.toHaveBeenCalled();
+    expect(docs.deleteAccDocument).not.toHaveBeenCalled();
+    expect(clearDeleteCodeAttempts).not.toHaveBeenCalled();
+  });
+
+  it("no body at all, or a malformed code: 400 from the checker, nothing deleted", async () => {
+    vi.mocked(docs.deletionImpact).mockResolvedValue(impact("issued") as never);
+    vi.mocked(checkDeleteCode).mockRejectedValue(new ApiError(400, "กรุณากรอกรหัส 6 หลักจากอีเมล"));
+    const noBody = await remove(req("/api/accounting/documents/d1", { method: "DELETE" }), ctx("d1"));
+    expect(noBody.status).toBe(400);
+    expect(checkDeleteCode).toHaveBeenLastCalledWith(undefined, "d1", ACTOR);
+    const malformed = await remove(req("/api/accounting/documents/d1", { method: "DELETE", body: { code: "12ab" } }), ctx("d1"));
+    expect(malformed.status).toBe(400);
+    expect(checkDeleteCode).toHaveBeenLastCalledWith("12ab", "d1", ACTOR);
+    expect((await malformed.json()).error).toBe("กรุณากรอกรหัส 6 หลักจากอีเมล");
     expect(docs.deleteAccDocument).not.toHaveBeenCalled();
   });
 
-  it("deletes an issued one with the right password, telling the store it was checked", async () => {
+  it("the checker's refusals pass through (wrong code, no request or expired, too many tries) — nothing deleted", async () => {
     vi.mocked(docs.deletionImpact).mockResolvedValue(impact("issued") as never);
-    const res = await remove(req("/api/accounting/documents/d1", { method: "DELETE", body: { password: "right" } }), ctx("d1"));
-    expect(res.status).toBe(200);
-    expect(requirePassword).toHaveBeenCalledWith(user, "right");
-    expect(docs.deleteAccDocument).toHaveBeenCalledWith("d1", expect.anything(), { passwordChecked: true });
+    for (const message of ["รหัสยืนยันไม่ถูกต้อง", "ไม่มีคำขอลบเอกสารนี้ หรือรหัสหมดอายุแล้ว กรุณาขอรหัสใหม่", "กรอกรหัส OTP ผิดเกินจำนวนที่กำหนด กรุณาขอรหัสใหม่"]) {
+      vi.mocked(checkDeleteCode).mockRejectedValueOnce(new ApiError(400, message));
+      const res = await remove(req("/api/accounting/documents/d1", { method: "DELETE", body: { code: "123456" } }), ctx("d1"));
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toBe(message);
+    }
+    expect(docs.deleteAccDocument).not.toHaveBeenCalled();
   });
 
-  it("404s a document that is not there", async () => {
+  it("a voided document needs the code too", async () => {
+    vi.mocked(docs.deletionImpact).mockResolvedValue(impact("void") as never);
+    await remove(req("/api/accounting/documents/d1", { method: "DELETE", body: { code: "123456" } }), ctx("d1"));
+    expect(checkDeleteCode).toHaveBeenCalledWith("123456", "d1", ACTOR);
+    expect(docs.deleteAccDocument).toHaveBeenCalledWith("d1", ACTOR, { confirmed: true, spendCode: expect.any(Function) });
+  });
+
+  it("hands the store a way to spend EXACTLY the stored code the checker read, inside its transaction", async () => {
+    vi.mocked(docs.deletionImpact).mockResolvedValue(impact("issued") as never);
+    vi.mocked(checkDeleteCode).mockResolvedValue("THE-STATE-IT-READ");
+    await remove(req("/api/accounting/documents/d1", { method: "DELETE", body: { code: "123456" } }), ctx("d1"));
+    const opts = vi.mocked(docs.deleteAccDocument).mock.calls[0][2] as { spendCode: (conn: unknown) => Promise<void> };
+    expect(spendDeleteCodeTx).not.toHaveBeenCalled(); // the route itself spends nothing
+    const conn = { query: vi.fn() };
+    await opts.spendCode(conn);
+    expect(spendDeleteCodeTx).toHaveBeenCalledWith(conn, "THE-STATE-IT-READ");
+  });
+
+  it("after the delete went through, the guess count starts afresh", async () => {
+    vi.mocked(docs.deletionImpact).mockResolvedValue(impact("issued") as never);
+    await remove(req("/api/accounting/documents/d1", { method: "DELETE", body: { code: "123456" } }), ctx("d1"));
+    expect(clearDeleteCodeAttempts).toHaveBeenCalledTimes(1);
+  });
+
+  it("a delete the store refuses (spent code, a payment, …) passes through and counts as nothing done", async () => {
+    vi.mocked(docs.deletionImpact).mockResolvedValue(impact("issued") as never);
+    vi.mocked(docs.deleteAccDocument).mockRejectedValueOnce(new ApiError(409, "รหัสนี้ถูกใช้ไปแล้ว กรุณาขอรหัสใหม่"));
+    const res = await remove(req("/api/accounting/documents/d1", { method: "DELETE", body: { code: "123456" } }), ctx("d1"));
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toBe("รหัสนี้ถูกใช้ไปแล้ว กรุณาขอรหัสใหม่");
+    expect(clearDeleteCodeAttempts).not.toHaveBeenCalled();
+  });
+
+  it("404s a document that is not there — no code is looked at", async () => {
     vi.mocked(docs.deletionImpact).mockResolvedValue(null);
     expect((await remove(req("/api/accounting/documents/x", { method: "DELETE" }), ctx("x"))).status).toBe(404);
+    expect(checkDeleteCode).not.toHaveBeenCalled();
+  });
+
+  it("is behind the gate: anonymous 401, no two-factor 403 — nothing read, nothing deleted", async () => {
+    vi.mocked(getSession).mockResolvedValue(null);
+    expect((await remove(req("/api/accounting/documents/d1", { method: "DELETE", body: { code: "123456" } }), ctx("d1"))).status).toBe(401);
+    vi.mocked(getSession).mockResolvedValue(admin);
+    vi.mocked(getTwoFactorUser).mockResolvedValue({ ...user, totpEnabled: false });
+    expect((await remove(req("/api/accounting/documents/d1", { method: "DELETE", body: { code: "123456" } }), ctx("d1"))).status).toBe(403);
+    expect(docs.deletionImpact).not.toHaveBeenCalled();
+    expect(docs.deleteAccDocument).not.toHaveBeenCalled();
   });
 });
 

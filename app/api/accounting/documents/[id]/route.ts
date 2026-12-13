@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { withRoute, jsonError } from "../../../../lib/apiHelpers";
-import { requirePassword } from "../../../../lib/twoFactorReauth";
 import { noStoreJson, requireAccountingUser } from "../../../../lib/accounting/guard";
+import { checkDeleteCode, clearDeleteCodeAttempts, spendDeleteCodeTx } from "../../../../lib/accounting/deleteCode";
 import { billingNotesOf, deleteAccDocument, deletionImpact, getAccDocument, invoicePaperExtras, updateInvoiceDraft } from "../../../../lib/accounting/documents";
 import { cleanInvoiceInput } from "../../../../lib/accounting/invoiceRules";
 import { getSellerProfile, getSellerVersion } from "../../../../lib/accounting/settings";
@@ -88,20 +88,23 @@ export const PUT = withRoute("บันทึกร่างเอกสาร�
   return noStoreJson(await updateInvoiceDraft(id, cleanInvoiceInput(body), actor, expected));
 });
 
-// DELETE /api/accounting/documents/[id] — a draft as is; an ISSUED document
-// only with the password again ({ password }) — it takes its sale and
-// machines with it.
+// DELETE /api/accounting/documents/[id] — a draft as is, no body. An ISSUED (or
+// voided) document only with the 6-digit code emailed to the owner for THIS
+// document ({ code }, asked for at POST …/delete-code; Q6, the owner
+// 2026-12-13 — it replaces the password here, voiding keeps it) — it takes its
+// sale and machines with it. The code is checked here (wrong / expired / for
+// another document or user / too many tries → 400) and SPENT inside the
+// store's transaction, so two tabs with one code delete once, and a delete the
+// store refuses keeps the code good.
 export const DELETE = withRoute("ลบเอกสารไม่สำเร็จ", async (request: NextRequest, { params }: Ctx) => {
-  const { user, actor } = await requireAccountingUser();
+  const { actor } = await requireAccountingUser();
   const { id } = await params;
   const impact = await deletionImpact(id);
   if (!impact) return jsonError("ไม่พบเอกสารนี้", 404);
-  let passwordChecked = false;
-  if (impact.status !== "draft") {
-    const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
-    const denied = await requirePassword(user, body?.password);
-    if (denied) return denied;
-    passwordChecked = true;
-  }
-  return noStoreJson(await deleteAccDocument(id, actor, { passwordChecked }));
+  if (impact.status === "draft") return noStoreJson(await deleteAccDocument(id, actor, { confirmed: false }));
+  const body = (await request.json().catch(() => ({}))) as Record<string, unknown> | null;
+  const raw = await checkDeleteCode(body?.code, id, actor);
+  const result = await deleteAccDocument(id, actor, { confirmed: true, spendCode: (conn) => spendDeleteCodeTx(conn, raw) });
+  await clearDeleteCodeAttempts();
+  return noStoreJson(result);
 });

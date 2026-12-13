@@ -2224,11 +2224,44 @@ see "The old /billing is removed" below). Files:
     ticked as a machine registers one `customer_equipments` row per unit
     (serials in order, warranty = issue date + months − 1 day), under the
     contact person (issuing needs one when there are machines).
-  - **Deleting an issued invoice** (password again) takes its sale (and its
+  - **Deleting an issued invoice** (with the emailed code, next bullet) takes its sale (and its
     lines and costs — deleted explicitly, not left to FK cascades) and the
     machines with no service history; machines with history are kept,
     unlinked. Refused while payments or other documents point at it. The
     dialog says all of this first (`deletionImpact`).
+  - **Deleting an ISSUED (or voided) document of ANY kind takes a 6-digit code emailed to the owner — in
+    place of the password (Q6, the owner 2026-12-13: "ถ้าจะลบให้ส่งรหัสไปที่ email … ส่งรหัสยืนยัน 6 ตัว
+    แล้วเอากลับมากรอกถึงลบได้").** Invoice, receipt, billing note, credit note, debit note and customer PO
+    are all rows of `acc_documents` and go through ONE path, `DELETE /api/accounting/documents/[id]` →
+    `deleteAccDocument`; the code is [`deleteCode.ts`](./app/lib/accounting/deleteCode.ts), a copy of the
+    commission rate table's (§8h) on the OTP rules of §10 (`otpAttempts.ts`).
+    - **Asking** — `POST /api/accounting/documents/[id]/delete-code`
+      ([`route.ts`](./app/api/accounting/documents/[id]/delete-code/route.ts), no body) →
+      `requestDeleteCode`. Refused BEFORE a code is used up or an email goes: no such document (404), a
+      draft (400 "ใบร่างลบได้ทันที ไม่ต้องใช้รหัสยืนยัน"), a delete that is blocked (409 with the dialog's own
+      `impact.blockedReason` — a debit note the customer has paid into stays blocked until its payment is
+      voided, `debitDeleteBlock` → `debitWithdrawProblem`), mail not set up (503). Then ONE otp key,
+      `acc_delete_otp`, for every document: `claimOtpIssue` (one a minute, five an hour — all documents
+      share them) and the state in the settings row `acc_delete_otp_state` = `{ otp, expiresAt (+10 min),
+      documentId, userId }`, so there is ONE live code at a time and a new request replaces the old one —
+      the code opens that document's delete for that user and no other. It is emailed to
+      `PASSWORD_OTP_EMAIL` only (never the contact email): subject "[รหัสยืนยัน] ลบเอกสาร ‹number›", the code
+      and how long it lasts, the document (Thai type + number), customer, total, status, who asked and when —
+      no other personal data. A failed email withdraws the code (502). The route answers
+      `{ sent, email (masked), minutes: 10 }`, or 429 + `Retry-After`.
+    - **Deleting** — `DELETE …/documents/[id]`: a DRAFT as before — no body, no code, no password. Anything
+      else needs `{ code }`: `checkDeleteCode` runs BEFORE the transaction — six digits (400), a live code asked
+      for THIS document by THIS user within the 10 minutes (else one answer, 400 "ไม่มีคำขอลบเอกสารนี้…"), the
+      guess taken before it is compared (five, the fifth wrong one wipes the code) — and returns the raw state it
+      read. The route calls `deleteAccDocument(id, actor, { confirmed: true, spendCode })`, and the code is
+      SPENT INSIDE its transaction (`spendDeleteCodeTx`: `UPDATE settings SET value = '' WHERE name = ? AND
+      value = <the raw state>`, 409 "รหัสนี้ถูกใช้ไปแล้ว" when no row changed) — after the row is locked and
+      `impact.blockedReason` has passed, before anything is deleted. So two tabs with one code delete once, a
+      blocked delete never spends it, and a refusal later in the transaction rolls the spend back. Afterwards
+      `clearDeleteCodeAttempts`. The delete's audit line ends "(ยืนยันด้วยรหัสจากอีเมล)". `deleteAccDocument` still
+      re-checks under the lock: a draft issued in another tab since the route looked (`confirmed: false`) is
+      refused, 409 "เอกสารนี้เพิ่งถูกออกเป็นเอกสารจริง — กดลบอีกครั้ง (ต้องใช้รหัสยืนยันจากอีเมล)".
+    - **Voiding keeps the password** — every `…/void` route is as before; only deleting moved to the code.
   - **Printing** is the browser's: the paper ([`InvoicePaper.tsx`](./app/accounting/invoices/InvoicePaper.tsx))
     hides the rest of the page in print; "Save as PDF" makes the file. Nothing is
     stored. **The invoice paper is the owner's FlowAccount invoice sample
@@ -2395,7 +2428,7 @@ see "The old /billing is removed" below). Files:
   - **A payment is never edited.** A mistake is VOIDED (reason + password —
     `POST /api/accounting/payments/[id]/void`; a missing reason spends no
     password try): its receipt is voided with it, keeping its number in the
-    register. Deleting the RECEIPT (password, impact dialog; latest number goes
+    register. Deleting the RECEIPT (the emailed code, impact dialog; latest number goes
     back) takes its payment along — for test data or a paper never handed over.
     Deleting an invoice takes the payments voided on it; a live one, or any
     receipt pointing at it, still refuses it.
@@ -3888,6 +3921,9 @@ route verifies them. All go through
   `otpIssueRefused` = 429 + `Retry-After` + a Thai "wait N" message, and no
   code stored, no email sent. It is called after the request validates, so a
   bad request uses nothing up. A new OTP route must call it.
+- **Users of this machinery in the accounting module** (each with its own `otpKey`, so a code asked
+  for one can never be spent on another): the commission rate table (`commission_rates_otp`, §8h) and
+  deleting an issued or voided accounting document (`acc_delete_otp`, §8g, Q6).
 
 **Changing the password, and "ลืมรหัสผ่าน"** ([`lib/passwordReset.ts`](./app/lib/passwordReset.ts),
 rules in [`lib/passwordRules.ts`](./app/lib/passwordRules.ts)):

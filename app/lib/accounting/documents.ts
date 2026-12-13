@@ -998,8 +998,17 @@ export interface DeletionResult {
  *
  * A RECEIPT takes the payment it records along (the invoice owes that again);
  * an invoice takes the payments voided on it (a live one refuses the delete).
+ *
+ * An issued (or voided) document goes only with the 6-digit code emailed to the owner (Q6, the owner 2026-12-13;
+ * deleteCode.ts): the ROUTE has checked it and says so with `confirmed`, and hands in `spendCode`, which this
+ * spends INSIDE the transaction — after the row is locked and the blocks checked, before anything is deleted — so
+ * two tabs with one code delete once, and a delete refused in here rolls the spend back. A draft needs neither.
  */
-export async function deleteAccDocument(id: string, actor: Actor, opts: { passwordChecked: boolean }): Promise<DeletionResult> {
+export async function deleteAccDocument(
+  id: string,
+  actor: Actor,
+  opts: { confirmed: boolean; spendCode?: (conn: PoolConnection) => Promise<void> }
+): Promise<DeletionResult> {
   return withTransaction(async (conn) => {
     // A receipt's invoice is locked BEFORE the receipt: the order every
     // payment change takes (payments.ts), so the two cannot deadlock.
@@ -1029,12 +1038,17 @@ export async function deleteAccDocument(id: string, actor: Actor, opts: { passwo
       salesOrderId: strOrNull(row.salesOrderId),
     };
     // Checked again under the lock: a draft issued in another tab since the
-    // route looked must not be deleted without the password an issued one needs.
-    if (doc.status !== "draft" && !opts.passwordChecked) {
-      throw new ApiError(409, "เอกสารนี้เพิ่งถูกออกเป็นเอกสารจริง — กดลบอีกครั้ง (ต้องยืนยันรหัสผ่าน)");
+    // route looked must not be deleted without the code an issued one needs.
+    if (doc.status !== "draft" && !opts.confirmed) {
+      throw new ApiError(409, "เอกสารนี้เพิ่งถูกออกเป็นเอกสารจริง — กดลบอีกครั้ง (ต้องใช้รหัสยืนยันจากอีเมล)");
     }
     const impact = await impactOf(conn, doc);
     if (impact.blockedReason) throw new ApiError(409, impact.blockedReason);
+    // The emailed code is spent only now — a blocked delete leaves it good — and in this transaction, so a refusal
+    // below (a deposit still deducted, …) takes the spend back with the rest.
+    const spendCode = doc.status !== "draft" ? opts.spendCode : undefined;
+    if (spendCode) await spendCode(conn);
+    const codeSpent = spendCode !== undefined;
     // A delivery from a customer PO: the PO locked now (after the invoice —
     // the order issuing takes), its quantities given back below.
     const deliveredFrom = doc.docType === "INV" ? strOrNull(row.salesOrderId) : null;
@@ -1164,7 +1178,7 @@ export async function deleteAccDocument(id: string, actor: Actor, opts: { passwo
       action: "doc.delete",
       documentId: id,
       docNo: isOrder ? strOrNull(row.customerPoNo) : doc.docNo,
-      detail: `ลบ · ${parts.join(" · ")}`,
+      detail: `ลบ · ${parts.join(" · ")}${codeSpent ? " (ยืนยันด้วยรหัสจากอีเมล)" : ""}`,
     });
     return { docNo: doc.docNo, releasedNumber, machinesDeleted, machinesKept, saleDeleted };
   });
