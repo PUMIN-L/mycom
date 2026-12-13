@@ -107,7 +107,7 @@ function field(label: string): HTMLInputElement | HTMLTextAreaElement {
   return el as HTMLInputElement;
 }
 const status = () => screen.getByTestId("quote-status").textContent;
-/** The orange paper in the preview (all its text is there twice: its sheets and the hidden copy it measures). */
+/** The quotation paper in the preview (all its text is there twice: its sheets and the hidden copy it measures). */
 const sheet = () => document.querySelector<HTMLElement>('#quote-paper [data-testid="quotation-paper"]')!;
 /** The paper's ORIGINAL — one copy of everything, for counting. */
 const original = () => sheet().querySelector<HTMLElement>('[data-testid="quotation-copy-original"]')!;

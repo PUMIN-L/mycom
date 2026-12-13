@@ -48,6 +48,12 @@ import { purgeExpiredLoginFailures } from '@/app/lib/loginThrottle';
 vi.mock('@/app/lib/session', () => ({ getSession: vi.fn() }));
 import { getSession } from '@/app/lib/session';
 
+// The save route checks the signature pictures with salesStore (the REAL one,
+// so the check under test is the production one); its two imports that reach
+// the database / next/cache are faked so nothing is touched.
+vi.mock('@/app/lib/db', () => ({ query: vi.fn(), withTransaction: vi.fn() }));
+vi.mock('@/app/lib/settingsStore', () => ({ getSetting: vi.fn(), setSetting: vi.fn() }));
+
 const adminSession = { userId: '1', username: 'admin', expiresAt: new Date() } as any;
 
 // POST goes through the REAL withRoute same-origin guard → origin+host must match.
@@ -158,6 +164,119 @@ describe('Quotations API', () => {
       expect(saved.data).toEqual({ foo: 'bar' });
       expect(saved.uploadedImages).toEqual([]); // no valid Cloudinary URLs supplied
       expect(typeof saved.createdAt).toBe('string');
+    });
+
+    // Step 5.2: a quotation carries the signature pictures it was saved with
+    // (sellerSignatureUrl, approverSignatureUrl). They are printed on a paper
+    // sent to a customer, so only a picture in OUR signatures folder on OUR
+    // cloud may be stored; anything else is dropped from the data (the save
+    // itself still succeeds).
+    describe('signature pictures in the data (step 5.2)', () => {
+      const OURS_SELLER = 'https://res.cloudinary.com/demo/image/upload/v1700000000/samples/mycom/signatures/wichai.png';
+      const OURS_APPROVER = 'https://res.cloudinary.com/demo/image/upload/v1700000001/samples/mycom/signatures/somsri.jpg';
+
+      beforeEach(() => {
+        vi.stubEnv('CLOUDINARY_CLOUD_NAME', 'demo');
+        vi.mocked(getSession).mockResolvedValue(adminSession);
+        vi.mocked(saveQuotationAtomic).mockResolvedValue(undefined);
+      });
+      afterEach(() => {
+        vi.unstubAllEnvs();
+      });
+
+      async function savedData(data: Record<string, unknown>) {
+        const res = await savePOST(postReq({ id: 'q1', docNo: 'D-1', data }));
+        expect(res.status).toBe(200);
+        expect(await res.json()).toEqual({ id: 'q1' });
+        expect(saveQuotationAtomic).toHaveBeenCalledTimes(1);
+        return vi.mocked(saveQuotationAtomic).mock.calls[0][0].data as Record<string, unknown>;
+      }
+
+      it('keeps both pictures when they are ours', async () => {
+        const data = await savedData({
+          sellerName: 'คุณวิชัย',
+          sellerSignatureUrl: OURS_SELLER,
+          approverId: 's2',
+          approverName: 'คุณสมศรี',
+          approverSignatureUrl: OURS_APPROVER,
+        });
+        expect(data.sellerSignatureUrl).toBe(OURS_SELLER);
+        expect(data.approverSignatureUrl).toBe(OURS_APPROVER);
+        expect(data.approverName).toBe('คุณสมศรี');
+        expect(data.approverId).toBe('s2');
+        expect(data.sellerName).toBe('คุณวิชัย');
+      });
+
+      it('drops a picture on somebody else\'s cloud, and still saves', async () => {
+        const other = OURS_SELLER.replace('/demo/', '/someone-else/');
+        const data = await savedData({
+          sellerName: 'คุณวิชัย',
+          sellerSignatureUrl: other,
+          approverSignatureUrl: OURS_APPROVER,
+        });
+        expect(data).not.toHaveProperty('sellerSignatureUrl');
+        expect(data.approverSignatureUrl).toBe(OURS_APPROVER); // the other one is not touched
+        expect(data.sellerName).toBe('คุณวิชัย');
+      });
+
+      it.each([
+        ['a foreign host', 'https://evil.example.com/samples/mycom/signatures/x.png'],
+        ['a picture outside the signatures folder', 'https://res.cloudinary.com/demo/image/upload/v1/samples/mycom/products/x.png'],
+        ['a script address', 'javascript:alert(1)'],
+        ['a data address', 'data:image/png;base64,AAAA'],
+        ['a plain word', 'not-a-url'],
+        ['an empty text', ''],
+      ])('drops both pictures when each one is %s', async (_label, bad) => {
+        const data = await savedData({
+          sellerSignatureUrl: bad,
+          approverSignatureUrl: bad,
+          approverName: 'คุณสมศรี',
+        });
+        expect(data).not.toHaveProperty('sellerSignatureUrl');
+        expect(data).not.toHaveProperty('approverSignatureUrl');
+        expect(data.approverName).toBe('คุณสมศรี');
+      });
+
+      it.each([
+        ['a number', 42],
+        ['an object', { url: OURS_SELLER }],
+        ['a list', [OURS_SELLER]],
+        ['null', null],
+        ['true', true],
+      ])('drops a picture that is %s instead of text', async (_label, bad) => {
+        const data = await savedData({ sellerSignatureUrl: bad, approverSignatureUrl: bad });
+        expect(data).not.toHaveProperty('sellerSignatureUrl');
+        expect(data).not.toHaveProperty('approverSignatureUrl');
+      });
+
+      it('accepts nothing when the cloud name is not set', async () => {
+        vi.stubEnv('CLOUDINARY_CLOUD_NAME', '');
+        const data = await savedData({
+          sellerSignatureUrl: OURS_SELLER,
+          approverSignatureUrl: OURS_APPROVER,
+          sellerName: 'คุณวิชัย',
+        });
+        expect(data).not.toHaveProperty('sellerSignatureUrl');
+        expect(data).not.toHaveProperty('approverSignatureUrl');
+        expect(data.sellerName).toBe('คุณวิชัย');
+      });
+
+      it('leaves a quotation without signatures exactly as it came (no keys added, not copied)', async () => {
+        const data = await savedData({ sellerName: 'คุณวิชัย', items: [] });
+        expect(data).toStrictEqual({ sellerName: 'คุณวิชัย', items: [] });
+      });
+
+      it('never lists a signature picture in the images to delete with the quotation', async () => {
+        const res = await savePOST(
+          postReq({
+            id: 'q1',
+            docNo: 'D-1',
+            data: { sellerSignatureUrl: OURS_SELLER, approverSignatureUrl: OURS_APPROVER },
+          }),
+        );
+        expect(res.status).toBe(200);
+        expect(vi.mocked(saveQuotationAtomic).mock.calls[0][0].uploadedImages).toEqual([]);
+      });
     });
   });
 

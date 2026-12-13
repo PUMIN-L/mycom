@@ -69,7 +69,7 @@ function field(label: string): HTMLInputElement | HTMLTextAreaElement {
   return el as HTMLInputElement;
 }
 const bar = () => screen.getByTestId("quote-summary-bar");
-/** The orange paper in the preview (all its text is there twice: its sheets and the hidden copy it measures). */
+/** The quotation paper in the preview (all its text is there twice: its sheets and the hidden copy it measures). */
 const sheet = () => document.querySelector<HTMLElement>('#quote-paper [data-testid="quotation-paper"]')!;
 const nameInput = () => screen.getByPlaceholderText("ชื่อเครื่อง / รุ่น") as HTMLInputElement;
 const problemsButton = (n: number) => screen.getByRole("button", { name: `ยังขาด ${n} อย่าง` });

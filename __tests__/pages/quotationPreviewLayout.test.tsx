@@ -75,7 +75,7 @@ function field(label: string): HTMLInputElement | HTMLTextAreaElement {
   if (!el) throw new Error(`no field under ${label}`);
   return el as HTMLInputElement;
 }
-/** The orange paper in the preview (it holds every text twice: its sheets and the hidden copy it measures). */
+/** The quotation paper in the preview (it holds every text twice: its sheets and the hidden copy it measures). */
 const sheet = () => document.querySelector<HTMLElement>('#quote-paper [data-testid="quotation-paper"]')!;
 /** The sheets of its ORIGINAL — what is drawn and printed (the measuring copy is not one of them). */
 const sheetsOfPaper = () => Array.from(sheet().querySelectorAll<HTMLElement>('[data-testid="quotation-copy-original"] [data-testid="quotation-sheet"]'));

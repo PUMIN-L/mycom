@@ -5,6 +5,7 @@
  */
 import { describe, it, expect } from "vitest";
 import {
+  IMAGE_KIND_LABEL,
   checkErrorLabel,
   chunk,
   fileNameOf,
@@ -108,6 +109,28 @@ describe("pagesWithMissingImages", () => {
     ]);
     const pages = pagesWithMissingImages(mixed, new Map([result(`${CLD}y.jpg`, "missing")]));
     expect(pages.map((p) => p.kind)).toEqual(["content", "product", "quotation"]);
+  });
+
+  // Step 5.2: a salesperson's signature picture is a place the site shows a file
+  // (printed on every quotation), so it is scanned like the rest — between the
+  // catalogs and the quotations, which are the documents only staff open.
+  it("a salesperson's signature is a kind of its own: after the catalogs, before the quotations", () => {
+    const mixed = indexImageReferences([
+      ref({ url: `${CLD}y.jpg`, kind: "quotation", sourceId: "q", title: "ก" }),
+      ref({ url: `${CLD}y.jpg`, kind: "salesperson", sourceId: "s", title: "ลายเซ็น ข", where: "รูปลายเซ็น", href: "/customers?tab=salespeople" }),
+      ref({ url: `${CLD}y.jpg`, kind: "document", sourceId: "d", title: "ค" }),
+      ref({ url: `${CLD}y.jpg`, kind: "content", sourceId: "c", title: "ฮ" }),
+      ref({ url: `${CLD}y.jpg`, kind: "product", sourceId: "p", title: "ง" }),
+    ]);
+    const pages = pagesWithMissingImages(mixed, new Map([result(`${CLD}y.jpg`, "missing")]));
+    expect(pages.map((p) => p.kind)).toEqual(["content", "product", "document", "salesperson", "quotation"]);
+    expect(pages[3]).toMatchObject({ title: "ลายเซ็น ข", href: "/customers?tab=salespeople", missing: [{ where: "รูปลายเซ็น" }] });
+  });
+
+  it("every kind has a Thai label for the scanner, the signature one too, in the order the pages are listed", () => {
+    expect(Object.keys(IMAGE_KIND_LABEL)).toEqual(["content", "product", "document", "salesperson", "quotation"]);
+    expect(IMAGE_KIND_LABEL.salesperson).toBe("ลายเซ็นพนักงานขาย");
+    for (const label of Object.values(IMAGE_KIND_LABEL)) expect(label.trim()).not.toBe("");
   });
 
   it("orders pages of one kind by title, the Thai way", () => {

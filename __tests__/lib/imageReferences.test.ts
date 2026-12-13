@@ -33,8 +33,8 @@ function fakeDb() {
     if (/FROM products/.test(sql)) return [tables.products, []];
     if (/FROM documents/.test(sql)) return [tables.documents, []];
     if (/FROM quotations/.test(sql)) return [params.length ? page(tables.quotations) : tables.quotations, []];
-    // getAllUsedImageUrls also protects a salesperson's signature picture (v65).
-    // Nothing SHOWS it on a page yet, so listImageReferences never asks.
+    // A salesperson's signature picture (v65): getAllUsedImageUrls protects it,
+    // and since step 5.2 a quotation PRINTS it — so listImageReferences lists it.
     if (/FROM salespeople/.test(sql)) return [tables.salespeople, []];
     throw new Error(`unexpected SQL: ${sql}`);
   }) as never);
@@ -124,6 +124,55 @@ describe("listImageReferences", () => {
     ]);
   });
 
+  // Step 5.2: the picture a salesperson signs with is printed on every
+  // quotation they send, so a missing one must be found like a missing product
+  // picture — and be fixable from the page where it is uploaded.
+  it("salespeople: the signature picture, titled by the name, opened on the salespeople tab", async () => {
+    tables.salespeople = [
+      { id: "s1", name: "คุณวิชัย", signatureUrl: `${CLD}samples/mycom/signatures/wichai.png` },
+      { id: "s2", name: "คุณสมศรี & ลูกน้อง", signatureUrl: `${CLD}samples/mycom/signatures/somsri.jpg` },
+      { id: "s3", name: "ไม่มีรูป", signatureUrl: null },
+      { id: "s4", name: "ว่าง", signatureUrl: "" },
+      { id: "s5", name: "ที่อื่น", signatureUrl: "https://example.com/not-cloudinary.png" },
+    ];
+    expect(await listImageReferences()).toEqual([
+      { kind: "salesperson", sourceId: "s1", title: "ลายเซ็น คุณวิชัย", where: "รูปลายเซ็น", href: "/customers?tab=salespeople", hidden: false, url: `${CLD}samples/mycom/signatures/wichai.png` },
+      { kind: "salesperson", sourceId: "s2", title: "ลายเซ็น คุณสมศรี & ลูกน้อง", where: "รูปลายเซ็น", href: "/customers?tab=salespeople", hidden: false, url: `${CLD}samples/mycom/signatures/somsri.jpg` },
+    ]);
+  });
+
+  it("a salesperson with no name is titled by the id", async () => {
+    tables.salespeople = [{ id: "s9", name: "", signatureUrl: `${CLD}samples/mycom/signatures/x.png` }];
+    expect((await listImageReferences())[0].title).toBe("ลายเซ็น s9");
+  });
+
+  it("asks only for salespeople who have a picture", async () => {
+    await listImageReferences();
+    const asked = vi.mocked(query).mock.calls.map(([sql]) => String(sql)).filter((sql) => /FROM salespeople/.test(sql));
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toMatch(/signatureUrl IS NOT NULL/);
+    expect(asked[0]).toMatch(/signatureUrl != ''/);
+  });
+
+  it("a signature picture kept inside a saved quotation is a place of the quotation (the picture it was saved with)", async () => {
+    tables.quotations = [
+      {
+        id: "q1",
+        docNo: "QT2026-0001",
+        data: JSON.stringify({
+          customerCompany: "บริษัท ก",
+          sellerSignatureUrl: `${CLD}samples/mycom/signatures/wichai.png`,
+          approverSignatureUrl: `${CLD}samples/mycom/signatures/somsri.jpg`,
+        }),
+      },
+    ];
+    const refs = await listImageReferences();
+    expect(refs.map((r) => [r.kind, r.url, r.where])).toEqual([
+      ["quotation", `${CLD}samples/mycom/signatures/wichai.png`, "รูปในเอกสาร"],
+      ["quotation", `${CLD}samples/mycom/signatures/somsri.jpg`, "รูปในเอกสาร"],
+    ]);
+  });
+
   it("reads quotations a page at a time, all the way through", async () => {
     tables.quotations = Array.from({ length: 250 }, (_, i) => ({
       id: `q${String(i).padStart(3, "0")}`,
@@ -151,6 +200,7 @@ describe("the scan covers what deletion protects", () => {
     tables.contents = [{ id: "c", title: "C", blocks: [{ type: "image", imageUrl: `${CLD}c.jpg` }, { type: "gallery", imageUrls: [`${CLD}g.jpg`] }] }];
     tables.products = [{ id: "p", image: `${CLD}p.jpg`, title_th: "P", title_en: "", isPublished: 1 }];
     tables.documents = [{ id: "d", title: "D", coverUrl: `${CLD}d.jpg`, pdfUrl: `${CLD}d.pdf`, isPublished: 1 }];
+    tables.salespeople = [{ id: "s", name: "S", signatureUrl: `${CLD}samples/mycom/signatures/s.png` }];
     tables.quotations = [
       {
         id: "q",
@@ -163,6 +213,7 @@ describe("the scan covers what deletion protects", () => {
     const protectedUrls = await getAllUsedImageUrls();
     const scanned = new Set((await listImageReferences()).map((r) => r.url));
     const notScanned = [...protectedUrls].filter((u) => !scanned.has(u));
-    expect(notScanned).toEqual([`${CLD}q-dropped.jpg`]);
+    expect(protectedUrls.has(`${CLD}samples/mycom/signatures/s.png`)).toBe(true); // the signature is protected…
+    expect(notScanned).toEqual([`${CLD}q-dropped.jpg`]); // …and, now that a quotation prints it, scanned
   });
 });

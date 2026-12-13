@@ -65,7 +65,7 @@ function field(label: string, scope: ParentNode = document): HTMLInputElement | 
   if (!el) throw new Error(`no field under ${label}`);
   return el as HTMLInputElement;
 }
-/** The orange paper in the preview (it holds every text twice: its sheets and the hidden copy it measures). */
+/** The quotation paper in the preview (it holds every text twice: its sheets and the hidden copy it measures). */
 const sheet = () => document.querySelector<HTMLElement>('#quote-paper [data-testid="quotation-paper"]')!;
 const cards = () => screen.getAllByTestId("quote-item");
 const idOf = (card: HTMLElement) => card.id.replace(/^item-/, "");

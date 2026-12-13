@@ -121,7 +121,7 @@ function field(label: string): HTMLInputElement | HTMLTextAreaElement {
 }
 const formLabel = (label: string) =>
   Array.from(document.querySelectorAll(".quote-form label")).find((l) => l.textContent?.trim() === label) as HTMLLabelElement;
-/** The orange paper in the preview (all its text is there twice: its sheets and the hidden copy it measures). */
+/** The quotation paper in the preview (all its text is there twice: its sheets and the hidden copy it measures). */
 const sheet = () => document.querySelector<HTMLElement>('#quote-paper [data-testid="quotation-paper"]')!;
 const status = () => screen.getByTestId("quote-status").textContent;
 const nameInput = () => screen.getByPlaceholderText("ชื่อเครื่อง / รุ่น") as HTMLInputElement;

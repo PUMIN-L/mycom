@@ -16,6 +16,7 @@ import { billingPaperFigures, type PaperInvoiceIn } from "@/app/lib/accounting/b
 import { BILLING_SHEET } from "@/app/lib/accounting/billingPages";
 import { BILLING_PAPER_CSS } from "@/app/accounting/billing-notes/billingPaperStyle";
 import { PAPER_PRINT_CSS } from "@/app/accounting/paperPrint";
+import { cloudinaryResized } from "@/app/lib/cloudinaryUrl";
 
 // jsdom has no layout: without a measure the paper is one sheet per copy.
 vi.mock("@/app/accounting/billing-notes/measureBillingPaper", () => ({ measureBillingPaper: vi.fn(() => null) }));
@@ -997,7 +998,7 @@ describe("BILLING_PAPER_CSS — the new classes are styled, inside the rules the
 
 // ══ The quotation's paper (the owner's ORANGE FlowAccount quotation sample, 2026-12-12) asks THREE things of the sheet ══
 //  1. an item's picture — a row of its own right under the item, kept with it, waited for before printing;
-//  2. `single` — one paper, no copy: the details box moves up, a triangle in the top-right corner, no blank last page;
+//  2. `single` — one paper, no copy: the details box moves up, no blank last page (no corner triangle: the owner took it off, 2026-12-13);
 //  3. (the ARCHITECTURE.md note — not testable here).
 // None of them is used by the five accounting papers: their markup and stylesheet stay byte for byte (the hashes above).
 
@@ -1385,7 +1386,8 @@ describe("SheetPaper — prepareForPrint waits for the item pictures, never for 
 });
 
 describe("SheetPaper — single: one paper, no copy", () => {
-  const topCorners = (root: ParentNode) => [...root.querySelectorAll<SVGElement>('[data-testid="invoice-top-corner"]')];
+  // The owner took the quotation's orange triangle at the top right off (2026-12-13): a single paper has no top corner at all.
+  const topCorners = (root: ParentNode) => [...root.querySelectorAll('[data-testid$="-top-corner"], .bn-top-corner')];
   const twoSheets = () => measure.mockReturnValue({ bodyTop: 300, tableHead: 30, units: [450, 450], totals: 200, note: 80 });
 
   it("no copy: there is no duplicate section and no copy's corner — yet the root is still the print root, with both stylesheets", () => {
@@ -1411,35 +1413,18 @@ describe("SheetPaper — single: one paper, no copy", () => {
     expect(container.textContent).not.toContain("สำเนา");
   });
 
-  it("every sheet of the original has the accent's triangle at the top right; the measuring copy has none; and it carries no text", () => {
+  it("no sheet of the original has a triangle at the top right — nor does the measuring copy (the owner took it off, 2026-12-13)", () => {
     twoSheets();
     const { container } = render(<SheetPaper {...props({ single: true, copyWords: null })} />);
     const sheets = sheetsOfCopy("original");
     expect(sheets.length).toBeGreaterThan(1);
     for (const sheet of sheets) {
-      const corners = topCorners(sheet);
-      expect(corners).toHaveLength(1);
-      expect(corners[0].tagName.toLowerCase()).toBe("svg");
-      expect(corners[0].getAttribute("aria-hidden")).toBe("true");
-      expect(corners[0].getAttribute("viewBox")).toBe("0 0 100 100");
-      expect(corners[0].getAttribute("preserveAspectRatio")).toBe("none");
-      expect(corners[0].getAttribute("class")).toBe("bn-top-corner");
-      // The right angle is at the top right: (0,0) top left, (100,0) top right, (100,100) under it.
-      const polygon = corners[0].querySelector("polygon")!;
-      expect(polygon.getAttribute("points")).toBe("0,0 100,0 100,100");
-      expect(polygon.getAttribute("fill")).toBe(ACCENT);
-      expect(corners[0].textContent).toBe("");
+      expect(topCorners(sheet)).toHaveLength(0);
+      expect(sheet.querySelector("svg")).toBeNull();
     }
-    expect(topCorners(container)).toHaveLength(sheets.length);
-    expect(topCorners(container.querySelector('[data-testid="invoice-measurer"]')!)).toHaveLength(0);
+    expect(topCorners(container)).toHaveLength(0);
+    expect(container.querySelector("svg")).toBeNull();
     expect(container.querySelector('[data-testid="invoice-copy-corner"]')).toBeNull();
-  });
-
-  it("the triangle is drawn under the heading's words (it comes before the heading in the sheet)", () => {
-    const { container } = render(<SheetPaper {...props({ single: true, copyWords: null })} />);
-    const sheet = sheetsOfCopy("original")[0];
-    const kids = [...sheet.children];
-    expect(kids.indexOf(topCorners(container)[0] as unknown as Element)).toBeLessThan(kids.indexOf(sheet.querySelector(".bn-head")!));
   });
 
   it("only the LAST sheet of the original is bn-sheet-last (nothing to start a new page for after it)", () => {
@@ -1459,13 +1444,13 @@ describe("SheetPaper — single: one paper, no copy", () => {
     expect(sheets[0].classList.contains("bn-sheet-last")).toBe(true);
   });
 
-  it("with printable false: still no copy, still the triangle and bn-single (bn-sheet-last is harmless there)", () => {
+  it("with printable false: still no copy, still bn-single, still no top corner (bn-sheet-last is harmless there)", () => {
     const { container } = render(<SheetPaper {...props({ single: true, printable: false, copyWords: null })} />);
     expect(container.querySelector('[data-testid="invoice-copy-duplicate"]')).toBeNull();
     expect(container.querySelector("[data-print-root]")).toBeNull();
     expect([...container.querySelectorAll("style")].map((s) => s.textContent)).toEqual([BILLING_PAPER_CSS]);
     expect(container.querySelector('[data-testid="invoice-paper"]')!.classList.contains("bn-single")).toBe(true);
-    expect(topCorners(container)).toHaveLength(1);
+    expect(topCorners(container)).toHaveLength(0);
   });
 
   it("not asked for (the default): no bn-single, no triangle, no bn-sheet-last — even on a paper that is not printable, where it has no copy anyway", () => {
@@ -1519,17 +1504,13 @@ describe("BILLING_PAPER_CSS — what the quotation's sheet added (a picture row,
     expect(Math.round((11.9 + 9.5 - (14 * 4) / 3) * 100) / 100).toBe(2.73);
   });
 
-  it("the top corner is placed from the constants: 10.8 pt under the paper's top, 18 pt in from its right, 60 pt wide, 67.5 pt tall", () => {
-    const corner = BILLING_SHEET.topCorner;
-    expect(corner).toEqual({ topPt: 10.8, rightPt: 18, widthPt: 60, heightPt: 67.5 });
-    const rules = lines.filter((l) => l.includes(".bn-top-corner"));
-    expect(rules).toEqual([`.billing-paper .bn-top-corner { position: absolute; top: ${corner.topPt}pt; right: ${corner.rightPt}pt; width: ${corner.widthPt}pt; height: ${corner.heightPt}pt; }`]);
-    // The sample's three vertices, from the A4 page's top left (595.28 pt wide): (517.28, 10.8), (577.28, 10.8), (577.28, 78.3).
-    expect(595.28 - corner.rightPt - corner.widthPt).toBeCloseTo(517.28, 5);
-    expect(595.28 - corner.rightPt).toBeCloseTo(577.28, 5);
-    expect(corner.topPt + corner.heightPt).toBeCloseTo(78.3, 5);
-    // The sheet is the paper's full 210 mm width and starts at its top, so `right` / `top` from the sheet are the paper's.
-    expect(lines.find((l) => l.startsWith(".billing-paper .bn-sheet {"))).toContain("width: 210mm");
+  it("the quotation's top-right triangle is gone: no .bn-top-corner rule in the stylesheet and no topCorner in BILLING_SHEET (the copy's bottom-right corner stays)", () => {
+    expect(lines.filter((l) => l.includes("top-corner"))).toEqual([]);
+    expect(BILLING_PAPER_CSS).not.toContain("bn-top-corner");
+    expect("topCorner" in BILLING_SHEET).toBe(false);
+    // The copy's mark is still there, and so is its rule.
+    expect("copyCorner" in BILLING_SHEET).toBe(true);
+    expect(lines.some((l) => l.includes(".bn-copy-corner"))).toBe(true);
   });
 
   it("the picture row: the item row above gives up its rule, the picture row has it, the picture's cell starts where the description does", () => {
@@ -1558,11 +1539,11 @@ describe("BILLING_PAPER_CSS — what the quotation's sheet added (a picture row,
   });
 
   it("every new rule is scoped to the paper", () => {
-    for (const line of lines.filter((l) => /\.bn-(pic|row-pic|single|top-corner|sheet-last)/.test(l))) expect(line.trimStart(), line).toMatch(/^\.billing-paper/);
+    for (const line of lines.filter((l) => /\.bn-(pic|row-pic|single|sheet-last)/.test(l))) expect(line.trimStart(), line).toMatch(/^\.billing-paper/);
   });
 
   it("the new rules add no font size, no weight and no print-color-adjust, and use only the one rule colour", () => {
-    const rules = lines.filter((l) => /\.bn-(pic|row-pic|single|top-corner|sheet-last)/.test(l)).join("\n");
+    const rules = lines.filter((l) => /\.bn-(pic|row-pic|single|sheet-last)/.test(l)).join("\n");
     expect(rules).not.toContain("font-size");
     expect(rules).not.toContain("font-weight");
     expect(rules).not.toContain("print-color-adjust");
@@ -1817,5 +1798,464 @@ describe("SheetPaper — jump: click-to-jump regions", () => {
     };
     expect(html({ jump: {} })).toBe(html({}));
     expect(html({ jump: { buyer: undefined, items: undefined, totals: undefined, note: undefined, rows: {}, details: [] } })).toBe(html({}));
+  });
+});
+
+// ══ Three signature blocks (the quotation's, step 5.2) ═══════════════════════════════════════════════════════════
+// `signatures` is two blocks (every accounting paper: the markup is what it always was — the hashes above pin that) OR three: ONE row
+// across the content width, each block a pair [sign box | date box]. The quotation's three are ผู้สั่งซื้อสินค้า (signed by hand),
+// ผู้เสนอราคา and ผู้อนุมัติ. The first has a sign box AND a date box; the last two (`dateBox: false`, the owner 2026-12-13) are ONE sign box
+// each — their signature picture over the line, their name under it, then the role — with no date box, no วันที่ and no date text.
+
+describe("SheetPaper — three signature blocks", () => {
+  const SIG = "https://res.cloudinary.com/demo/image/upload/v1/samples/mycom/signatures/seller1.png";
+  const SIG2 = "https://res.cloudinary.com/demo/image/upload/v1/samples/mycom/signatures/approver1.png";
+  const THREE: SheetPaperProps["signatures"] = [
+    { party: "ในนาม บริษัท ลูกค้า จำกัด", role: "ผู้สั่งซื้อสินค้า", nameRow: true },
+    { party: "", role: "ผู้เสนอราคา", name: "คุณวิชัย ยอดขาย", imageUrl: SIG, dateBox: false },
+    { party: "ในนาม บริษัท โปรฟิน แล็บสเกล จำกัด", role: "ผู้อนุมัติ", name: "คุณสมศรี อนุมัติ", imageUrl: SIG2, dateBox: false },
+  ];
+  const three = (over: Partial<SheetPaperProps> = {}) => props({ signatures: THREE, single: true, copyWords: null, ...over });
+  const row = () => document.querySelector('[data-testid="invoice-copy-original"] [data-testid="invoice-signatures"]') as HTMLElement;
+  const blocks = () => [...row().querySelectorAll<HTMLElement>(":scope > .bn-sig-3")];
+  const signImages = () => [...document.querySelectorAll<HTMLImageElement>("img[data-bn-signature]")];
+  const texts = (root: ParentNode, selector: string) => [...root.querySelectorAll(selector)].map((el) => el.textContent);
+
+  it("ONE .bn-sign row (also .bn-sign-3) holding three blocks, left to right: ผู้สั่งซื้อสินค้า, ผู้เสนอราคา, ผู้อนุมัติ", () => {
+    render(<SheetPaper {...three()} />);
+    expect(document.querySelectorAll('[data-testid="invoice-copy-original"] [data-testid="invoice-signatures"]')).toHaveLength(1);
+    expect(row().classList.contains("bn-sign")).toBe(true);
+    expect(row().classList.contains("bn-sign-3")).toBe(true);
+    expect(blocks()).toHaveLength(3);
+    expect(row().children).toHaveLength(3);
+    // The role of each block is the last text of its sign box.
+    expect(blocks().map((b) => b.querySelector(".bn-sig-box")!.lastElementChild!.textContent)).toEqual(["ผู้สั่งซื้อสินค้า", "ผู้เสนอราคา", "ผู้อนุมัติ"]);
+  });
+
+  it("each block is a party line over a pair of boxes; every box has a room above its line — the FIRST block has [sign | date] (the date's box saying วันที่), the other two ONLY the sign box", () => {
+    render(<SheetPaper {...three()} />);
+    const boxesOf = (block: HTMLElement) => [...block.querySelectorAll(":scope > .bn-sig-pair > .bn-sig-box")];
+    expect(blocks().map((b) => boxesOf(b).length)).toEqual([2, 1, 1]);
+    for (const block of blocks()) {
+      expect(block.firstElementChild!.tagName).toBe("P");
+      expect(block.firstElementChild!.classList.contains("bn-sig-party")).toBe(true);
+      expect(block.querySelectorAll(":scope > .bn-sig-pair")).toHaveLength(1);
+      for (const box of boxesOf(block)) {
+        expect(box.querySelectorAll(":scope > .bn-sig-room")).toHaveLength(1);
+        expect(box.querySelectorAll(":scope > .bn-sig-line")).toHaveLength(1);
+        // The room is ABOVE the line.
+        expect(box.firstElementChild!.classList.contains("bn-sig-room")).toBe(true);
+        expect(box.children[1].classList.contains("bn-sig-line")).toBe(true);
+      }
+    }
+    expect(boxesOf(blocks()[0])[1].lastElementChild!.textContent).toBe("วันที่");
+  });
+
+  it("a block without a date box is marked as a solo one (bn-sig-solo) — the stylesheet's hook for its width — and the customer's is not", () => {
+    render(<SheetPaper {...three()} />);
+    expect(blocks().map((b) => b.classList.contains("bn-sig-solo"))).toEqual([false, true, true]);
+    expect(blocks().every((b) => b.classList.contains("bn-sig-3"))).toBe(true);
+  });
+
+  it("`dateBox` left out (or true) is a date box; only false takes it off", () => {
+    render(<SheetPaper {...three({ signatures: [THREE[0], { ...THREE[1], dateBox: true }, { ...THREE[2], dateBox: undefined }] })} />);
+    expect(blocks().map((b) => b.querySelectorAll(".bn-sig-box").length)).toEqual([2, 2, 2]);
+    expect(blocks().map((b) => b.classList.contains("bn-sig-solo"))).toEqual([false, false, false]);
+  });
+
+  it("NO วันที่ and no date text in the blocks without a date box — the word is printed once on the whole row, under the customer's line", () => {
+    render(<SheetPaper {...three()} />);
+    expect(row().textContent!.split("วันที่")).toHaveLength(2);
+    expect(blocks()[0].textContent).toContain("วันที่");
+    for (const block of [blocks()[1], blocks()[2]]) {
+      expect(block.textContent).not.toContain("วันที่");
+      expect(block.textContent).not.toMatch(/\d{2}\/\d{2}\/\d{4}/);
+      expect(block.querySelector(".bn-sig-date")).toBeNull();
+    }
+  });
+
+  it("the customer's date box is blank — a line to write on, nothing in the room above it", () => {
+    render(<SheetPaper {...three()} />);
+    const dateBox = blocks()[0].querySelectorAll(".bn-sig-box")[1];
+    expect([...dateBox.children].map((c) => c.className)).toEqual(["bn-sig-room", "bn-sig-line", ""]);
+    expect(dateBox.querySelector(".bn-sig-room")!.childElementCount).toBe(0);
+    expect(dateBox.querySelector(".bn-sig-room")!.textContent).toBe("");
+  });
+
+  it("the party lines: the customer's and ours as given; the middle one is empty but holds its line's height (a non-breaking space)", () => {
+    render(<SheetPaper {...three()} />);
+    expect(blocks().map((b) => b.querySelector(".bn-sig-party")!.textContent)).toEqual(["ในนาม บริษัท ลูกค้า จำกัด", "\u00a0", "ในนาม บริษัท โปรฟิน แล็บสเกล จำกัด"]);
+  });
+
+  it("the name rows are in parentheses under the line, before the role; the customer's is an empty row of dots to write in", () => {
+    render(<SheetPaper {...three()} />);
+    expect(blocks().map((b) => b.querySelector(".bn-sig-name")?.textContent)).toEqual(["(………………)", "(คุณวิชัย ยอดขาย)", "(คุณสมศรี อนุมัติ)"]);
+    for (const block of blocks()) {
+      const box = block.querySelector(".bn-sig-box")!;
+      // line, name row, role.
+      expect([...box.children].map((c) => c.className)).toEqual(["bn-sig-room", "bn-sig-line", "bn-sig-name", ""]);
+    }
+  });
+
+  it("a block with no name and no nameRow has no name row at all", () => {
+    render(<SheetPaper {...three({ signatures: [THREE[0], { party: "", role: "ผู้เสนอราคา", dateBox: false }, THREE[2]] })} />);
+    expect(blocks()[1].querySelector(".bn-sig-name")).toBeNull();
+    expect(texts(blocks()[1], ".bn-sig-box > p")).toEqual(["ผู้เสนอราคา"]);
+  });
+
+  it("…and with a date box (the default) its second box says วันที่", () => {
+    render(<SheetPaper {...three({ signatures: [THREE[0], { party: "", role: "ผู้เสนอราคา" }, THREE[2]] })} />);
+    expect(texts(blocks()[1], ".bn-sig-box > p")).toEqual(["ผู้เสนอราคา", "วันที่"]);
+  });
+
+  it("nameRow with a name prints the name (nameRow only asks for the row to be there)", () => {
+    render(<SheetPaper {...three({ signatures: [{ ...THREE[0], name: "คุณลูกค้า" }, THREE[1], THREE[2]] })} />);
+    expect(blocks()[0].querySelector(".bn-sig-name")!.textContent).toBe("(คุณลูกค้า)");
+  });
+
+  it("the picture is over the sign line, with an alt naming the signer — and nowhere for a block with no picture", () => {
+    render(<SheetPaper {...three({ signatures: [THREE[0], THREE[1], { ...THREE[2], imageUrl: undefined }] })} />);
+    const imgs = [...row().querySelectorAll<HTMLImageElement>("img")];
+    expect(imgs).toHaveLength(1);
+    expect(imgs[0].getAttribute("alt")).toBe("ลายเซ็น คุณวิชัย ยอดขาย");
+    expect(imgs[0].hasAttribute("data-bn-signature")).toBe(true);
+    expect(imgs[0].classList.contains("bn-sig-img")).toBe(true);
+    expect(imgs[0].parentElement!.classList.contains("bn-sig-room")).toBe(true);
+    expect(imgs[0].closest(".bn-sig-box")!.firstElementChild).toBe(imgs[0].parentElement);
+    expect(blocks()[0].querySelector("img")).toBeNull();
+    expect(blocks()[2].querySelector("img")).toBeNull();
+    // It is not an ITEM picture.
+    expect(imgs[0].hasAttribute("data-bn-picture")).toBe(false);
+  });
+
+  it("a Cloudinary picture goes through the resizer (480 px wide, the best format); the address is not changed otherwise", () => {
+    render(<SheetPaper {...three()} />);
+    const src = signImages()[0].getAttribute("src")!;
+    expect(src).toBe(cloudinaryResized(SIG, 480));
+    expect(src).toContain("w_480");
+    expect(src).toContain("/samples/mycom/signatures/seller1.png");
+  });
+
+  it("a picture the resizer does not take (not on Cloudinary) is shown as it is", () => {
+    const other = "https://example.com/sig.png";
+    render(<SheetPaper {...three({ signatures: [THREE[0], { ...THREE[1], imageUrl: other }, THREE[2]] })} />);
+    expect(signImages()[0].getAttribute("src")).toBe(other);
+  });
+
+  it("a picture with no name still has an alt", () => {
+    render(<SheetPaper {...three({ signatures: [THREE[0], { party: "", role: "ผู้เสนอราคา", imageUrl: SIG }, THREE[2]] })} />);
+    expect(signImages()[0].getAttribute("alt")).toBe("ลายเซ็น");
+  });
+
+  it("no picture anywhere: no <img> at all (the logo aside) — the lines, names and dates are all still there", () => {
+    render(<SheetPaper {...three({ signatures: [THREE[0], { ...THREE[1], imageUrl: undefined }, { ...THREE[2], imageUrl: undefined }] })} />);
+    expect(row().querySelectorAll("img")).toHaveLength(0);
+    // The customer's two lines (sign, date) and one for each of the others.
+    expect(row().querySelectorAll(".bn-sig-line")).toHaveLength(4);
+    expect(texts(row(), ".bn-sig-name")).toEqual(["(………………)", "(คุณวิชัย ยอดขาย)", "(คุณสมศรี อนุมัติ)"]);
+  });
+
+  it("on the sheet only: the measuring copy has no signatures at all (so no picture can feed the measuring)", () => {
+    const { container } = render(<SheetPaper {...three()} />);
+    const measurer = container.querySelector('[data-testid="invoice-measurer"]')!;
+    expect(measurer.querySelector(".bn-sign")).toBeNull();
+    expect(measurer.querySelector("img[data-bn-signature]")).toBeNull();
+  });
+
+  it("on the closing sheet only, like the two blocks: a paper of several sheets has the row on the last one", () => {
+    measure.mockReturnValue({ bodyTop: 300, tableHead: 30, units: [450, 450], totals: 200, note: 80 });
+    render(<SheetPaper {...three()} />);
+    const sheets = sheetsOfCopy("original");
+    expect(sheets.length).toBeGreaterThan(1);
+    expect(sheets.map((s) => s.querySelectorAll(".bn-sign-3").length)).toEqual([...Array(sheets.length - 1).fill(0), 1]);
+  });
+
+  it("the copy (a printable, not single paper) carries the three blocks too", () => {
+    render(<SheetPaper {...props({ signatures: THREE })} />);
+    expect(duplicate().getByTestId("invoice-signatures").classList.contains("bn-sign-3")).toBe(true);
+    expect(duplicate().getByTestId("invoice-signatures").querySelectorAll(".bn-sig-3")).toHaveLength(3);
+  });
+
+  it("two blocks are what they were: the extra fields of a block are ignored and the markup is byte for byte the same", () => {
+    const plain: SheetPaperProps["signatures"] = [
+      { party: "ในนาม คุณสมใจ", role: "ผู้รับสินค้า" },
+      { party: "ในนาม บริษัท", role: "ผู้ส่งสินค้า" },
+    ];
+    const decorated: SheetPaperProps["signatures"] = [
+      { party: "ในนาม คุณสมใจ", role: "ผู้รับสินค้า", nameRow: true, name: "x", imageUrl: SIG, dateBox: false },
+      { party: "ในนาม บริษัท", role: "ผู้ส่งสินค้า", name: "y", imageUrl: SIG2, dateBox: false },
+    ];
+    const html = (signatures: SheetPaperProps["signatures"]) => {
+      cleanup();
+      return render(<SheetPaper {...props({ signatures })} />).container.innerHTML;
+    };
+    // `signatures` is part of what is measured, not of the markup — the sheets are the same.
+    const strip = (s: string) => s.replace(/<style>[\s\S]*?<\/style>/g, "");
+    expect(strip(html(decorated))).toBe(strip(html(plain)));
+    cleanup();
+    const two = strip(render(<SheetPaper {...props({ signatures: plain })} />).container.innerHTML);
+    for (const marker of ["bn-sign-3", "bn-sig-3", "bn-sig-solo", "bn-sig-room", "bn-sig-img", "bn-sig-name", "bn-sig-date", "bn-sig-party", "data-bn-signature"]) {
+      expect(two, marker).not.toContain(marker);
+    }
+  });
+
+  it("is part of what is measured: switching the blocks measures again, and a repeat with the same blocks does not", () => {
+    const { rerender } = render(<SheetPaper {...three()} />);
+    const afterFirst = measure.mock.calls.length;
+    rerender(<SheetPaper {...three({ signatures: [...THREE] as unknown as SheetPaperProps["signatures"] })} />);
+    expect(measure.mock.calls.length).toBe(afterFirst);
+    rerender(<SheetPaper {...three({ signatures: [THREE[0], { ...THREE[1], name: "คนอื่น" }, THREE[2]] })} />);
+    expect(measure.mock.calls.length).toBeGreaterThan(afterFirst);
+  });
+
+  it("a signature picture's load or error does not measure again — it is not in the measuring copy and changes no row", () => {
+    render(<SheetPaper {...three()} />);
+    const before = measure.mock.calls.length;
+    for (const img of signImages()) {
+      fireEvent.load(img);
+      fireEvent.error(img);
+    }
+    expect(measure.mock.calls.length).toBe(before);
+  });
+
+  describe("jump on the blocks", () => {
+    it("`signatures` names the blocks by place: only those named carry a data-jump (the row itself and the parts inside never do)", () => {
+      render(<SheetPaper {...three({ jump: { signatures: [undefined, "seller", "seller"] } })} />);
+      expect(blocks().map((b) => b.getAttribute("data-jump"))).toEqual([null, "seller", "seller"]);
+      expect(row().hasAttribute("data-jump")).toBe(false);
+      expect(row().querySelectorAll(".bn-sig-3 [data-jump]")).toHaveLength(0);
+    });
+
+    it("a click on a picture, a name or a line of a block reaches the block's value through closest()", () => {
+      render(<SheetPaper {...three({ jump: { signatures: [undefined, "seller", "other"] } })} />);
+      expect(signImages()[0].closest("[data-jump]")!.getAttribute("data-jump")).toBe("seller");
+      expect(blocks()[2].querySelector(".bn-sig-name")!.closest("[data-jump]")!.getAttribute("data-jump")).toBe("other");
+      expect(blocks()[0].querySelector(".bn-sig-line")!.closest("[data-jump]")).toBeNull();
+    });
+
+    it("fewer entries than blocks: the rest carry none", () => {
+      render(<SheetPaper {...three({ jump: { signatures: ["customer"] } })} />);
+      expect(blocks().map((b) => b.getAttribute("data-jump"))).toEqual(["customer", null, null]);
+    });
+
+    it("never on the measuring copy, and nothing without `signatures` in the jump", () => {
+      const { container } = render(<SheetPaper {...three({ jump: { signatures: [undefined, "seller", "seller"] } })} />);
+      expect(container.querySelector('[data-testid="invoice-measurer"]')!.innerHTML).not.toContain("data-jump");
+      cleanup();
+      render(<SheetPaper {...three({ jump: { buyer: "customer" } })} />);
+      expect(row().querySelectorAll("[data-jump]")).toHaveLength(0);
+    });
+
+    it("two blocks never carry one, whatever the jump says (the accounting papers)", () => {
+      render(<SheetPaper {...props({ jump: { signatures: ["a", "b", "c"] } })} />);
+      expect(row().querySelectorAll("[data-jump]")).toHaveLength(0);
+      expect(row().innerHTML).not.toContain("data-jump");
+    });
+
+    it("the jump is not part of what is measured", () => {
+      const { rerender } = render(<SheetPaper {...three({ jump: { signatures: [undefined, "seller", "seller"] } })} />);
+      const afterFirst = measure.mock.calls.length;
+      rerender(<SheetPaper {...three({ jump: { signatures: [undefined, "elsewhere", "elsewhere"] } })} />);
+      expect(measure.mock.calls.length).toBe(afterFirst);
+      expect(blocks()[1].getAttribute("data-jump")).toBe("elsewhere");
+    });
+  });
+});
+
+describe("SheetPaper — prepareForPrint also waits for the signature pictures", () => {
+  const SIG = "https://res.cloudinary.com/demo/image/upload/v1/samples/mycom/signatures/seller1.png";
+  const withSignature: SheetPaperProps["signatures"] = [
+    { party: "ในนาม บริษัท ลูกค้า จำกัด", role: "ผู้สั่งซื้อสินค้า", nameRow: true },
+    { party: "", role: "ผู้เสนอราคา", name: "คุณวิชัย ยอดขาย", imageUrl: SIG, dateBox: false },
+    { party: "ในนาม บริษัท เรา", role: "ผู้อนุมัติ", nameRow: true, dateBox: false },
+  ];
+  const signImages = () => [...document.querySelectorAll<HTMLImageElement>("img[data-bn-signature]")];
+  const renderIt = (over: Partial<SheetPaperProps> = {}) => {
+    const ref = createRef<SheetPaperHandle>();
+    render(<SheetPaper {...props({ signatures: withSignature, single: true, copyWords: null, ...over })} ref={ref} />);
+    return ref;
+  };
+  afterEach(() => {
+    vi.useRealTimers();
+    Reflect.deleteProperty(document, "fonts");
+  });
+
+  it("a signature picture already loaded: it measures at once and returns nothing, as before", () => {
+    const ref = renderIt();
+    for (const img of signImages()) setComplete(img, true);
+    const before = measure.mock.calls.length;
+    expect(ref.current!.prepareForPrint()).toBeUndefined();
+    expect(measure.mock.calls.length).toBeGreaterThan(before);
+  });
+
+  it("a signature picture still loading: a promise that has NOT measured before its load, and has after it", async () => {
+    const ref = renderIt();
+    expect(signImages()).toHaveLength(1);
+    setComplete(signImages()[0], false);
+    const before = measure.mock.calls.length;
+    const result = ref.current!.prepareForPrint();
+    expect(typeof (result as Promise<void>).then).toBe("function");
+    await flush();
+    expect(measure.mock.calls.length).toBe(before);
+    fireEvent.load(signImages()[0]);
+    await result;
+    expect(measure.mock.calls.length).toBeGreaterThan(before);
+  });
+
+  it("…and an error counts as arrived too", async () => {
+    const ref = renderIt();
+    setComplete(signImages()[0], false);
+    const before = measure.mock.calls.length;
+    const result = ref.current!.prepareForPrint() as Promise<void>;
+    await flush();
+    expect(measure.mock.calls.length).toBe(before);
+    fireEvent.error(signImages()[0]);
+    await result;
+    expect(measure.mock.calls.length).toBeGreaterThan(before);
+  });
+
+  it("an item picture AND a signature picture: it waits for both", async () => {
+    const ref = renderIt({ figures: withPictures([undefined, "https://res.cloudinary.com/demo/image/upload/a.jpg"]) });
+    for (const img of pictureImgs()) setComplete(img, true);
+    const itemPicture = document.querySelector('[data-testid="invoice-copy-original"] img[data-bn-picture]') as HTMLImageElement;
+    setComplete(itemPicture, false);
+    setComplete(signImages()[0], false);
+    let settled = false;
+    const result = (ref.current!.prepareForPrint() as Promise<void>).then(() => {
+      settled = true;
+    });
+    fireEvent.load(itemPicture);
+    await flush();
+    expect(settled, "the signature is still on its way").toBe(false);
+    fireEvent.load(signImages()[0]);
+    await result;
+    expect(settled).toBe(true);
+  });
+
+  it("never longer than 5 s: a signature that never arrives is given up on, and the paper is measured", async () => {
+    const ref = renderIt();
+    setComplete(signImages()[0], false);
+    const before = measure.mock.calls.length;
+    vi.useFakeTimers();
+    const result = ref.current!.prepareForPrint() as Promise<void>;
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(measure.mock.calls.length).toBe(before);
+    await vi.advanceTimersByTimeAsync(1);
+    await result;
+    expect(measure.mock.calls.length).toBeGreaterThan(before);
+  });
+
+  it("one that arrives in time does not leave the 5 s wait running behind it", async () => {
+    const ref = renderIt();
+    setComplete(signImages()[0], false);
+    vi.useFakeTimers();
+    const result = ref.current!.prepareForPrint() as Promise<void>;
+    fireEvent.load(signImages()[0]);
+    await result;
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("with the fonts still loading it waits for them too", async () => {
+    const ref = renderIt();
+    setComplete(signImages()[0], false);
+    let release!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    Object.defineProperty(document, "fonts", { configurable: true, value: { status: "loading", ready, addEventListener() {}, removeEventListener() {} } });
+    const before = measure.mock.calls.length;
+    const result = ref.current!.prepareForPrint() as Promise<void>;
+    fireEvent.load(signImages()[0]);
+    await flush();
+    expect(measure.mock.calls.length, "the picture is in, the fonts are not").toBe(before);
+    release();
+    await result;
+    expect(measure.mock.calls.length).toBeGreaterThan(before);
+  });
+
+  it("a paper with two blocks has nothing to wait for (the company logo never counts)", () => {
+    const ref = renderIt({ signatures: [{ party: "ในนาม ก", role: "ผู้รับ" }, { party: "ในนาม ข", role: "ผู้ส่ง" }] });
+    for (const logo of document.querySelectorAll<HTMLImageElement>('img[alt="โลโก้บริษัท"]')) setComplete(logo, false);
+    expect(signImages()).toHaveLength(0);
+    expect(ref.current!.prepareForPrint()).toBeUndefined();
+  });
+});
+
+describe("BILLING_PAPER_CSS — the three signature blocks' rules", () => {
+  const lines = BILLING_PAPER_CSS.split("\n");
+  const rules = lines.filter((l) => /\.bn-sign-3|\.bn-sig-3|\.bn-sig-solo|\.bn-sig-room|\.bn-sig-img|\.bn-sig-name|\.bn-sig-date|\.bn-sig-party/.test(l));
+  const rule = (needle: string) => rules.find((l) => l.includes(needle));
+
+  it("there are rules for the row, the block, the solo block, the party line, the room, the picture and the name — and none for a date text any more", () => {
+    for (const cls of [".bn-sign-3", ".bn-sig-3", ".bn-sig-solo", ".bn-sig-party", ".bn-sig-room", ".bn-sig-img", ".bn-sig-name"]) {
+      expect(rules.some((l) => l.includes(cls)), cls).toBe(true);
+    }
+    expect(BILLING_PAPER_CSS).not.toContain("bn-sig-date");
+  });
+
+  it("every one is scoped to the paper AND to a single paper — `.billing-paper.bn-single .bn-sign-3 …` — so no accounting paper can be touched", () => {
+    expect(rules.length).toBeGreaterThan(5);
+    for (const line of rules) expect(line.trimStart(), line).toMatch(/^\.billing-paper\.bn-single \.bn-sign-3 /);
+  });
+
+  it("none of them is in the print stylesheet (paperPrint.ts) and none is a print-only rule", () => {
+    for (const cls of ["bn-sign-3", "bn-sig-3", "bn-sig-solo", "bn-sig-room", "bn-sig-img", "bn-sig-name", "bn-sig-date"]) expect(PAPER_PRINT_CSS).not.toContain(cls);
+    expect(BILLING_PAPER_CSS.slice(BILLING_PAPER_CSS.indexOf("@media print"))).not.toMatch(/bn-sig-(3|solo|room|img|name|date|party)|bn-sign-3/);
+  });
+
+  it("sizes: the customer's block 220 px (sign box 128 px, 8 px, date box 84 px); the other two ONE sign box of 180 px each — the gaps are what is left", () => {
+    expect(rule(".bn-sig-box {")).toContain("width: 128px");
+    expect(rule(".bn-sig-box:last-child")).toContain("width: 84px");
+    expect(rule(".bn-sig-pair")).toContain("gap: 8px");
+    expect(rule(".bn-sig-3 {")).toContain("width: 220px");
+    // A solo block (no date box): its block and its one box are 180 px — the box rule is the more specific, so it beats :last-child's 84 px.
+    expect(rule(".bn-sig-solo {")).toContain("width: 180px");
+    const soloBox = rule(".bn-sig-solo .bn-sig-box")!;
+    expect(soloBox).toContain("width: 180px");
+    expect(soloBox).toContain(":only-child");
+    expect(rules.indexOf(soloBox)).toBeGreaterThan(rules.indexOf(rule(".bn-sig-box:last-child")!));
+    // The content width: A4 210 mm less the two 12.7 mm margins = 697.7 px. The row is space-between: the two gaps are what the blocks leave.
+    const contentPx = ((210 - 2 * BILLING_SHEET.sideMarginMm) / 25.4) * 96;
+    expect(contentPx).toBeCloseTo(697.7, 1);
+    expect(220 + 180 + 180).toBeLessThan(contentPx);
+    expect((contentPx - (220 + 180 + 180)) / 2).toBeCloseTo(58.85, 1);
+  });
+
+  it("the customer's party line may run on over the salesperson's empty one (up to 440 px, which stays inside block 1 + gap + block 2); the others stop at their block", () => {
+    const first = rule(".bn-sig-3:first-child .bn-sig-party")!;
+    expect(first).toContain("max-width: 440px");
+    const contentPx = ((210 - 2 * BILLING_SHEET.sideMarginMm) / 25.4) * 96;
+    const gap = (contentPx - 580) / 2;
+    expect(440).toBeLessThanOrEqual(220 + gap + 180);
+    expect(rule(".bn-sig-party")).toContain("overflow: hidden");
+    expect(rule(".bn-sig-party")).toContain("text-overflow: ellipsis");
+  });
+
+  it("the room above the line is the sample's 75.3 px, as the old pair's margin was; the old pair's margin is switched off in this row", () => {
+    expect(rule(".bn-sig-room {")).toContain("height: 75.3px");
+    expect(rule(".bn-sig-pair")).toContain("margin-top: 0");
+    // The two-block rule is still there, untouched.
+    expect(lines).toContain(".billing-paper .bn-sig-pair { display: flex; gap: 13.33px; margin-top: 75.3px; }");
+  });
+
+  it("the picture is at most 64 px tall and as wide as the box, in its own proportions", () => {
+    const img = rule(".bn-sig-img")!;
+    expect(img).toContain("max-height: 64px");
+    expect(img).toContain("max-width: 100%");
+    expect(img).toContain("width: auto");
+    expect(img).toContain("height: auto");
+  });
+
+  it("the party line and the name row never wrap (a wrapped line would push the lines out of line with each other)", () => {
+    expect(rule(".bn-sig-party")).toContain("white-space: nowrap");
+    expect(rule(".bn-sig-name")).toContain("white-space: nowrap");
+  });
+
+  it("nothing reaches the page number: the row's top 944.5 px + party line + room + line + name row + role < 1089.8 px", () => {
+    const line = 15 * 1.165;
+    const bottom = BILLING_SHEET.signTopPx + line + 75.3 + 1 + (4.7 + line) + (4.7 + line);
+    expect(bottom).toBeLessThan(BILLING_SHEET.pageNumberTopPx);
+    // …and the sheet's foot.
+    expect(bottom).toBeLessThan(BILLING_SHEET.heightMm * (96 / 25.4));
   });
 });

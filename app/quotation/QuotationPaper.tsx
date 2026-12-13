@@ -2,7 +2,7 @@
 
 import { useMemo, type Ref } from "react";
 import SheetPaper, { type SheetPaperHandle } from "../accounting/SheetPaper";
-import { QUOTATION_ORANGE } from "../accounting/billing-notes/billingPaperStyle";
+import { QUOTATION_PURPLE } from "../accounting/billing-notes/billingPaperStyle";
 import { quotePaperJump, quotePaperParts } from "./quotePaper";
 import type { QuoteState } from "./quoteTypes";
 
@@ -10,10 +10,11 @@ import type { QuoteState } from "./quoteTypes";
 export type QuotationPaperHandle = SheetPaperHandle;
 
 /**
- * The quotation (ใบเสนอราคา) on A4 as the owner's ORANGE FlowAccount quotation sample has it (2026-12-11): the title in the large
- * size and in the orange (#f49739), the triangle at the top right, the details (เลขที่, วันที่, เครดิต, ยืนราคา, ผู้ขาย, and the
- * salesperson's โทร. and อีเมล when filled), the nine columns with each item's description and picture under it, the totals,
- * หมายเหตุ (the conditions, then the note) and the two "ในนาม …" signature lines — all in Thai.
+ * The quotation (ใบเสนอราคา) on A4, laid out as the owner's orange FlowAccount quotation sample has it (2026-12-11): the title in the
+ * large size and, like every label, in the owner's purple (#462279 — 2026-12-13, in place of the sample's orange), the details (เลขที่, วันที่, เครดิต, ยืนราคา, ผู้ขาย, and the salesperson's โทร. and อีเมล
+ * when filled), the nine columns with each item's description and picture under it, the totals, หมายเหตุ (the conditions, then
+ * the note) and the three signature blocks (ผู้สั่งซื้อสินค้า, ผู้เสนอราคา, ผู้อนุมัติ) — all in Thai. The sample's triangle at the
+ * top right is NOT drawn: the owner took it off (2026-12-13).
  *
  * It is ONE paper: `single` — no ต้นฉบับ / สำเนา and no copy (the quotation is printed once), while the print root stays, so the
  * page's print button still prints just the paper. The sheets themselves — measuring, pagination, the item pictures — are the
@@ -44,7 +45,7 @@ export default function QuotationPaper({
   return (
     <SheetPaper
       idPrefix="quotation"
-      accent={QUOTATION_ORANGE}
+      accent={QUOTATION_PURPLE}
       title="ใบเสนอราคา"
       titleSize="large"
       copyWords={null}

@@ -647,8 +647,8 @@ lists and which window is open; the windows live beside it.
   company; none last), the search box under any of its names
   (`provinceSearchText` — "กทม" finds กรุงเทพมหานคร), and the Excel export.
 - **A salesperson's signature picture and the default approver (schema v65, the
-  owner 2026-12-13 — step Q5.1 of the quotation paper; the quotation itself
-  prints it in step 5.2)** —
+  owner 2026-12-13 — step Q5.1 of the quotation paper; the quotation prints it
+  since step 5.2, §8 step K)** —
   - `salespeople.signatureUrl` (VARCHAR(1000), NULL = none): ONE Cloudinary
     picture of the person's signature. The form's section
     ([`SignatureField.tsx`](./app/customers/SignatureField.tsx), after อีเมล)
@@ -659,8 +659,8 @@ lists and which window is open; the windows live beside it.
     file is still referenced until the form is SAVED, and a cancelled edit would
     otherwise point at a file that is gone (the 2026-07-25 loss, §7); the orphan
     scan lists it after 7 days and the owner deletes it with the emailed code
-    (deletes work on the live site only; a saved quotation will keep its own
-    copy of the address, step 5.2). `salespersonInputError` and the store refuse a
+    (deletes work on the live site only; a saved quotation keeps its own
+    copy of the address, §8 step K). `salespersonInputError` and the store refuse a
     value that is not a signature picture of ours: `isSignatureUrl` checks the
     SHAPE (Cloudinary's host with any cloud name, the signatures folder, an image
     extension — the browser cannot know our cloud), and the server (`salesStore`)
@@ -833,10 +833,16 @@ cloud name — it is pure and also runs in the browser); `salesStore` adds that 
 address is on OUR cloud (`CLOUDINARY_CLOUD_NAME`), so another cloud's address is
 refused when a salesperson is saved.
 `isCloudinaryImageInUse` and `getAllUsedImageUrls` count `salespeople.signatureUrl`
-(a signature must never look unused to the scan or to a delete). **Not yet in
-`listImageReferences`** (the missing-image scan): no page SHOWS a signature until
-the quotation paper prints it (step 5.2), which should add it there and to
-`imageReferences.test.ts`.
+(a signature must never look unused to the scan or to a delete). **In
+`listImageReferences` too** (the missing-image scan) since step 5.2, because a
+quotation now PRINTS it: kind `"salesperson"` (`ImageSourceKind`; label
+"ลายเซ็นพนักงานขาย" in `IMAGE_KIND_LABEL`; listed between the catalogs and the
+quotations in `KIND_ORDER`), title "ลายเซ็น {name}", where "รูปลายเซ็น", href
+`/customers?tab=salespeople`. The copies a quotation keeps
+(`sellerSignatureUrl` / `approverSignatureUrl` in its `data`, §8 step K) are
+found by the same deep walk as every other address in `data` ("รูปในเอกสาร"), and
+protected from deletion by the same JSON search; they are never in
+`uploadedImages`.
 
 **Image-deletion safety invariant:** deleting a quotation must never destroy a
 Cloudinary image still referenced by a product or content block. `quotationStore`
@@ -1326,9 +1332,9 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
     missing combination, the tick, the pop-up, the print notice) and
     `__tests__/lib/quoteChecks.test.ts`; any test that saves, prints or
     downloads must name the customer first (several set-ups changed for that).
-  - **I — เครดิต (วัน), and the orange paper (the owner, 2026-12-11; step 4.2 —
+  - **I — เครดิต (วัน), and the quotation paper (the owner, 2026-12-11; step 4.2 —
     built and tested; put on the page in step 4.3, step J below).** The quotation is to be
-    printed like the owner's ORANGE FlowAccount sample, on the shared A4 sheet
+    printed like the owner's orange FlowAccount sample (but in the owner's own purple #462279, 2026-12-13), on the shared A4 sheet
     (§8g, "The sheet machinery is shared"). Step 4.3 (J below) swapped it in for
     the old `#quote-sheet`.
     - **The field.** `QuoteState.creditDays?` — how many days the customer has to
@@ -1346,8 +1352,9 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
     - **What the paper prints, from what** (`quotePaperParts(q)` in
       [`quotePaper.ts`](./app/quotation/quotePaper.ts), pure and unit-tested;
       [`QuotationPaper.tsx`](./app/quotation/QuotationPaper.tsx) hands the parts to
-      `SheetPaper` with `idPrefix="quotation"`, `QUOTATION_ORANGE` = #f49739 in
-      `billingPaperStyle.ts`, `copyWords={null}` and `single`). Details box: เลขที่,
+      `SheetPaper` with `idPrefix="quotation"`, `QUOTATION_PURPLE` = #462279 in
+      `billingPaperStyle.ts` (the owner's colour, 2026-12-13; it was the sample's orange #f49739),
+      `copyWords={null}` and `single`). Details box: เลขที่,
       วันที่ (dd/mm/yyyy), เครดิต, ยืนราคา (each "{n} วัน", — when it is not a
       number from 0 up), ผู้ขาย, then โทร. and อีเมล of the salesperson only when
       filled. Our block: `COMPANY.name` and its address on ONE line (the sheet
@@ -1372,7 +1379,8 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
       0.00, ยอดจ่าย = the total. หมายเหตุ: the conditions that have text, one
       "• label: value" each, then — after an EMPTY line — the note; each only when
       filled, and no หมายเหตุ at all when neither is. Signatures: "ในนาม {customer}"
-      ผู้สั่งซื้อสินค้า and "ในนาม {us}" ผู้อนุมัติ. Nothing on it is in English.
+      ผู้สั่งซื้อสินค้า and "ในนาม {us}" ผู้อนุมัติ (three blocks since step K, below).
+      Nothing on it is in English.
     - **Shared out of the page** so the paper can use them (a `page.tsx` exports
       only its page): the types
       ([`quoteTypes.ts`](./app/quotation/quoteTypes.ts): `QuoteItem`,
@@ -1384,7 +1392,7 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
     (the paper rendered), the box in `quotationUsability.test.tsx` (typing,
     digits only, saving, emptying, an old quotation clean, a draft, New Ver.),
     and the customer's two new lines in `accountingSheetPaper.test.tsx`.
-  - **J — the orange paper on the page (the owner, 2026-12-12; step 4.3).** The
+  - **J — the quotation paper on the page (the owner, 2026-12-12; step 4.3).** The
     old hand-built `#quote-sheet` — its markup, its own pagination, its print
     rules and its `quote-tbody` / `quote-header` / … ids — is deleted. The preview
     pane (`#quote-preview-pane`) holds
@@ -1444,15 +1452,112 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
       owner's sample (1 sheet), 25 items (3 sheets), 6 items with pictures (2
       sheets), and one with a percent bill discount, a line discount, two
       conditions and a note (1 sheet). The print and the image PDF both have
-      exactly one page per sheet and no blank page at the end; the pictures and
-      the orange triangle are in the image PDF too. Against the sample, the
-      title, the triangle, the top rule of the details box, every column and
+      exactly one page per sheet and no blank page at the end; the pictures
+      are in the image PDF too. (The sample's orange triangle at the top right
+      was drawn here, then taken off at the owner's word on 2026-12-13.)
+      Against the sample, the title, the top rule of the details box, every column and
       total of the table and the signature lines are within 0.5 pt. Two
       differences are left as they are: our logo sits BESIDE the company's name,
       as on every accounting paper, where the sample has it ABOVE the name — so
       everything under the heading starts about 55 pt higher than in the
       sample; and the box has one more row (ยืนราคา), so its bottom rule is one
       row lower than the sample's. Check again whenever the print CSS changes.
+  - **K — the signatures (the owner, 2026-12-13; step 5.2).** The paper's foot
+    carries THREE blocks in ONE row, left to right: **ผู้สั่งซื้อสินค้า** ("ในนาม
+    {customer company or contact}"; the customer signs by hand — a row of dots
+    "(……)" under the line), **ผู้เสนอราคา** (no "ในนาม" line; the quotation's
+    salesperson) and **ผู้อนุมัติ** ("ในนาม {us}"). The first has a sign box AND
+    a date box (a blank "วันที่" line for the customer to date). The last two
+    are ONE sign box each, with **no date box, no "วันที่" and no date text** (the
+    owner, 2026-12-13, after seeing the paper in Chrome: "เอาวันที่ข้างๆ ผู้เสนอราคากับ
+    ผู้อนุมัติออก"): the person's picture over the line, their name in parentheses
+    under it, then the role. A person with no picture still gets the name, the
+    line above left empty; no approver picked = a blank block (the dots). The
+    quotation's date is in the วันที่ row of the ruled box, as ever.
+    - **The document** ([`quoteTypes.ts`](./app/quotation/quoteTypes.ts)): five
+      optional keys — `sellerSignatureUrl`, `hideSellerSignature` (`true` or
+      absent, NEVER `false`), `approverId`, `approverName`,
+      `approverSignatureUrl` — written only when they hold something and REMOVED
+      otherwise (never `undefined` / `null` / `false`), so a quotation saved
+      before them opens with the same fingerprint and is not "unsaved".
+      [`signatures.ts`](./app/quotation/signatures.ts) is the one place that
+      writes them (`withSellerSignature`, `withHideSellerSignature`,
+      `withApprover`, `withDefaultSignatures`, `signatureOf`); each returns the
+      SAME object when nothing changes. The pictures are SNAPSHOTS of the
+      address the person had when picked: changing a salesperson's picture later
+      changes no saved quotation, a deleted person leaves old quotations as
+      printed, and they are never in `uploadedImages`.
+    - **The form** (the ผู้เสนอราคา section): the salesperson picker (its trigger
+      has the id `quote-seller-pick`) now also sets or removes
+      `sellerSignatureUrl` from the person's row (typing in the name box
+      touches neither the id nor the picture); a checkbox "ไม่แสดงลายเซ็นผู้เสนอราคา"
+      (off by default); under it a hint that says what is TRUE, only once the
+      salespeople list has arrived, never with the tick on, no id or a snapshot
+      already held: "พนักงานขายคนนี้ยังไม่มีรูปลายเซ็น — จะเว้นเส้นให้เซ็นมือ" when the
+      person has no picture on file (or is no longer listed), but
+      "ใบนี้ยังไม่มีรูปลายเซ็นของพนักงานขาย — จะเว้นเส้นให้เซ็นมือ (เลือกพนักงานขายอีกครั้งเพื่อใส่รูปลายเซ็น)"
+      when they HAVE one and this quotation (saved before 5.2) holds no copy — picking
+      the same person again takes the copy (the dropdown calls `onChange` for the
+      row already chosen, which also resets the name, phone and e-mail from the
+      person's row, as every pick does); and a ผู้อนุมัติ picker
+      (`SearchableDropdown`, id `quote-approver`): "ไม่ใส่ลายเซ็น (เซ็นมือ)" first
+      — it removes all three approver keys — then every salesperson ก→ฮ
+      ("มีรูปลายเซ็น" / "ยังไม่มีรูปลายเซ็น — จะเว้นเส้นให้เซ็นมือ"); an approver the
+      list no longer has stays a row by the name saved. The collapsed section's
+      summary adds "ผู้อนุมัติ {name}". The page fetches
+      `GET /api/salespeople/default-approver` once (silent on any failure) and,
+      as the page's OWN change (`setQAuto` — so it never makes the quotation
+      "unsaved" nor a draft), gives a NEW quotation (`isFreshRef`) the remembered
+      salesperson's picture and the default approver, only where the document has
+      none (`withDefaultSignatures`). `signaturesLockedRef` stops it for good once
+      the admin has picked an approver (even ไม่ใส่ลายเซ็น) or a draft was
+      restored, so a late answer never undoes a choice; a saved, reopened or
+      New-Ver. quotation is never filled. View-only has no form, so no picker.
+    - **The paper** ([`quotePaper.ts`](./app/quotation/quotePaper.ts)): the three
+      `SheetPaperSignature`s (§8g). Only an address that passes `isSignatureUrl` is
+      printed (a saved document is client data; the paper goes to a customer). A
+      picture with no approver NAME is not printed; the salesperson's picture, if
+      one was snapshotted, prints even with no name; "ไม่แสดงลายเซ็นผู้เสนอราคา"
+      leaves the picture off but keeps the name. Blocks 2 and 3 carry
+      `dateBox: false` (and no date text at all); block 1 leaves `dateBox` out,
+      which is a date box.
+      `quotePaperJump(...).signatures` is `[undefined, "seller", "seller"]`: a
+      click on the ผู้เสนอราคา or ผู้อนุมัติ block opens the seller's section and
+      puts the cursor in it; the customer's block (signed by hand) leads nowhere.
+    - **The server** ([`api/quotations/route.ts`](./app/api/quotations/route.ts)):
+      on save, `sellerSignatureUrl` / `approverSignatureUrl` that are not
+      `isOurSignatureUrl` (`salesStore.ts`, now exported — the shape AND our
+      cloud; nothing is accepted while `CLOUDINARY_CLOUD_NAME` is unset) are taken
+      out of `data` (any non-text value too) and the save goes on. It is the only
+      save path (`[id]` is GET/DELETE).
+    - **Layout** (`.billing-paper.bn-single .bn-sign-3 …` in
+      `BILLING_PAPER_CSS`, never `PAPER_PRINT_CSS`; every new line sits under
+      `.bn-single` — the accounting papers' hash tests ignore those lines and so
+      prove nothing else moved): the customer's block is 220 px — sign box 128 px,
+      8 px, date box 84 px; the salesperson's and the approver's (`.bn-sig-solo`)
+      are ONE sign box of 180 px each, the picture centred over it. The row is
+      `space-between` across the 697.7 px content width, so the two gaps are
+      (697.7 − 220 − 180 − 180) / 2 ≈ 58.85 px; above each line a room of 75.3 px
+      (the old pair's margin: the lines stay where the sample has them) holds the
+      picture (at most 64 px tall, own proportions; the date box's room is empty);
+      the customer's "ในนาม …" may run on over the salesperson's empty party line
+      (up to 440 px, within block 1 + gap + block 2), every other party line
+      ("ในนาม บริษัท โปรฟิน แล็บสเกล จำกัด" is ≈ 169 px, inside the 180 px) and name
+      is one line, cut with "…". The tallest
+      block ends ≈ 1082.6 px, clear of the page number (1089.8 px) and the sheet
+      (1118.7 px). vitest lays nothing out: the layout was looked at in Chrome
+      on 2026-12-13 (the date still on it, then taken off); check it again with
+      real names and pictures, printed and as the image PDF, whenever this CSS
+      changes.
+    Tests: `quotationSignatures.test.ts` (the pure helpers),
+      `quotationSignatures.test.tsx` (the page: defaults, locks, pickers, tick,
+      saved / old / view / New Ver., `uploadedImages`, clicks),
+      `quotePaper.test.ts`, `quotationPaper.test.tsx` and
+      `quotationSignatureBlock.test.tsx` (the three blocks, the jump),
+      `accountingSheetPaper.test.tsx` (the three-block markup, `prepareForPrint`,
+      the CSS rules; its hash tests are unchanged), `api/quotations.test.ts`,
+      `salesStore.test.ts` (`isOurSignatureUrl`), `imageReferences.test.ts`,
+      `missingImages.test.ts`.
 
 **The saved list (`/quotation/saved`)** lists the saved quotations, with a
 search box and a **date range** — it was a tab of the old `/billing/saved` until
@@ -2612,25 +2717,34 @@ see "The old /billing is removed" below). Files:
     paper (the owner's orange FlowAccount sample, 2026-12-12) asks two more, likewise unused — and so byte-for-byte
     invisible — on the accounting papers: `single` (ONE paper: no duplicate section even when `printable`, while the print
     root and its stylesheet stay, so the page's print button still prints only the paper; `bn-single` on the root moves the
-    details box up to 2.73 px under the title where there is no copy word — `copyWords: null`; every sheet of the original
-    wears the sample's accent triangle at the top right, `{prefix}-top-corner`, placed from `BILLING_SHEET.topCorner`; and
+    details box up to 2.73 px under the title where there is no copy word — `copyWords: null`; there is NO triangle at the
+    top right — the sample has one, and it was drawn here (`{prefix}-top-corner`, `BILLING_SHEET.topCorner`), but the owner
+    took it off on 2026-12-13, so neither the markup, the stylesheet nor the constants have it any more; and
     the original's LAST sheet is `bn-sheet-last`, so printing does not end in a blank page — every sheet ends its page to
     start the copy on a new one) and an item's `imageUrl` (its picture is a unit of the paginator of its own, a
     `tr.bn-pic` right under the item's row — an empty first cell and one cell over the other eight — kept with that row by
     `keepWithPrevious`, the row giving up its rule (`bn-row-pic`) when the picture follows it on the same sheet; the
     measuring copy measures again when a picture loads or fails, and `prepareForPrint` waits for the pictures still
-    loading — `img[data-bn-picture]` only, never the logo — for 5 s at the most, `PICTURE_WAIT_MS`). The quotation's paper
+    loading — `img[data-bn-picture]` and the signature pictures `img[data-bn-signature]`, never the logo — for 5 s at the most, `PICTURE_WAIT_MS`). The quotation's paper
     also gives the customer's block two optional lines — `buyer.linesAfterName` (each its own `<p>` right under the
     customer's name, before the address: its "ผู้ติดต่อ …") and `buyer.linesAtEnd` (each a `<p>` after the tax ID line: its
     "โทร. … · …"); an empty or blank string is skipped, and where they are absent — every accounting paper — the markup is byte
-    for byte what it was (the hash tests). The quotation's page also passes `jump` (a `SheetPaperJump`:
-    `buyer`, `details[]`, `items`, `rows` by row number, `totals`, `note` — each a target string or
+    for byte what it was (the hash tests). `signatures` is TWO blocks (every accounting paper — the customer's flush left, ours
+    flush right, markup unchanged) or THREE (the quotation's, step K: one `.bn-sign.bn-sign-3` row of `.bn-sig-3` blocks,
+    each a "ในนาม …" line over a [sign box | date box] pair, each box a `.bn-sig-room` above its line — or over the sign box
+    ALONE when the block's `dateBox` is false (default true; such a block also wears `.bn-sig-solo`, the stylesheet's hook
+    for its 180 px; the date box's room is always empty, the date is written by hand); the optional
+    `imageUrl` / `name` / `nameRow` / `dateBox` of a `SheetPaperSignature` are read only by three blocks and ignored by two. The
+    picture is `<img data-bn-signature alt="ลายเซ็น {name}">` through `cloudinaryResized(url, 480)`, on the real sheets only —
+    never the measuring copy, so it feeds no measure; the empty party line is a non-breaking space so it keeps its height).
+    The quotation's page also passes `jump` (a `SheetPaperJump`:
+    `buyer`, `details[]`, `items`, `rows` by row number, `totals`, `note`, and `signatures[]` by block (three blocks only) — each a target string or
     undefined): it becomes a `data-jump` attribute on the customer block, each details row's `dt` and `dd`,
     the table's `thead`, each item row and its picture row (every piece of a split row), the totals and the note
     of the ORIGINAL's sheets — never the measuring copy, and never nested. It is not part of `dataKey` (an
     attribute changes no size, so nothing is measured again), and where it is absent — every accounting paper —
     no attribute is written and the markup is byte for byte what it was (the hash tests). The paper is
-    [`QuotationPaper.tsx`](./app/quotation/QuotationPaper.tsx) in orange (`QUOTATION_ORANGE` = #f49739; §8, step I). What
+    [`QuotationPaper.tsx`](./app/quotation/QuotationPaper.tsx) in the owner's purple (`QUOTATION_PURPLE` = #462279, 2026-12-13; it was the sample's orange #f49739; §8, step I). What
     follows describes the billing note's paper itself.
   - **The paper** ([`BillingNotePaper.tsx`](./app/accounting/billing-notes/BillingNotePaper.tsx),
     the owner's FlowAccount sample, 2026-12-07; no FlowAccount branding):

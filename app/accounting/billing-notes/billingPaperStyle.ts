@@ -44,11 +44,13 @@ export const CREDIT_NOTE_NAVY = "#0b4792";
 export const DEBIT_NOTE_NAVY = CREDIT_NOTE_NAVY;
 
 /**
- * The orange of the owner's FlowAccount quotation sample (2026-12-11, read off its PDF): the same sheet as the other papers',
- * in this colour — the title, every label (the details, ลูกค้า, the totals, หมายเหตุ) and the triangle at the top right (the
- * quotation is ONE paper, so it has no copy's triangle). One constant.
+ * The quotation's colour: the owner's own purple, chosen on 2026-12-13 in place of the orange #f49739 of the FlowAccount
+ * quotation sample the paper was laid out from (2026-12-11). The same sheet as the other papers', in this colour — the title and
+ * every label (the details, ลูกค้า, the totals, หมายเหตุ). It is not the billing note's purple (BILLING_PURPLE, #754595) nor any
+ * other paper's colour. The quotation is ONE paper, so it has no copy's triangle, and the owner took the sample's triangle at the
+ * top right off (2026-12-13). One constant.
  */
-export const QUOTATION_ORANGE = "#f49739";
+export const QUOTATION_PURPLE = "#462279";
 
 /** The sample's one rule colour: the right-hand block, the table, the totals, the signature lines. */
 export const BILLING_LINE = "#d5d5d5";
@@ -196,8 +198,21 @@ const SINGLE_DETAILS_GAP_PX = 2.73;
  *
  * Two things only the quotation's paper uses (every rule for them is scoped to its own class, and the other papers' markup
  * never carries those classes): an item's PICTURE row (`.bn-pic`, `.bn-row-pic`, `.bn-pic-img`) and a `single` paper — one
- * sheet with no copy (`.bn-single`: the details box rises where there is no copy word; `.bn-top-corner`: the sample's
- * accent triangle at the top right; `.bn-sheet-last`: no page break after the last sheet, so no blank page is printed).
+ * sheet with no copy (`.bn-single`: the details box rises where there is no copy word; `.bn-sheet-last`: no page break after
+ * the last sheet, so no blank page is printed). There is no corner triangle on it (the owner took it off, 2026-12-13).
+ *
+ * The quotation's foot (step 5.2): THREE signature blocks in ONE row (`.bn-sign-3`) in place of the two. Every rule for it starts
+ * `.billing-paper.bn-single .bn-sign-3 ` — only a `single` paper has three blocks, so no accounting paper's look can change.
+ * Sizes, in px of the 697.7 px content width (A4 210 mm less two 12.7 mm margins). The customer's block (ผู้สั่งซื้อสินค้า) is 220 px:
+ * its sign box 128 px, 8 px, its date box 84 px. The salesperson's and the approver's blocks (`.bn-sig-solo`, no date box — the owner
+ * took the date off them, 2026-12-13) are ONE sign box of 180 px each, the picture centred over it. The row's space-between spreads
+ * what is left, 697.7 − (220 + 180 + 180) = 117.7 px, as two gaps of about 58.85 px. Above each line there is a room of 75.3 px (what
+ * the old pair's margin was, so the lines stay where the sample has them): the signature picture stands on the sign line (at most
+ * 64 px tall, in its own proportions); the date box's room is empty. Under the sign line: the name in parentheses, then the role. The
+ * customer's "ในนาม …" may run on over the salesperson's empty party line (up to 440 px, within block 1 + gap + block 2); every other
+ * party line ("ในนาม บริษัท โปรฟิน แล็บสเกล จำกัด" is about 169 px, inside the 180 px) and name stays on one line and is cut with "…" at
+ * its width. The tallest block ends at 944.5 + 17.5 + 75.3 + 1 + 2 × (4.7 + 17.5) ≈ 1082.6 px — clear of the page number (1089.8 px)
+ * and of the sheet's foot (1118.7 px).
  */
 export const BILLING_PAPER_CSS = `
 @font-face { font-family: "CS ChatThai"; src: url("/fonts/cs-chatthai/CSChatThai.ttf") format("truetype"); font-weight: 400; font-style: normal; font-display: swap; }
@@ -246,13 +261,23 @@ export const BILLING_PAPER_CSS = `
 .billing-paper .bn-sign { position: absolute; top: ${BILLING_SHEET.signTopPx}px; left: ${BILLING_SHEET.sideMarginMm}mm; right: ${BILLING_SHEET.sideMarginMm}mm; display: flex; justify-content: space-between; }
 .billing-paper .bn-pageno { position: absolute; top: ${BILLING_SHEET.pageNumberTopPx}px; left: ${BILLING_SHEET.sideMarginMm}mm; }
 .billing-paper .bn-copy-corner { position: absolute; right: ${BILLING_SHEET.copyCorner.insetMm}mm; top: ${A4_HEIGHT_MM - BILLING_SHEET.copyCorner.insetMm - BILLING_SHEET.copyCorner.sizeMm}mm; width: ${BILLING_SHEET.copyCorner.sizeMm}mm; height: ${BILLING_SHEET.copyCorner.sizeMm}mm; }
-.billing-paper .bn-top-corner { position: absolute; top: ${BILLING_SHEET.topCorner.topPt}pt; right: ${BILLING_SHEET.topCorner.rightPt}pt; width: ${BILLING_SHEET.topCorner.widthPt}pt; height: ${BILLING_SHEET.topCorner.heightPt}pt; }
 .billing-paper .bn-sig-pair { display: flex; gap: 13.33px; margin-top: 75.3px; }
 .billing-paper .bn-sig-box { width: 126.67px; }
 .billing-paper .bn-sig-line { border-top: 1px solid ${BILLING_LINE}; }
 .billing-paper .bn-sig-box p { margin-top: 4.7px; text-align: center; }
 .billing-paper .bn-sig-right { display: flex; flex-direction: column; align-items: flex-end; padding-right: 6.67px; }
 .billing-paper .bn-sig-right .bn-sig-box:last-child { width: 120px; }
+.billing-paper.bn-single .bn-sign-3 .bn-sig-3 { flex: none; width: 220px; }
+.billing-paper.bn-single .bn-sign-3 .bn-sig-party { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.billing-paper.bn-single .bn-sign-3 .bn-sig-3:first-child .bn-sig-party { width: max-content; max-width: 440px; }
+.billing-paper.bn-single .bn-sign-3 .bn-sig-pair { gap: 8px; margin-top: 0; }
+.billing-paper.bn-single .bn-sign-3 .bn-sig-box { width: 128px; }
+.billing-paper.bn-single .bn-sign-3 .bn-sig-box:last-child { width: 84px; }
+.billing-paper.bn-single .bn-sign-3 .bn-sig-solo { width: 180px; }
+.billing-paper.bn-single .bn-sign-3 .bn-sig-solo .bn-sig-box:only-child { width: 180px; }
+.billing-paper.bn-single .bn-sign-3 .bn-sig-room { height: 75.3px; display: flex; align-items: flex-end; justify-content: center; }
+.billing-paper.bn-single .bn-sign-3 .bn-sig-img { display: block; width: auto; height: auto; max-width: 100%; max-height: 64px; object-fit: contain; }
+.billing-paper.bn-single .bn-sign-3 .bn-sig-box p.bn-sig-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .billing-paper .bn-docs { width: 100%; table-layout: fixed; border-collapse: collapse; }
 .billing-paper .bn-docs th { font-weight: 400; white-space: nowrap; padding: 3.7px 5.33px 1.9px; }
 .billing-paper .bn-docs th:first-child, .billing-paper .bn-docs td:first-child { padding-left: 0; padding-right: 0; }

@@ -6,7 +6,7 @@
  *    (app/quotation/formStyles.ts), and every control has ONE orange
  *    `focus-visible:` ring;
  *  - the toolbar is three groups: navigation, the document's state, actions;
- *  - the preview is the orange paper (QuotationPaper, step 4.3) — the hand-built
+ *  - the preview is the quotation paper (QuotationPaper, step 4.3) — the hand-built
  *    sheet and its golden copy are gone — and the form's look is nowhere in it.
  * Layout itself (wrapping at 390 px, heights in pixels) is checked in a real
  * browser — jsdom has no layout — so what is pinned here are the classes.
@@ -83,7 +83,7 @@ function field(label: string): HTMLInputElement | HTMLTextAreaElement {
   if (!el) throw new Error(`no field under ${label}`);
   return el as HTMLInputElement;
 }
-/** The orange paper in the preview (it holds every text twice: its sheets and the hidden copy it measures). */
+/** The quotation paper in the preview (it holds every text twice: its sheets and the hidden copy it measures). */
 const sheet = () => document.querySelector<HTMLElement>('#quote-paper [data-testid="quotation-paper"]')!;
 const form = () => document.querySelector<HTMLElement>(".quote-form")!;
 const sections = () => Array.from(document.querySelectorAll<HTMLElement>(".quote-form section"));
@@ -496,8 +496,8 @@ describe("the same look for the same thing", () => {
   });
 });
 
-// ── (d) the preview is the orange paper ─────────────────────────────────────
-describe("the preview is the orange paper", () => {
+// ── (d) the preview is the quotation paper ─────────────────────────────────────
+describe("the preview is the quotation paper", () => {
   it("one quotation paper — single, with the title ใบเสนอราคา — stands in the preview pane", async () => {
     await openSaved();
     expect(document.querySelectorAll('[data-testid="quotation-paper"]')).toHaveLength(1);

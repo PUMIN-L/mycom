@@ -3,7 +3,7 @@
  * the note) has something to print. The old sheet had a separate "เงื่อนไข"
  * heading that was unconditional, so a quotation whose conditions were all
  * removed (or left blank) went to the customer with a bare heading — as if
- * the terms had gone missing. On the orange paper the conditions are bullets
+ * the terms had gone missing. On the quotation paper the conditions are bullets
  * under หมายเหตุ, and the whole block is left out when there is nothing to say.
  */
 import { render, waitFor } from "@testing-library/react";

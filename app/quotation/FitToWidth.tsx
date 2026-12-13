@@ -2,7 +2,7 @@
 import { useLayoutEffect, useRef, type MouseEventHandler, type ReactNode } from "react";
 
 /**
- * Shrinks its one child — an A4 sheet of the accounting papers and of the quotation's orange paper (SheetPaper wraps each
+ * Shrinks its one child — an A4 sheet of the accounting papers and of the quotation's paper (SheetPaper wraps each
  * sheet of the original in one) — to the width of the column it sits in, so a phone shows the whole page instead of a
  * horizontal scroll.
  *

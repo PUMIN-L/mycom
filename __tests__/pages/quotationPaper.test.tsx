@@ -1,6 +1,6 @@
 /**
- * The quotation's paper (app/quotation/QuotationPaper.tsx) — the owner's ORANGE FlowAccount quotation sample (2026-12-11,
- * accent #f49739) on the shared A4 SheetPaper: ONE paper (`single`, no ต้นฉบับ / สำเนา), the accent triangle at the top right,
+ * The quotation's paper (app/quotation/QuotationPaper.tsx) — laid out like the owner's orange FlowAccount quotation sample (2026-12-11),
+ * but in the owner's own purple #462279 (2026-12-13, in place of the sample's #f49739), on the shared A4 SheetPaper: ONE paper (`single`, no ต้นฉบับ / สำเนา), no corner triangle (the owner took it off, 2026-12-13),
  * the title in the large size, everything in Thai (no "QUOTATION", no English company name), each item with its description and
  * its picture, the quotation's own arithmetic in the totals, "ไม่หัก" in every withholding cell, หมายเหตุ and the two signatures.
  *
@@ -8,13 +8,13 @@
  * (measuring, pagination, the options) is guarded in accountingSheetPaper.test.tsx; the parts the paper is made of in quotePaper.test.ts.
  */
 import { createRef, type Ref } from "react";
-import { render, within, cleanup } from "@testing-library/react";
+import { render, within, cleanup, fireEvent } from "@testing-library/react";
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import QuotationPaper from "@/app/quotation/QuotationPaper";
 import type { SheetPaperHandle } from "@/app/accounting/SheetPaper";
 import type { QuoteItem, QuoteState } from "@/app/quotation/quoteTypes";
 import { measureBillingPaper } from "@/app/accounting/billing-notes/measureBillingPaper";
-import { BILLING_PAPER_CSS, QUOTATION_ORANGE, INVOICE_BLUE, CREDIT_NOTE_NAVY, BILLING_PURPLE, RECEIPT_GREEN } from "@/app/accounting/billing-notes/billingPaperStyle";
+import { BILLING_PAPER_CSS, QUOTATION_PURPLE, INVOICE_BLUE, CREDIT_NOTE_NAVY, DEBIT_NOTE_NAVY, BILLING_PURPLE, RECEIPT_GREEN } from "@/app/accounting/billing-notes/billingPaperStyle";
 import { PAPER_PRINT_CSS } from "@/app/accounting/paperPrint";
 import { bahtText } from "@/app/lib/bahtText";
 
@@ -22,8 +22,11 @@ import { bahtText } from "@/app/lib/bahtText";
 vi.mock("@/app/accounting/billing-notes/measureBillingPaper", () => ({ measureBillingPaper: vi.fn(() => null) }));
 const measure = vi.mocked(measureBillingPaper);
 
-const ORANGE = "#f49739";
-const ORANGE_RGB = "rgb(244, 151, 57)";
+const PURPLE = "#462279";
+const PURPLE_RGB = "rgb(70, 34, 121)";
+// The sample's orange, which the paper no longer prints anywhere.
+const SAMPLE_ORANGE = "#f49739";
+const SAMPLE_ORANGE_RGB = "rgb(244, 151, 57)";
 const PIC = "https://res.cloudinary.com/demo/image/upload/v1/q/line.jpg";
 
 const item = (over: Partial<QuoteItem> = {}): QuoteItem => ({
@@ -85,7 +88,7 @@ const detailsBox = () => {
 const totalRows = () => [...sheet().querySelectorAll<HTMLElement>('[data-testid="quotation-paper-totals"] [data-row]')];
 const amountOf = (key: string) => totalRows().find((r) => r.getAttribute("data-row") === key)?.querySelector("[data-amount]")?.textContent ?? null;
 
-describe("one paper in the orange", () => {
+describe("one paper in the owner's purple", () => {
   it("is the print root, ONE paper: bn-single, an original and no copy at all; every test id is quotation-…", () => {
     const { container } = render(paper());
     expect(root().hasAttribute("data-print-root")).toBe(true);
@@ -107,44 +110,54 @@ describe("one paper in the orange", () => {
     expect(container.textContent).not.toMatch(/ต้นฉบับ|สำเนา/);
   });
 
-  it("the colour is the sample's #f49739 — one constant, none of the other papers'", () => {
-    expect(QUOTATION_ORANGE).toBe(ORANGE);
-    for (const other of [INVOICE_BLUE, CREDIT_NOTE_NAVY, BILLING_PURPLE, RECEIPT_GREEN]) expect(QUOTATION_ORANGE).not.toBe(other);
+  it("the colour is the owner's #462279 (2026-12-13) — one constant, none of the other papers' (the billing note's purple is #754595, another one)", () => {
+    expect(QUOTATION_PURPLE).toBe(PURPLE);
+    for (const other of [INVOICE_BLUE, CREDIT_NOTE_NAVY, DEBIT_NOTE_NAVY, BILLING_PURPLE, RECEIPT_GREEN]) expect(QUOTATION_PURPLE).not.toBe(other);
+    expect(BILLING_PURPLE).toBe("#754595");
   });
 
-  it("the title ใบเสนอราคา is in the LARGE size and in the orange", () => {
+  it("the sample's orange #f49739 is nowhere on the paper — not in its markup, not in its styles", () => {
+    const { container } = render(paper());
+    for (const orange of [SAMPLE_ORANGE, SAMPLE_ORANGE_RGB]) {
+      expect(container.innerHTML.toLowerCase()).not.toContain(orange);
+    }
+    expect(BILLING_PAPER_CSS.toLowerCase()).not.toContain(SAMPLE_ORANGE);
+  });
+
+  it("the title ใบเสนอราคา is in the LARGE size and in the purple", () => {
     render(paper());
     const title = original().getByText("ใบเสนอราคา", { selector: ".bn-title" });
     expect(title.className).not.toContain("bn-title-small");
-    expect(title).toHaveStyle({ color: ORANGE_RGB });
+    expect(title).toHaveStyle({ color: PURPLE_RGB });
   });
 
-  it("the top corner is filled with the orange (and there is exactly one on the one sheet)", () => {
+  it("there is no triangle at the top right (the owner took it off, 2026-12-13) — and no drawing of any kind on the sheet", () => {
     const { container } = render(paper());
-    const corners = container.querySelectorAll('[data-testid="quotation-top-corner"]');
-    expect(corners).toHaveLength(1);
-    expect(sheet().contains(corners[0])).toBe(true);
-    expect(corners[0].querySelector("polygon")!.getAttribute("fill")).toBe(ORANGE);
+    expect(container.querySelector('[data-testid$="-top-corner"]')).toBeNull();
+    expect(container.querySelector('[data-testid="quotation-top-corner"]')).toBeNull();
+    expect(container.querySelector(".bn-top-corner")).toBeNull();
+    expect(container.querySelector("svg")).toBeNull();
+    expect(container.querySelector("polygon")).toBeNull();
   });
 
-  it("every label — the details, ลูกค้า, the totals, หมายเหตุ — is the orange; nothing is another paper's colour", () => {
+  it("every label — the details, ลูกค้า, the totals, หมายเหตุ — is the purple; nothing is another paper's colour", () => {
     const { container } = render(paper());
     for (const label of ["เลขที่", "วันที่", "เครดิต", "ยืนราคา", "ผู้ขาย", "โทร.", "อีเมล"]) {
-      expect(original().getByText(label, { selector: "dt" }), label).toHaveStyle({ color: ORANGE_RGB });
+      expect(original().getByText(label, { selector: "dt" }), label).toHaveStyle({ color: PURPLE_RGB });
     }
-    expect(original().getByText("ลูกค้า")).toHaveStyle({ color: ORANGE_RGB });
-    expect(original().getByText("หมายเหตุ")).toHaveStyle({ color: ORANGE_RGB });
+    expect(original().getByText("ลูกค้า")).toHaveStyle({ color: PURPLE_RGB });
+    expect(original().getByText("หมายเหตุ")).toHaveStyle({ color: PURPLE_RGB });
     for (const label of ["รวมเป็นเงิน", "หักส่วนลด 10%", "มูลค่าที่ไม่มี/ยกเว้นภาษี", "มูลค่าที่คำนวณภาษี", "ภาษีมูลค่าเพิ่ม", "จำนวนเงินรวมทั้งสิ้น", "หักภาษี ณ ที่จ่ายทั้งสิ้น", "ยอดจ่าย"]) {
-      expect(original().getByText(label), label).toHaveStyle({ color: ORANGE_RGB });
+      expect(original().getByText(label), label).toHaveStyle({ color: PURPLE_RGB });
     }
     expect(container.innerHTML).not.toMatch(/#754595|rgb\(117, 69, 149\)|#2c97ce|rgb\(44, 151, 206\)|#0b4792|rgb\(11, 71, 146\)|#56af31|rgb\(86, 175, 49\)/i);
   });
 
-  it("a paper that is only looked at (printable false): still one paper with its triangle, but not the print root and no print stylesheet", () => {
+  it("a paper that is only looked at (printable false): still one paper, still without a triangle, but not the print root and no print stylesheet", () => {
     const { container } = render(paper({}, { printable: false }));
     expect(container.querySelector("[data-print-root]")).toBeNull();
     expect(container.querySelector('[data-testid="quotation-copy-duplicate"]')).toBeNull();
-    expect(container.querySelector('[data-testid="quotation-top-corner"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="quotation-top-corner"]')).toBeNull();
     expect([...container.querySelectorAll("style")].map((s) => s.textContent)).toEqual([BILLING_PAPER_CSS]);
   });
 });
@@ -320,16 +333,128 @@ describe("หมายเหตุ and the signatures", () => {
     expect(original().queryByText("หมายเหตุ")).toBeNull();
   });
 
-  it("both signatures: the customer's ผู้สั่งซื้อสินค้า, ours ผู้อนุมัติ — each with its วันที่ line", () => {
+  it("three signatures in one row: the customer's ผู้สั่งซื้อสินค้า, our salesperson's ผู้เสนอราคา, ours ผู้อนุมัติ — and a วันที่ line for the customer's block only", () => {
     render(paper());
     const sign = original().getByTestId("quotation-signatures");
     expect(sign.textContent).toContain("ในนาม บริษัท ทดสอบ จำกัด");
     expect(sign.textContent).toContain("ผู้สั่งซื้อสินค้า");
     expect(sign.textContent).toContain("ในนาม บริษัท โปรฟิน แล็บสเกล จำกัด");
+    expect(sign.textContent).toContain("ผู้เสนอราคา");
     expect(sign.textContent).toContain("ผู้อนุมัติ");
-    expect(sign.textContent!.split("วันที่").length - 1).toBe(2);
-    // The customer's side first (left), ours second (right).
-    expect(sign.textContent!.indexOf("ผู้สั่งซื้อสินค้า")).toBeLessThan(sign.textContent!.indexOf("ผู้อนุมัติ"));
+    // The date box is the customer's alone (the owner, 2026-12-13): one วันที่ on the whole row, in the first block.
+    expect(sign.textContent!.split("วันที่").length - 1).toBe(1);
+    expect(sign.querySelector(":scope > .bn-sig-3")!.textContent).toContain("วันที่");
+    expect(sign.classList.contains("bn-sign-3")).toBe(true);
+    expect(sign.querySelectorAll(":scope > .bn-sig-3")).toHaveLength(3);
+    // Left to right: the customer, then the salesperson, then the approver.
+    const at = (word: string) => sign.textContent!.indexOf(word);
+    expect(at("ผู้สั่งซื้อสินค้า")).toBeLessThan(at("ผู้เสนอราคา"));
+    expect(at("ผู้เสนอราคา")).toBeLessThan(at("ผู้อนุมัติ"));
+  });
+});
+
+// ── The signatures (step 5.2): the salesperson's and the approver's picture and name — no date, no date box ─────────
+describe("the signatures — pictures and names", () => {
+  const SIG_SELLER = "https://res.cloudinary.com/demo/image/upload/v1/samples/mycom/signatures/seller1.png";
+  const SIG_APPROVER = "https://res.cloudinary.com/demo/image/upload/v1/samples/mycom/signatures/approver1.png";
+  const SIGNED: Partial<QuoteState> = {
+    sellerSignatureUrl: SIG_SELLER,
+    approverId: "s2",
+    approverName: "คุณสมศรี อนุมัติ",
+    approverSignatureUrl: SIG_APPROVER,
+  };
+  const blocks = () => [...original().getByTestId("quotation-signatures").querySelectorAll<HTMLElement>(":scope > .bn-sig-3")];
+  const nameRows = () => blocks().map((b) => b.querySelector(".bn-sig-name")?.textContent ?? null);
+  /** How many boxes each block has: the customer's two (sign, date), the others' one. */
+  const boxCounts = () => blocks().map((b) => b.querySelectorAll(".bn-sig-box").length);
+  const pictures = () => blocks().map((b) => b.querySelector("img")?.getAttribute("alt") ?? null);
+
+  it("the picture over the line, the name in parentheses under it — for both signers", () => {
+    render(paper(SIGNED));
+    expect(pictures()).toEqual([null, "ลายเซ็น คุณวิชัย ยอดขาย", "ลายเซ็น คุณสมศรี อนุมัติ"]);
+    expect(nameRows()).toEqual(["(………………)", "(คุณวิชัย ยอดขาย)", "(คุณสมศรี อนุมัติ)"]);
+  });
+
+  it("the salesperson's and the approver's blocks are ONE sign box each — no date box, no วันที่, no date text; the customer's keeps its date box", () => {
+    render(paper(SIGNED));
+    expect(boxCounts()).toEqual([2, 1, 1]);
+    for (const block of [blocks()[1], blocks()[2]]) {
+      expect(block.textContent).not.toContain("วันที่");
+      expect(block.textContent).not.toMatch(/\d{2}\/\d{2}\/\d{4}/);
+      expect(block.querySelector(".bn-sig-date")).toBeNull();
+    }
+    expect(blocks()[0].querySelectorAll(".bn-sig-box")[1].lastElementChild!.textContent).toBe("วันที่");
+    // The quotation's date is in the ruled box, as before.
+    expect(detailsBox().find(([label]) => label === "วันที่")![1]).toBe("07/12/2026");
+  });
+
+  it("whatever the quotation's date, no signature block prints it", () => {
+    render(paper({ ...SIGNED, docDate: "2026-01-05" }));
+    expect(detailsBox().find(([label]) => label === "วันที่")![1]).toBe("05/01/2026");
+    expect(original().getByTestId("quotation-signatures").textContent).not.toContain("05/01/2026");
+  });
+
+  it("the customer's block holds the empty row to write a name in, and no picture, no printed date", () => {
+    render(paper(SIGNED));
+    expect(blocks()[0].querySelector("img")).toBeNull();
+    expect(blocks()[0].querySelector(".bn-sig-date")).toBeNull();
+    expect(blocks()[0].textContent).not.toMatch(/\d{2}\/\d{2}\/\d{4}/);
+    expect(blocks()[0].querySelector(".bn-sig-party")!.textContent).toBe("ในนาม บริษัท ทดสอบ จำกัด");
+  });
+
+  it("the middle party line is empty; ours says ในนาม and the company", () => {
+    render(paper(SIGNED));
+    expect(blocks().map((b) => b.querySelector(".bn-sig-party")!.textContent)).toEqual(["ในนาม บริษัท ทดสอบ จำกัด", "\u00a0", "ในนาม บริษัท โปรฟิน แล็บสเกล จำกัด"]);
+  });
+
+  it("the tick: the salesperson's picture is left off, the name stays", () => {
+    render(paper({ ...SIGNED, hideSellerSignature: true }));
+    expect(pictures()).toEqual([null, null, "ลายเซ็น คุณสมศรี อนุมัติ"]);
+    expect(nameRows()[1]).toBe("(คุณวิชัย ยอดขาย)");
+  });
+
+  it("no picture on the salesperson: the name, an empty line above to sign by hand — one line, no date line", () => {
+    render(paper({ ...SIGNED, sellerSignatureUrl: undefined }));
+    expect(pictures()).toEqual([null, null, "ลายเซ็น คุณสมศรี อนุมัติ"]);
+    expect(nameRows()[1]).toBe("(คุณวิชัย ยอดขาย)");
+    expect(blocks()[1].querySelectorAll(".bn-sig-line")).toHaveLength(1);
+  });
+
+  it("no approver: the block is blank — the row of dots and the line to sign by hand", () => {
+    render(paper({ sellerSignatureUrl: SIG_SELLER }));
+    expect(nameRows()).toEqual(["(………………)", "(คุณวิชัย ยอดขาย)", "(………………)"]);
+    expect(blocks()[2].querySelector("img")).toBeNull();
+    expect(boxCounts()).toEqual([2, 1, 1]);
+  });
+
+  it("an OLD quotation (none of the new keys): the salesperson's name, no pictures, the approver blank", () => {
+    render(paper());
+    expect(pictures()).toEqual([null, null, null]);
+    expect(nameRows()).toEqual(["(………………)", "(คุณวิชัย ยอดขาย)", "(………………)"]);
+    expect(boxCounts()).toEqual([2, 1, 1]);
+  });
+
+  it("an address that is not a signature picture is not printed", () => {
+    render(paper({ sellerSignatureUrl: "https://example.com/evil.png", approverSignatureUrl: "https://res.cloudinary.com/demo/image/upload/v1/samples/mycom/line.jpg", approverName: "คุณสมศรี อนุมัติ" }));
+    expect(original().getByTestId("quotation-signatures").querySelectorAll("img")).toHaveLength(0);
+  });
+
+  it("the pictures are in the print root only through the original's sheet (no copy)", () => {
+    const { container } = render(paper(SIGNED));
+    expect(container.querySelectorAll("img[data-bn-signature]")).toHaveLength(2);
+    expect(container.querySelector('[data-testid="quotation-measurer"] img[data-bn-signature]')).toBeNull();
+  });
+
+  it("the print button's handle waits for a signature picture still on its way", async () => {
+    const ref = createRef<SheetPaperHandle>();
+    render(paper(SIGNED, { ref }));
+    for (const img of document.querySelectorAll<HTMLImageElement>("img[data-bn-signature]")) {
+      Object.defineProperty(img, "complete", { configurable: true, get: () => false });
+    }
+    const result = ref.current!.prepareForPrint();
+    expect(typeof (result as Promise<void>).then).toBe("function");
+    for (const img of document.querySelectorAll<HTMLImageElement>("img[data-bn-signature]")) fireEvent.load(img);
+    await result;
   });
 });
 
@@ -393,7 +518,9 @@ describe("jumps — click-to-jump regions", () => {
 
   it("without the salesperson's phone and e-mail the two rows are not there to jump from", () => {
     render(<QuotationPaper quote={{ ...QUOTE, sellerPhone: "", sellerEmail: "" }} jumps />);
-    expect(jumpsOf("seller")).toHaveLength(2); // ผู้ขาย: its dt and its dd
+    // ผู้ขาย: its dt and its dd — and the two signature blocks (ผู้เสนอราคา, ผู้อนุมัติ), which lead to the seller's section too.
+    expect(jumpsOf("seller").filter((el) => el.closest(".bn-details"))).toHaveLength(2);
+    expect(jumpsOf("seller")).toHaveLength(2 + 2);
     expect(jumpsOf("document")).toHaveLength(8);
   });
 
@@ -415,19 +542,35 @@ describe("jumps — click-to-jump regions", () => {
     expect(sheet().querySelector(".bn-note")!.getAttribute("data-jump")).toBe("conditions");
   });
 
-  it("our company's block, the logo, the title, the signatures and the page's corner do nothing", () => {
+  it("our company's block, the logo, the title and the signature ROW do nothing", () => {
     render(<QuotationPaper quote={QUOTE} jumps />);
     const quiet = [
       original().getByTestId("quotation-seller-name"),
       original().getByTestId("quotation-seller-address"),
       sheet().querySelector(".bn-title")!,
-      original().getByTestId("quotation-signatures"),
-      original().getByTestId("quotation-top-corner"),
     ];
     for (const el of quiet) {
       expect(el.closest("[data-jump]")).toBeNull();
       expect(jumpers(el)).toEqual([]);
     }
+    // The row itself leads nowhere (only two of its three blocks do — below).
+    expect(original().getByTestId("quotation-signatures").closest("[data-jump]")).toBeNull();
+    expect(original().getByTestId("quotation-signatures").hasAttribute("data-jump")).toBe(false);
+  });
+
+  it("the signatures: ผู้เสนอราคา and ผู้อนุมัติ are `seller` (a click on a picture, a name or a line reaches it); the customer's block, signed by hand, is nothing", () => {
+    render(<QuotationPaper quote={{ ...QUOTE, sellerSignatureUrl: "https://res.cloudinary.com/demo/image/upload/v1/samples/mycom/signatures/s.png" }} jumps />);
+    const blocks = [...original().getByTestId("quotation-signatures").querySelectorAll<HTMLElement>(":scope > .bn-sig-3")];
+    expect(blocks.map((b) => b.getAttribute("data-jump"))).toEqual([null, "seller", "seller"]);
+    expect(jumpsOf("seller").filter((el) => el.classList.contains("bn-sig-3"))).toEqual([blocks[1], blocks[2]]);
+    expect(blocks[1].querySelector("img")!.closest("[data-jump]")!.getAttribute("data-jump")).toBe("seller");
+    expect(blocks[2].querySelector(".bn-sig-line")!.closest("[data-jump]")!.getAttribute("data-jump")).toBe("seller");
+    expect(blocks[0].querySelector(".bn-sig-line")!.closest("[data-jump]")).toBeNull();
+  });
+
+  it("without jumps no signature block carries one", () => {
+    const { container } = render(<QuotationPaper quote={QUOTE} />);
+    expect(container.querySelectorAll(".bn-sig-3 [data-jump], .bn-sig-3[data-jump]")).toHaveLength(0);
   });
 
   it("nothing in the measuring copy carries one", () => {

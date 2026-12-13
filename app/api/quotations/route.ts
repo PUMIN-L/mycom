@@ -6,6 +6,24 @@ import {
   listQuotations,
 } from "../../lib/quotationStore";
 import { computeQuoteTotals, hasNegativeLineItem } from "../../lib/quotationTotals";
+import { isOurSignatureUrl } from "../../lib/salesStore";
+
+// The two signature pictures a quotation keeps (step 5.2: the salesperson's and the approver's — snapshots of the address they
+// had when picked). They are printed on a paper that goes to a customer, so only a picture in OUR signatures folder on OUR cloud
+// is stored: anything else (another cloud, another folder, not an address at all, not even text) is taken out of the data and the
+// save goes on without it. The same check as the salesperson's own picture (salesStore).
+const SIGNATURE_KEYS = ["sellerSignatureUrl", "approverSignatureUrl"] as const;
+
+/** `data` with a signature picture that is not ours left out — the very same object when there is none to leave out. */
+function withoutForeignSignatures<T>(data: T): T {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return data;
+  const record = data as Record<string, unknown>;
+  const bad = SIGNATURE_KEYS.filter((key) => key in record && !isOurSignatureUrl(record[key]));
+  if (bad.length === 0) return data;
+  const clean = { ...record };
+  for (const key of bad) delete clean[key];
+  return clean as T;
+}
 
 // GET /api/quotations (login required) — list saved quotations (summary only).
 //
@@ -48,7 +66,7 @@ export const POST = withRoute(
     }
 
     const docNo = String(body?.docNo ?? "").slice(0, 255);
-    const data = body?.data ?? {};
+    const data = withoutForeignSignatures(body?.data ?? {});
 
     // `data` is otherwise opaque client state, but the grand total feeds
     // real business documents — a negative one (from a negative qty/price

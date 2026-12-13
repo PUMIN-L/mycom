@@ -40,6 +40,22 @@ export interface QuoteState {
   sellerName: string;
   sellerPhone: string;
   sellerEmail: string;
+  // ── ลายเซ็น (step 5.2) ─────────────────────────────────────────────────
+  // All five are OPTIONAL like `creditDays` / `noCompany`, for the same reason: a
+  // quotation is one JSON blob, so one saved before these existed has no such
+  // key and opens, compares ("unsaved" or not) and saves exactly as it was. A key
+  // is written only when it holds something and REMOVED otherwise — never
+  // `undefined` / `null` / `false` left behind (signatures.ts is the one place
+  // that does it). The pictures are SNAPSHOTS of the address the person had when
+  // they were picked, so a saved quotation prints what it was saved with.
+  /** ผู้เสนอราคา's picture — the chosen salesperson's signature address. */
+  sellerSignatureUrl?: string;
+  /** Ticked "ไม่แสดงลายเซ็นผู้เสนอราคา": written as `true` or not at all, NEVER `false`. */
+  hideSellerSignature?: true;
+  /** ผู้อนุมัติ: a salesperson's id, name and picture — all three absent = เซ็นมือ (blank line). */
+  approverId?: string;
+  approverName?: string;
+  approverSignatureUrl?: string;
   companyPhone: string;
   companyEmail: string;
   companyTaxId: string;

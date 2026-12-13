@@ -3,6 +3,7 @@
 import { Fragment, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { flushSync } from "react-dom";
 import { bahtText } from "../lib/bahtText";
+import { cloudinaryResized } from "../lib/cloudinaryUrl";
 import { formatSlashDate } from "../lib/dateFormat";
 import { branchLabel, formatTaxIdPlain } from "../lib/thaiTaxId";
 import { formatSatang, satangToBaht } from "../lib/accounting/money";
@@ -21,7 +22,8 @@ import { measureBillingPaper, type BillingPaperMeasure, type TallRow } from "./b
 export interface SheetPaperHandle {
   /**
    * Make sure the sheets on the page are the ones to print: the font in, the
-   * item pictures in (an item's picture changes its row's height), the parts
+   * item pictures in (an item's picture changes its row's height) — and the
+   * signature pictures too, so none is half-drawn on paper — the parts
    * measured, the sheets dealt. Returns nothing when that is already done
    * (the usual case — the paper itself is on screen, so the font has long been
    * loaded, and a paper with no item picture has nothing else to wait for);
@@ -37,11 +39,28 @@ export interface SheetPaperRow {
   value: string;
 }
 
-/** "ในนาม {party}" over a pair of lines — one to sign on for the role, one for the date. */
+/**
+ * "ในนาม {party}" over a pair of lines — one to sign on for the role, one for the date. The optional fields are for the
+ * THREE-block foot only (the quotation's, step 5.2): a paper with two blocks ignores them, so its markup is what it always was.
+ */
 export interface SheetPaperSignature {
   party: string;
   role: string;
+  /** The signer's picture, drawn over the sign line (a Cloudinary address; the page has already checked its shape). */
+  imageUrl?: string;
+  /** The signer's name, printed as "(name)" under the line, before the role. */
+  name?: string;
+  /**
+   * Whether the block has a date box (a second line, "วันที่", beside the sign box). Left out = true. false: the block is ONE sign box
+   * (`bn-sig-solo`, narrower) — the quotation's salesperson and approver, whose date the owner took off (2026-12-13).
+   */
+  dateBox?: boolean;
+  /** Print the name row even with no name: a row of dots to write the name in by hand. */
+  nameRow?: boolean;
 }
+
+/** The foot: two blocks (the customer's left, ours right) or three in one row — the quotation's. */
+export type SheetPaperSignatures = readonly [SheetPaperSignature, SheetPaperSignature] | readonly [SheetPaperSignature, SheetPaperSignature, SheetPaperSignature];
 
 /**
  * Another table than the items' — the documents a receipt pays (the owner's FlowAccount receipt sample, 2026-12-10).
@@ -101,6 +120,11 @@ export interface SheetPaperJump {
   totals?: string;
   /** หมายเหตุ (`.bn-note`). */
   note?: string;
+  /**
+   * The blocks of a THREE-block foot, by their place: each named one (`.bn-sig-3`) carries `data-jump` — the picture, the name and the
+   * lines inside lead the same way through `closest()`. The row itself never carries one, and a two-block foot ignores this.
+   */
+  signatures?: readonly (string | undefined)[];
 }
 
 export interface SheetPaperProps {
@@ -148,8 +172,12 @@ export interface SheetPaperProps {
   note: string;
   /** Something pinned above the signatures on the closing sheet only (not on the measuring copy). */
   closingBlock?: SheetPaperClosingBlock;
-  /** [the customer's (left), ours (right)] — "ในนาม …" over the role / วันที่ lines. */
-  signatures: readonly [SheetPaperSignature, SheetPaperSignature];
+  /**
+   * Two blocks — [the customer's (left), ours (right)], "ในนาม …" over the role / วันที่ lines — or three in ONE row (the quotation's:
+   * ผู้สั่งซื้อสินค้า, ผู้เสนอราคา, ผู้อนุมัติ), each a sign box and — unless its `dateBox` is false — a date box, with the optional
+   * picture and name of the block.
+   */
+  signatures: SheetPaperSignatures;
   voided: boolean;
   /** A draft: a grey "ร่าง" across every sheet (not on the measuring copy). */
   draft?: boolean;
@@ -163,9 +191,9 @@ export interface SheetPaperProps {
    * true: ONE paper, no copy (the quotation is printed once). There is no duplicate section even when `printable` is true —
    * the print root and its stylesheet stay, so the page's print button still prints only the paper. The root carries
    * `bn-single`, which moves the details box up to where the sample has it when no copy word sits above it
-   * (pass `copyWords={null}`); every sheet of the original wears the sample's accent triangle at the top right
-   * (`{prefix}-top-corner`); and the original's LAST sheet carries `bn-sheet-last` — printing, every sheet ends its page
-   * (to start the copy on a new one), which with no copy would print a blank page at the end. false (the default): as ever.
+   * (pass `copyWords={null}`); and the original's LAST sheet carries `bn-sheet-last` — printing, every sheet ends its page
+   * (to start the copy on a new one), which with no copy would print a blank page at the end. There is no corner triangle on a
+   * single paper (the owner took the quotation's off, 2026-12-13). false (the default): as ever.
    */
   single?: boolean;
   /**
@@ -272,10 +300,10 @@ interface PaperContext {
   unitCount: number;
   closingBlock: SheetPaperClosingBlock | undefined;
   note: string;
-  signatures: readonly [SheetPaperSignature, SheetPaperSignature];
+  signatures: SheetPaperSignatures;
   voided: boolean;
   draft: boolean;
-  /** One paper, no copy: the top-right triangle on every sheet of the original, `bn-sheet-last` on its last. */
+  /** One paper, no copy: `bn-single` on the root, no duplicate section, `bn-sheet-last` on the original's last sheet. */
   single: boolean;
   /** The click-to-jump regions, when the paper has any (the sheets only — see `SheetPaperJump`). */
   jump: SheetPaperJump | undefined;
@@ -375,7 +403,7 @@ function piecesOf(page: PaperPage, tall: Record<number, TallRow> | undefined): R
  * an empty one, see `Totals`). A paper that is only looked at (`printable`
  * false) is the original's sheets alone, not the print root — see the prop.
  *
- * The quotation's paper (the owner's orange sample) asks two more things, which no other
+ * The quotation's paper (laid out from the owner's FlowAccount sample) asks two more things, which no other
  * paper uses: `single` (one paper, no copy — see the prop) and an item's picture
  * (`imageUrl` on its row): a unit of its own right under the item's, kept with it by the
  * paginator (`keepWithPrevious`), measured again when it has loaded, and waited for by
@@ -448,7 +476,7 @@ export default function SheetPaper({
   // ── The sheets ──────────────────────────────────────────────────────────────
   const [measured, setMeasured] = useState<BillingPaperMeasure | null>(null);
   const measureRef = useRef<HTMLDivElement>(null);
-  /** The paper's root: where `prepareForPrint` looks for the item pictures still loading. */
+  /** The paper's root: where `prepareForPrint` looks for the item and signature pictures still loading. */
   const rootRef = useRef<HTMLDivElement>(null);
   const measureNow = useCallback(() => {
     const el = measureRef.current;
@@ -545,7 +573,11 @@ export default function SheetPaper({
         const fonts = typeof document !== "undefined" ? document.fonts : undefined;
         // The ITEM pictures still on their way (`data-bn-picture` — the company logo is not one, so a paper with no item picture
         // prints as it always did): a row's height is its picture's once it has loaded, so measuring before that is measuring wrong.
-        const loading = [...(rootRef.current?.querySelectorAll<HTMLImageElement>("img[data-bn-picture]") ?? [])].filter((img) => !img.complete);
+        // The SIGNATURE pictures (`data-bn-signature`, the quotation's foot) are waited for too — they change no row, but a picture
+        // still on its way would print as a gap over the line. They are not in the measuring copy, so they never feed the measuring.
+        const loading = [...(rootRef.current?.querySelectorAll<HTMLImageElement>("img[data-bn-picture], img[data-bn-signature]") ?? [])].filter(
+          (img) => !img.complete,
+        );
         if (loading.length === 0) {
           if (!fonts || fonts.status === "loaded") {
             run();
@@ -669,14 +701,6 @@ function Sheet({
         </svg>
       )}
 
-      {single && !measuring && (
-        // The quotation's mark: a right-angled triangle in the accent colour at the TOP RIGHT of every sheet (BILLING_SHEET.topCorner),
-        // its right angle in the corner — before the heading, so the heading's words are drawn over it. Never a number in it.
-        <svg data-testid={`${idPrefix}-top-corner`} aria-hidden="true" className="bn-top-corner" viewBox="0 0 100 100" preserveAspectRatio="none">
-          <polygon points="0,0 100,0 100,100" fill={accent} />
-        </svg>
-      )}
-
       <Heading ctx={ctx} original={kind === "original"} ids={ids} jump={jumpTo} />
 
       <div
@@ -708,10 +732,19 @@ function Sheet({
         </div>
       )}
       {page.closing && !measuring && (
-        <div data-testid={`${idPrefix}-signatures`} className="bn-sign">
-          <Signature party={signatures[0].party} role={signatures[0].role} />
-          <Signature party={signatures[1].party} role={signatures[1].role} ours />
-        </div>
+        signatures.length === 3 ? (
+          // The quotation's foot: three blocks in ONE row, each a sign box and (unless `dateBox` is false) a date box (step 5.2).
+          <div data-testid={`${idPrefix}-signatures`} className="bn-sign bn-sign-3">
+            {signatures.map((signature, i) => (
+              <SignatureBlock key={i} signature={signature} jump={jumpTo?.signatures?.[i]} />
+            ))}
+          </div>
+        ) : (
+          <div data-testid={`${idPrefix}-signatures`} className="bn-sign">
+            <Signature party={signatures[0].party} role={signatures[0].role} />
+            <Signature party={signatures[1].party} role={signatures[1].role} ours />
+          </div>
+        )
       )}
       {count > 1 && !measuring && (
         <p data-testid={`${idPrefix}-page-number`} className="bn-pageno">
@@ -1059,6 +1092,45 @@ function Totals({
         ))}
       </div>
       {figures.allInclusive && <p className="mt-2">{ALL_INCLUSIVE_NOTE}</p>}
+    </div>
+  );
+}
+
+/** The name row of a block with no name to print: a row of dots to write it in by hand. */
+const BLANK_NAME = `(${"\u2026".repeat(6)})`;
+
+/**
+ * One of the three blocks of the quotation's foot: "ในนาม …" (empty, but holding its line's height, for the salesperson's block) over
+ * a pair of boxes, [sign | date] — or the sign box alone when `dateBox` is false. Each box has a ROOM above its line (the sign box's
+ * holds the signature picture; the date box's is empty — the date is written by hand). Under the sign line: the name in
+ * parentheses (or a row of dots to write it in), then the role.
+ */
+function SignatureBlock({ signature, jump }: { signature: SheetPaperSignature; jump: string | undefined }) {
+  const { party, role, imageUrl, name, nameRow, dateBox = true } = signature;
+  return (
+    <div className={dateBox ? "bn-sig-3" : "bn-sig-3 bn-sig-solo"} data-jump={jump}>
+      <p className="bn-sig-party">{party || "\u00a0"}</p>
+      <div className="bn-sig-pair">
+        <div className="bn-sig-box">
+          <div className="bn-sig-room">
+            {imageUrl && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={cloudinaryResized(imageUrl, 480) ?? imageUrl} alt={name ? `ลายเซ็น ${name}` : "ลายเซ็น"} data-bn-signature="" className="bn-sig-img" />
+            )}
+          </div>
+          <div className="bn-sig-line" />
+          {(name || nameRow) && <p className="bn-sig-name">{name ? `(${name})` : BLANK_NAME}</p>}
+          <p>{role}</p>
+        </div>
+        {dateBox && (
+          // The date box: a line to write the date on, blank — nothing is printed over it.
+          <div className="bn-sig-box">
+            <div className="bn-sig-room" />
+            <div className="bn-sig-line" />
+            <p>วันที่</p>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

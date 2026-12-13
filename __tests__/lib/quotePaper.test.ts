@@ -1,5 +1,5 @@
 /**
- * `quotePaperParts` (app/quotation/quotePaper.ts) — the quotation as the orange paper prints it (the owner's FlowAccount
+ * `quotePaperParts` (app/quotation/quotePaper.ts) — the quotation as the quotation paper prints it (the owner's FlowAccount
  * quotation sample, 2026-12-11): the ruled box, our block, the customer's block, the figures, หมายเหตุ and the two signatures,
  * all in Thai — "QUOTATION" and the company's English name are gone from the paper.
  *
@@ -455,17 +455,162 @@ describe("quotePaperParts — หมายเหตุ", () => {
 });
 
 describe("quotePaperParts — the signatures", () => {
-  it("the customer's company signs ผู้สั่งซื้อสินค้า, we sign ผู้อนุมัติ", () => {
-    expect(quotePaperParts(quote()).signatures).toEqual([
-      { party: "ในนาม บริษัท ทดสอบ จำกัด", role: "ผู้สั่งซื้อสินค้า" },
-      { party: `ในนาม ${COMPANY.name}`, role: "ผู้อนุมัติ" },
-    ]);
-  });
-
   it("no company: the contact; the tick ไม่มีบริษัท: the contact even with a company still typed; nobody: —", () => {
     expect(quotePaperParts(quote({ customerCompany: "" })).signatures[0].party).toBe("ในนาม คุณสมใจ ใจดี");
     expect(quotePaperParts(quote({ noCompany: true, customerCompany: "บริษัท ค้าง จำกัด" })).signatures[0].party).toBe("ในนาม คุณสมใจ ใจดี");
     expect(quotePaperParts(quote({ customerCompany: "", customerContact: "" })).signatures[0].party).toBe("ในนาม —");
+  });
+});
+
+// Step 5.2: THREE blocks in one row — the customer signs by hand (ผู้สั่งซื้อสินค้า, a sign box AND a date box), the quotation's salesperson
+// (ผู้เสนอราคา) and the approver (ผู้อนุมัติ) each ONE sign box: their signature picture over the line, their name under it, then the role.
+// The owner (2026-12-13, after seeing it in Chrome) took the date off those two: no date box, no วันที่, no date text.
+describe("quotePaperParts — the three signature blocks (step 5.2)", () => {
+  const SIG_SELLER = "https://res.cloudinary.com/demo/image/upload/v1/samples/mycom/signatures/seller1.png";
+  const SIG_APPROVER = "https://res.cloudinary.com/demo/image/upload/v1/samples/mycom/signatures/approver1.png";
+  const APPROVER = { approverId: "s2", approverName: "คุณสมศรี อนุมัติ", approverSignatureUrl: SIG_APPROVER };
+  const blocks = (q: QuoteState) => quotePaperParts(q).signatures;
+
+  it("customer (ผู้สั่งซื้อสินค้า), then the salesperson (ผู้เสนอราคา), then the approver (ผู้อนุมัติ) — the last two with their picture and name, and no date box", () => {
+    expect(blocks(quote({ sellerSignatureUrl: SIG_SELLER, ...APPROVER }))).toStrictEqual([
+      { party: "ในนาม บริษัท ทดสอบ จำกัด", role: "ผู้สั่งซื้อสินค้า", nameRow: true },
+      { party: "", role: "ผู้เสนอราคา", name: "คุณวิชัย ยอดขาย", imageUrl: SIG_SELLER, dateBox: false },
+      { party: `ในนาม ${COMPANY.name}`, role: "ผู้อนุมัติ", name: "คุณสมศรี อนุมัติ", imageUrl: SIG_APPROVER, dateBox: false },
+    ]);
+  });
+
+  it("always three blocks", () => {
+    expect(blocks(quote())).toHaveLength(3);
+  });
+
+  it("the customer's block keeps its date box (no `dateBox` key = the default, a box) and never has a name, a picture or a date — a row of dots to write in", () => {
+    const [customer] = blocks(quote({ sellerSignatureUrl: SIG_SELLER, ...APPROVER }));
+    expect(customer).toStrictEqual({ party: "ในนาม บริษัท ทดสอบ จำกัด", role: "ผู้สั่งซื้อสินค้า", nameRow: true });
+    expect("dateBox" in customer).toBe(false);
+  });
+
+  it("the salesperson's and the approver's blocks have NO date box, whatever the quotation holds", () => {
+    for (const q of [
+      quote(),
+      quote({ sellerSignatureUrl: SIG_SELLER, ...APPROVER }),
+      quote({ sellerName: "", docDate: "" }),
+      quote({ hideSellerSignature: true, approverId: "s3", approverName: "คุณมานะ" }),
+    ]) {
+      const [, seller, approver] = blocks(q);
+      expect(seller.dateBox, JSON.stringify(q.sellerName)).toBe(false);
+      expect(approver.dateBox, JSON.stringify(q.approverName)).toBe(false);
+    }
+  });
+
+  it("no signature block carries any date text — the quotation's date stays in the วันที่ row only", () => {
+    const parts = quotePaperParts(quote({ sellerSignatureUrl: SIG_SELLER, ...APPROVER }));
+    expect(parts.details.find((r) => r.label === "วันที่")!.value).toBe("07/12/2026");
+    for (const block of parts.signatures) {
+      expect("date" in block).toBe(false);
+      expect(JSON.stringify(block)).not.toContain("07/12/2026");
+      expect(JSON.stringify(block)).not.toContain("2026");
+    }
+  });
+
+  it("the ผู้เสนอราคา block has no party line", () => {
+    expect(blocks(quote())[1].party).toBe("");
+  });
+
+  it("the tick ไม่แสดงลายเซ็นผู้เสนอราคา leaves the salesperson's picture off — the name stays; the approver is untouched", () => {
+    const [, seller, approver] = blocks(quote({ sellerSignatureUrl: SIG_SELLER, hideSellerSignature: true, ...APPROVER }));
+    expect(seller).toStrictEqual({ party: "", role: "ผู้เสนอราคา", name: "คุณวิชัย ยอดขาย", dateBox: false });
+    expect(approver.imageUrl).toBe(SIG_APPROVER);
+  });
+
+  it("only a TRUE tick hides (a stray false in an old blob does not)", () => {
+    const stray = { ...quote({ sellerSignatureUrl: SIG_SELLER }), hideSellerSignature: false } as unknown as QuoteState;
+    expect(blocks(stray)[1].imageUrl).toBe(SIG_SELLER);
+  });
+
+  it("a salesperson with no picture still gets the printed name — the line above is left empty", () => {
+    const seller = blocks(quote())[1];
+    expect(seller).toStrictEqual({ party: "", role: "ผู้เสนอราคา", name: "คุณวิชัย ยอดขาย", dateBox: false });
+    expect("imageUrl" in seller).toBe(false);
+  });
+
+  it("no approver: the block is blank (the name row only) — to sign by hand", () => {
+    expect(blocks(quote({ sellerSignatureUrl: SIG_SELLER }))[2]).toStrictEqual({ party: `ในนาม ${COMPANY.name}`, role: "ผู้อนุมัติ", nameRow: true, dateBox: false });
+  });
+
+  it("an approver with no picture: the name, no picture", () => {
+    const approver = blocks(quote({ approverId: "s3", approverName: "คุณมานะ" }))[2];
+    expect(approver).toStrictEqual({ party: `ในนาม ${COMPANY.name}`, role: "ผู้อนุมัติ", name: "คุณมานะ", dateBox: false });
+  });
+
+  it("a picture with no approver NAME is not printed — the block is blank", () => {
+    const approver = blocks(quote({ approverSignatureUrl: SIG_APPROVER }))[2];
+    expect(approver).toStrictEqual({ party: `ในนาม ${COMPANY.name}`, role: "ผู้อนุมัติ", nameRow: true, dateBox: false });
+    expect(blocks(quote({ approverId: "s2", approverName: "   ", approverSignatureUrl: SIG_APPROVER }))[2]).toStrictEqual({
+      party: `ในนาม ${COMPANY.name}`,
+      role: "ผู้อนุมัติ",
+      nameRow: true,
+      dateBox: false,
+    });
+  });
+
+  it("no salesperson name: nothing but the name row — the picture, if one was snapshotted, still prints", () => {
+    expect(blocks(quote({ sellerName: "   " }))[1]).toStrictEqual({ party: "", role: "ผู้เสนอราคา", nameRow: true, dateBox: false });
+    expect(blocks(quote({ sellerName: "", sellerSignatureUrl: SIG_SELLER }))[1]).toStrictEqual({ party: "", role: "ผู้เสนอราคา", nameRow: true, imageUrl: SIG_SELLER, dateBox: false });
+  });
+
+  it("an OLD quotation (none of the new keys): the salesperson's name, no pictures, the approver blank", () => {
+    const [customer, seller, approver] = blocks(quote());
+    expect(customer.imageUrl).toBeUndefined();
+    expect(seller).toStrictEqual({ party: "", role: "ผู้เสนอราคา", name: "คุณวิชัย ยอดขาย", dateBox: false });
+    expect(approver).toStrictEqual({ party: `ในนาม ${COMPANY.name}`, role: "ผู้อนุมัติ", nameRow: true, dateBox: false });
+  });
+
+  it("names are trimmed", () => {
+    const [, seller, approver] = blocks(quote({ sellerName: "  คุณวิชัย  ", approverName: "\tคุณสมศรี \n", approverId: "s2" }));
+    expect(seller.name).toBe("คุณวิชัย");
+    expect(approver.name).toBe("คุณสมศรี");
+  });
+
+  it("an address that is not a signature picture is NOT printed — foreign host, another folder, a query string, not a string", () => {
+    for (const bad of [
+      "https://example.com/samples/mycom/signatures/a.png",
+      "https://res.cloudinary.com/demo/image/upload/v1/samples/mycom/line-item.jpg",
+      `${SIG_SELLER}?x=1`,
+      "javascript:alert(1)",
+      "",
+      42,
+      null,
+      { url: SIG_SELLER },
+    ]) {
+      const q = { ...quote({ ...APPROVER }), sellerSignatureUrl: bad, approverSignatureUrl: bad } as unknown as QuoteState;
+      const [, seller, approver] = blocks(q);
+      expect("imageUrl" in seller, String(bad)).toBe(false);
+      expect("imageUrl" in approver, String(bad)).toBe(false);
+      // The names still print.
+      expect(seller.name).toBe("คุณวิชัย ยอดขาย");
+      expect(approver.name).toBe("คุณสมศรี อนุมัติ");
+    }
+  });
+
+  it("the quotation's date or its absence changes nothing in the blocks", () => {
+    const withDate = blocks(quote({ docDate: "2026-01-05", ...APPROVER }));
+    const withoutDate = blocks(quote({ docDate: "", ...APPROVER }));
+    expect(withoutDate).toStrictEqual(withDate);
+  });
+
+  it("an old quotation whose text fields are missing altogether does not break it", () => {
+    const old = quote();
+    delete (old as { sellerName?: unknown }).sellerName;
+    delete (old as { docDate?: unknown }).docDate;
+    expect(() => blocks(old)).not.toThrow();
+    expect(blocks(old)[1]).toStrictEqual({ party: "", role: "ผู้เสนอราคา", nameRow: true, dateBox: false });
+  });
+
+  it("leaves the quotation it was given exactly as it was", () => {
+    const q = quote({ sellerSignatureUrl: SIG_SELLER, hideSellerSignature: true, ...APPROVER });
+    const before = JSON.stringify(q);
+    quotePaperParts(q);
+    expect(JSON.stringify(q)).toBe(before);
   });
 });
 
@@ -493,6 +638,10 @@ describe("quotePaperJump — where a click on each part of the paper leads", () 
     expect(j.totals).toBe("totals");
     // The note block holds the conditions AND the note: both lead to the conditions.
     expect(j.note).toBe("conditions");
+  });
+
+  it("the signatures: ผู้เสนอราคา and ผู้อนุมัติ lead to the seller's section; the customer's block (signed by hand) leads nowhere", () => {
+    expect(jumpOf(quote()).signatures).toEqual([undefined, "seller", "seller"]);
   });
 
   it("the ruled box by the row's LABEL: เลขที่ · วันที่ · เครดิต · ยืนราคา → document; ผู้ขาย · โทร. · อีเมล → seller", () => {

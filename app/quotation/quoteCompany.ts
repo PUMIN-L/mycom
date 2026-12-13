@@ -1,4 +1,4 @@
-// Seller identity (fixed per the business) — who a quotation is from. It lived inside `page.tsx`; the orange paper
+// Seller identity (fixed per the business) — who a quotation is from. It lived inside `page.tsx`; the quotation paper
 // (quotePaper.ts) prints it too, so it moved here, unchanged. The paper prints `name` and `address` only — the owner dropped
 // the English name from it — while the page's own sheet still prints `nameEn`.
 export const COMPANY = {

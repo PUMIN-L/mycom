@@ -1,4 +1,4 @@
-// The quotation as the orange paper prints it (the owner's FlowAccount quotation sample, 2026-12-11) — pure, so every rule is
+// The quotation as its paper prints it (laid out from the owner's FlowAccount quotation sample, 2026-12-11) — pure, so every rule is
 // pinned by a unit test instead of being read off a rendered page. `QuotationPaper.tsx` hands these parts to the shared
 // SheetPaper; this file only decides WHAT is printed, never how it is drawn.
 //
@@ -6,8 +6,10 @@
 // and e-mail stay on it; the conditions and the note go under หมายเหตุ only when filled; nothing is in English (the owner
 // dropped "QUOTATION" and the company's English name); "ในนาม …" names the customer's COMPANY — the contact when there is none
 // (the "ไม่มีบริษัท" tick); the withholding is "ไม่หัก" on every row, 0.00 in total. The quotation's own arithmetic
-// (`computeQuoteTotals`, with its `totalsVersion`) prints unchanged.
-import type { SheetPaperJump, SheetPaperProps, SheetPaperRow } from "../accounting/SheetPaper";
+// (`computeQuoteTotals`, with its `totalsVersion`) prints unchanged. The foot carries THREE signature blocks in one row (step
+// 5.2): ผู้สั่งซื้อสินค้า (the customer signs by hand), ผู้เสนอราคา (the quotation's salesperson) and ผู้อนุมัติ (our approver) —
+// the last two ONE sign box each — their picture over the line, then their name and the role; no date (the owner took it off).
+import type { SheetPaperJump, SheetPaperProps, SheetPaperRow, SheetPaperSignature } from "../accounting/SheetPaper";
 import type { BillingPaperFigures, PaperRow, PaperTotalsRow } from "../lib/accounting/billingPaperTotals";
 import type { SellerProfile } from "../lib/accounting/types";
 import { formatSlashDate } from "../lib/dateFormat";
@@ -15,6 +17,7 @@ import { computeQuoteTotals, round2 } from "../lib/quotationTotals";
 import { COMPANY } from "./quoteCompany";
 import { formatPhone } from "./formatPhone";
 import type { QuoteState } from "./quoteTypes";
+import { signatureOf } from "./signatures";
 
 /** What the sheet prints for a value there is not. */
 const NONE = "—";
@@ -45,8 +48,8 @@ export interface QuotePaperParts {
   figures: BillingPaperFigures;
   /** หมายเหตุ — "" when there is nothing to say. */
   note: string;
-  /** [the customer's, ours]. */
-  signatures: SheetPaperProps["signatures"];
+  /** [the customer's, the salesperson's, the approver's] — always three. */
+  signatures: readonly [SheetPaperSignature, SheetPaperSignature, SheetPaperSignature];
 }
 
 export function quotePaperParts(q: QuoteState): QuotePaperParts {
@@ -182,11 +185,43 @@ export function quotePaperParts(q: QuoteState): QuotePaperParts {
     buyer,
     figures,
     note,
-    signatures: [
-      { party: `ในนาม ${company || contact || NONE}`, role: "ผู้สั่งซื้อสินค้า" },
-      { party: `ในนาม ${COMPANY.name}`, role: "ผู้อนุมัติ" },
-    ],
+    signatures: signatureBlocks(q, `ในนาม ${company || contact || NONE}`),
   };
+}
+
+/**
+ * The three signature blocks of the foot (step 5.2), left to right:
+ *  1. ผู้สั่งซื้อสินค้า — "ในนาม <customer>"; the customer signs by hand, so only a row of dots to write the name in. It keeps its date box
+ *     (a blank line for the customer to date).
+ *  2. ผู้เสนอราคา — no "ในนาม" line (the salesperson is the person, not a company); their picture (unless the tick
+ *     "ไม่แสดงลายเซ็นผู้เสนอราคา" is on) and their name.
+ *  3. ผู้อนุมัติ — "ในนาม <our company>"; the approver's picture and name. Nobody picked: the name row to sign by hand.
+ * Blocks 2 and 3 have NO date box (`dateBox: false`) and no date text — the owner took the date off them (2026-12-13); the quotation's
+ * date is in the วันที่ row of the ruled box. A person with no picture still prints the name (the line above is left empty); a picture
+ * with no approver name does not print. Only an address that passes `isSignatureUrl` is ever printed — a saved document is client
+ * data, and this is a paper that goes to a customer.
+ */
+function signatureBlocks(q: QuoteState, customerParty: string): QuotePaperParts["signatures"] {
+  const sellerName = text(q.sellerName);
+  const sellerPicture = q.hideSellerSignature === true ? undefined : signatureOf({ signatureUrl: q.sellerSignatureUrl });
+  const seller: SheetPaperSignature = {
+    party: "",
+    role: "ผู้เสนอราคา",
+    ...(sellerName ? { name: sellerName } : { nameRow: true }),
+    ...(sellerPicture ? { imageUrl: sellerPicture } : {}),
+    dateBox: false,
+  };
+
+  const approverName = text(q.approverName);
+  const approverPicture = signatureOf({ signatureUrl: q.approverSignatureUrl });
+  const approver: SheetPaperSignature = {
+    party: `ในนาม ${COMPANY.name}`,
+    role: "ผู้อนุมัติ",
+    ...(approverName ? { name: approverName, ...(approverPicture ? { imageUrl: approverPicture } : {}) } : { nameRow: true }),
+    dateBox: false,
+  };
+
+  return [{ party: customerParty, role: "ผู้สั่งซื้อสินค้า", nameRow: true }, seller, approver];
 }
 
 /** The ruled box's rows: which part of the form makes each (a Map, so a label such as "constructor" finds nothing). */
@@ -201,7 +236,7 @@ const JUMP_BY_LABEL: ReadonlyMap<string, string> = new Map([
 ]);
 
 /**
- * Where a click on each part of the orange paper leads in the editor (the `jump` of SheetPaper; the page's `jumpTo` knows the
+ * Where a click on each part of the quotation paper leads in the editor (the `jump` of SheetPaper; the page's `jumpTo` knows the
  * targets). The four big regions are fixed; the ruled box is read by each row's LABEL — never by its place, because the
  * salesperson's โทร. and อีเมล rows come and go — so เลขที่, วันที่, เครดิต and ยืนราคา lead to the document's fields, ผู้ขาย and
  * the salesperson's phone and e-mail to the seller's, and any other label to nothing. An item's row is keyed by the number the
@@ -218,5 +253,8 @@ export function quotePaperJump(q: QuoteState, details: readonly SheetPaperRow[])
     totals: "totals",
     // The note block holds the conditions and the note — both are made in the same place of the form.
     note: "conditions",
+    // The customer signs by hand: nothing to edit. The salesperson's and the approver's blocks lead to the seller section,
+    // where the picture, the tick and the approver are.
+    signatures: [undefined, "seller", "seller"],
   };
 }

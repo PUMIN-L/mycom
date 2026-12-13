@@ -103,7 +103,7 @@ const PLACEHOLDER = "ค้นหาลูกค้า บริษัท หร
 const searchTrigger = () => screen.getByRole("button", { name: PLACEHOLDER });
 const card = () => screen.getByTestId("customer-card");
 const cardOrNull = () => screen.queryByTestId("customer-card");
-/** The orange paper in the preview (all its text is there twice: its sheets and the hidden copy it measures). */
+/** The quotation paper in the preview (all its text is there twice: its sheets and the hidden copy it measures). */
 const sheet = () => document.querySelector<HTMLElement>('#quote-paper [data-testid="quotation-paper"]')!;
 const drafts = () => JSON.parse(window.localStorage.getItem(DRAFTS_STORAGE_KEY) || "{}");
 

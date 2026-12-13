@@ -1,6 +1,6 @@
 /**
  * `formatPhone` (app/quotation/formatPhone.ts) — a Thai phone number as the quotation prints it. It used to live inside the
- * quotation page; it moved out, unchanged, so the orange paper (quotePaper.ts) can use it too.
+ * quotation page; it moved out, unchanged, so the quotation paper (quotePaper.ts) can use it too.
  */
 import { describe, it, expect } from "vitest";
 import { formatPhone } from "@/app/quotation/formatPhone";

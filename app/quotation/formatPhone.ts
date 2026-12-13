@@ -1,6 +1,6 @@
 /**
  * A Thai phone number as the quotation prints it: ten digits as 3-3-4 (a mobile), nine as 2-3-4 (a Bangkok landline); anything
- * else — an extension, a +66 number, too few digits — exactly as it was typed. It lived inside `page.tsx`; the orange paper
+ * else — an extension, a +66 number, too few digits — exactly as it was typed. It lived inside `page.tsx`; the quotation paper
  * (quotePaper.ts) prints phones the same way, so it moved here, unchanged.
  */
 export function formatPhone(phone: string) {

@@ -1,4 +1,4 @@
-// "บันทึก + ดาวน์โหลด PDF" of the quotation: the orange paper as an image PDF — one A4 page for each sheet of the original, cut
+// "บันทึก + ดาวน์โหลด PDF" of the quotation: the quotation paper as an image PDF — one A4 page for each sheet of the original, cut
 // exactly where the paper cuts itself (SheetPaper measures its parts in the real layout and deals them onto fixed sheets), so
 // there is no hand-made pagination any more. Client-only: html2canvas-pro (it understands Tailwind v4's oklch colours) and jsPDF
 // are imported when the button is pressed and never run on the server.

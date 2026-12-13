@@ -10,7 +10,7 @@
 // deletes like that any more (ImageDeleteConfirmDialog + imageUsageHelper),
 // but the files already gone stay gone; this finds the pages they broke.
 
-export type ImageSourceKind = "content" | "product" | "document" | "quotation";
+export type ImageSourceKind = "content" | "product" | "document" | "salesperson" | "quotation";
 
 /** One place a Cloudinary file is used. */
 export interface ImageReference {
@@ -20,7 +20,7 @@ export interface ImageReference {
   sourceId: string;
   /** What the admin calls it: the content or product title, the catalog's, a document number. */
   title: string;
-  /** Where on it: "รูปสินค้า", "บล็อกที่ 2 (แกลเลอรี) · รูปที่ 3", "ไฟล์ PDF", "รายการที่ 4". */
+  /** Where on it: "รูปสินค้า", "บล็อกที่ 2 (แกลเลอรี) · รูปที่ 3", "ไฟล์ PDF", "รายการที่ 4", "รูปลายเซ็น". */
   where: string;
   /** The admin page that shows it — and where it is fixed. */
   href: string;
@@ -67,11 +67,13 @@ export const IMAGE_KIND_LABEL: Record<ImageSourceKind, string> = {
   content: "หน้าเนื้อหา",
   product: "สินค้า",
   document: "แคตตาล็อก",
+  // A salesperson's signature picture (step 5.2 prints it on every quotation they send).
+  salesperson: "ลายเซ็นพนักงานขาย",
   quotation: "ใบเสนอราคา",
 };
 
-/** Pages a visitor sees first; then the documents only staff open. */
-const KIND_ORDER: ImageSourceKind[] = ["content", "product", "document", "quotation"];
+/** Pages a visitor sees first; then what only staff open: the signature pictures, then the quotations that print them. */
+const KIND_ORDER: ImageSourceKind[] = ["content", "product", "document", "salesperson", "quotation"];
 
 /** The references as pages + files, each file once (so it is checked once). */
 export function indexImageReferences(refs: readonly ImageReference[]): ImageIndex {

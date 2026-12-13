@@ -26,10 +26,11 @@ export const DEFAULT_APPROVER_SETTING = "quotation_default_approver";
  * extension) AND on our own Cloudinary cloud. The browser cannot know the cloud,
  * the server can: step 5.2 prints this address on a paper sent to customers, so
  * a picture on somebody else's cloud must not be accepted. Like the quotation
- * save (api/quotations), nothing is accepted when the cloud name is not set —
- * and it is read when asked, not when this file is loaded.
+ * save (api/quotations — which uses this very check on the signature pictures a
+ * quotation keeps), nothing is accepted when the cloud name is not set — and it
+ * is read when asked, not when this file is loaded.
  */
-function isOurSignatureUrl(url: unknown): url is string {
+export function isOurSignatureUrl(url: unknown): url is string {
   const cloud = process.env.CLOUDINARY_CLOUD_NAME ?? "";
   return isSignatureUrl(url) && cloud !== "" && (url as string).startsWith(`https://res.cloudinary.com/${cloud}/`);
 }

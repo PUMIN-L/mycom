@@ -9,6 +9,7 @@ import type { ImageReference } from "./missingImages";
 // imageUsageHelper.getAllUsedImageUrls, which protects files from deletion,
 // minus quotations' `uploadedImages`: that list only records which uploads a
 // quote owns, and a file in it that the quote no longer prints shows nowhere.
+// A salesperson's signature picture IS listed (since step 5.2 a quotation prints it).
 // __tests__/lib/imageReferences.test.ts holds the two lists together.
 
 const PAGE_SIZE = 100;
@@ -133,7 +134,25 @@ export async function listImageReferences(): Promise<ImageReference[]> {
     if (isCloudinaryUrl(row.pdfUrl)) refs.push({ ...page, url: row.pdfUrl, where: "ไฟล์ PDF" });
   }
 
-  // 4. Quotations — what they print. A page at a
+  // 4. Salespeople: the signature picture, printed on every quotation they send (step 5.2). Fixed on the salespeople tab.
+  const [signatureRows] = await query<RowDataPacket[]>(
+    "SELECT id, name, signatureUrl FROM salespeople WHERE signatureUrl IS NOT NULL AND signatureUrl != ''"
+  );
+  for (const row of signatureRows) {
+    if (!isCloudinaryUrl(row.signatureUrl)) continue;
+    const id = String(row.id);
+    refs.push({
+      url: row.signatureUrl,
+      kind: "salesperson",
+      sourceId: id,
+      title: `ลายเซ็น ${displayText(String(row.name ?? "")) || id}`,
+      where: "รูปลายเซ็น",
+      href: "/customers?tab=salespeople",
+      hidden: false,
+    });
+  }
+
+  // 5. Quotations — what they print. A page at a
   // time: two years of quotes, up to 200 KB each, is too much to hold at once.
   const documents = [
     {

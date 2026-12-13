@@ -96,7 +96,7 @@ function field(label: string): HTMLInputElement | HTMLTextAreaElement {
   if (!el) throw new Error(`no field under ${label}`);
   return el as HTMLInputElement;
 }
-/** The orange paper in the preview (it holds every text twice: its sheets and the hidden copy it measures). */
+/** The quotation paper in the preview (it holds every text twice: its sheets and the hidden copy it measures). */
 const sheet = () => document.querySelector<HTMLElement>('#quote-paper [data-testid="quotation-paper"]')!;
 const nameInput = () => screen.getByPlaceholderText("ชื่อเครื่อง / รุ่น") as HTMLInputElement;
 const printButton = () => screen.getByRole("button", { name: "พิมพ์ / PDF คมชัด" }) as HTMLButtonElement;

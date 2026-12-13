@@ -111,7 +111,7 @@ const cards = () =>
     inp.value,
     (inp.parentElement!.querySelector("textarea") as HTMLTextAreaElement).value,
   ]);
-/** The orange paper in the preview (it holds every text twice: its sheets and the hidden copy it measures). */
+/** The quotation paper in the preview (it holds every text twice: its sheets and the hidden copy it measures). */
 const paper = () => document.querySelector<HTMLElement>('#quote-paper [data-testid="quotation-paper"]')!;
 /** หมายเหตุ on the paper's original — there when a condition or the note has something to say, and nothing else. */
 const noteBlock = () => paper().querySelector<HTMLElement>('[data-testid="quotation-copy-original"] .bn-note');

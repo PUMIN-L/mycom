@@ -20,6 +20,7 @@ import {
   getDefaultApproverId,
   setDefaultApproverId,
   salespersonInputError,
+  isOurSignatureUrl,
 } from '@/app/lib/salesStore';
 
 const SIGNATURE = 'https://res.cloudinary.com/demo/image/upload/v1700000000/samples/mycom/signatures/somchai.png';
@@ -342,5 +343,28 @@ describe('salesStore', () => {
         [DEFAULT_APPROVER_SETTING, 'sp2'],
       ]);
     });
+  });
+});
+
+// Step 5.2: the quotation save (api/quotations) uses the same check on the
+// signature pictures kept in a quotation, so it is exported, not private.
+describe('isOurSignatureUrl', () => {
+  it('accepts an address in our signatures folder on our cloud', () => {
+    expect(isOurSignatureUrl(SIGNATURE)).toBe(true);
+    expect(isOurSignatureUrl(SIGNATURE.replace('v1700000000/', ''))).toBe(true);
+  });
+
+  it('refuses another cloud, another folder, another host and anything that is not text', () => {
+    expect(isOurSignatureUrl(OTHER_CLOUD_SIGNATURE)).toBe(false);
+    expect(isOurSignatureUrl(SIGNATURE.replace('/signatures/', '/products/'))).toBe(false);
+    expect(isOurSignatureUrl('https://evil.example.com/samples/mycom/signatures/x.png')).toBe(false);
+    for (const bad of [undefined, null, '', 42, true, {}, [SIGNATURE]]) expect(isOurSignatureUrl(bad)).toBe(false);
+  });
+
+  it('accepts nothing while the cloud name is not set — it is read when asked, not when the file is loaded', () => {
+    vi.stubEnv('CLOUDINARY_CLOUD_NAME', '');
+    expect(isOurSignatureUrl(SIGNATURE)).toBe(false);
+    vi.stubEnv('CLOUDINARY_CLOUD_NAME', 'demo');
+    expect(isOurSignatureUrl(SIGNATURE)).toBe(true);
   });
 });

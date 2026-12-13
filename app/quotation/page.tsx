@@ -21,7 +21,8 @@ import {
 } from "../lib/quotationTotals";
 import { stripHtml } from "../lib/stripHtml";
 import { selectPartyFromSystem, applyTypedPartyName } from "../lib/quotationToSale";
-import SearchableDropdown from "../components/SearchableDropdown";
+import SearchableDropdown, { type SearchableDropdownOption } from "../components/SearchableDropdown";
+import { thCompare } from "../lib/thCompare";
 import FormattedNumberInput from "../components/FormattedNumberInput";
 import ConfirmDialog from "../components/ConfirmDialog";
 import ImageDeleteConfirmDialog, { type OrphanedImage } from "../components/ImageDeleteConfirmDialog";
@@ -77,6 +78,7 @@ import { useConditionHistory } from "./useConditionHistory";
 import { quoteFileBase } from "./quoteFileName";
 import type { QuoteItem, QuoteState } from "./quoteTypes";
 import { withCreditDays } from "./creditDays";
+import { signatureOf, withApprover, withDefaultSignatures, withHideSellerSignature, withSellerSignature } from "./signatures";
 import { usePrintFileTitle } from "../accounting/usePrintFileTitle";
 
 // ── ใบเสนอราคา (Quotation builder) ──────────────────────────────────────────
@@ -88,7 +90,7 @@ import { usePrintFileTitle } from "../accounting/usePrintFileTitle";
 // (quoteDraft.ts) and offered back when the page is opened again.
 
 // The seller's identity (COMPANY), what a quotation is (QuoteItem, QuoteState) and
-// the phone's format live in their own modules, so the orange paper can use them too.
+// the phone's format live in their own modules, so the quotation paper can use them too.
 // What the paper prints is `quotePaperParts` (quotePaper.ts) — the page draws none of it.
 
 interface ProductItem {
@@ -491,6 +493,11 @@ export default function QuotationPage() {
   const [dbCompanies, setDbCompanies] = useState<any[]>([]);
   const [dbCustomers, setDbCustomers] = useState<any[]>([]);
   const [dbSalespeople, setDbSalespeople] = useState<any[]>([]);
+  // The salespeople list has ARRIVED (an empty list that is still on its way says nothing about anybody): the hint under the
+  // signature tick only speaks once it is true.
+  const [salespeopleLoaded, setSalespeopleLoaded] = useState(false);
+  // The salesperson who approves a NEW quotation unless the admin says otherwise (Settings → customers → พนักงานขาย), or null: nobody.
+  const [defaultApproverId, setDefaultApproverId] = useState<string | null>(null);
   const [dbProductSpecs, setDbProductSpecs] = useState<any[]>([]);
   // ── The TWO reserved-number ledgers, and what each is allowed to do ───────
   // `existingDocs` — GET /api/quotations/docnos with NO base: the last ~7 days
@@ -542,6 +549,10 @@ export default function QuotationPage() {
   // A brand-new quote (not a reopened/restored one) — eligible to auto-advance
   // its running number once the reserved-numbers ledger loads.
   const isFreshRef = useRef(false);
+  // The signatures of a NEW quotation (the remembered salesperson's picture, the default approver) are filled in as soon as what
+  // they come from has arrived — and never again once the admin has chosen an approver (even "ไม่ใส่ลายเซ็น") or a draft was
+  // restored: a late answer must not undo a choice, and a draft keeps what it was kept with. See the fill effect.
+  const signaturesLockedRef = useRef(false);
 
   // ── Drafts (quoteDraft.ts) ────────────────────────────────────────────────
   // WHICH document the open one is, for its draft: a new quotation, an edit of
@@ -560,7 +571,7 @@ export default function QuotationPage() {
   // the reset too.
   const companyDefaultsRef = useRef<Partial<CompanyFields> | null>(null);
   const savingRef = useRef(false);
-  // The orange paper on the right: the print button and the image PDF ask it to be ready (the font and the item pictures in,
+  // The quotation paper on the right: the print button and the image PDF ask it to be ready (the font and the item pictures in,
   // the sheets dealt) before they use it.
   const paperRef = useRef<QuotationPaperHandle>(null);
 
@@ -679,6 +690,7 @@ export default function QuotationPage() {
   const seedFresh = useCallback(() => {
     const iso = toLocalDateString(new Date());
     isFreshRef.current = true;
+    signaturesLockedRef.current = false;
     setCloneSource(null);
     // A brand-new number is minted in the CURRENT shape (QT + DDMMYY + -NN).
     // The auto-advance effect below then walks it past the day's used numbers,
@@ -846,6 +858,32 @@ export default function QuotationPage() {
     };
   }, [isLoggedIn, setQAuto]);
 
+  // The default approver of a new quotation. A failure of any kind is silent: the approver block is then simply blank, to be signed by hand.
+  useEffect(() => {
+    if (!isLoggedIn) return;
+    let cancelled = false;
+    fetch("/api/salespeople/default-approver")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (cancelled) return;
+        const id = d && typeof d === "object" && !Array.isArray(d) ? (d as { salespersonId?: unknown }).salespersonId : null;
+        if (typeof id === "string" && id !== "") setDefaultApproverId(id);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isLoggedIn]);
+
+  // The signatures of a NEW quotation, as the page's own change (setQAuto — so they never make it "unsaved", nor keep it as a draft):
+  // the remembered salesperson's picture and the default approver, each filled in only where the document has nothing yet, and
+  // only once the salespeople (and the default) have arrived. A saved or reopened quotation, a new version, a restored draft and a
+  // quotation where the admin has already chosen an approver are never touched (isFreshRef / signaturesLockedRef).
+  useEffect(() => {
+    if (!isFreshRef.current || signaturesLockedRef.current) return;
+    setQAuto((prev) => withDefaultSignatures(prev, dbSalespeople, defaultApproverId));
+  }, [q.id, dbSalespeople, defaultApproverId, setQAuto]);
+
   // Set the snapshot once the fresh state is seeded.
   useEffect(() => {
     if (hydratedRef.current && savedSnapshotRef.current === "" && q.id) {
@@ -874,8 +912,12 @@ export default function QuotationPage() {
       .catch(() => {});
 
     fetch("/api/salespeople")
-      .then((r) => (r.ok ? r.json() : []))
-      .then((list) => setDbSalespeople(Array.isArray(list) ? list : []))
+      .then((r) => (r.ok ? r.json() : null))
+      .then((list) => {
+        setDbSalespeople(Array.isArray(list) ? list : []);
+        // Loaded only when a list really came: a failed answer is not "nobody has a picture".
+        setSalespeopleLoaded(Array.isArray(list));
+      })
       .catch(() => {});
 
     fetch("/api/product-specs")
@@ -1127,6 +1169,8 @@ export default function QuotationPage() {
   function restoreDraft() {
     const d = draftOffer;
     if (!d) return;
+    // The draft keeps its signatures as they were kept — the defaults are not filled in again.
+    signaturesLockedRef.current = true;
     setQ(migrateQuoteState({ ...savedBase(), ...d.state }));
     if (draftCtx.kind === "new") {
       // A number the page issued keeps being moved past taken ones.
@@ -1489,7 +1533,7 @@ export default function QuotationPage() {
   // and the print dialog's "Save as PDF" suggests the same (usePrintFileTitle below).
   const fileBase = quoteFileBase(q);
 
-  // Render the orange paper to a real .pdf file and download it (no print dialog).
+  // Render the quotation paper to a real .pdf file and download it (no print dialog).
   // Libraries are dynamically imported (paperPdf.ts) so they only load on click and
   // never run on the server. The paper has already cut itself into fixed A4 sheets
   // — it measures its own parts in the real layout — so the PDF is one image page
@@ -2060,6 +2104,34 @@ export default function QuotationPage() {
   if (sellerUi.docId !== q.id) setSellerUi({ docId: q.id, open: !q.sellerName.trim() });
   const sellerExpanded = sellerUi.docId === q.id ? sellerUi.open : !q.sellerName.trim();
 
+  // The ผู้อนุมัติ picker: nobody (to sign by hand) first, then every salesperson ก→ฮ saying whether there is a picture to print. An
+  // approver the list no longer has (deleted since) is still a row, by the name the quotation was saved with, so it can be seen.
+  const approverOptions: SearchableDropdownOption[] = [
+    { value: "", label: "ไม่ใส่ลายเซ็น (เซ็นมือ)" },
+    ...(q.approverId && !dbSalespeople.some((s) => s.id === q.approverId)
+      ? [{ value: q.approverId, label: q.approverName || q.approverId, subLabel: "ไม่อยู่ในรายชื่อพนักงานขายแล้ว" }]
+      : []),
+    ...[...dbSalespeople]
+      .sort((a, b) => thCompare(a.name, b.name))
+      .map((s) => ({
+        value: s.id as string,
+        label: s.name as string,
+        subLabel: signatureOf(s) ? "มีรูปลายเซ็น" : "ยังไม่มีรูปลายเซ็น — จะเว้นเส้นให้เซ็นมือ",
+      })),
+  ];
+
+  // The hint under "ไม่แสดงลายเซ็นผู้เสนอราคา": why the paper has no picture for the salesperson, said as it is. Nothing while the tick is
+  // on, with no salesperson picked (no id), once the quotation holds the picture, or before the salespeople have arrived. Two reasons
+  // remain: the person has no picture on file (or is no longer among the salespeople) — upload one on the salespeople tab; or the
+  // person HAS one but this quotation was saved before 5.2 and never took a copy — picking the person again does (every pick, even
+  // of the one already chosen, goes through the picker's onChange, which takes the copy).
+  let sellerSignatureHint = "";
+  if (salespeopleLoaded && q.sellerId && !q.sellerSignatureUrl && q.hideSellerSignature !== true) {
+    sellerSignatureHint = signatureOf(dbSalespeople.find((s) => s.id === q.sellerId))
+      ? "ใบนี้ยังไม่มีรูปลายเซ็นของพนักงานขาย — จะเว้นเส้นให้เซ็นมือ (เลือกพนักงานขายอีกครั้งเพื่อใส่รูปลายเซ็น)"
+      : "พนักงานขายคนนี้ยังไม่มีรูปลายเซ็น — จะเว้นเส้นให้เซ็นมือ";
+  }
+
   // The customer card belongs to the document it was picked for: another
   // document on screen (a new version, the original, a new quotation) starts
   // with the fields. It also needs something to show — a card with nothing on
@@ -2087,6 +2159,7 @@ export default function QuotationPage() {
             setDraftCtx({ kind: "new" });
             const iso = toLocalDateString(new Date());
             isFreshRef.current = true;
+            signaturesLockedRef.current = false;
             setCloneSource(null);
             const resetDocNo = nextDocNo(
               quotationDocNoPrefixes(iso),
@@ -2980,7 +3053,7 @@ export default function QuotationPage() {
                 </span>
                 {!sellerExpanded && (
                   <span className={`block truncate mt-0.5 ${HINT}`} data-testid="seller-summary">
-                    {[q.sellerName, q.companyPhone && `โทร ${q.companyPhone}`, q.companyTaxId && `เลขภาษี ${q.companyTaxId}`]
+                    {[q.sellerName, q.approverName && `ผู้อนุมัติ ${q.approverName}`, q.companyPhone && `โทร ${q.companyPhone}`, q.companyTaxId && `เลขภาษี ${q.companyTaxId}`]
                       .filter(Boolean)
                       .join(" · ")}
                   </span>
@@ -2991,6 +3064,7 @@ export default function QuotationPage() {
             {sellerExpanded && (
               <div className="space-y-3 pt-1">
                 <SearchableDropdown
+                  id="quote-seller-pick"
                   className="w-full"
                   placeholder="เลือกพนักงานขาย"
                   value={q.sellerId || ""}
@@ -3002,13 +3076,14 @@ export default function QuotationPage() {
                   onChange={(val) => {
                     const s = dbSalespeople.find(x => x.id === val);
                     if (s) {
-                      setQ(prev => ({
+                      // The person's picture goes into the quotation with them — a snapshot (signatures.ts); none, and the key goes.
+                      setQ(prev => withSellerSignature({
                         ...prev,
                         sellerId: val,
                         sellerName: s.name,
                         sellerPhone: s.phone || prev.sellerPhone,
                         sellerEmail: s.email || prev.sellerEmail
-                      }));
+                      }, signatureOf(s)));
                     }
                   }}
                   buttonClassName={PICKER}
@@ -3040,6 +3115,39 @@ export default function QuotationPage() {
                       onChange={(e) => set("companyTaxId", e.target.value)} />
                   </div>
                 </div>
+                {/* The signatures at the foot of the paper (step 5.2). The salesperson's picture comes with the person picked above;
+                    this tick leaves it off THIS quotation only. */}
+                <div>
+                  <label htmlFor="quote-hide-seller-signature" className="flex w-fit items-center gap-2 text-sm text-gray-700 font-medium">
+                    <input
+                      id="quote-hide-seller-signature"
+                      type="checkbox"
+                      checked={q.hideSellerSignature === true}
+                      onChange={(e) => setQ((prev) => withHideSellerSignature(prev, e.target.checked))}
+                      className={`w-4 h-4 accent-orange-500 rounded ${FOCUS_RING}`}
+                    />
+                    ไม่แสดงลายเซ็นผู้เสนอราคา
+                  </label>
+                  {sellerSignatureHint && <p className={`mt-1 ${HINT}`}>{sellerSignatureHint}</p>}
+                </div>
+                <div>
+                  <label htmlFor="quote-approver" className={LABEL}>ผู้อนุมัติ</label>
+                  <SearchableDropdown
+                    id="quote-approver"
+                    className="w-full"
+                    placeholder="ไม่ใส่ลายเซ็น (เซ็นมือ)"
+                    value={q.approverId || ""}
+                    options={approverOptions}
+                    onChange={(val) => {
+                      // Whatever the admin chooses — even ไม่ใส่ลายเซ็น — is final: the default never arrives over it.
+                      signaturesLockedRef.current = true;
+                      const person = val === "" ? null : dbSalespeople.find((x) => x.id === val);
+                      if (person === undefined) return; // the stored row of a deleted person: nothing to change to
+                      setQ((prev) => withApprover(prev, person));
+                    }}
+                    buttonClassName={PICKER}
+                  />
+                </div>
               </div>
             )}
           </section>
@@ -3061,7 +3169,7 @@ export default function QuotationPage() {
         </div>
         )}
 
-        {/* ══ RIGHT: the orange paper (what gets printed) ══
+        {/* ══ RIGHT: the quotation paper (what gets printed) ══
             Below xl, in the แก้ไข view, it is moved off-screen and made invisible
             — NEVER display:none: the paper measures its own hidden copy (its
             width, its rows' heights) to cut its sheets, and a box that is not
