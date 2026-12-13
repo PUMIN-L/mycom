@@ -103,7 +103,8 @@ const PLACEHOLDER = "ค้นหาลูกค้า บริษัท หร
 const searchTrigger = () => screen.getByRole("button", { name: PLACEHOLDER });
 const card = () => screen.getByTestId("customer-card");
 const cardOrNull = () => screen.queryByTestId("customer-card");
-const sheet = () => document.getElementById("quote-sheet")!;
+/** The orange paper in the preview (all its text is there twice: its sheets and the hidden copy it measures). */
+const sheet = () => document.querySelector<HTMLElement>('#quote-paper [data-testid="quotation-paper"]')!;
 const drafts = () => JSON.parse(window.localStorage.getItem(DRAFTS_STORAGE_KEY) || "{}");
 
 async function openNew() {
@@ -286,12 +287,11 @@ describe("one search instead of two pickers", () => {
     expect(panel()!.textContent).toContain("ไม่พบข้อมูลที่ค้นหา");
   });
 
-  it("nothing of it is printed on the sheet, and the sheet keeps every id the PDF reads", async () => {
+  it("nothing of it is printed on the paper — which is still there, in the preview pane", async () => {
     await openNew();
     await pickContact("คุณสมชาย ใจดี");
-    for (const id of ["quote-sheet", "quote-tbody", "quote-header", "quote-customer-info", "quote-table", "quote-footer", "quote-signatures"]) {
-      expect(document.getElementById(id), id).not.toBeNull();
-    }
+    expect(sheet()).not.toBeNull();
+    expect(document.getElementById("quote-preview-pane")!.contains(sheet())).toBe(true);
     expect(sheet().contains(card())).toBe(false);
     expect(sheet().textContent).not.toContain("แก้ไขรายละเอียด");
     expect(sheet().textContent).not.toContain("เปลี่ยนลูกค้า");

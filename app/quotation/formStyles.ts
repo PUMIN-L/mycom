@@ -1,6 +1,6 @@
 /**
- * The look of the quotation FORM (never of `#quote-sheet`: that is what the PDF
- * and the print are made from). One place, so the five section cards, their
+ * The look of the quotation FORM (never of the paper, `#quote-paper`: that is what
+ * the PDF and the print are made from). One place, so the five section cards, their
  * labels, boxes, buttons and chips cannot drift apart, and so the components
  * beside the page (CustomerCard, QuoteSummaryBar) wear the same classes.
  *

@@ -2,7 +2,7 @@
  * Ready-made conditions on the quotation builder: a row of chips above the
  * condition cards — the three ready-made texts plus the conditions of quotations
  * this admin saved from this browser — each a click away from being added.
- * A NEW quotation starts with no condition (and no "เงื่อนไข" on its sheet);
+ * A NEW quotation starts with no condition (and no หมายเหตุ block on its paper);
  * an old saved one with no `conditions` list at all still opens with the three.
  * (The rules for what is remembered and offered: __tests__/lib/conditionPresets.test.ts.)
  */
@@ -83,7 +83,7 @@ function visit(search: string) {
   window.history.replaceState(null, "", `/quotation${search}`);
 }
 
-/** Scoped to the FORM: the printed sheet repeats some labels verbatim. */
+/** Scoped to the FORM: the printed paper repeats some labels verbatim. */
 function field(label: string): HTMLInputElement | HTMLTextAreaElement {
   const lab = Array.from(document.querySelectorAll(".quote-form label")).find((l) => l.textContent?.trim() === label);
   const el = lab?.parentElement?.querySelector("input, textarea");
@@ -111,10 +111,15 @@ const cards = () =>
     inp.value,
     (inp.parentElement!.querySelector("textarea") as HTMLTextAreaElement).value,
   ]);
-/** What the printed sheet lists under เงื่อนไข. */
+/** The orange paper in the preview (it holds every text twice: its sheets and the hidden copy it measures). */
+const paper = () => document.querySelector<HTMLElement>('#quote-paper [data-testid="quotation-paper"]')!;
+/** หมายเหตุ on the paper's original — there when a condition or the note has something to say, and nothing else. */
+const noteBlock = () => paper().querySelector<HTMLElement>('[data-testid="quotation-copy-original"] .bn-note');
+/** What the printed paper lists under หมายเหตุ: the conditions, one "• label: value" a line, before the note. */
 const sheetConditions = () =>
-  Array.from(document.querySelectorAll("#quote-footer .whitespace-pre-line"))
-    .map((el) => el.textContent?.trim() ?? "")
+  (noteBlock()?.querySelector("p.whitespace-pre-line")?.textContent ?? "")
+    .split("\n")
+    .map((t) => t.trim())
     .filter((t) => t.startsWith("•"));
 const stored = (owner = "") => JSON.parse(window.localStorage.getItem(owner ? `${KEY}:${owner}` : KEY) || "null");
 /** The aria-labels of the chips on offer, in the order they are shown. */
@@ -123,9 +128,8 @@ const chipNames = () =>
     .queryAllByRole("button")
     .map((b) => b.getAttribute("aria-label") || "")
     .filter((n) => n.startsWith("เพิ่มเงื่อนไข "));
-/** The bold headings in the sheet's footer ("เงื่อนไข", "หมายเหตุ"). */
-const sheetHeadings = () =>
-  Array.from(document.querySelectorAll("#quote-footer .font-bold")).map((el) => el.textContent?.trim() ?? "");
+/** The headings of the paper's note block: ["หมายเหตุ"], or none. (There is no "เงื่อนไข" heading any more — the conditions are bullets under หมายเหตุ.) */
+const sheetHeadings = () => (noteBlock() ? [noteBlock()!.querySelector("p")?.textContent?.trim() ?? ""] : []);
 
 /** A new quotation that starts with no condition, then the three ready-made texts
  *  added the way a salesperson does — one click on each chip. For the tests that
@@ -177,13 +181,13 @@ afterEach(() => {
 });
 
 describe("a new quotation starts with no condition", () => {
-  it("has no condition card, and the sheet says nothing about เงื่อนไข — not even the heading", async () => {
+  it("has no condition card, and the paper says nothing about conditions — no bullet, no หมายเหตุ block at all", async () => {
     await openNew();
     expect(cards()).toHaveLength(0);
     expect(document.querySelectorAll("#quote-conditions .rounded-xl.bg-gray-50")).toHaveLength(0);
     expect(sheetConditions()).toEqual([]);
-    expect(sheetHeadings()).not.toContain("เงื่อนไข");
-    expect(document.getElementById("quote-sheet")!.textContent).not.toContain("เงื่อนไข");
+    expect(sheetHeadings()).toEqual([]);
+    expect(paper().textContent).not.toContain("เงื่อนไข");
     // The area itself is still there, with "เพิ่มเงื่อนไข" to write one.
     expect(document.getElementById("quote-conditions")).not.toBeNull();
     expect(screen.getByRole("button", { name: "เพิ่มเงื่อนไข" })).toBeInTheDocument();
@@ -202,32 +206,32 @@ describe("a new quotation starts with no condition", () => {
     expect(chip(PAYMENT)).toHaveAttribute("title", text(PAYMENT));
   });
 
-  it("a click on a chip adds ONE condition: one card, and the sheet gets its heading and the bullet", async () => {
+  it("a click on a chip adds ONE condition: one card, and the paper gets หมายเหตุ with the bullet", async () => {
     await openNew();
     fireEvent.click(chip(PAYMENT)!);
     expect(cards()).toEqual([[PAYMENT.label, PAYMENT.value]]);
-    expect(sheetHeadings()).toContain("เงื่อนไข");
+    expect(sheetHeadings()).toEqual(["หมายเหตุ"]);
     expect(sheetConditions()).toEqual([`• ${text(PAYMENT)}`]);
     // It is on the quotation now, so it is off the offer; the other two stay, in order.
     expect(chipNames()).toEqual([DELIVERY, WARRANTY].map((d) => `เพิ่มเงื่อนไข ${text(d)}`));
     expect(screen.getByTestId("quote-status").textContent).toBe("ยังไม่ได้บันทึก");
   });
 
-  it("taking its only condition away takes the heading off the sheet again", async () => {
+  it("taking its only condition away takes หมายเหตุ off the paper again", async () => {
     await openNew();
     fireEvent.click(chip(WARRANTY)!);
-    expect(sheetHeadings()).toContain("เงื่อนไข");
+    expect(sheetHeadings()).toEqual(["หมายเหตุ"]);
     fireEvent.click(screen.getByRole("button", { name: `ลบเงื่อนไข ${WARRANTY.label}` }));
     expect(cards()).toHaveLength(0);
-    expect(sheetHeadings()).not.toContain("เงื่อนไข");
-    expect(document.getElementById("quote-sheet")!.textContent).not.toContain("เงื่อนไข");
+    expect(sheetHeadings()).toEqual([]);
+    expect(paper().textContent).not.toContain("เงื่อนไข");
   });
 
   it("a blank card added by hand prints nothing either (no bare heading)", async () => {
     await openNew();
     fireEvent.click(screen.getByRole("button", { name: "เพิ่มเงื่อนไข" }));
     expect(cards()).toEqual([["", ""]]);
-    expect(sheetHeadings()).not.toContain("เงื่อนไข");
+    expect(sheetHeadings()).toEqual([]);
   });
 
   it("an untouched new quotation is still a new, unsaved-free one: no draft, status ใบใหม่", async () => {
@@ -255,7 +259,7 @@ describe("a saved quotation keeps the conditions it was saved with", () => {
     render(<QuotationPage />);
     await waitFor(() => expect(document.body.textContent).toContain("QT031126-30"));
     expect(cards()).toEqual(THREE.map((d) => [d.label, d.value]));
-    expect(sheetHeadings()).toContain("เงื่อนไข");
+    expect(sheetHeadings()).toEqual(["หมายเหตุ"]);
     expect(sheetConditions()).toEqual(THREE.map((d) => `• ${text(d)}`));
     // Nothing is left to offer; and a quotation nobody touched is not "unsaved".
     expect(chipCount()).toBe(0);
@@ -279,7 +283,7 @@ describe("a saved quotation keeps the conditions it was saved with", () => {
     render(<QuotationPage />);
     await waitFor(() => expect(document.body.textContent).toContain("QT031126-30"));
     expect(cards()).toHaveLength(0);
-    expect(sheetHeadings()).not.toContain("เงื่อนไข");
+    expect(sheetConditions()).toEqual([]);
     expect(chipNames()).toEqual(THREE.map((d) => `เพิ่มเงื่อนไข ${text(d)}`));
   });
 
@@ -501,13 +505,12 @@ describe("what is remembered", () => {
     expect(chipNames()).toEqual(THREE.map((d) => `เพิ่มเงื่อนไข ${text(d)}`));
   });
 
-  it("the sheet that is printed is the same: the conditions are listed as before", async () => {
+  it("the paper that is printed lists the conditions as bullets under หมายเหตุ", async () => {
     window.localStorage.setItem(KEY, JSON.stringify([INSTALL]));
     await openNewWithThree();
     expect(sheetConditions()).toEqual([`• ${text(PAYMENT)}`, `• ${text(DELIVERY)}`, `• ${text(WARRANTY)}`]);
-    const sheet = document.getElementById("quote-sheet")!;
-    expect(sheet.textContent).not.toContain(CAPTION);
-    expect(sheet.textContent).not.toContain(text(INSTALL)); // on offer is not on the quotation
+    expect(paper().textContent).not.toContain(CAPTION);
+    expect(paper().textContent).not.toContain(text(INSTALL)); // on offer is not on the quotation
   });
 });
 

@@ -979,9 +979,12 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
   the cleanup cron purges by (the page said "30 วัน" long after it became two
   years).
 - **The UX pass (the owner, 2026-12-03 — plan in steps A–G).** Rules every
-  step keeps: the PDF clones and MEASURES `#quote-sheet` (its ids, row
-  heights, `offsetWidth`), so the sheet is never `display:none` and never
-  transformed itself, and nothing visible is added inside it; no new fields
+  step keeps: what is measured is never `display:none` and never transformed
+  itself, and nothing visible is added to the paper (until step J this was the
+  old hand-built `#quote-sheet`, which the PDF cloned and MEASURED by its ids,
+  row heights and `offsetWidth`; it is gone — the paper measures its OWN hidden
+  copy to cut its sheets, §8g, and a box with no layout measures nothing, so the
+  preview pane is never `display:none` on screen); no new fields
   on `QuoteState` (the saved blob, the dirty fingerprint) — the exceptions
   are step H's optional `noCompany` and step I's optional `creditDays`.
   - **A — the summary bar** ([`QuoteSummaryBar.tsx`](./app/quotation/QuoteSummaryBar.tsx)),
@@ -1074,20 +1077,23 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
   - **E — small screens, fit to width, click to jump**
     ([`FitToWidth.tsx`](./app/quotation/FitToWidth.tsx)). Below xl (1280px) a
     tablist in the sticky toolbar (`xl:hidden`, edit mode only) shows the form
-    (แก้ไข) or the sheet (ดูตัวอย่าง), one at a time. `view` is UI state and only
+    (แก้ไข) or the paper (ดูตัวอย่าง), one at a time. `view` is UI state and only
     responsive CSS classes decide what shows, so at xl and up both stand side
     by side as ever. The ดูตัวอย่าง view hides the FORM (`max-xl:hidden`). The
     แก้ไข view moves the sheet's column away with
     `max-xl:fixed max-xl:-left-[10000px] max-xl:invisible` and **never**
-    `display:none`: `generatePdf` reads the sheet's `offsetWidth` and its rows'
-    `offsetHeight`, and a box that is not laid out reads 0. (`invisible`
+    `display:none`: the paper measures its own hidden copy (before step J
+    `generatePdf` read the old sheet's `offsetWidth` and its rows'
+    `offsetHeight`), and a box that is not laid out reads 0. (`invisible`
     rather than `aria-hidden`: it is a media-query class, so the sheet stays
     readable at xl, and it drops the sheet from the tab order too.) The
     page remembers its scroll position per view, so แก้ไข does not reopen at the
     top of a long form.
     `FitToWidth` wraps the sheet — never the sheet itself: its
     `offsetWidth` / `offsetHeight` ignore an ancestor's transform, and the PDF's
-    clones go to `<body>`, outside the wrapper. A `ResizeObserver` (guarded:
+    clones go to `<body>`, outside the wrapper. Since step J it is no longer on
+    the page: `SheetPaper` puts one round each sheet of the paper's original
+    (§8g). A `ResizeObserver` (guarded:
     none, no scaling) writes `scale(s)`, s = min(maxScale, column ÷ sheet) —
     `maxScale` 1 by default, shrink only, as here; the billing note passes 1.5 so
     its sheet also grows (§8g) — from the
@@ -1095,10 +1101,11 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
     to the DOM in its callback, so there is no re-render and no frame with the
     old scale. It watches a 0-height probe for the column's width (our own
     writes cannot change that, so they cannot loop) and the sheet for its height.
-    At s = 1 nothing is written. In edit mode a click on a region of the sheet
+    At s = 1 nothing is written. In edit mode a click on a region of the paper
     jumps to the field that makes it: the regions carry `data-jump` (customer;
     the number / date / validity rows → document; the salesperson row; each
-    line → `item:<id>`; the totals; the conditions and the note → conditions),
+    line → `item:<id>`; the totals; the conditions and the note → conditions —
+    since step J put by `SheetPaper`'s `jump` prop, step J below),
     ONE click handler on the wrapper reads `closest("[data-jump]")`, and
     `jumpTo(target, fieldId?)` is shared with the summary bar's problem list. It
     unfolds what hides the field, switches back to แก้ไข in the same render,
@@ -1108,20 +1115,22 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
     target and `quote-conditions` the conditions'. The pointer and the dashed
     outline are CSS under `.quote-preview-live` only, which the PDF's clones
     (in `<body>`) never sit in; view-only has neither the class nor the click.
-    Nothing here is visible on the sheet (data attributes only) or in
+    Nothing here is visible on the paper (data attributes only) or in
     `QuoteState`.
   - **G — crisp print / PDF.** A secondary toolbar button "พิมพ์ / PDF คมชัด"
     (edit and view-only, next to the download) opens the browser's own print
     dialog, where "บันทึกเป็น PDF" gives a PDF with real, selectable text — the
-    image PDF of "ดาวน์โหลด PDF" is a picture of the sheet, and stays exactly
-    as it was. Editing: `requestPrint` asks the same question as the download
+    image PDF of "ดาวน์โหลด PDF" is a picture of each sheet of the paper
+    (step J). Editing: `requestPrint` asks the same question as the download
     when something is lacking (the dialog is shared, `incompleteFor` says which
     button asked; the confirm reads "พิมพ์ต่อ"; กลับไปแก้ = nothing saved,
     nothing printed), then `handlePrint` — the draft-offer and duplicate-number
-    guards, `persist()`, and only a save that landed calls `window.print()` (a
-    failed one → a toast, no print). No keep-or-delete prompt: a print is not a
+    guards, `persist()`, and only a save that landed prints, through
+    `printPaper()` (since step J: `markPrintTitle()`, then the paper's
+    `prepareForPrint()` — web fonts and pictures ready — and only then
+    `window.print()`; a failed save → a toast, no print). No keep-or-delete prompt: a print is not a
     throw-away download. Viewing a saved quotation: `window.print()` at once,
-    nothing saved. Chrome names a "Save as PDF" file after `document.title`,
+    nothing saved (also through `printPaper()`). Chrome names a "Save as PDF" file after `document.title`,
     so for the time of any print — the button or plain Ctrl+P — the title reads
     `{number}_{item}_{customer's company}` (owner, 2026-12-10), the image
     download's name without ".pdf" (both from `quoteFileBase({ docNo, items,
@@ -1144,37 +1153,39 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
     browsers read the title early) and put back on `afterprint`; the hook keeps
     the name in a ref and registers its listeners once, so typing — which
     changes the name on every keystroke — does not re-register them or hand the
-    title back. The print stylesheet is in the page's `<style>`, inside
-    `@media print` only, so the screen is untouched:
-    - `@page` is A4 with margin 0 (the sheet brings its own 12 / 14 mm, and
-      `box-decoration-break: clone` repeats that on every page); everything is
-      hidden by `visibility` but `#quote-sheet`; `.no-print` and the form are
-      `display:none` (the sticky toolbar and summary bar would sit over every
-      page, and what is only hidden still takes room — blank pages).
+    title back. Since step J the print stylesheet is mostly the PAPER's own
+    (§8g, "Printing": `PAPER_PRINT_CSS` — A4, margin 0, everything
+    `visibility:hidden` but the print root, the root absolute at the corner —
+    and `BILLING_PAPER_CSS` — the screen scale off the sheets, the measuring copy
+    gone, a page break after every sheet but the last, `print-color-adjust:
+    exact`), and the page's `<style>` keeps only what the paper cannot know,
+    inside `@media print` only, so the screen is untouched:
+    - `@page` is A4 with margin 0; `html, body, .min-h-screen` have `height:
+      auto`, no minimum and a white background (the page is as high as what is
+      printed, and no higher); `.no-print` and `#quote-edit-pane` are `display:none` (the sticky
+      toolbar and summary bar would sit over every page, and what is only hidden
+      still takes room — blank pages).
     - **A browser prints with the PAGE's width**, so below xl — even on a wide
-      screen — step E's layout applies: the off-screen fixed pane and the
-      `FitToWidth` scale (which stays written on the elements). The stylesheet
-      takes both off again: `#quote-preview-pane` back to static, and the
-      wrappers, marked `data-fit="outer"` / `data-fit="inner"`, lose transform
-      and sizes with `!important` over the inline styles.
-    - The sheet goes absolute at the corner, 210 mm, `min-height:0` (its screen
-      297 mm would push a one-page quotation onto a blank second page), shadow
-      and rounding off, border transparent (the lines wrap as on screen), and
-      `print-color-adjust: exact` — without it the dark table header prints
-      white on white.
-    - `thead` repeats on every page; a line, the header block, the totals block
-      and the signatures are `break-inside: avoid`, and the signatures stay
-      with the totals (`break-after: avoid` on `#quote-footer`). NOT on
-      `#quote-table`: a headless Chrome print then split the totals block in
-      two. A last page of totals only is the lesser evil.
+      screen — step E's layout applies: the pane is fixed and off-screen.
+      `#quote-preview-pane` goes back to static (six `!important`s, to win over
+      the fixed / sticky classes), so the paper's absolute root is not placed
+      against it; the `FitToWidth` scale on the sheets is taken off by the
+      paper's own stylesheet.
+    - What the old sheet needed here and the paper brings itself is gone from
+      the page: the sheet's absolute corner, `min-height:0`, the `thead` that
+      repeats, the `break-inside: avoid` rules, the `data-fit` markers and every
+      `#quote-header` … `#quote-signatures` rule.
 
-    vitest cannot lay a page out, so it pins the logic and the stylesheet's
-    text; the layout was checked by printing the real rendered DOM to PDF in
+    vitest cannot lay a page out, so it pins the logic and the stylesheets'
+    text. The old sheet's layout was checked by printing the real rendered DOM to PDF in
     headless Chrome (3 / 14 / 45 lines, edit and view-only, both
-    `FitToWidth` states). Change this CSS and that check is due again.
-  - **F — the form's look.** Only the FORM was touched; `#quote-sheet`, the PDF
-    and the print are byte-for-byte what they were (a golden copy of the sheet's
-    markup is pinned in `__tests__/pages/fixtures/`). The look is one set of
+    `FitToWidth` states). The paper on the page (step J) was printed and made
+    into an image PDF in headless Chrome on 2026-12-13 (what it found is at the
+    end of step J); that check is due again whenever this CSS changes.
+  - **F — the form's look.** Only the FORM was touched; the old `#quote-sheet`,
+    the PDF and the print were byte-for-byte what they were (a golden copy of that
+    sheet's markup was pinned in `__tests__/pages/fixtures/` — deleted in step J
+    together with the sheet it pinned). The look is one set of
     constants in [`formStyles.ts`](./app/quotation/formStyles.ts) — cards, headings,
     labels, `INPUT`, `PICKER`, `DATE_INPUT`, three button kinds (the toolbar's
     `min-h-10`, small `h-8`, chip `h-7`) and `FOCUS_RING`, the ONE orange
@@ -1241,20 +1252,22 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
       view-only) the page renders `#quote-print-blocked` — "ยังพิมพ์ใบเสนอราคานี้ไม่ได้"
       and what to do — with its OWN `<style>` holding only an `@media print`
       block, placed after the main `<style>` (so `PAPER_PRINT_CSS` and the main
-      block stay byte for byte). On screen it is `hidden` and the sheet is never
-      touched (the PDF measures it); on paper `#quote-sheet` is `display:none`
-      and the notice shows at the top with its own margin (`@page` has none). It
-      sits outside `#quote-sheet`, `#quote-edit-pane` and every `.no-print`, and
-      is not rendered at all when nothing is missing.
+      block stay byte for byte). On screen it is `hidden` and the pane is never
+      touched (the paper measures its own hidden copy); on paper
+      `#quote-preview-pane` — the paper with it — is `display:none` (before
+      step J: `#quote-sheet`) and the notice shows at the top with its own margin
+      (`@page` has none). It sits outside `#quote-preview-pane`,
+      `#quote-edit-pane` and every `.no-print`, and is not rendered at all when
+      nothing is missing.
     Tests: `__tests__/pages/quotationRequiredNames.test.tsx` (every action × every
     missing combination, the tick, the pop-up, the print notice) and
     `__tests__/lib/quoteChecks.test.ts`; any test that saves, prints or
     downloads must name the customer first (several set-ups changed for that).
   - **I — เครดิต (วัน), and the orange paper (the owner, 2026-12-11; step 4.2 —
-    built and tested, put on the page in step 4.3).** The quotation is to be
+    built and tested; put on the page in step 4.3, step J below).** The quotation is to be
     printed like the owner's ORANGE FlowAccount sample, on the shared A4 sheet
-    (§8g, "The sheet machinery is shared"). Until step 4.3 swaps it in,
-    `#quote-sheet` and everything that measures it are exactly as they were.
+    (§8g, "The sheet machinery is shared"). Step 4.3 (J below) swapped it in for
+    the old `#quote-sheet`.
     - **The field.** `QuoteState.creditDays?` — how many days the customer has to
       pay — is a fourth box in section ① เอกสาร, after ยืนราคา (วัน): a text input
       (`id="quote-credit-days"`, `inputMode="numeric"`), digits only, three at most.
@@ -1308,6 +1321,75 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
     (the paper rendered), the box in `quotationUsability.test.tsx` (typing,
     digits only, saving, emptying, an old quotation clean, a draft, New Ver.),
     and the customer's two new lines in `accountingSheetPaper.test.tsx`.
+  - **J — the orange paper on the page (the owner, 2026-12-12; step 4.3).** The
+    old hand-built `#quote-sheet` — its markup, its own pagination, its print
+    rules and its `quote-tbody` / `quote-header` / … ids — is deleted. The preview
+    pane (`#quote-preview-pane`) holds
+    `<div id="quote-paper" className={isViewOnly ? "" : "quote-preview-live"}>`
+    with ONE `<QuotationPaper quote={q} jumps={!isViewOnly} ref={paperRef} />`,
+    in the edit page and in view-only alike.
+    - **Click to jump** is the paper's. `QuotationPaper`'s `jumps` makes
+      `quotePaperJump(q, details)` ([`quotePaper.ts`](./app/quotation/quotePaper.ts))
+      and hands it to `SheetPaper`'s `jump` prop (§8g): the customer block →
+      `customer`; the ruled box's rows by LABEL (เลขที่ / วันที่ / เครดิต /
+      ยืนราคา → `document`; ผู้ขาย / โทร. / อีเมล → `seller`; a label the map does
+      not know jumps nowhere); the table head → `items`; each item's row and its
+      picture row → `item:<id>`; the totals → `totals`; หมายเหตุ → `conditions`.
+      The page's ONE handler on `#quote-paper` is as before
+      (`closest("[data-jump]")`, then `jumpTo(target, target === "document" ?
+      "quote-doc-no" : undefined)`), and the dashed outline is still CSS under
+      `.quote-preview-live` only: view-only has neither the class, nor the click,
+      nor the attributes (`jumps` false).
+    - **พิมพ์ / PDF คมชัด** — `printPaper()` (both the edit and the view-only
+      branch of `handlePrint`): `markPrintTitle()`, then the paper's
+      `prepareForPrint()` (web fonts and the pictures still loading; a rejection
+      still prints), then `window.print()`. The paper is the print root and brings
+      its own stylesheets (step G above); the page keeps only its layout rules.
+    - **ดาวน์โหลด PDF** — `generatePdf()` finds
+      `#quote-paper [data-testid="quotation-paper"]`, awaits `prepareForPrint()`,
+      and hands the paper to `paperToPdf`
+      ([`paperPdf.ts`](./app/quotation/paperPdf.ts)), then saves
+      `${quoteFileBase}.pdf`. `paperToPdf`: ONE A4 page per sheet of the ORIGINAL
+      (`.bn-copy:not(.bn-copy-2) .bn-sheet` — never the hidden measuring copy),
+      each sheet cloned into an off-screen container (`position:absolute;
+      left:-10000px`, 210 mm wide, carrying the paper's own `className` so its
+      stylesheet and the `bn-…` classes reach the clone; the clone leaves the
+      `FitToWidth` wrapper, so the screen scale is not in the picture), shadow
+      off, drawn by `html2canvas-pro` (scale 2, `useCORS`, white) and put on the
+      page as a JPEG at 210 × 296 mm (`BILLING_SHEET.heightMm`); one clone at a
+      time, and the container is always removed (`finally`). `html2canvas-pro` and
+      `jspdf` are imported only when the button is pressed. A paper with no
+      sheet throws, and the page shows its toast "สร้าง PDF ไม่สำเร็จ กรุณาลองใหม่".
+    - **What left the page:** the `FitToWidth` wrapper (it is inside the
+      paper), the hand-built pagination, and the imports `bahtText`, `COMPANY`
+      and `formatPhone` — the page's form still has its own labels. The golden
+      file `__tests__/pages/fixtures/quotationSheetBeforeStepF.html` went with the
+      sheet. The missing-names notice (step H) now hides `#quote-preview-pane`.
+    Tests: `__tests__/pages/quotationPaperPdf.test.tsx` (new — the PDF's pages,
+      clones and clean-up, with html2canvas-pro and jspdf mocked, and the real
+      paper), the `jump` group in `accountingSheetPaper.test.tsx`,
+      `quotePaperJump` in `quotePaper.test.ts`, `jumps` in
+      `quotationPaper.test.tsx`, and the page tests that used to read
+      `#quote-sheet` (`quotationPreviewLayout`, `quotationPrint`,
+      `quotationFormPolish`, `quotationAddProduct`, `quotationConditionPresets`,
+      `quotationConditionsHeading`, `quotationCustomerSearch`,
+      `quotationRequiredNames`, `quotationSignatureBlock`,
+      `quotationSummaryBar`, `quotationUsability`) now read the paper. vitest
+      lays nothing out, so the layout was checked on 2026-12-13 in headless
+      Chrome: the paper alone in a page that copies the pane, printed, and
+      `paperToPdf` run in the browser, on four quotations — one item as in the
+      owner's sample (1 sheet), 25 items (3 sheets), 6 items with pictures (2
+      sheets), and one with a percent bill discount, a line discount, two
+      conditions and a note (1 sheet). The print and the image PDF both have
+      exactly one page per sheet and no blank page at the end; the pictures and
+      the orange triangle are in the image PDF too. Against the sample, the
+      title, the triangle, the top rule of the details box, every column and
+      total of the table and the signature lines are within 0.5 pt. Two
+      differences are left as they are: our logo sits BESIDE the company's name,
+      as on every accounting paper, where the sample has it ABOVE the name — so
+      everything under the heading starts about 55 pt higher than in the
+      sample; and the box has one more row (ยืนราคา), so its bottom rule is one
+      row lower than the sample's. Check again whenever the print CSS changes.
 
 **The saved list (`/quotation/saved`)** lists the saved quotations, with a
 search box and a **date range** — it was a tab of the old `/billing/saved` until
@@ -2478,7 +2560,13 @@ see "The old /billing is removed" below). Files:
     also gives the customer's block two optional lines — `buyer.linesAfterName` (each its own `<p>` right under the
     customer's name, before the address: its "ผู้ติดต่อ …") and `buyer.linesAtEnd` (each a `<p>` after the tax ID line: its
     "โทร. … · …"); an empty or blank string is skipped, and where they are absent — every accounting paper — the markup is byte
-    for byte what it was (the hash tests). The paper is
+    for byte what it was (the hash tests). The quotation's page also passes `jump` (a `SheetPaperJump`:
+    `buyer`, `details[]`, `items`, `rows` by row number, `totals`, `note` — each a target string or
+    undefined): it becomes a `data-jump` attribute on the customer block, each details row's `dt` and `dd`,
+    the table's `thead`, each item row and its picture row (every piece of a split row), the totals and the note
+    of the ORIGINAL's sheets — never the measuring copy, and never nested. It is not part of `dataKey` (an
+    attribute changes no size, so nothing is measured again), and where it is absent — every accounting paper —
+    no attribute is written and the markup is byte for byte what it was (the hash tests). The paper is
     [`QuotationPaper.tsx`](./app/quotation/QuotationPaper.tsx) in orange (`QUOTATION_ORANGE` = #f49739; §8, step I). What
     follows describes the billing note's paper itself.
   - **The paper** ([`BillingNotePaper.tsx`](./app/accounting/billing-notes/BillingNotePaper.tsx),

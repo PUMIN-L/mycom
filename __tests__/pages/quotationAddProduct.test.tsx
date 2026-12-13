@@ -58,17 +58,21 @@ function installFetch() {
   }));
 }
 
-/** Scoped to the FORM: the printed sheet repeats some labels verbatim. */
+/** Scoped to the FORM: the printed paper repeats some labels verbatim. */
 function field(label: string, scope: ParentNode = document): HTMLInputElement | HTMLTextAreaElement {
   const lab = Array.from(scope.querySelectorAll(".quote-form label")).find((l) => l.textContent?.trim() === label);
   const el = lab?.parentElement?.querySelector("input, textarea");
   if (!el) throw new Error(`no field under ${label}`);
   return el as HTMLInputElement;
 }
-const sheet = () => document.getElementById("quote-sheet")!;
+/** The orange paper in the preview (it holds every text twice: its sheets and the hidden copy it measures). */
+const sheet = () => document.querySelector<HTMLElement>('#quote-paper [data-testid="quotation-paper"]')!;
 const cards = () => screen.getAllByTestId("quote-item");
 const idOf = (card: HTMLElement) => card.id.replace(/^item-/, "");
-const sheetRow = (id: string) => sheet().querySelector<HTMLElement>(`#quote-tbody tr[data-item-id="${id}"]`)!;
+/** A line's row on the paper (marked for the click-to-jump, which only the sheets carry — never the measuring copy)… */
+const sheetRow = (id: string) => sheet().querySelector<HTMLElement>(`tr.bn-row[data-jump="item:${id}"]`)!;
+/** …and the row of its picture right under it (a row of its own; absent when the line has none). */
+const sheetPicture = (id: string) => sheet().querySelector<HTMLElement>(`tr.bn-pic[data-jump="item:${id}"] img`);
 
 const ADD_FROM_SYSTEM = "+ เพิ่มสินค้าจากระบบ (ค้นหาชื่อรุ่น)…";
 const ADD_BY_HAND = "+ รายการพิมพ์เอง";
@@ -170,11 +174,11 @@ describe("+ เพิ่มสินค้าจากระบบ — a catalog
     expect(nameBox(card).value).toBe(NAME_P1);
     expect((field("จำนวน", card) as HTMLInputElement).value).toBe("1");
     expect(unitInput(card).value).toBe("เครื่อง");
-    // The sheet has exactly that one row: the name, the picture, 1 × เครื่อง.
-    expect(sheet().querySelectorAll("#quote-tbody tr")).toHaveLength(1);
+    // The paper has exactly that one line: the name, the picture under it, 1 × เครื่อง.
+    expect(sheet().querySelectorAll("tr.bn-row[data-jump]")).toHaveLength(1);
     const row = sheetRow(first);
     expect(row.textContent).toContain(NAME_P1);
-    expect(row.querySelector("img")).toHaveAttribute("src", "https://img.example/p1.jpg");
+    expect(sheetPicture(first)).toHaveAttribute("src", "https://img.example/p1.jpg");
     expect(row.querySelectorAll("td")[2].textContent).toBe("1");
     expect(sheetUnit(card)).toBe("เครื่อง");
     // The heading counts one.
@@ -221,7 +225,7 @@ describe("+ เพิ่มสินค้าจากระบบ — a catalog
     expect(unitInput(card).value).toBe("เครื่อง");
     const row = sheetRow(idOf(card));
     expect(row.textContent).toContain(NAME_P1);
-    expect(row.querySelector("img")).toHaveAttribute("src", "https://img.example/p1.jpg");
+    expect(sheetPicture(idOf(card))).toHaveAttribute("src", "https://img.example/p1.jpg");
     expect(row.querySelectorAll("td")[2].textContent).toBe("1");
     expect(sheetUnit(card)).toBe("เครื่อง");
     expect(screen.getByRole("heading", { name: "รายการสินค้า (2)" })).toBeInTheDocument();
@@ -303,7 +307,8 @@ describe("+ เพิ่มสินค้าจากระบบ — a catalog
     expect(nameBox(cards()[0]).value).toBe("pH meter B");
     await pickFromSystem("ตู้อบลมร้อน"); // that line is filled now: this one appends
     expect(cards()).toHaveLength(2);
-    expect(sheetRow(idOf(cards()[1])).querySelector("img")).toBeNull();
+    expect(sheetRow(idOf(cards()[1]))).not.toBeNull();
+    expect(sheetPicture(idOf(cards()[1]))).toBeNull();
   });
 
   it("each pick adds its own line; the same product twice gives two lines with their own ids", async () => {
@@ -383,7 +388,8 @@ describe("+ รายการพิมพ์เอง — a line typed by hand"
     expect((field("จำนวน", card) as HTMLInputElement).value).toBe("1");
     expect(unitInput(card).value).toBe("เครื่อง");
     expect((field("ราคา/หน่วย (฿)", card) as HTMLInputElement).value).toBe("");
-    expect(sheetRow(idOf(card)).querySelector("img")).toBeNull();
+    expect(sheetRow(idOf(card))).not.toBeNull();
+    expect(sheetPicture(idOf(card))).toBeNull();
     expect(within(card).getByRole("button", { name: IN_CARD })).toBeInTheDocument(); // no product behind it
   });
 
@@ -452,7 +458,7 @@ describe("the in-card product picker", () => {
     fireEvent.click(rows().find((r) => rowLabel(r) === "pH meter B")!);
     expect(cards()).toHaveLength(1);
     expect(nameBox(cards()[0]).value).toBe("pH meter B");
-    expect(sheetRow(idOf(cards()[0])).querySelector("img")).toHaveAttribute("src", "https://img.example/p2.jpg");
+    expect(sheetPicture(idOf(cards()[0]))).toHaveAttribute("src", "https://img.example/p2.jpg");
   });
 
   it("shows the pictures in its list too", async () => {
@@ -558,14 +564,13 @@ describe("unit chips under the quantity / unit / price boxes", () => {
   });
 });
 
-// ── The printed sheet keeps its ids ─────────────────────────────────────────
-describe("the printed sheet is untouched", () => {
-  it("every id the PDF reads is still there, and no control leaked into it", async () => {
+// ── The paper holds only the quotation ──────────────────────────────────────
+describe("the paper is untouched by the form's controls", () => {
+  it("the paper is there once, with its sheet, and no control leaked into it", async () => {
     await openNew();
     await pickFromSystem(NAME_P1);
-    for (const id of ["quote-sheet", "quote-tbody", "quote-header", "quote-customer-info", "quote-table", "quote-footer", "quote-signatures"]) {
-      expect(document.getElementById(id), id).not.toBeNull();
-    }
+    expect(document.querySelectorAll('[data-testid="quotation-paper"]')).toHaveLength(1);
+    expect(sheet().querySelectorAll('[data-testid="quotation-sheet"]').length).toBeGreaterThanOrEqual(1);
     expect(sheet().querySelectorAll("button")).toHaveLength(0);
     expect(sheet().querySelectorAll("[data-dropdown-panel], [aria-pressed]")).toHaveLength(0);
   });

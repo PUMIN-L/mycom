@@ -1,14 +1,16 @@
 /**
  * The quotation builder's layout on small screens, step E of the UX pass:
  *  - below xl, one of "แก้ไข" / "ดูตัวอย่าง" shows at a time (a tablist in the
- *    sticky toolbar) — by CSS classes only, so the sheet is ALWAYS laid out;
- *  - the sheet is scaled to fit its column by a WRAPPER around it;
- *  - a click on a region of the sheet jumps to the field that makes it.
+ *    sticky toolbar) — by CSS classes only, so the paper is ALWAYS laid out;
+ *  - each sheet of the paper is scaled to fit its column by a WRAPPER around it;
+ *  - a click on a region of the paper (QuotationPaper, step 4.3) jumps to the
+ *    field that makes it.
  *
- * The PDF is made by MEASURING `#quote-sheet` on screen (generatePdf), so the
- * rules pinned here are the ones that keep that working: the sheet and its
- * ancestors are never display:none, and the sheet itself is never transformed.
- * (The PDF flow itself is quotationDownload.test.tsx, untouched.)
+ * The paper measures its own hidden copy to cut its sheets (SheetPaper), and
+ * the image PDF is cut from CLONES of its sheets (paperPdf.ts), so the rules
+ * pinned here are the ones that keep that working: the paper and its ancestors
+ * are never display:none, and a sheet itself is never transformed. (The save
+ * and PDF flow itself is quotationDownload.test.tsx.)
  */
 import { render, screen, fireEvent, waitFor, within, cleanup, act } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -48,7 +50,7 @@ const SAVED = {
     sellerName: "คุณสมศรี เดิม", sellerPhone: "", sellerEmail: "",
     companyPhone: "", companyEmail: "", companyTaxId: "",
     customerContact: "คุณลูกค้า เดิม", customerCompany: "บริษัท เดิม", customerAddress: "", customerPhone: "", customerEmail: "",
-    items: [{ id: "i1", name: "เครื่องชั่ง", description: "", imageUrl: "", imageUploaded: false, qty: 1, unit: "เครื่อง", unitPrice: 1000 }],
+    items: [{ id: "i1", name: "เครื่องชั่ง", description: "", imageUrl: "/images/profin-logo-3.png", imageUploaded: false, qty: 1, unit: "เครื่อง", unitPrice: 1000 }],
     discount: 0, discountType: "amount", vatEnabled: true, conditions: [], note: "",
   },
 };
@@ -66,14 +68,18 @@ function installFetch() {
   }));
 }
 
-/** Scoped to the FORM: the printed sheet repeats some labels verbatim. */
+/** Scoped to the FORM: the printed paper repeats some labels verbatim. */
 function field(label: string): HTMLInputElement | HTMLTextAreaElement {
   const lab = Array.from(document.querySelectorAll(".quote-form label")).find((l) => l.textContent?.trim() === label);
   const el = lab?.parentElement?.querySelector("input, textarea");
   if (!el) throw new Error(`no field under ${label}`);
   return el as HTMLInputElement;
 }
-const sheet = () => document.getElementById("quote-sheet")!;
+/** The orange paper in the preview (it holds every text twice: its sheets and the hidden copy it measures). */
+const sheet = () => document.querySelector<HTMLElement>('#quote-paper [data-testid="quotation-paper"]')!;
+/** The sheets of its ORIGINAL — what is drawn and printed (the measuring copy is not one of them). */
+const sheetsOfPaper = () => Array.from(sheet().querySelectorAll<HTMLElement>('[data-testid="quotation-copy-original"] [data-testid="quotation-sheet"]'));
+const itemRows = () => Array.from(sheet().querySelectorAll<HTMLElement>("tr.bn-row[data-jump]"));
 const formCol = () => document.querySelector<HTMLElement>(".quote-form")!;
 const previewCol = () => document.getElementById("quote-preview-pane")!;
 const tab = (name: string) => screen.getByRole("tab", { name });
@@ -102,7 +108,7 @@ function fillComplete() {
 }
 const classes = (el: Element) => Array.from(el.classList);
 
-/** Every ancestor of the sheet, from its parent up to <body>. */
+/** Every ancestor of the paper, from its parent up to <body>. */
 function ancestorsOfSheet() {
   const out: HTMLElement[] = [];
   for (let el = sheet().parentElement; el && el !== document.body; el = el.parentElement) out.push(el);
@@ -130,10 +136,10 @@ const spies: { mockRestore: () => void }[] = [];
 function fakeLayout() {
   spies.push(
     vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
-      return this.id === "quote-sheet" ? sizes.sheetW : 0;
+      return this.classList.contains("bn-sheet") ? sizes.sheetW : 0;
     }),
     vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {
-      return this.id === "quote-sheet" ? sizes.sheetH : 0;
+      return this.classList.contains("bn-sheet") ? sizes.sheetH : 0;
     }),
     vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(function (this: Element) {
       return this.getAttribute("data-fit") === "probe" ? sizes.columnW : 0;
@@ -251,9 +257,9 @@ describe("แก้ไข / ดูตัวอย่าง below xl", () => {
   });
 });
 
-// ── 2 · the sheet stays what the PDF measures ───────────────────────────────
-describe("the sheet is never hidden or transformed (the PDF measures it)", () => {
-  it.each([["แก้ไข"], ["ดูตัวอย่าง"]])("view %s: no ancestor of #quote-sheet is display:none", async (view) => {
+// ── 2 · the paper stays laid out, and a sheet is never transformed itself ───
+describe("the paper is never hidden, and its sheets are never transformed themselves", () => {
+  it.each([["แก้ไข"], ["ดูตัวอย่าง"]])("view %s: no ancestor of the paper is display:none", async (view) => {
     await openNew();
     fireEvent.click(tab(view));
     for (const el of ancestorsOfSheet()) {
@@ -265,17 +271,19 @@ describe("the sheet is never hidden or transformed (the PDF measures it)", () =>
     expect(sheet().isConnected).toBe(true);
   });
 
-  it.each([["แก้ไข"], ["ดูตัวอย่าง"]])("view %s: the sheet itself carries no transform / zoom / scale, and keeps its width", async (view) => {
+  it.each([["แก้ไข"], ["ดูตัวอย่าง"]])("view %s: no sheet carries a transform / zoom / scale itself — the scaling is on the wrapper round it", async (view) => {
     fakeLayout();
     await openNew();
     fireEvent.click(tab(view));
     fireResize();
-    const style = sheet().getAttribute("style") ?? "";
-    expect(style).not.toMatch(/transform|zoom|scale/i);
-    expect(sheet().style.width).toBe("210mm"); // generatePdf copies it onto its off-screen container
-    expect(sheet().style.minHeight).toBe("297mm");
-    // …while the scaling really is on, one level up.
-    expect(sheet().parentElement!.getAttribute("style")).toContain("scale(");
+    const sheets = sheetsOfPaper();
+    expect(sheets.length).toBeGreaterThanOrEqual(1);
+    for (const el of sheets) {
+      expect(el.getAttribute("style") ?? "").not.toMatch(/transform|zoom|scale/i);
+      // …while the scaling really is on, one level up (FitToWidth's inner box).
+      expect(el.parentElement).toHaveAttribute("data-fit", "inner");
+      expect(el.parentElement!.getAttribute("style")).toContain("scale(");
+    }
   });
 
   it("view-only: no ancestor is hidden either", async () => {
@@ -287,47 +295,86 @@ describe("the sheet is never hidden or transformed (the PDF measures it)", () =>
     }
   });
 
-  it("the PDF is cut from a clone in <body>, outside the scaled wrapper, from the edit view too", async () => {
+  it("the image PDF is cut from a CLONE of each sheet, in a <body> container outside the live wrapper — from the edit view too — and saves `{file name}.pdf`", async () => {
     fakeLayout();
-    const seen: { inLive: boolean; style: string; parentWidth: string; parentIsBodyChild: boolean }[] = [];
+    const seen: { inLive: boolean; onPage: boolean; style: string; parentWidth: string; parentIsBodyChild: boolean; parentClass: string }[] = [];
     html2canvas.mockImplementation(async (el: HTMLElement) => {
       seen.push({
         inLive: el.closest(".quote-preview-live") !== null,
+        onPage: el.closest("#quote-paper") !== null,
         style: el.getAttribute("style") ?? "",
         parentWidth: el.parentElement?.style.width ?? "",
         parentIsBodyChild: el.parentElement?.parentElement === document.body,
+        parentClass: el.parentElement?.className ?? "",
       });
       return { toDataURL: () => "data:image/jpeg;base64,AA==" };
     });
     await openNew();
     fillComplete();
     fireResize();
+    const docNo = (field("เลขที่ (No.)") as HTMLInputElement).value;
+    const sheetCount = sheetsOfPaper().length;
     fireEvent.click(screen.getByRole("button", { name: "บันทึก + ดาวน์โหลด PDF" }));
     await waitFor(() => expect(pdfSave).toHaveBeenCalledTimes(1));
-    expect(seen.length).toBeGreaterThan(0);
+    // One html2canvas call per sheet of the original (jsdom has no layout: one sheet) — never the measuring copy.
+    expect(seen).toHaveLength(sheetCount);
     for (const s of seen) {
       expect(s.inLive).toBe(false);
+      expect(s.onPage).toBe(false);
       expect(s.style).not.toMatch(/transform|scale/i);
       expect(s.parentWidth).toBe("210mm");
       expect(s.parentIsBodyChild).toBe(true);
+      expect(s.parentClass).toContain("billing-paper");
     }
+    expect(pdfSave.mock.calls[0][0]).toBe(`${docNo}_เครื่องชั่ง_คุณลูกค้า.pdf`);
+    // Nothing is left behind in <body> (the container is taken off again).
+    expect(document.body.querySelectorAll(":scope > div[style*='-10000px']")).toHaveLength(0);
   });
 
-  it("the ids and the text-right shrink-0 spot the PDF reads are all still there, once", async () => {
+  it("a sheet that cannot be drawn shows the failure toast, makes no PDF and leaves nothing in <body>", async () => {
+    html2canvas.mockImplementation(async () => {
+      throw new Error("canvas is tainted");
+    });
     await openNew();
+    fillComplete();
+    fireEvent.click(screen.getByRole("button", { name: "บันทึก + ดาวน์โหลด PDF" }));
+    expect((await screen.findAllByText(/สร้าง PDF ไม่สำเร็จ กรุณาลองใหม่/)).length).toBeGreaterThan(0);
+    expect(pdfSave).not.toHaveBeenCalled();
+    expect(document.body.querySelectorAll(":scope > div[style*='-10000px']")).toHaveLength(0);
+  });
+
+  it("the paper is on the page once, in the preview pane, with at least one sheet — and none of the old sheet's ids", async () => {
+    await openNew();
+    expect(document.querySelectorAll('[data-testid="quotation-paper"]')).toHaveLength(1);
+    expect(previewCol().contains(sheet())).toBe(true);
+    expect(sheetsOfPaper().length).toBeGreaterThanOrEqual(1);
     for (const id of ["quote-sheet", "quote-tbody", "quote-header", "quote-customer-info", "quote-table", "quote-footer", "quote-signatures"]) {
-      expect(document.querySelectorAll(`#${id}`), id).toHaveLength(1);
+      expect(document.getElementById(id), id).toBeNull();
     }
-    expect(sheet().querySelectorAll(".text-right.shrink-0")).toHaveLength(1);
-    // Nothing visible was added: only the page's own text.
+    // Nothing visible was added: only the paper's own text.
     expect(sheet().textContent).not.toMatch(/แก้ไข|ดูตัวอย่าง|ยังขาด/);
   });
 });
 
-// ── 3 · fit to width ────────────────────────────────────────────────────────
+// ── 3 · fit to width — each sheet of the paper in its own wrapper ────────────
 describe("fit to width", () => {
-  const inner = () => sheet().parentElement!;
+  const firstSheet = () => sheetsOfPaper()[0];
+  const inner = () => firstSheet().parentElement!;
   const outer = () => inner().parentElement!;
+
+  it("the page has no wrapper of its own round the paper: each sheet sits in its own [data-fit=inner] inside the pane", async () => {
+    await openNew();
+    const wrapper = document.getElementById("quote-paper")!;
+    expect(wrapper.parentElement).toBe(previewCol());
+    expect(wrapper.hasAttribute("data-fit")).toBe(false);
+    for (const el of sheetsOfPaper()) {
+      expect(el.parentElement).toHaveAttribute("data-fit", "inner");
+      expect(el.parentElement!.parentElement).toHaveAttribute("data-fit", "outer");
+      expect(previewCol().contains(el)).toBe(true);
+    }
+    // The sheet carries no transform of its own (FitToWidth.test.tsx covers the scaling itself).
+    expect(firstSheet().getAttribute("style") ?? "").not.toMatch(/transform|scale/);
+  });
 
   it("scales a wrapper around the sheet: transform on the inner one, the scaled size on the outer one", async () => {
     fakeLayout(); // sheet 800 × 1000, column 400 → ½
@@ -336,58 +383,13 @@ describe("fit to width", () => {
     expect(inner().getAttribute("style")).toContain("transform-origin: top left");
     expect(outer().style.height).toBe("500px");
     expect(outer().style.width).toBe("400px");
-    // The sheet is the wrapper's child, not the wrapper.
-    expect(inner()).not.toBe(sheet());
-    expect(outer()).toHaveClass("quote-preview-live");
+    expect(inner()).not.toBe(firstSheet());
+    // The wrapper that carries the click is the page's own, one level up — never the scaled box.
+    expect(outer()).not.toHaveClass("quote-preview-live");
+    expect(outer().closest(".quote-preview-live")).toBe(document.getElementById("quote-paper"));
   });
 
-  it("follows the column and the sheet as they change, through the ResizeObserver", async () => {
-    fakeLayout();
-    await openNew();
-    expect(MockResizeObserver.instances.length).toBeGreaterThan(0);
-    const watched = MockResizeObserver.instances.flatMap((i) => i.targets);
-    expect(watched).toContain(probe()); // the column's width
-    expect(watched).toContain(sheet()); // the sheet's height
-
-    sizes.columnW = 600; // → 0.75
-    fireResize();
-    expect(inner().getAttribute("style")).toContain("scale(0.75)");
-    expect(outer().style.width).toBe("600px");
-    expect(outer().style.height).toBe("750px");
-
-    sizes.sheetH = 1600; // a longer sheet (more lines)
-    fireResize();
-    expect(outer().style.height).toBe("1200px");
-  });
-
-  it("s = 1 leaves no transform and no sizes at all", async () => {
-    fakeLayout();
-    sizes.columnW = 1000; // wider than the sheet
-    await openNew();
-    expect(inner().getAttribute("style") ?? "").not.toMatch(/transform|scale/);
-    expect(outer().getAttribute("style") ?? "").not.toMatch(/width|height/);
-
-    // …and going from scaled back to fitting clears what was set.
-    sizes.columnW = 400;
-    fireResize();
-    expect(inner().getAttribute("style")).toContain("scale(0.5)");
-    sizes.columnW = 1000;
-    fireResize();
-    expect(inner().getAttribute("style") ?? "").not.toMatch(/transform|scale/);
-    expect(outer().getAttribute("style") ?? "").not.toMatch(/width|height/);
-  });
-
-  it("never scales up past 1, and ignores a layout it cannot measure (a zero width)", async () => {
-    fakeLayout();
-    sizes.columnW = 0;
-    await openNew();
-    expect(inner().getAttribute("style") ?? "").not.toMatch(/scale/);
-    sizes.columnW = 5000;
-    fireResize();
-    expect(inner().getAttribute("style") ?? "").not.toMatch(/scale/);
-  });
-
-  it("works in view-only too (and the sheet is centred by the wrapper's auto margins)", async () => {
+  it("works in view-only too", async () => {
     fakeLayout();
     await openViewOnly();
     expect(inner().getAttribute("style")).toContain("scale(0.5)");
@@ -395,11 +397,18 @@ describe("fit to width", () => {
     expect(outer()).toHaveClass("mx-auto");
   });
 
+  it("watches the column's width through the probe in the wrapper, and the sheet's height", async () => {
+    fakeLayout();
+    await openNew();
+    const watched = MockResizeObserver.instances.flatMap((i) => i.targets);
+    expect(watched).toContain(probe()); // the column's width
+    expect(watched).toContain(firstSheet()); // the sheet's own height
+  });
+
   it("stops watching when the page goes", async () => {
     fakeLayout();
     const { unmount } = await openNew();
-    const live = MockResizeObserver.instances.filter((i) => i.targets.length > 0);
-    expect(live.length).toBeGreaterThan(0);
+    expect(MockResizeObserver.instances.filter((i) => i.targets.length > 0).length).toBeGreaterThan(0);
     unmount();
     expect(MockResizeObserver.instances.every((i) => i.disconnected)).toBe(true);
   });
@@ -417,38 +426,53 @@ describe("fit to width", () => {
   });
 });
 
-// ── 4 · regions of the sheet to click ───────────────────────────────────────
-describe("data-jump on the sheet's regions", () => {
-  it("names the customer block, the number / date / validity rows, the seller row, every line, the totals and the conditions", async () => {
+// ── 4 · regions of the paper to click ───────────────────────────────────────
+describe("data-jump on the paper's regions", () => {
+  const detailPairs = () =>
+    Array.from(sheet().querySelectorAll('[data-testid="quotation-copy-original"] .bn-details dt')).map((dt) => [dt.textContent, dt.getAttribute("data-jump"), dt.nextElementSibling!.getAttribute("data-jump")]);
+
+  it("names the customer block, the details rows, the items' head, every line, the totals and หมายเหตุ", async () => {
     await openNew();
     fireEvent.change(field("หมายเหตุเพิ่มเติม"), { target: { value: "ส่งภายใน 7 วัน" } });
     const customer = jumpEl("customer");
-    expect(customer.textContent).toContain("เรียน (To)");
-    expect(customer.closest("#quote-customer-info")).not.toBeNull();
+    expect(customer).toHaveClass("bn-customer");
+    expect(customer.textContent).toContain("ลูกค้า");
 
-    const docRows = Array.from(sheet().querySelectorAll<HTMLElement>('tr[data-jump="document"]'));
-    expect(docRows.map((r) => r.textContent)).toEqual([
-      expect.stringContaining("เลขที่ (No.)"),
-      expect.stringContaining("วันที่ (Date)"),
-      expect.stringContaining("ยืนราคา (Valid)"),
+    // Each row of the ruled box, on its label AND its value: the number, date, credit and validity → the document; the salesperson → the seller.
+    expect(detailPairs()).toEqual([
+      ["เลขที่", "document", "document"],
+      ["วันที่", "document", "document"],
+      ["เครดิต", "document", "document"],
+      ["ยืนราคา", "document", "document"],
+      ["ผู้ขาย", "seller", "seller"],
     ]);
-    expect(jumpEl("seller").textContent).toContain("พนักงานขาย");
 
-    const rows = Array.from(sheet().querySelectorAll<HTMLElement>("#quote-tbody tr"));
+    expect(jumpEl("items").tagName).toBe("THEAD");
+    const rows = itemRows();
     expect(rows.length).toBeGreaterThan(0);
     const cardId = screen.getByTestId("quote-item").id; // item-<id>
     expect(rows[0].getAttribute("data-jump")).toBe(`item:${cardId.slice("item-".length)}`);
 
     expect(jumpEl("totals").textContent).toContain("จำนวนเงินรวมทั้งสิ้น");
-    expect(jumpEl("totals").closest("#quote-footer")).not.toBeNull();
+    expect(jumpEl("totals").getAttribute("data-testid")).toBe("quotation-paper-totals");
 
-    // A new quotation starts with no condition, so only the หมายเหตุ block is there to click…
-    expect(Array.from(sheet().querySelectorAll<HTMLElement>('[data-jump="conditions"]')).map((b) => b.querySelector("div")!.textContent)).toEqual(["หมายเหตุ"]);
-    // …until a condition is added (one click on a ready-made chip). Then the เงื่อนไข
-    // block and the หมายเหตุ block both go to the conditions.
+    // A new quotation starts with no condition, so หมายเหตุ holds the note alone…
+    const note = jumpEl("conditions");
+    expect(note).toHaveClass("bn-note");
+    expect(note.textContent).toBe("หมายเหตุส่งภายใน 7 วัน");
+    // …until a condition is added (one click on a ready-made chip): then the conditions come first, as bullets.
     fireEvent.click(screen.getByRole("button", { name: /^เพิ่มเงื่อนไข เงื่อนไขชำระเงิน:/ }));
-    const condBlocks = Array.from(sheet().querySelectorAll<HTMLElement>('[data-jump="conditions"]'));
-    expect(condBlocks.map((b) => b.querySelector("div")!.textContent)).toEqual(["เงื่อนไข", "หมายเหตุ"]);
+    expect(jumpEl("conditions").textContent).toMatch(/^หมายเหตุ• เงื่อนไขชำระเงิน: [\s\S]*ส่งภายใน 7 วัน$/);
+    expect(sheet().querySelectorAll('[data-jump="conditions"]')).toHaveLength(1);
+  });
+
+  it("the salesperson's phone and e-mail rows, once filled, lead to the seller too", async () => {
+    await openNew();
+    fireEvent.change(field("โทร (เซลล์)"), { target: { value: "0861111111" } });
+    expect(detailPairs().slice(4)).toEqual([
+      ["ผู้ขาย", "seller", "seller"],
+      ["โทร.", "seller", "seller"],
+    ]);
   });
 
   it("one per line, among several", async () => {
@@ -456,9 +480,35 @@ describe("data-jump on the sheet's regions", () => {
     fillComplete();
     fireEvent.click(screen.getByRole("button", { name: "ทำสำเนารายการ" }));
     const cardIds = screen.getAllByTestId("quote-item").map((c) => c.id.slice("item-".length));
-    const rowIds = Array.from(sheet().querySelectorAll("#quote-tbody tr")).map((r) => r.getAttribute("data-jump"));
     expect(cardIds).toHaveLength(2);
-    expect(rowIds).toEqual(cardIds.map((id) => `item:${id}`));
+    expect(itemRows().map((r) => r.getAttribute("data-jump"))).toEqual(cardIds.map((id) => `item:${id}`));
+  });
+
+  it("an item's picture row leads to the same line as its row", async () => {
+    window.history.replaceState(null, "", "/quotation?id=q1");
+    render(<QuotationPage />);
+    await waitFor(() => expect(sheet().textContent).toContain(SAVED.docNo));
+    const pics = Array.from(sheet().querySelectorAll<HTMLElement>("tr.bn-pic[data-jump]"));
+    expect(pics.map((tr) => tr.getAttribute("data-jump"))).toEqual(["item:i1"]);
+    expect(itemRows().map((tr) => tr.getAttribute("data-jump"))).toEqual(["item:i1"]);
+  });
+
+  it("our company's block, the logo, the title and the signatures are not regions", async () => {
+    await openNew();
+    for (const el of [
+      screen.getAllByTestId("quotation-seller-name")[0],
+      screen.getAllByTestId("quotation-seller-address")[0],
+      sheet().querySelector<HTMLElement>('[data-testid="quotation-copy-original"] .bn-title')!,
+      sheet().querySelector<HTMLElement>('[data-testid="quotation-copy-original"] img[alt="โลโก้บริษัท"]')!,
+      screen.getByTestId("quotation-signatures"),
+    ]) {
+      expect(el.closest("[data-jump]"), el.outerHTML.slice(0, 60)).toBeNull();
+    }
+  });
+
+  it("nothing in the paper's hidden measuring copy is a region", async () => {
+    await openNew();
+    expect(sheet().querySelector('[data-testid="quotation-measurer"]')!.querySelectorAll("[data-jump]")).toHaveLength(0);
   });
 
   it("the form has the ids the clicks land on", async () => {
@@ -473,13 +523,13 @@ describe("data-jump on the sheet's regions", () => {
 });
 
 // ── 5 · click to jump ───────────────────────────────────────────────────────
-describe("a click on the sheet jumps to the field", () => {
-  const rowOfFirstLine = () => sheet().querySelector<HTMLElement>("#quote-tbody tr")!;
+describe("a click on the paper jumps to the field", () => {
+  const rowOfFirstLine = () => itemRows()[0];
 
   it("a line: focuses its name (and the cell clicked may be any child of the row)", async () => {
     await openNew();
     const id = screen.getByTestId("quote-item").id.slice("item-".length);
-    fireEvent.click(within(rowOfFirstLine()).getByText("-", { selector: "div" })); // the "-" of the empty name
+    fireEvent.click(rowOfFirstLine().children[1]); // the "-" of the empty name
     expect(document.activeElement).toBe(document.getElementById(`item-${id}-name`));
     expect(scrolled).toHaveBeenCalled();
     expect(scrolled.mock.contexts.at(-1)).toBe(document.getElementById(`item-${id}-name`));
@@ -503,14 +553,21 @@ describe("a click on the sheet jumps to the field", () => {
     await openNew();
     fillComplete();
     fireEvent.click(screen.getByRole("button", { name: "ทำสำเนารายการ" }));
-    const rows = sheet().querySelectorAll<HTMLElement>("#quote-tbody tr");
-    fireEvent.click(rows[1].querySelector("td")!);
+    fireEvent.click(itemRows()[1].querySelector("td")!);
     expect(document.activeElement).toBe((screen.getAllByPlaceholderText("ชื่อเครื่อง / รุ่น") as HTMLInputElement[])[1]);
+  });
+
+  it("an item's picture row focuses the same line's name", async () => {
+    window.history.replaceState(null, "", "/quotation?id=q1");
+    render(<QuotationPage />);
+    await waitFor(() => expect(sheet().textContent).toContain(SAVED.docNo));
+    fireEvent.click(sheet().querySelector("tr.bn-pic[data-jump] img")!);
+    expect(document.activeElement).toBe(document.getElementById("item-i1-name"));
   });
 
   it("the customer block: focuses the contact box", async () => {
     await openNew();
-    fireEvent.click(within(jumpEl("customer")).getByText("เรียน (To)"));
+    fireEvent.click(within(jumpEl("customer")).getByText("ลูกค้า"));
     expect(document.activeElement).toBe(field("ชื่อผู้ติดต่อ"));
   });
 
@@ -523,21 +580,23 @@ describe("a click on the sheet jumps to the field", () => {
     expect(screen.getByTestId("customer-card")).toBeInTheDocument();
     expect(() => field("ชื่อผู้ติดต่อ")).toThrow();
 
-    fireEvent.click(within(jumpEl("customer")).getByText("เรียน (To)"));
+    fireEvent.click(within(jumpEl("customer")).getByText("ลูกค้า"));
     expect(screen.queryByTestId("customer-card")).toBeNull();
     expect(document.activeElement).toBe(field("ชื่อผู้ติดต่อ"));
   });
 
-  it("the number, date and validity rows: focus the document number", async () => {
+  it("the number, date, credit and validity rows — label or value — focus the document number", async () => {
     await openNew();
-    for (const row of Array.from(sheet().querySelectorAll<HTMLElement>('tr[data-jump="document"]'))) {
+    const regions = Array.from(sheet().querySelectorAll<HTMLElement>('[data-jump="document"]'));
+    expect(regions).toHaveLength(8); // four rows: a label and a value each
+    for (const region of regions) {
       (document.activeElement as HTMLElement | null)?.blur();
-      fireEvent.click(row.querySelector("td")!);
-      expect(document.activeElement).toBe(field("เลขที่ (No.)"));
+      fireEvent.click(region);
+      expect(document.activeElement, region.textContent ?? "").toBe(field("เลขที่ (No.)"));
     }
   });
 
-  it("the พนักงานขาย row: opens the folded seller section and focuses its name", async () => {
+  it("the ผู้ขาย row: opens the folded seller section and focuses its name", async () => {
     await openNew();
     fillComplete();
     const toggle = screen.getByRole("button", { name: /ผู้เสนอราคา/ });
@@ -545,7 +604,8 @@ describe("a click on the sheet jumps to the field", () => {
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(() => field("ชื่อเซลล์")).toThrow();
 
-    fireEvent.click(within(jumpEl("seller")).getByText("คุณวิชัย"));
+    const value = Array.from(sheet().querySelectorAll<HTMLElement>('[data-jump="seller"]')).find((el) => el.textContent === "คุณวิชัย")!;
+    fireEvent.click(value);
     expect(toggle).toHaveAttribute("aria-expanded", "true");
     expect(document.activeElement).toBe(field("ชื่อเซลล์"));
   });
@@ -557,46 +617,48 @@ describe("a click on the sheet jumps to the field", () => {
     expect(document.getElementById("quote-section-terms")!.contains(document.activeElement)).toBe(true);
   });
 
-  it("the เงื่อนไข block: scrolls to the conditions area", async () => {
+  it("หมายเหตุ with a condition in it: scrolls to the conditions area", async () => {
     await openNew();
-    // A new quotation has no condition yet, so the block is not on the sheet until one is added.
+    // A new quotation has no condition and no note, so there is no หมายเหตุ on the paper until one is added.
     expect(sheet().querySelector('[data-jump="conditions"]')).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /^เพิ่มเงื่อนไข เงื่อนไขชำระเงิน:/ }));
-    fireEvent.click(within(jumpEl("conditions")).getByText("เงื่อนไข"));
+    fireEvent.click(within(jumpEl("conditions")).getByText(/^• เงื่อนไขชำระเงิน:/));
     expect(scrolled).toHaveBeenCalled();
     expect(scrolled.mock.contexts.at(-1)).toBe(document.getElementById("quote-conditions"));
   });
 
-  it("the หมายเหตุ block does the same", async () => {
+  it("หมายเหตุ with the note in it does the same", async () => {
     await openNew();
     fireEvent.change(field("หมายเหตุเพิ่มเติม"), { target: { value: "ส่งภายใน 7 วัน" } });
-    const note = Array.from(sheet().querySelectorAll<HTMLElement>('[data-jump="conditions"]')).find((b) => b.textContent?.includes("หมายเหตุ"))!;
-    fireEvent.click(within(note).getByText("ส่งภายใน 7 วัน"));
+    fireEvent.click(within(jumpEl("conditions")).getByText("ส่งภายใน 7 วัน"));
     expect(scrolled.mock.contexts.at(-1)).toBe(document.getElementById("quote-conditions"));
   });
 
-  it("with no lines the empty row goes to the add-line button", async () => {
+  it("with no lines the table head goes to the add-line button", async () => {
     await openNew();
     fireEvent.click(screen.getByRole("button", { name: "ลบรายการ" }));
-    const empty = sheet().querySelector<HTMLElement>('#quote-tbody tr[data-jump="items"]')!;
-    expect(empty).not.toBeNull();
-    fireEvent.click(empty.querySelector("td")!);
+    expect(itemRows()).toHaveLength(0);
+    const head = jumpEl("items");
+    expect(head.tagName).toBe("THEAD");
+    fireEvent.click(head.querySelector("th")!);
     expect(document.activeElement).toBe(document.getElementById("quote-add-item"));
   });
 
-  it("a click outside every region does nothing", async () => {
+  it("a click outside every region does nothing: our company's block, the logo, the title, the signatures", async () => {
     await openNew();
     const before = document.activeElement;
-    fireEvent.click(sheet().querySelector("#quote-header img")!);
-    fireEvent.click(sheet().querySelector("#quote-signatures")!);
+    fireEvent.click(sheet().querySelector('[data-testid="quotation-copy-original"] img[alt="โลโก้บริษัท"]')!);
+    fireEvent.click(screen.getByTestId("quotation-seller-name"));
+    fireEvent.click(sheet().querySelector('[data-testid="quotation-copy-original"] .bn-title')!);
+    fireEvent.click(screen.getByTestId("quotation-signatures"));
     expect(document.activeElement).toBe(before);
     expect(scrolled).not.toHaveBeenCalled();
   });
 
-  it("selecting text on the sheet (to copy it) is not a click to jump", async () => {
+  it("selecting text on the paper (to copy it) is not a click to jump", async () => {
     await openNew();
     vi.spyOn(window, "getSelection").mockReturnValue({ toString: () => "ลูกค้า" } as unknown as Selection);
-    fireEvent.click(jumpEl("document").querySelector("td")!);
+    fireEvent.click(jumpEl("document"));
     expect(document.activeElement).not.toBe(field("เลขที่ (No.)"));
     expect(scrolled).not.toHaveBeenCalled();
   });
@@ -606,7 +668,7 @@ describe("a click on the sheet jumps to the field", () => {
     fireEvent.click(tab("ดูตัวอย่าง"));
     expect(classes(formCol())).toContain("max-xl:hidden");
 
-    fireEvent.click(jumpEl("document").querySelector("td")!);
+    fireEvent.click(jumpEl("document"));
     expect(tab("แก้ไข")).toHaveAttribute("aria-selected", "true");
     expect(classes(formCol())).not.toContain("max-xl:hidden");
     expect(document.activeElement).toBe(field("เลขที่ (No.)"));
@@ -625,12 +687,14 @@ describe("a click on the sheet jumps to the field", () => {
 
 // ── 6 · view-only: look, don't touch ────────────────────────────────────────
 describe("view-only", () => {
-  it("has no live wrapper and no jump: a click on the sheet changes nothing", async () => {
+  it("has no live wrapper and no jump: nothing on the paper carries data-jump, and a click on it changes nothing", async () => {
     await openViewOnly();
     expect(document.querySelector(".quote-preview-live")).toBeNull();
+    expect(sheet().querySelectorAll("[data-jump]")).toHaveLength(0);
+    expect(sheet().innerHTML).not.toContain("data-jump");
     const before = document.activeElement;
-    fireEvent.click(jumpEl("document").querySelector("td")!);
-    fireEvent.click(sheet().querySelector("#quote-tbody tr td")!);
+    fireEvent.click(within(sheet().querySelector<HTMLElement>(".bn-details")!).getByText("เลขที่"));
+    fireEvent.click(sheet().querySelector("tr.bn-row td")!);
     expect(document.activeElement).toBe(before);
     expect(scrolled).not.toHaveBeenCalled();
   });
@@ -658,12 +722,17 @@ describe("the hover hint", () => {
     expect(all).toMatch(/outline:\s*2px dashed/);
   });
 
-  it("is never written for the sheet itself, which the PDF clones (nothing on #quote-sheet outside @media print)", async () => {
+  it("never reaches the PDF's clones (they live in <body>, outside the live wrapper) and names no sheet of the old page", async () => {
     await openNew();
-    // Step G's print stylesheet names the sheet — it is the last thing in the
-    // <style> and applies to paper only (pinned in quotationPrint.test.tsx).
+    // The screen's rules (everything outside @media print) never name the old sheet or the scale wrappers.
     const screenCss = pageCss().replace(/@media print\s*\{[\s\S]*\}\s*$/, "");
     expect(screenCss).not.toContain("@media print");
     expect(screenCss).not.toContain("#quote-sheet");
+    expect(screenCss).not.toContain("data-fit");
+    // The live wrapper holds the paper in the page, so a clone taken to <body> has no ancestor with the class.
+    const clone = sheetsOfPaper()[0].cloneNode(true) as HTMLElement;
+    document.body.appendChild(clone);
+    expect(clone.closest(".quote-preview-live")).toBeNull();
+    clone.remove();
   });
 });

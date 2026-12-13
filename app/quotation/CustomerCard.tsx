@@ -5,7 +5,7 @@ import { SMALL_SECONDARY_BUTTON } from "./formStyles";
  * Who the quotation is for, as a card — shown in the form instead of the five
  * typed fields once the salesperson has PICKED a customer or company from the
  * system. It only reads what is in the document (the page owns the data), and
- * is part of the FORM, never of `#quote-sheet`.
+ * is part of the FORM, never of the paper (`#quote-paper`).
  *
  * แก้ไขรายละเอียด brings the five fields back; เปลี่ยนลูกค้า throws the customer
  * away (the page clears the fields and both ids) and returns to the search.

@@ -5,7 +5,7 @@ import { SECTION_HEADING } from "./formStyles";
  * The number of a section of the form (1–5), a small round orange badge. It is
  * decoration — the order of the page already says it — so it is `aria-hidden`:
  * a heading's accessible name is its words alone, exactly as before the badge.
- * Part of the FORM, never of `#quote-sheet`.
+ * Part of the FORM, never of the paper (`#quote-paper`).
  */
 export function SectionBadge({ n }: { n: number }) {
   return (

@@ -2,15 +2,14 @@
 import { useLayoutEffect, useRef, type MouseEventHandler, type ReactNode } from "react";
 
 /**
- * Shrinks its one child — the A4 sheet — to the width of the column it sits in,
- * so a phone shows the whole page instead of a horizontal scroll.
+ * Shrinks its one child — an A4 sheet of the accounting papers and of the quotation's orange paper (SheetPaper wraps each
+ * sheet of the original in one) — to the width of the column it sits in, so a phone shows the whole page instead of a
+ * horizontal scroll.
  *
- * The PDF is made by MEASURING `#quote-sheet` (offsetWidth, the rows'
- * offsetHeight) and cloning it into <body>. So the scale is never put on the
- * sheet: it goes on a WRAPPER around it (`offsetWidth` / `offsetHeight` ignore
- * an ancestor's transform, and the clones leave the wrapper behind), and the
- * outer box is sized to what the scaled sheet takes up — otherwise the full-size
- * box would keep its empty space and its scrollbar.
+ * The PDF of the quotation is made from CLONES of the sheets (paperPdf.ts), taken into an off-screen container in <body>: they
+ * leave this wrapper, and its scale, behind. So the scale is never put on the sheet: it goes on a WRAPPER around it
+ * (`offsetWidth` / `offsetHeight` ignore an ancestor's transform), and the outer box is sized to what the scaled sheet takes
+ * up — otherwise the full-size box would keep its empty space and its scrollbar.
  *
  *   probe   a 0-height block as wide as the column: what the ResizeObserver
  *           watches for width. Our own writes (below) never change its size, so
@@ -18,9 +17,8 @@ import { useLayoutEffect, useRef, type MouseEventHandler, type ReactNode } from 
  *   outer   `className` / `onClick` go here; sized to sheet × scale.
  *   inner   `transform: scale(s)` from its top-left corner.
  *
- * All three carry `data-fit` (probe / outer / inner): the print stylesheet in
- * page.tsx names them to take the scale off again for the paper — a printed
- * sheet is never scaled.
+ * All three carry `data-fit` (probe / outer / inner): the paper's print stylesheet (BILLING_PAPER_CSS) names them to take
+ * the scale off again — a printed sheet is never scaled.
  *
  * The styles are written straight onto the elements (React never owns them), in
  * the observer's own callback — a re-render would paint one frame with the old
@@ -29,9 +27,9 @@ import { useLayoutEffect, useRef, type MouseEventHandler, type ReactNode } from 
  * s = min(maxScale, column ÷ sheet). At 1 nothing is written at all, so a wide
  * screen gets exactly the unwrapped sheet; with no ResizeObserver, or a layout
  * that cannot be measured (a width of 0), likewise. `maxScale` is 1 by default
- * (shrink only — the quotation); the billing note passes more, so on a wide
- * screen its sheet also GROWS to the column (owner, 2026-12-08: bigger letters
- * to read) — its print stylesheet takes the scale off again, so the PDF is the
+ * (shrink only); the papers pass more (BILLING_SCREEN_MAX_SCALE), so on a wide
+ * screen a sheet also GROWS to the column (owner, 2026-12-08: bigger letters to
+ * read) — the print stylesheet takes the scale off again, so the PDF is the
  * same either way.
  */
 export default function FitToWidth({

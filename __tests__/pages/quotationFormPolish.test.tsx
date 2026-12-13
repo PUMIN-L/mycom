@@ -6,15 +6,13 @@
  *    (app/quotation/formStyles.ts), and every control has ONE orange
  *    `focus-visible:` ring;
  *  - the toolbar is three groups: navigation, the document's state, actions;
- *  - the printed sheet is exactly what it was (a golden copy of its markup, made
- *    from the page before this step).
+ *  - the preview is the orange paper (QuotationPaper, step 4.3) — the hand-built
+ *    sheet and its golden copy are gone — and the form's look is nowhere in it.
  * Layout itself (wrapping at 390 px, heights in pixels) is checked in a real
  * browser — jsdom has no layout — so what is pinned here are the classes.
  */
 import { render, screen, fireEvent, waitFor, within, cleanup } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import fs from "node:fs";
-import path from "node:path";
 
 const nav = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }));
 vi.mock("next/navigation", () => ({
@@ -41,8 +39,6 @@ import QuotationPage from "@/app/quotation/page";
 const CUSTOMERS = [
   { id: "c1", name: "คุณสมชาย ใจดี", companyId: "", companyName: "บริษัท เอ จำกัด", phone: "081-234-5678", email: "somchai@a.co.th" },
 ];
-// Also the document the golden sheet (fixtures/quotationSheetBeforeStepF.html)
-// was made from: change it and that file has to be made again.
 const SAVED = {
   id: "q1",
   docNo: "QT031126-30",
@@ -87,7 +83,8 @@ function field(label: string): HTMLInputElement | HTMLTextAreaElement {
   if (!el) throw new Error(`no field under ${label}`);
   return el as HTMLInputElement;
 }
-const sheet = () => document.getElementById("quote-sheet")!;
+/** The orange paper in the preview (it holds every text twice: its sheets and the hidden copy it measures). */
+const sheet = () => document.querySelector<HTMLElement>('#quote-paper [data-testid="quotation-paper"]')!;
 const form = () => document.querySelector<HTMLElement>(".quote-form")!;
 const sections = () => Array.from(document.querySelectorAll<HTMLElement>(".quote-form section"));
 const SECTION_IDS = ["quote-section-document", "quote-section-customer", "quote-section-items", "quote-section-terms", "quote-section-seller"];
@@ -499,30 +496,33 @@ describe("the same look for the same thing", () => {
   });
 });
 
-// ── (d) the sheet is untouched ──────────────────────────────────────────────
-describe("the printed sheet is exactly what it was", () => {
-  it("its markup equals the golden copy made before step F", async () => {
+// ── (d) the preview is the orange paper ─────────────────────────────────────
+describe("the preview is the orange paper", () => {
+  it("one quotation paper — single, with the title ใบเสนอราคา — stands in the preview pane", async () => {
     await openSaved();
-    const golden = fs.readFileSync(path.join(__dirname, "fixtures", "quotationSheetBeforeStepF.html"), "utf8").trim();
-    expect(sheet().outerHTML).toBe(golden);
+    expect(document.querySelectorAll('[data-testid="quotation-paper"]')).toHaveLength(1);
+    expect(document.getElementById("quote-preview-pane")!.contains(sheet())).toBe(true);
+    expect(sheet().classList.contains("bn-single")).toBe(true);
+    expect(sheet().querySelector('[data-testid="quotation-copy-original"] .bn-title')).toHaveTextContent("ใบเสนอราคา");
+    expect(sheet().querySelectorAll('[data-testid="quotation-sheet"]').length).toBeGreaterThanOrEqual(1);
+    // The old hand-built sheet is gone, and so is every id its pagination read.
+    for (const id of ["quote-sheet", "quote-tbody", "quote-header", "quote-customer-info", "quote-table", "quote-footer", "quote-signatures"]) {
+      expect(document.getElementById(id), id).toBeNull();
+    }
   });
 
-  it("nothing of the form's look is in it (no badge, no ring, none of the new button / chip classes), and the PDF's ids are all there", async () => {
+  it("nothing of the form's look is in it (no badge, no ring, none of the new button / chip classes)", async () => {
     await openSaved();
     const html = sheet().outerHTML;
     for (const marker of ["section-badge", "focus-visible", "min-h-10", "h-8", "h-7", "min-h-[38px]"]) expect(html, marker).not.toContain(marker);
-    for (const id of ["quote-sheet", "quote-tbody", "quote-header", "quote-customer-info", "quote-table", "quote-footer", "quote-signatures"]) {
-      expect(document.querySelectorAll(`#${id}`), id).toHaveLength(1);
-    }
-    expect(sheet().querySelectorAll(".text-right.shrink-0")).toHaveLength(1);
   });
 
-  it("the print stylesheet of step G is still in the page", async () => {
+  it("the print stylesheet is still in the page — the page's own layout; the paper brings the rest", async () => {
     await openSaved();
     const css = Array.from(document.querySelectorAll("style")).map((s) => s.textContent ?? "").find((t) => t.includes(".quote-form"))!;
     expect(css).toContain("@media print");
     expect(css).toContain("@page { size: A4; margin: 0; }");
-    expect(css).toContain("#quote-sheet");
+    expect(css).not.toContain("#quote-sheet");
   });
 
   it("the form has no native <select>", async () => {

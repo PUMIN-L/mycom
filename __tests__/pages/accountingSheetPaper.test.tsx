@@ -1661,3 +1661,161 @@ describe("SheetPaper — the customer's block: linesAfterName and linesAtEnd", (
     expect(html({ linesAfterName: ["ผู้ติดต่อ คุณสมใจ"] })).not.toBe(plain);
   });
 });
+
+// ── jump: where a click on each part of the paper leads (the quotation's editor) ──────────────────────────────
+// `jump` puts `data-jump` on the parts it names — on the real sheets only, never on the measuring copy. Absent (every
+// accounting paper) nothing carries the attribute, so the markup is what it was (the hashes above pin that too).
+
+describe("SheetPaper — jump: click-to-jump regions", () => {
+  const JUMP = {
+    buyer: "customer",
+    details: ["document", undefined, "seller"],
+    items: "items",
+    rows: { 1: "item:a", 2: "item:b" },
+    totals: "totals",
+    note: "conditions",
+  };
+  const three = [
+    { label: "เลขที่", value: "INV1" },
+    { label: "วันที่", value: "09/12/2026" },
+    { label: "ผู้ขาย", value: "คุณสมศรี" },
+  ];
+  /** Every element under `root` that carries a `data-jump`. */
+  const jumpers = (root: ParentNode) => [...root.querySelectorAll("[data-jump]")];
+  const measurer = () => document.querySelector('[data-testid="invoice-measurer"]') as HTMLElement;
+
+  it("with no jump, no element of the paper has a data-jump attribute — in the sheets or in the measuring copy", () => {
+    const { container } = render(<SheetPaper {...props({ figures: withPictures([PIC, undefined]) })} />);
+    expect(jumpers(container)).toEqual([]);
+    expect(container.innerHTML).not.toContain("data-jump");
+  });
+
+  it("an empty jump object names nothing: nothing carries the attribute", () => {
+    const { container } = render(<SheetPaper {...props({ jump: {} })} />);
+    expect(jumpers(container)).toEqual([]);
+  });
+
+  it("the customer's block (.bn-customer) carries `buyer`, on every sheet of the original and of the copy", () => {
+    render(<SheetPaper {...props({ jump: JUMP })} />);
+    const blocks = [...document.querySelectorAll(".bn-customer")].filter((el) => !measurer().contains(el));
+    expect(blocks).toHaveLength(2); // the original's and the copy's one sheet each
+    for (const block of blocks) expect(block.getAttribute("data-jump")).toBe("customer");
+  });
+
+  it("each row of the ruled box carries its value on the label (dt) AND on the value (dd); an undefined entry carries none", () => {
+    render(<SheetPaper {...props({ details: three, jump: JUMP })} />);
+    const dl = original().getByText("เลขที่", { selector: "dt" }).closest("dl") as HTMLElement;
+    const pairs = [...dl.querySelectorAll("dt")].map((dt) => [dt.getAttribute("data-jump"), dt.nextElementSibling!.getAttribute("data-jump")]);
+    expect(pairs).toEqual([
+      ["document", "document"],
+      [null, null],
+      ["seller", "seller"],
+    ]);
+    // Only the rows of the box: the `dl` itself and the rest of the heading carry nothing.
+    expect(dl.hasAttribute("data-jump")).toBe(false);
+  });
+
+  it("fewer entries than rows: the rows past the list carry none", () => {
+    render(<SheetPaper {...props({ details: three, jump: { details: ["document"] } })} />);
+    const dl = original().getByText("เลขที่", { selector: "dt" }).closest("dl") as HTMLElement;
+    expect([...dl.querySelectorAll("dt, dd")].map((el) => el.getAttribute("data-jump"))).toEqual(["document", "document", null, null, null, null]);
+  });
+
+  it("the rows under the box (detailsAfter) never carry one, whatever the list says", () => {
+    render(<SheetPaper {...props({ details: three, detailsAfter: [{ label: "ชื่องาน", value: "งาน A" }, { label: "อื่น ๆ", value: "x" }], jump: { details: ["a", "b", "c", "d", "e"] } })} />);
+    const after = original().getByText("ชื่องาน", { selector: "dt" }).closest("dl") as HTMLElement;
+    expect(after.className).toContain("bn-details-after");
+    expect(jumpers(after)).toEqual([]);
+  });
+
+  it("the items' table head (thead) carries `items`; the table itself and its rows do not", () => {
+    render(<SheetPaper {...props({ jump: { items: "items" } })} />);
+    const table = original().getByTestId("invoice-paper-items");
+    expect(table.querySelector("thead")!.getAttribute("data-jump")).toBe("items");
+    expect(table.hasAttribute("data-jump")).toBe(false);
+    expect(jumpers(table.querySelector("tbody")!)).toEqual([]);
+  });
+
+  it("each item's row (tr.bn-row) carries rows[number]; a row the map does not name carries none", () => {
+    render(<SheetPaper {...props({ jump: { rows: { 2: "item:b" } } })} />);
+    const rows = itemTrs(document.querySelector('[data-testid="invoice-copy-original"]')!);
+    expect(rows.map((tr) => tr.getAttribute("data-jump"))).toEqual([null, "item:b"]);
+  });
+
+  it("an item's picture row (tr.bn-pic) carries the same value as its item's row", () => {
+    render(<SheetPaper {...props({ figures: withPictures([PIC, PIC]), jump: JUMP })} />);
+    const root = document.querySelector('[data-testid="invoice-copy-original"]')!;
+    expect(itemTrs(root).map((tr) => tr.getAttribute("data-jump"))).toEqual(["item:a", "item:b"]);
+    expect(pictureTrs(root).map((tr) => tr.getAttribute("data-jump"))).toEqual(["item:a", "item:b"]);
+    // Each picture row sits right under its own item's row.
+    const [r1, r2] = itemTrs(root);
+    const [p1, p2] = pictureTrs(root);
+    expect(r1.nextElementSibling).toBe(p1);
+    expect(r2.nextElementSibling).toBe(p2);
+  });
+
+  it("the totals box (.bn-totals) carries `totals`", () => {
+    render(<SheetPaper {...props({ jump: JUMP })} />);
+    const box = original().getByTestId("invoice-paper-totals");
+    expect(box.classList.contains("bn-totals")).toBe(true);
+    expect(box.getAttribute("data-jump")).toBe("totals");
+    // Nothing inside the box is a region of its own: no outline lights two at once.
+    expect(jumpers(box)).toEqual([]);
+  });
+
+  it("หมายเหตุ (.bn-note) carries `note`", () => {
+    render(<SheetPaper {...props({ jump: JUMP })} />);
+    const note = document.querySelector('[data-testid="invoice-copy-original"] .bn-note') as HTMLElement;
+    expect(note.getAttribute("data-jump")).toBe("conditions");
+    expect(jumpers(note)).toEqual([]);
+  });
+
+  it("nothing inside the measuring copy carries a data-jump — every part is named, every one of them is clean there", () => {
+    const { container } = render(<SheetPaper {...props({ figures: withPictures([PIC, PIC]), details: three, jump: JUMP })} />);
+    expect(container.querySelector('[data-testid="invoice-measurer"]')).not.toBeNull();
+    expect(jumpers(measurer())).toEqual([]);
+    expect(measurer().innerHTML).not.toContain("data-jump");
+    // …while the sheets have plenty.
+    expect(jumpers(document.querySelector('[data-testid="invoice-copy-original"]')!).length).toBeGreaterThan(8);
+  });
+
+  it("no region lies inside another: a hover outline never lights two at once", () => {
+    render(<SheetPaper {...props({ figures: withPictures([PIC, PIC]), details: three, jump: JUMP })} />);
+    for (const el of jumpers(document.querySelector('[data-testid="invoice-copy-original"]')!)) {
+      expect(el.parentElement?.closest("[data-jump]")).toBeNull();
+    }
+  });
+
+  it("a row split over sheets carries the item's value on every piece of it", () => {
+    // jsdom has no layout: stand the measure in for it — one item of 60 detail lines, taller than an empty sheet, goes on over the next one.
+    const PITCH = 17.475;
+    const PAD = 6.7;
+    const lines = Array.from({ length: 60 }, (_, i) => `บรรทัด ${i + 1}`);
+    const tallOne: PaperInvoiceIn = { ...INVOICE, lines: [{ ...INVOICE.lines[0], detailLines: lines }] };
+    measure.mockReturnValue({ bodyTop: 300, tableHead: 30, units: [lines.length * PITCH + PAD], totals: 200, note: 80, tall: { 0: { lines, pitch: PITCH, pad: PAD } } });
+    render(<SheetPaper {...props({ figures: billingPaperFigures([tallOne], 0), jump: { rows: { 1: "item:a" } } })} />);
+    const sheets = sheetsOfCopy("original");
+    expect(sheets.length).toBeGreaterThan(1);
+    const pieces = sheets.flatMap((sheet) => itemTrs(sheet));
+    expect(pieces).toHaveLength(2);
+    expect(pieces.map((tr) => tr.getAttribute("data-jump"))).toEqual(["item:a", "item:a"]);
+  });
+
+  it("the jump is not part of what is measured: new jump values do not measure again, and the same markup is made for the same figures", () => {
+    const { rerender } = render(<SheetPaper {...props({ jump: JUMP })} />);
+    const afterFirst = measure.mock.calls.length;
+    rerender(<SheetPaper {...props({ jump: { ...JUMP, buyer: "somewhere-else", rows: { 1: "x", 2: "y" } } })} />);
+    expect(measure.mock.calls.length).toBe(afterFirst);
+    // …and the new value is on the page all the same.
+    expect(document.querySelector('[data-testid="invoice-copy-original"] .bn-customer')!.getAttribute("data-jump")).toBe("somewhere-else");
+  });
+
+  it("with `jump` left out the accounting markup is byte for byte what a paper with an empty jump has", () => {
+    const html = (extra: Partial<SheetPaperProps>) => {
+      cleanup();
+      return render(<SheetPaper {...props(extra)} />).container.innerHTML;
+    };
+    expect(html({ jump: {} })).toBe(html({}));
+    expect(html({ jump: { buyer: undefined, items: undefined, totals: undefined, note: undefined, rows: {}, details: [] } })).toBe(html({}));
+  });
+});

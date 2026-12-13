@@ -99,7 +99,7 @@ function openSeller() {
   if (t.getAttribute("aria-expanded") !== "true") fireEvent.click(t);
 }
 
-/** Scoped to the FORM: the printed sheet repeats some labels verbatim. */
+/** Scoped to the FORM: the printed paper repeats some labels verbatim. */
 function field(label: string): HTMLInputElement | HTMLTextAreaElement {
   const lab = Array.from(document.querySelectorAll(".quote-form label")).find((l) => l.textContent?.trim() === label);
   const el = lab?.parentElement?.querySelector("input, textarea");
@@ -107,7 +107,15 @@ function field(label: string): HTMLInputElement | HTMLTextAreaElement {
   return el as HTMLInputElement;
 }
 const status = () => screen.getByTestId("quote-status").textContent;
-const sheet = () => document.getElementById("quote-sheet")!;
+/** The orange paper in the preview (all its text is there twice: its sheets and the hidden copy it measures). */
+const sheet = () => document.querySelector<HTMLElement>('#quote-paper [data-testid="quotation-paper"]')!;
+/** The paper's ORIGINAL — one copy of everything, for counting. */
+const original = () => sheet().querySelector<HTMLElement>('[data-testid="quotation-copy-original"]')!;
+/** What the paper's ruled box says next to a label ("เครดิต" gives "45 วัน"), or null when there is no such row. */
+const detail = (label: string) => {
+  const dt = Array.from(original().querySelectorAll("dt")).find((el) => el.textContent?.trim() === label);
+  return dt ? (dt.nextElementSibling?.textContent ?? null) : null;
+};
 const drafts = () => JSON.parse(window.localStorage.getItem(DRAFTS_STORAGE_KEY) || "{}");
 
 async function openNew() {
@@ -197,8 +205,10 @@ describe("2 · the item card's discount and amount fit", () => {
     fireEvent.blur(field("ส่วนลดรายการนี้"));
     const card = screen.getByTestId("quote-item");
     expect(within(card).getByText("เป็นเงิน").parentElement?.textContent).toContain("900.00");
-    // The sheet agrees: a 10% line discount.
-    expect(sheet().textContent).toContain("(10%)");
+    // The paper agrees: the line is worth 900.00 after its 100.00 discount.
+    const row = original().querySelector("tr.bn-row")!;
+    expect(row.textContent).toContain("100.00");
+    expect(row.textContent).toContain("900.00");
     // No dropdown left to cut off.
     expect(within(card).queryByText(/เปอร์เซ็…|เปอร์เซ็นต์ \(%\)/)).toBeNull();
   });
@@ -213,7 +223,7 @@ describe("2 · the item card's discount and amount fit", () => {
 
 // ── 3 ─────────────────────────────────────────────────────────────────────
 describe("3 · the date", () => {
-  it("is the shared date picker (yyyy-mm-dd), with the sheet's Thai date under it", async () => {
+  it("is the shared date picker (yyyy-mm-dd), with the Thai date under it and the paper's date following", async () => {
     await openSaved();
     expect(document.querySelector('.quote-form input[type="date"]')).toBeNull();
     const date = field("วันที่ (Date)") as HTMLInputElement;
@@ -221,7 +231,7 @@ describe("3 · the date", () => {
     expect(screen.getByTestId("quote-date-thai").textContent).toBe("3 พ.ย. 2569");
     fireEvent.change(date, { target: { value: "2026-12-25" } });
     await waitFor(() => expect(screen.getByTestId("quote-date-thai").textContent).toBe("25 ธ.ค. 2569"));
-    expect(sheet().textContent).toContain("25 ธ.ค. 2569");
+    expect(detail("วันที่")).toBe("25/12/2026");
   });
 });
 
@@ -303,11 +313,12 @@ describe("4 · unsaved work is kept as a draft and offered back", () => {
 
 // ── 5 ─────────────────────────────────────────────────────────────────────
 describe("5 · our company's lines on a new quotation", () => {
-  it("are filled in from the latest quotation, and the sheet prints them", async () => {
+  it("are filled in from the latest quotation, and the paper prints them", async () => {
     await openNew();
-    await waitFor(() => expect(sheet().textContent).toContain("โทร 062-012-9895"));
-    expect(sheet().textContent).toContain("อีเมล sales@profinlab.co.th");
-    expect(sheet().textContent).toContain("เลขประจำตัวผู้เสียภาษี 0-1255-12345-67-8");
+    await waitFor(() => expect(sheet().textContent).toContain("โทร. 062-012-9895"));
+    expect(sheet().textContent).toContain("sales@profinlab.co.th");
+    // The paper prints the tax id as plain digits.
+    expect(sheet().textContent).toContain("เลขประจำตัวผู้เสียภาษี 0125512345678");
     // Filled in by the page: still a clean new quotation.
     expect(status()).toBe("ใบใหม่");
   });
@@ -324,8 +335,8 @@ describe("5 · our company's lines on a new quotation", () => {
     await openNew();
     fireEvent.change(field("โทรบริษัท"), { target: { value: "02-999-9999" } });
     await act(async () => { release(); });
-    await waitFor(() => expect(sheet().textContent).toContain("อีเมล sales@profinlab.co.th"));
-    expect(sheet().textContent).toContain("โทร 02-999-9999");
+    await waitFor(() => expect(sheet().textContent).toContain("sales@profinlab.co.th"));
+    expect(sheet().textContent).toContain("โทร. 02-999-9999");
     expect(sheet().textContent).not.toContain("062-012-9895");
   });
 
@@ -493,7 +504,7 @@ describe("10 · copy a line", () => {
     const cards = screen.getAllByTestId("quote-item");
     expect(cards).toHaveLength(2);
     expect(cards.map((c) => c.querySelector("button span")?.textContent)).toEqual(["เครื่องชั่ง", "เครื่องชั่ง"]);
-    expect(document.querySelectorAll("#quote-tbody tr")).toHaveLength(2);
+    expect(original().querySelectorAll("tr.bn-row")).toHaveLength(2);
   });
 
   it("lists a shared uploaded image once when saving, and the copy gets its own id", async () => {
@@ -597,8 +608,8 @@ describe("14 · the total in Thai words", () => {
     await openSaved();
     // 1,000 + 7% VAT.
     expect(sheet().textContent).toContain("1,070.00");
-    expect(screen.getByTestId("quote-total-words").textContent).toBe(`(${bahtText(1070)})`);
-    expect(screen.getByTestId("quote-total-words").textContent).toBe("(หนึ่งพันเจ็ดสิบบาทถ้วน)");
+    expect(within(original()).getByTestId("quotation-baht-text").textContent).toBe(`(${bahtText(1070)})`);
+    expect(within(original()).getByTestId("quotation-baht-text").textContent).toBe("(หนึ่งพันเจ็ดสิบบาทถ้วน)");
   });
 });
 
@@ -825,9 +836,10 @@ describe("adversarial review", () => {
     await openNew();
     fireEvent.click(within(screen.getByTestId("draft-offer")).getByRole("button", { name: "กู้คืน" }));
     expect(
-      Array.from(document.querySelectorAll("#quote-footer .whitespace-pre-line"))
-        .map((el) => el.textContent?.trim())
-        .filter((t) => t?.startsWith("•"))
+      (original().querySelector(".bn-note p.whitespace-pre-line")?.textContent ?? "")
+        .split("\n")
+        .map((t) => t.trim())
+        .filter((t) => t.startsWith("•"))
     ).toEqual([
       "• เงื่อนไขชำระเงิน: ชำระเงิน 100% ก่อนส่งมอบสินค้า",
       "• กำหนดส่งมอบ: 30-45 วัน หลังยืนยันการสั่งซื้อ",
@@ -993,10 +1005,15 @@ describe("เครดิต (วัน)", () => {
     expect(credit().value).toBe("45");
   });
 
-  it("the page's present sheet is NOT changed by it (step 4.3 swaps the sheet, not this one)", async () => {
+  it("is printed on the paper beside ยืนราคา — and as a dash when nobody typed one", async () => {
     savedRecord = WITH_CREDIT;
     await openSaved();
-    expect(sheet().textContent).not.toContain("เครดิต");
-    expect(sheet().textContent).toContain("ยืนราคา (Valid)");
+    expect(detail("เครดิต")).toBe("45 วัน");
+    expect(detail("ยืนราคา")).toBe("30 วัน");
+    cleanup();
+    savedRecord = SAVED;
+    await openSaved();
+    expect(detail("เครดิต")).toBe("—");
+    expect(detail("ยืนราคา")).toBe("30 วัน");
   });
 });

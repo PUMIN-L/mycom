@@ -346,3 +346,112 @@ describe("the print button's handle", () => {
     expect(container.querySelector('[data-testid="quotation-draft-mark"]')).toBeNull();
   });
 });
+
+// ── jumps: the editor's click-to-jump regions (step 4.3) ───────────────────────────────────────────────────────────
+// With `jumps` the paper marks its parts with `data-jump` (the page's click handler reads them); without it — the default, and a
+// saved quotation that is only looked at — nothing does. The attribute never sits on the measuring copy.
+
+describe("jumps — click-to-jump regions", () => {
+  const jumpers = (root: ParentNode) => [...root.querySelectorAll("[data-jump]")];
+  const jumpsOf = (name: string) => jumpers(sheet()).filter((el) => el.getAttribute("data-jump") === name);
+
+  it("by default (jumps false) no element of the paper has a data-jump — not in the sheet and not in the measuring copy", () => {
+    const { container } = render(paper());
+    expect(jumpers(container)).toEqual([]);
+    expect(container.innerHTML).not.toContain("data-jump");
+  });
+
+  it("jumps false, said out loud, is the same as left out", () => {
+    const html = (jumps: boolean | undefined) => {
+      cleanup();
+      return render(<QuotationPaper quote={QUOTE} jumps={jumps} />).container.innerHTML;
+    };
+    expect(html(false)).toBe(html(undefined));
+  });
+
+  it("the customer's block is `customer`", () => {
+    render(<QuotationPaper quote={QUOTE} jumps />);
+    const block = sheet().querySelector(".bn-customer")!;
+    expect(block.getAttribute("data-jump")).toBe("customer");
+    expect(jumpsOf("customer")).toEqual([block]);
+  });
+
+  it("the details: เลขที่ · วันที่ · เครดิต · ยืนราคา are `document` (label and value), ผู้ขาย · โทร. · อีเมล are `seller`", () => {
+    render(<QuotationPaper quote={QUOTE} jumps />);
+    const dl = sheet().querySelector(".bn-details") as HTMLElement;
+    const pairs = [...dl.querySelectorAll("dt")].map((dt) => [dt.textContent, dt.getAttribute("data-jump"), dt.nextElementSibling!.getAttribute("data-jump")]);
+    expect(pairs).toEqual([
+      ["เลขที่", "document", "document"],
+      ["วันที่", "document", "document"],
+      ["เครดิต", "document", "document"],
+      ["ยืนราคา", "document", "document"],
+      ["ผู้ขาย", "seller", "seller"],
+      ["โทร.", "seller", "seller"],
+      ["อีเมล", "seller", "seller"],
+    ]);
+  });
+
+  it("without the salesperson's phone and e-mail the two rows are not there to jump from", () => {
+    render(<QuotationPaper quote={{ ...QUOTE, sellerPhone: "", sellerEmail: "" }} jumps />);
+    expect(jumpsOf("seller")).toHaveLength(2); // ผู้ขาย: its dt and its dd
+    expect(jumpsOf("document")).toHaveLength(8);
+  });
+
+  it("the items' table head is `items`", () => {
+    render(<QuotationPaper quote={QUOTE} jumps />);
+    expect(original().getByTestId("quotation-paper-items").querySelector("thead")!.getAttribute("data-jump")).toBe("items");
+  });
+
+  it("each item's row is `item:<id>`, and so is its picture's row", () => {
+    render(<QuotationPaper quote={QUOTE} jumps />);
+    const table = original().getByTestId("quotation-paper-items");
+    expect([...table.querySelectorAll("tbody tr.bn-row")].map((tr) => tr.getAttribute("data-jump"))).toEqual(["item:a", "item:b"]);
+    expect([...table.querySelectorAll("tbody tr.bn-pic")].map((tr) => tr.getAttribute("data-jump"))).toEqual(["item:a"]);
+  });
+
+  it("the totals are `totals`; หมายเหตุ is `conditions`", () => {
+    render(<QuotationPaper quote={QUOTE} jumps />);
+    expect(original().getByTestId("quotation-paper-totals").getAttribute("data-jump")).toBe("totals");
+    expect(sheet().querySelector(".bn-note")!.getAttribute("data-jump")).toBe("conditions");
+  });
+
+  it("our company's block, the logo, the title, the signatures and the page's corner do nothing", () => {
+    render(<QuotationPaper quote={QUOTE} jumps />);
+    const quiet = [
+      original().getByTestId("quotation-seller-name"),
+      original().getByTestId("quotation-seller-address"),
+      sheet().querySelector(".bn-title")!,
+      original().getByTestId("quotation-signatures"),
+      original().getByTestId("quotation-top-corner"),
+    ];
+    for (const el of quiet) {
+      expect(el.closest("[data-jump]")).toBeNull();
+      expect(jumpers(el)).toEqual([]);
+    }
+  });
+
+  it("nothing in the measuring copy carries one", () => {
+    const { container } = render(<QuotationPaper quote={QUOTE} jumps />);
+    const measurer = container.querySelector('[data-testid="quotation-measurer"]') as HTMLElement;
+    expect(measurer).not.toBeNull();
+    expect(jumpers(measurer)).toEqual([]);
+    expect(jumpers(sheet()).length).toBeGreaterThan(10);
+  });
+
+  it("a quotation with no items: just the table head to click (it is the only thing that is the items)", () => {
+    render(<QuotationPaper quote={{ ...QUOTE, items: [] }} jumps />);
+    expect(jumpsOf("items")).toHaveLength(1);
+    expect(jumpers(sheet()).filter((el) => (el.getAttribute("data-jump") ?? "").startsWith("item:"))).toEqual([]);
+  });
+
+  it("a click on a cell of an item's row reaches the row's value through closest() — as the page's handler reads it", () => {
+    render(<QuotationPaper quote={QUOTE} jumps />);
+    const cell = original().getByTestId("quotation-paper-items").querySelectorAll("tbody tr.bn-row")[1].children[1];
+    expect(cell.closest("[data-jump]")!.getAttribute("data-jump")).toBe("item:b");
+  });
+
+  it("an old quotation whose items are not a list does not break the paper, with or without jumps", () => {
+    const odd = { ...QUOTE, items: "nothing" } as unknown as QuoteState;
+    expect(() => render(<QuotationPaper quote={odd} jumps />)).not.toThrow();
+  });
+});

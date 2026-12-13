@@ -83,6 +83,26 @@ export interface SheetPaperClosingBlock {
   content: ReactNode;
 }
 
+/**
+ * Where a click on each part of the paper leads — the quotation's editor jumps to the field that makes it. Each part named here
+ * carries `data-jump="<value>"` on the sheets (never on the measuring copy). Absent — every accounting paper — nothing carries
+ * it, so their markup is exactly what it was. No part is inside another, so a hover outline never lights two at once.
+ */
+export interface SheetPaperJump {
+  /** The customer's block (`.bn-customer`). */
+  buyer?: string;
+  /** The rows of the ruled box under the title, by their place in `details` — on the label (`dt`) and on the value (`dd`). */
+  details?: readonly (string | undefined)[];
+  /** The items' table head (`thead` of `.bn-items`) — with no items, the table is only its head. */
+  items?: string;
+  /** An item by its row's `number`: its row (`tr.bn-row`, every piece of it on a later sheet too) and its picture's row (`tr.bn-pic`). */
+  rows?: Readonly<Record<number, string>>;
+  /** The totals (the `.bn-totals` box, `data-testid="{prefix}-paper-totals"`). */
+  totals?: string;
+  /** หมายเหตุ (`.bn-note`). */
+  note?: string;
+}
+
 export interface SheetPaperProps {
   /**
    * Prefix of every data-testid: "billing" gives "billing-paper", "billing-sheet", "billing-copy-original",
@@ -148,6 +168,12 @@ export interface SheetPaperProps {
    * (to start the copy on a new one), which with no copy would print a blank page at the end. false (the default): as ever.
    */
   single?: boolean;
+  /**
+   * Click-to-jump regions (the quotation's editor): which parts of the paper carry a `data-jump` and what it says — see
+   * `SheetPaperJump`. Only the sheets carry it, never the measuring copy, and it changes no size, so it is not part of what is
+   * measured. Absent (the default, every accounting paper): no part carries one and the markup is what it always was.
+   */
+  jump?: SheetPaperJump;
   ref?: Ref<SheetPaperHandle>;
 }
 
@@ -251,6 +277,8 @@ interface PaperContext {
   draft: boolean;
   /** One paper, no copy: the top-right triangle on every sheet of the original, `bn-sheet-last` on its last. */
   single: boolean;
+  /** The click-to-jump regions, when the paper has any (the sheets only — see `SheetPaperJump`). */
+  jump: SheetPaperJump | undefined;
 }
 
 const near = (x: number, y: number) => Math.abs(x - y) < 0.01;
@@ -353,6 +381,11 @@ function piecesOf(page: PaperPage, tall: Record<number, TallRow> | undefined): R
  * paginator (`keepWithPrevious`), measured again when it has loaded, and waited for by
  * `prepareForPrint` (never longer than `PICTURE_WAIT_MS`).
  *
+ * The quotation's editor also asks for `jump`: the parts of the paper (the customer's block, the rows of the details box, the
+ * items' table head, each item's row and picture, the totals, the note) carry a `data-jump` the page reads when the paper is
+ * clicked. It is drawn on the sheets only — never on the measuring copy — and it changes no size, so it is not part of what is
+ * measured; without it nothing carries the attribute.
+ *
  * The CSS classes (`billing-paper`, `bn-…`) and the `data-bn-…` markers are the
  * billing note's, kept for every paper that stands on this one; only the
  * data-testids take the `idPrefix` of the paper.
@@ -376,6 +409,7 @@ export default function SheetPaper({
   draft = false,
   printable = true,
   single = false,
+  jump,
   ref,
 }: SheetPaperProps) {
   const units = useMemo(() => (table ? [] : unitsOf(figures.groups)), [figures, table]);
@@ -408,6 +442,7 @@ export default function SheetPaper({
     voided,
     draft,
     single,
+    jump,
   };
 
   // ── The sheets ──────────────────────────────────────────────────────────────
@@ -600,8 +635,10 @@ function Sheet({
   /** The measuring copy: no test ids, no stamp, no signatures. */
   measuring?: boolean;
 }) {
-  const { idPrefix, accent, accentStyle, figures, units, table, closingBlock, note, signatures, voided, draft, single } = ctx;
+  const { idPrefix, accent, accentStyle, figures, units, table, closingBlock, note, signatures, voided, draft, single, jump } = ctx;
   const ids = !measuring;
+  // The click-to-jump regions are drawn on the real sheets only; the measuring copy never carries one.
+  const jumpTo = ids ? jump : undefined;
   const mark = (name: string) => (measuring ? { [name]: "" } : {});
   // A single paper's LAST sheet: printing, every sheet ends its page (to start the copy on a new one) — here there is no copy,
   // so the last one must not, or a blank page would follow it.
@@ -640,7 +677,7 @@ function Sheet({
         </svg>
       )}
 
-      <Heading ctx={ctx} original={kind === "original"} ids={ids} />
+      <Heading ctx={ctx} original={kind === "original"} ids={ids} jump={jumpTo} />
 
       <div
         className="bn-body"
@@ -651,11 +688,13 @@ function Sheet({
           (table ? (
             <DocsTable table={table} rows={table.rows.slice(page.from, page.to)} idPrefix={idPrefix} ids={ids} measuring={measuring} />
           ) : (
-            <ItemsTable units={units.slice(page.from, page.to)} pieces={piecesOf(page, tall)} idPrefix={idPrefix} ids={ids} measuring={measuring} />
+            <ItemsTable units={units.slice(page.from, page.to)} pieces={piecesOf(page, tall)} idPrefix={idPrefix} ids={ids} measuring={measuring} jump={jumpTo} />
           ))}
-        {page.totals && <Totals figures={figures} accentStyle={accentStyle} idPrefix={idPrefix} measuring={measuring} ids={ids} withTable={!!table} />}
+        {page.totals && (
+          <Totals figures={figures} accentStyle={accentStyle} idPrefix={idPrefix} measuring={measuring} ids={ids} withTable={!!table} jump={jumpTo?.totals} />
+        )}
         {page.closing && note && (
-          <div className="bn-note" {...mark("data-bn-note")}>
+          <div className="bn-note" data-jump={jumpTo?.note} {...mark("data-bn-note")}>
             <p style={accentStyle}>หมายเหตุ</p>
             <p className="whitespace-pre-line">{note}</p>
           </div>
@@ -693,7 +732,7 @@ function extraLines(lines: string[] | undefined): ReactNode {
 }
 
 /** The heading every sheet repeats: our company and the customer on the left, the title and the details on the right. */
-function Heading({ ctx, original, ids }: { ctx: PaperContext; original: boolean; ids: boolean }) {
+function Heading({ ctx, original, ids, jump }: { ctx: PaperContext; original: boolean; ids: boolean; jump: SheetPaperJump | undefined }) {
   const { idPrefix, accentStyle, title, titleSize, copyWords, details, detailsAfter, seller, buyer } = ctx;
   const sellerBranch = branchLabel(seller.branchCode);
   const buyerBranch = branchLabel(buyer.branch);
@@ -714,7 +753,7 @@ function Heading({ ctx, original, ids }: { ctx: PaperContext; original: boolean;
             {contact && <p>{contact}</p>}
           </div>
         </div>
-        <div className="bn-customer min-w-0">
+        <div className="bn-customer min-w-0" data-jump={jump?.buyer}>
           <p style={accentStyle}>ลูกค้า</p>
           <p data-testid={id("buyer-name")}>
             {buyer.name || "—"}
@@ -737,7 +776,7 @@ function Heading({ ctx, original, ids }: { ctx: PaperContext; original: boolean;
           <p data-testid={id("copy-label")} className="bn-copy-word text-center" style={accentStyle}>{original ? copyWords.original : copyWords.duplicate}</p>
         )}
         <dl className="bn-details tabular-nums">
-          <DetailRows rows={details} accentStyle={accentStyle} />
+          <DetailRows rows={details} accentStyle={accentStyle} jump={jump?.details} />
         </dl>
         {detailsAfter.length > 0 && (
           <dl className="bn-details-after tabular-nums">
@@ -749,14 +788,17 @@ function Heading({ ctx, original, ids }: { ctx: PaperContext; original: boolean;
   );
 }
 
-/** The label / value pairs of a details list: the label in the accent colour, the value in black. */
-function DetailRows({ rows, accentStyle }: { rows: SheetPaperRow[]; accentStyle: { color: string } }) {
+/**
+ * The label / value pairs of a details list: the label in the accent colour, the value in black. `jump` (by the row's place):
+ * where a click on the row's label AND on its value leads — none for a row the list does not name.
+ */
+function DetailRows({ rows, accentStyle, jump }: { rows: SheetPaperRow[]; accentStyle: { color: string }; jump?: readonly (string | undefined)[] }) {
   return (
     <>
       {rows.map((row, i) => (
         <Fragment key={i}>
-          <dt style={accentStyle}>{row.label}</dt>
-          <dd>{row.value}</dd>
+          <dt style={accentStyle} data-jump={jump?.[i]}>{row.label}</dt>
+          <dd data-jump={jump?.[i]}>{row.value}</dd>
         </Fragment>
       ))}
     </>
@@ -773,12 +815,15 @@ function ItemsTable({
   idPrefix,
   ids,
   measuring,
+  jump,
 }: {
   units: TableUnit[];
   pieces?: Record<number, Piece>;
   idPrefix: string;
   ids: boolean;
   measuring: boolean;
+  /** The click-to-jump regions of the real sheets (undefined on the measuring copy and on every accounting paper). */
+  jump?: SheetPaperJump;
 }) {
   const unitMark: Record<string, string> = measuring ? { "data-bn-unit": "" } : {};
   return (
@@ -788,7 +833,7 @@ function ItemsTable({
           <col key={i} style={{ width: `${w}%` }} />
         ))}
       </colgroup>
-      <thead>
+      <thead data-jump={jump?.items}>
         <tr>
           {COLUMNS.map((c, i) => (
             <th key={i} className={HEAD_ALIGN[i]}>
@@ -812,11 +857,17 @@ function ItemsTable({
             {/* The row's picture follows it on THIS sheet: the row gives up its rule and the picture's row carries it. When the picture
                 is on the next sheet (a row split over sheets) the row keeps its rule. */}
             {u.row && (
-              <ItemRow row={u.row} unitMark={u.subhead ? {} : unitMark} piece={pieces?.[k]} withPicture={units[k + 1]?.picture?.number === u.row.number} />
+              <ItemRow
+                row={u.row}
+                unitMark={u.subhead ? {} : unitMark}
+                piece={pieces?.[k]}
+                withPicture={units[k + 1]?.picture?.number === u.row.number}
+                jump={jump?.rows?.[u.row.number]}
+              />
             )}
             {u.picture && (
               // An item's picture, in a row of its own: an empty first cell, then ONE cell over the other eight.
-              <tr className="bn-pic" {...unitMark}>
+              <tr className="bn-pic" data-jump={jump?.rows?.[u.picture.number]} {...unitMark}>
                 <td />
                 <td colSpan={COLUMNS.length - 1}>
                   {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -885,7 +936,20 @@ const pieceLine = (line: string, i: number) => (
   </span>
 );
 
-function ItemRow({ row: r, unitMark, piece, withPicture = false }: { row: PaperRow; unitMark: Record<string, string>; piece?: Piece; withPicture?: boolean }) {
+function ItemRow({
+  row: r,
+  unitMark,
+  piece,
+  withPicture = false,
+  jump,
+}: {
+  row: PaperRow;
+  unitMark: Record<string, string>;
+  piece?: Piece;
+  withPicture?: boolean;
+  /** Where a click on the row leads (the quotation's editor): the same on every piece of a row split over sheets. */
+  jump?: string;
+}) {
   const cells: ReactNode[] = [
     r.number,
     // The name, then each detail line (a machine's serial numbers…) on a line of its own; with none, the name alone.
@@ -913,7 +977,7 @@ function ItemRow({ row: r, unitMark, piece, withPicture = false }: { row: PaperR
     cells[1] = piece.lines.map(pieceLine);
   }
   return (
-    <tr className={withPicture ? "bn-row bn-row-pic" : "bn-row"} {...unitMark}>
+    <tr className={withPicture ? "bn-row bn-row-pic" : "bn-row"} data-jump={jump} {...unitMark}>
       {cells.map((c, i) => (
         <td key={i} className={CELL_ALIGN[i]}>{c}</td>
       ))}
@@ -934,6 +998,7 @@ function Totals({
   measuring,
   ids,
   withTable = false,
+  jump,
 }: {
   figures: BillingPaperFigures;
   accentStyle: { color: string };
@@ -942,10 +1007,12 @@ function Totals({
   ids: boolean;
   /** The paper has the documents' table (its first line sits a little lower). */
   withTable?: boolean;
+  /** Where a click on the totals box leads (the quotation's editor). */
+  jump?: string;
 }) {
   return (
     <div {...(measuring ? { "data-bn-totals": "" } : {})}>
-      <div data-testid={ids ? `${idPrefix}-paper-totals` : undefined} className={`bn-totals tabular-nums${withTable ? " bn-docs-totals" : ""}`}>
+      <div data-testid={ids ? `${idPrefix}-paper-totals` : undefined} data-jump={jump} className={`bn-totals tabular-nums${withTable ? " bn-docs-totals" : ""}`}>
         {figures.rows.map((r, i) => (
           <Fragment key={r.key}>
             {figures.rows[i - 1]?.key === "grand" && <div data-testid={ids ? `${idPrefix}-totals-rule` : undefined} aria-hidden="true" className="bn-trule" />}

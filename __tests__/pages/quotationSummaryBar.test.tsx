@@ -69,7 +69,8 @@ function field(label: string): HTMLInputElement | HTMLTextAreaElement {
   return el as HTMLInputElement;
 }
 const bar = () => screen.getByTestId("quote-summary-bar");
-const sheet = () => document.getElementById("quote-sheet")!;
+/** The orange paper in the preview (all its text is there twice: its sheets and the hidden copy it measures). */
+const sheet = () => document.querySelector<HTMLElement>('#quote-paper [data-testid="quotation-paper"]')!;
 const nameInput = () => screen.getByPlaceholderText("ชื่อเครื่อง / รุ่น") as HTMLInputElement;
 const problemsButton = (n: number) => screen.getByRole("button", { name: `ยังขาด ${n} อย่าง` });
 const drafts = () => JSON.parse(window.localStorage.getItem(DRAFTS_STORAGE_KEY) || "{}");
@@ -118,15 +119,13 @@ afterEach(() => {
   window.history.replaceState(null, "", "/");
 });
 
-// ── The bar and the sheet ───────────────────────────────────────────────────
-describe("the bar sits in the form, never in the printed sheet", () => {
-  it("is in the form column, outside #quote-sheet, which still has every id the PDF reads", async () => {
+// ── The bar and the paper ───────────────────────────────────────────────────
+describe("the bar sits in the form, never on the printed paper", () => {
+  it("is in the form column, outside the paper, which is in the preview pane", async () => {
     await openNew();
     expect(document.querySelector(".quote-form")!.contains(bar())).toBe(true);
     expect(sheet().contains(bar())).toBe(false);
-    for (const id of ["quote-sheet", "quote-tbody", "quote-header", "quote-customer-info", "quote-table", "quote-footer", "quote-signatures"]) {
-      expect(document.getElementById(id), id).not.toBeNull();
-    }
+    expect(document.getElementById("quote-preview-pane")!.contains(sheet())).toBe(true);
     // Nothing of the bar leaks onto the paper.
     expect(sheet().textContent).not.toContain("ยังขาด");
     expect(sheet().textContent).not.toContain("สุทธิ");
@@ -173,7 +172,7 @@ describe("the money in the bar", () => {
     // 2,000 − 100 − 50 = 1,850; VAT 7% = 129.50; net 1,979.50
     expect(text).toContain("VAT 7% 129.50");
     expect(text).toContain("สุทธิ 1,979.50 บาท");
-    // The sheet prints the same net.
+    // The paper prints the same net.
     expect(sheet().textContent).toContain("1,979.50");
   });
 

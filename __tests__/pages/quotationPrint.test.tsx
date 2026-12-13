@@ -9,11 +9,14 @@
  *    prints. No image PDF, and no keep-or-delete question (a print is not a
  *    throw-away download);
  *  - viewing a saved quotation: print at once, nothing saved;
- *  - the print stylesheet: only the sheet prints, and the layout of step E (the
- *    off-screen pane, the fit-to-width scale) is undone for the paper.
+ *  - printing makes the paper ready first (`prepareForPrint`: the font and the item
+ *    pictures in, the sheets dealt) and only then opens the dialog;
+ *  - the print stylesheet: the paper (QuotationPaper, step 4.3) is the print root and
+ *    brings its own stylesheet; the page keeps only its own layout — the layout of
+ *    step E (the off-screen pane) is undone for the paper.
  *
  * (A browser is the only real judge of the stylesheet — the string checks below
- * pin what the headless-Chrome check of step G relied on.)
+ * pin what the headless-Chrome check relied on.)
  */
 import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -41,6 +44,8 @@ vi.mock("jspdf", () => ({
 
 import QuotationPage from "@/app/quotation/page";
 import { DRAFTS_STORAGE_KEY } from "@/app/quotation/quoteDraft";
+import { BILLING_PAPER_CSS } from "@/app/accounting/billing-notes/billingPaperStyle";
+import { PAPER_PRINT_CSS } from "@/app/accounting/paperPrint";
 
 // ── Fixtures ────────────────────────────────────────────────────────────────
 const SAVED = {
@@ -84,14 +89,15 @@ function installFetch() {
   }));
 }
 
-/** Scoped to the FORM: the printed sheet repeats some labels verbatim. */
+/** Scoped to the FORM: the printed paper repeats some labels verbatim. */
 function field(label: string): HTMLInputElement | HTMLTextAreaElement {
   const lab = Array.from(document.querySelectorAll(".quote-form label")).find((l) => l.textContent?.trim() === label);
   const el = lab?.parentElement?.querySelector("input, textarea");
   if (!el) throw new Error(`no field under ${label}`);
   return el as HTMLInputElement;
 }
-const sheet = () => document.getElementById("quote-sheet")!;
+/** The orange paper in the preview (it holds every text twice: its sheets and the hidden copy it measures). */
+const sheet = () => document.querySelector<HTMLElement>('#quote-paper [data-testid="quotation-paper"]')!;
 const nameInput = () => screen.getByPlaceholderText("ชื่อเครื่อง / รุ่น") as HTMLInputElement;
 const printButton = () => screen.getByRole("button", { name: "พิมพ์ / PDF คมชัด" }) as HTMLButtonElement;
 const downloadButton = () => screen.getByRole("button", { name: "บันทึก + ดาวน์โหลด PDF" }) as HTMLButtonElement;
@@ -336,6 +342,69 @@ describe("พิมพ์ / PDF คมชัด while viewing a saved quotation"
   });
 });
 
+// ── The paper is made ready first ───────────────────────────────────────────
+// The paper cuts itself into sheets from what it measured in the real font, so printing asks it (prepareForPrint) before the
+// dialog opens: with the font still arriving it waits for it (and still prints when the wait fails); with nothing to wait for it
+// is synchronous, as the "prints at once" test above shows.
+describe("printing makes the paper ready first", () => {
+  const realFonts = Object.getOwnPropertyDescriptor(document, "fonts");
+  let resolveFonts: () => void = () => {};
+  let rejectFonts: (e: Error) => void = () => {};
+  function fontsLoading() {
+    const ready = new Promise<void>((resolve, reject) => {
+      resolveFonts = resolve;
+      rejectFonts = reject;
+    });
+    ready.catch(() => {}); // a rejection nobody awaits yet is not "unhandled"
+    Object.defineProperty(document, "fonts", { configurable: true, value: { status: "loading", ready, addEventListener() {}, removeEventListener() {} } });
+  }
+  afterEach(() => {
+    if (realFonts) Object.defineProperty(document, "fonts", realFonts);
+    else delete (document as unknown as { fonts?: unknown }).fonts;
+  });
+
+  it("viewing: with the font still arriving the dialog waits for it — and the title is already the file name", async () => {
+    await openViewOnly();
+    fontsLoading();
+    fireEvent.click(printButton());
+    await settle();
+    expect(printSpy).not.toHaveBeenCalled();
+    expect(document.title).toBe("QT031126-31_เครื่องชั่ง_บริษัท ทดสอบ");
+    resolveFonts();
+    await waitFor(() => expect(printSpy).toHaveBeenCalledTimes(1));
+    expect(titleAtPrint).toEqual(["QT031126-31_เครื่องชั่ง_บริษัท ทดสอบ"]);
+  });
+
+  it("viewing: a font that never loads (its promise fails) does not stop the print", async () => {
+    await openViewOnly();
+    fontsLoading();
+    fireEvent.click(printButton());
+    expect(printSpy).not.toHaveBeenCalled();
+    rejectFonts(new Error("font failed"));
+    await waitFor(() => expect(printSpy).toHaveBeenCalledTimes(1));
+  });
+
+  it("editing: the save comes first, then the wait for the font, then the dialog", async () => {
+    await openNew();
+    fillComplete();
+    fontsLoading();
+    fireEvent.click(printButton());
+    await waitFor(() => expect(log).toEqual(["post"]));
+    await settle();
+    expect(printSpy).not.toHaveBeenCalled();
+    resolveFonts();
+    await waitFor(() => expect(printSpy).toHaveBeenCalledTimes(1));
+    expect(log).toEqual(["post", "print"]);
+  });
+
+  it("with the font already in, the dialog opens at once (synchronously) — viewing and editing alike", async () => {
+    Object.defineProperty(document, "fonts", { configurable: true, value: { status: "loaded", ready: Promise.resolve(), addEventListener() {}, removeEventListener() {} } });
+    await openViewOnly();
+    fireEvent.click(printButton());
+    expect(printSpy).toHaveBeenCalledTimes(1);
+  });
+});
+
 // ── The name "Save as PDF" suggests ─────────────────────────────────────────
 // Chrome names the file after document.title, so the title reads {number}_{item}_{company}
 // (what the image download names its file, minus .pdf) for the time of the print. The
@@ -532,11 +601,15 @@ describe("the file name Save as PDF suggests", () => {
 });
 
 // ── The print stylesheet ────────────────────────────────────────────────────
-/** All the <style> text on the page. */
-const styleText = () => Array.from(document.querySelectorAll("style")).map((s) => s.textContent || "").join("\n");
-/** What is inside `@media print { … }` (brace-balanced), comments left out. */
+/** The page's own <style> (the one with the form's rules) — not the paper's, which sit inside the pane. */
+const pageStyle = () => {
+  const el = Array.from(document.querySelectorAll("style")).find((x) => (x.textContent || "").includes(".quote-form"));
+  if (!el) throw new Error("no page <style>");
+  return el.textContent || "";
+};
+/** What is inside the page's `@media print { … }` (brace-balanced), comments left out. */
 function printCss(): string {
-  const css = styleText();
+  const css = pageStyle();
   const start = css.indexOf("@media print");
   expect(start, "no @media print in the page's <style>").toBeGreaterThanOrEqual(0);
   const open = css.indexOf("{", start);
@@ -547,7 +620,7 @@ function printCss(): string {
   }
   throw new Error("@media print is not closed");
 }
-/** The declarations of the first rule in the print CSS whose selector contains `selector`. */
+/** The declarations of the first rule in the page's print CSS whose selector contains `selector`. */
 function ruleFor(selector: string): string {
   const css = printCss();
   let from = 0;
@@ -563,18 +636,14 @@ function ruleFor(selector: string): string {
 }
 
 describe("the print stylesheet", () => {
-  it("is inside @media print only — the screen's rules for the sheet and its pane are not touched", async () => {
+  it("the page names no sheet of its own any more, and nothing of the paper's inner layout — on screen or on paper", async () => {
     await openNew();
-    // With a customer's name missing the page adds its own print rules (the paper then says it cannot
-    // be printed — quotationRequiredNames); this is about the sheet's stylesheet, so the customer is named.
-    nameTheCustomer();
-    const css = styleText();
-    const outside = css.slice(0, css.indexOf("@media print"));
-    expect(outside).not.toContain("#quote-sheet");
-    expect(outside).not.toContain("#quote-preview-pane");
-    expect(outside).not.toContain("data-fit");
-    // Nothing after the print block either (it is the last thing in the style).
-    expect(css.replace(printCssWithWrapper(), "").includes("#quote-sheet")).toBe(false);
+    const css = pageStyle();
+    for (const gone of ["#quote-sheet", "#quote-header", "#quote-customer-info", "#quote-tbody", "#quote-table", "#quote-footer", "#quote-signatures", "data-fit"]) {
+      expect(css, gone).not.toContain(gone);
+    }
+    // The screen's rules (outside @media print) leave the pane alone.
+    expect(css.slice(0, css.indexOf("@media print"))).not.toContain("#quote-preview-pane");
   });
 
   it("A4 with no page margin, as the accounting papers do", async () => {
@@ -582,85 +651,63 @@ describe("the print stylesheet", () => {
     expect(printCss()).toMatch(/@page\s*\{\s*size:\s*A4;\s*margin:\s*0;?\s*\}/);
   });
 
-  it("hides everything but the sheet by visibility, and nothing fixed or sticky is left over it", async () => {
+  it("the paper is the print root and brings its own stylesheet: A4, everything hidden but the root, the screen scale off, the measuring copy gone", async () => {
+    await openNew();
+    const roots = document.querySelectorAll("[data-print-root]");
+    expect(roots).toHaveLength(1);
+    expect(roots[0]).toBe(sheet());
+    expect(Array.from(sheet().querySelectorAll(":scope > style")).map((x) => x.textContent)).toEqual([PAPER_PRINT_CSS, BILLING_PAPER_CSS]);
+    // What the page used to write for its own sheet is the paper's now.
+    expect(PAPER_PRINT_CSS).toMatch(/body \*\s*\{\s*visibility:\s*hidden\s*!important/);
+    expect(PAPER_PRINT_CSS).toMatch(/\[data-print-root\],\s*\[data-print-root\] \*\s*\{\s*visibility:\s*visible\s*!important/);
+    expect(BILLING_PAPER_CSS).toMatch(/\.billing-paper \[data-fit\]\s*\{[^}]*transform:\s*none\s*!important/);
+    expect(BILLING_PAPER_CSS).toMatch(/\.billing-paper \.bn-measure\s*\{[^}]*display:\s*none\s*!important/);
+  });
+
+  it("the toolbar, the summary bar and the form take no room on paper", async () => {
     await openNew();
     const css = printCss();
-    expect(css).toMatch(/body \*\s*\{[^}]*visibility:\s*hidden\s*!important/);
-    expect(css).toMatch(/#quote-sheet,\s*#quote-sheet \*\s*\{[^}]*visibility:\s*visible\s*!important/);
-    // The toolbar (.no-print: sticky), the summary bar (sticky) and the form take no room on the paper.
     expect(css).toMatch(/\.no-print[^{]*\{[^}]*display:\s*none\s*!important/);
     expect(css).toMatch(/#quote-edit-pane[^{]*\{[^}]*display:\s*none\s*!important/);
+    expect(css).toMatch(/html, body, \.min-h-screen\s*\{[^}]*height:\s*auto\s*!important/);
+    expect(document.querySelector(".no-print")).not.toBeNull();
+    expect(document.getElementById("quote-edit-pane")).not.toBeNull();
   });
 
-  it("puts the sheet at the page's corner, 210 mm wide, with no shadow, border or rounding", async () => {
-    await openNew();
-    const rule = ruleFor("#quote-sheet {");
-    expect(rule).toMatch(/position:\s*absolute\s*!important/);
-    expect(rule).toMatch(/left:\s*0/);
-    expect(rule).toMatch(/top:\s*0/);
-    expect(rule).toMatch(/width:\s*210mm\s*!important/);
-    expect(rule).toMatch(/box-shadow:\s*none\s*!important/);
-    expect(rule).toMatch(/border-radius:\s*0\s*!important/);
-    expect(rule).toMatch(/border-color:\s*transparent\s*!important/);
-    expect(rule).toMatch(/box-decoration-break:\s*clone/);
-    // The sheet is a screen-size box (min-height 297mm): on paper that would push a
-    // one-page quotation onto a blank second page.
-    expect(rule).toMatch(/min-height:\s*0\s*!important/);
-  });
-
-  it("undoes step E's layout: the off-screen pane comes back, the fit-to-width scale goes", async () => {
+  it("undoes step E's layout: the off-screen pane comes back (static, no offsets) so the paper's absolute root is placed against the page", async () => {
     await openNew();
     const pane = ruleFor("#quote-preview-pane {");
     for (const d of [/position:\s*static/, /left:\s*auto/, /top:\s*auto/, /width:\s*auto/, /max-height:\s*none/, /overflow:\s*visible/]) {
       expect(pane).toMatch(d);
     }
     expect(pane.match(/!important/g)?.length).toBeGreaterThanOrEqual(6);
-    const fit = ruleFor('[data-fit="inner"]');
-    expect(fit).toMatch(/transform:\s*none\s*!important/);
-    expect(fit).toMatch(/width:\s*auto\s*!important/);
-    const outer = ruleFor('[data-fit="outer"]');
-    expect(outer).toMatch(/width:\s*auto\s*!important/);
-    expect(outer).toMatch(/height:\s*auto\s*!important/);
   });
 
-  it("repeats the table header on every page and keeps a row, the signatures and the totals whole", async () => {
+  it("one paper, no copy, no blank page after it: one print root, no duplicate, the last sheet breaks no page", async () => {
     await openNew();
-    const css = printCss();
-    expect(css).toMatch(/#quote-sheet thead\s*\{[^}]*display:\s*table-header-group/);
-    expect(css).toMatch(/#quote-tbody tr[^{]*\{[^}]*break-inside:\s*avoid/);
-    expect(css).toMatch(/#quote-signatures[^{]*\{[^}]*break-inside:\s*avoid/);
-    expect(css).toMatch(/#quote-footer[^{]*\{[^}]*break-inside:\s*avoid/);
-    // The signatures stay with the totals …
-    expect(ruleFor("#quote-footer { break-after")).toMatch(/break-after:\s*avoid/);
-    // … but NOT "avoid" on the table: with it Chrome split the totals block in two
-    // (headless print, step G) — the table's end is left to break freely.
-    expect(css).not.toMatch(/#quote-table[^{]*\{[^}]*break-after/);
+    expect(document.querySelectorAll("[data-print-root]")).toHaveLength(1);
+    expect(document.querySelector(".bn-copy-2")).toBeNull();
+    const sheets = Array.from(sheet().querySelectorAll<HTMLElement>('[data-testid="quotation-copy-original"] [data-testid="quotation-sheet"]'));
+    expect(sheets.length).toBeGreaterThanOrEqual(1);
+    expect(sheets.at(-1)!.classList.contains("bn-sheet-last")).toBe(true);
+    expect(BILLING_PAPER_CSS).toContain(".billing-paper .bn-sheet { box-shadow: none; break-after: page; }");
+    expect(BILLING_PAPER_CSS).toContain(".billing-paper .bn-sheet-last { break-after: auto; }");
   });
 
-  it("FitToWidth marks its two wrappers, and the sheet sits inside both", async () => {
+  it("each sheet sits inside FitToWidth's two wrappers, in the pane; the probe keeps its own mark", async () => {
     await openNew();
-    const inner = sheet().parentElement!;
+    const first = sheet().querySelector<HTMLElement>('[data-testid="quotation-copy-original"] [data-testid="quotation-sheet"]')!;
+    const inner = first.parentElement!;
     const outer = inner.parentElement!;
     expect(inner.getAttribute("data-fit")).toBe("inner");
     expect(outer.getAttribute("data-fit")).toBe("outer");
     expect(document.getElementById("quote-preview-pane")!.contains(outer)).toBe(true);
-    // The probe keeps its own mark.
     expect(document.querySelector('[data-fit="probe"]')).not.toBeNull();
   });
 
-  it("the sheet itself got no new class, style or content (the PDF clones it and measures it)", async () => {
+  it("the paper holds nothing of the page's own (the button's words, the toolbar)", async () => {
     await openNew();
-    expect(sheet().className).toBe("bg-white shadow-lg border border-gray-200 rounded-sm mx-auto text-gray-900");
-    for (const id of ["quote-sheet", "quote-tbody", "quote-header", "quote-customer-info", "quote-table", "quote-footer", "quote-signatures"]) {
-      expect(document.getElementById(id), id).not.toBeNull();
-    }
     expect(sheet().textContent).not.toContain("พิมพ์");
+    expect(sheet().querySelector("button, input, textarea")).toBeNull();
   });
 });
-
-/** The whole `@media print { … }` text, for cutting it out of the style. */
-function printCssWithWrapper(): string {
-  const css = styleText();
-  const start = css.indexOf("@media print");
-  return css.slice(start, css.indexOf("{", start) + 1 + printCss().length + 1);
-}

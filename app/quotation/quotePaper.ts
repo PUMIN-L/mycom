@@ -7,7 +7,7 @@
 // dropped "QUOTATION" and the company's English name); "ในนาม …" names the customer's COMPANY — the contact when there is none
 // (the "ไม่มีบริษัท" tick); the withholding is "ไม่หัก" on every row, 0.00 in total. The quotation's own arithmetic
 // (`computeQuoteTotals`, with its `totalsVersion`) prints unchanged.
-import type { SheetPaperProps, SheetPaperRow } from "../accounting/SheetPaper";
+import type { SheetPaperJump, SheetPaperProps, SheetPaperRow } from "../accounting/SheetPaper";
 import type { BillingPaperFigures, PaperRow, PaperTotalsRow } from "../lib/accounting/billingPaperTotals";
 import type { SellerProfile } from "../lib/accounting/types";
 import { formatSlashDate } from "../lib/dateFormat";
@@ -186,5 +186,37 @@ export function quotePaperParts(q: QuoteState): QuotePaperParts {
       { party: `ในนาม ${company || contact || NONE}`, role: "ผู้สั่งซื้อสินค้า" },
       { party: `ในนาม ${COMPANY.name}`, role: "ผู้อนุมัติ" },
     ],
+  };
+}
+
+/** The ruled box's rows: which part of the form makes each (a Map, so a label such as "constructor" finds nothing). */
+const JUMP_BY_LABEL: ReadonlyMap<string, string> = new Map([
+  ["เลขที่", "document"],
+  ["วันที่", "document"],
+  ["เครดิต", "document"],
+  ["ยืนราคา", "document"],
+  ["ผู้ขาย", "seller"],
+  ["โทร.", "seller"],
+  ["อีเมล", "seller"],
+]);
+
+/**
+ * Where a click on each part of the orange paper leads in the editor (the `jump` of SheetPaper; the page's `jumpTo` knows the
+ * targets). The four big regions are fixed; the ruled box is read by each row's LABEL — never by its place, because the
+ * salesperson's โทร. and อีเมล rows come and go — so เลขที่, วันที่, เครดิต and ยืนราคา lead to the document's fields, ผู้ขาย and
+ * the salesperson's phone and e-mail to the seller's, and any other label to nothing. An item's row is keyed by the number the
+ * paper gives it (`i + 1`, as `quotePaperParts` numbers them); an old saved quotation whose items are not a list has none.
+ */
+export function quotePaperJump(q: QuoteState, details: readonly SheetPaperRow[]): SheetPaperJump {
+  const rows: Record<number, string> = {};
+  if (Array.isArray(q.items)) q.items.forEach((item, i) => (rows[i + 1] = `item:${item.id}`));
+  return {
+    buyer: "customer",
+    details: details.map((row) => JUMP_BY_LABEL.get(row.label)),
+    items: "items",
+    rows,
+    totals: "totals",
+    // The note block holds the conditions and the note — both are made in the same place of the form.
+    note: "conditions",
   };
 }

@@ -7,7 +7,7 @@
  * satang through `Math.round(round2(x) * 100)`, the same rounding the stored totals use.
  */
 import { describe, it, expect } from "vitest";
-import { quotePaperParts } from "@/app/quotation/quotePaper";
+import { quotePaperParts, quotePaperJump } from "@/app/quotation/quotePaper";
 import { COMPANY } from "@/app/quotation/quoteCompany";
 import type { QuoteItem, QuoteState } from "@/app/quotation/quoteTypes";
 import { computeQuoteTotals, round2 } from "@/app/lib/quotationTotals";
@@ -480,5 +480,84 @@ describe("quotePaperParts — Thai only, and it never changes the quotation", ()
     const before = JSON.stringify(q);
     quotePaperParts(q);
     expect(JSON.stringify(q)).toBe(before);
+  });
+});
+
+describe("quotePaperJump — where a click on each part of the paper leads", () => {
+  const jumpOf = (q: QuoteState) => quotePaperJump(q, quotePaperParts(q).details);
+
+  it("the four fixed regions: the customer's block, the items' table head, the totals and หมายเหตุ", () => {
+    const j = jumpOf(quote());
+    expect(j.buyer).toBe("customer");
+    expect(j.items).toBe("items");
+    expect(j.totals).toBe("totals");
+    // The note block holds the conditions AND the note: both lead to the conditions.
+    expect(j.note).toBe("conditions");
+  });
+
+  it("the ruled box by the row's LABEL: เลขที่ · วันที่ · เครดิต · ยืนราคา → document; ผู้ขาย · โทร. · อีเมล → seller", () => {
+    const q = quote();
+    const details = quotePaperParts(q).details;
+    expect(details.map((r) => r.label)).toEqual(["เลขที่", "วันที่", "เครดิต", "ยืนราคา", "ผู้ขาย", "โทร.", "อีเมล"]);
+    expect(quotePaperJump(q, details).details).toEqual(["document", "document", "document", "document", "seller", "seller", "seller"]);
+  });
+
+  it("without the salesperson's phone and e-mail rows the list is just as long as the box", () => {
+    const q = quote({ sellerPhone: "", sellerEmail: "" });
+    const details = quotePaperParts(q).details;
+    expect(details).toHaveLength(5);
+    expect(quotePaperJump(q, details).details).toEqual(["document", "document", "document", "document", "seller"]);
+  });
+
+  it("only the phone, or only the e-mail: each still leads to the seller", () => {
+    const onlyPhone = quote({ sellerEmail: "" });
+    expect(quotePaperJump(onlyPhone, quotePaperParts(onlyPhone).details).details?.slice(4)).toEqual(["seller", "seller"]);
+    const onlyMail = quote({ sellerPhone: "" });
+    expect(quotePaperJump(onlyMail, quotePaperParts(onlyMail).details).details?.slice(4)).toEqual(["seller", "seller"]);
+  });
+
+  it("the mapping reads the LABEL, not the place: a box in another order, and an unknown label leads nowhere", () => {
+    const details = [
+      { label: "ผู้ขาย", value: "ก" },
+      { label: "เลขที่", value: "QT1" },
+      { label: "อย่างอื่น", value: "x" },
+      { label: "ยืนราคา", value: "30 วัน" },
+    ];
+    expect(quotePaperJump(quote(), details).details).toEqual(["seller", "document", undefined, "document"]);
+    // A label that is the name of something every object has still leads nowhere.
+    expect(quotePaperJump(quote(), [{ label: "constructor", value: "x" }, { label: "toString", value: "y" }]).details).toEqual([undefined, undefined]);
+  });
+
+  it("an empty box gives an empty list", () => {
+    expect(quotePaperJump(quote(), []).details).toEqual([]);
+  });
+
+  it("the items: row number i + 1 → item:<id>, in the order of the quotation", () => {
+    const j = jumpOf(quote({ items: [item({ id: "a" }), item({ id: "b" }), item({ id: "c" })] }));
+    expect(j.rows).toEqual({ 1: "item:a", 2: "item:b", 3: "item:c" });
+  });
+
+  it("the keys are the very numbers the paper gives its rows (quotePaperParts numbers them 1..n)", () => {
+    const q = quote({ items: [item({ id: "x" }), item({ id: "y" })] });
+    const numbers = quotePaperParts(q).figures.groups[0].rows.map((r) => r.number);
+    expect(Object.keys(quotePaperJump(q, quotePaperParts(q).details).rows ?? {}).map(Number)).toEqual(numbers);
+  });
+
+  it("no items, or an items list that is not a list (an old saved quotation): no rows", () => {
+    expect(jumpOf(quote({ items: [] })).rows).toEqual({});
+    const old = quote();
+    delete (old as { items?: unknown }).items;
+    expect(jumpOf(old).rows).toEqual({});
+    const odd = quote();
+    (odd as { items: unknown }).items = "nothing";
+    expect(jumpOf(odd).rows).toEqual({});
+  });
+
+  it("leaves the quotation and the box it was given exactly as they were", () => {
+    const q = quote({ items: NICE_ITEMS });
+    const details = quotePaperParts(q).details;
+    const before = JSON.stringify([q, details]);
+    quotePaperJump(q, details);
+    expect(JSON.stringify([q, details])).toBe(before);
   });
 });

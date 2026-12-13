@@ -27,7 +27,6 @@ import ConfirmDialog from "../components/ConfirmDialog";
 import ImageDeleteConfirmDialog, { type OrphanedImage } from "../components/ImageDeleteConfirmDialog";
 import DatePicker from "../components/DatePicker";
 import { uploadFormData } from "../lib/uploadClient";
-import { bahtText } from "../lib/bahtText";
 import { retentionLabel } from "../lib/quotationRetention";
 import {
   LEGACY_DRAFT_KEY,
@@ -43,7 +42,8 @@ import { missingPartyNames, quoteProblems, type QuoteProblem } from "./quoteChec
 import QuoteSummaryBar from "./QuoteSummaryBar";
 import CustomerCard from "./CustomerCard";
 import PartyRequiredDialog, { type MissingParty } from "./PartyRequiredDialog";
-import FitToWidth from "./FitToWidth";
+import QuotationPaper, { type QuotationPaperHandle } from "./QuotationPaper";
+import { paperToPdf } from "./paperPdf";
 import SectionHeading, { SectionBadge } from "./SectionHeading";
 import {
   CHIP_BUTTON,
@@ -76,20 +76,20 @@ import { PRESET_CONDITIONS, presetChoices } from "./conditionPresets";
 import { useConditionHistory } from "./useConditionHistory";
 import { quoteFileBase } from "./quoteFileName";
 import type { QuoteItem, QuoteState } from "./quoteTypes";
-import { COMPANY } from "./quoteCompany";
-import { formatPhone } from "./formatPhone";
 import { withCreditDays } from "./creditDays";
 import { usePrintFileTitle } from "../accounting/usePrintFileTitle";
 
 // ── ใบเสนอราคา (Quotation builder) ──────────────────────────────────────────
-// Admin-only tool: fill the form on the left, see a live A4 sheet on the right,
-// then "ดาวน์โหลด PDF" renders ONLY the sheet to a PDF in the browser (no
+// Admin-only tool: fill the form on the left, see the live A4 paper on the right
+// (QuotationPaper — the owner's orange FlowAccount sample, step 4.3), then
+// "ดาวน์โหลด PDF" renders ONLY the paper to a PDF in the browser (paperPdf.ts; no
 // server-side PDF dependencies — heavy PDF/DOM libs have already broken this
 // app on Vercel once). An unsaved document is kept as a draft in the browser
 // (quoteDraft.ts) and offered back when the page is opened again.
 
 // The seller's identity (COMPANY), what a quotation is (QuoteItem, QuoteState) and
 // the phone's format live in their own modules, so the orange paper can use them too.
+// What the paper prints is `quotePaperParts` (quotePaper.ts) — the page draws none of it.
 
 interface ProductItem {
   id: string;
@@ -560,6 +560,9 @@ export default function QuotationPage() {
   // the reset too.
   const companyDefaultsRef = useRef<Partial<CompanyFields> | null>(null);
   const savingRef = useRef(false);
+  // The orange paper on the right: the print button and the image PDF ask it to be ready (the font and the item pictures in,
+  // the sheets dealt) before they use it.
+  const paperRef = useRef<QuotationPaperHandle>(null);
 
   // Conditions of earlier saved quotations (this admin, this browser), for the
   // chips above the condition cards (useConditionHistory.ts). The three
@@ -590,10 +593,10 @@ export default function QuotationPage() {
   // request so asking for the same field twice still scrolls and focuses.
   // `section` is where to scroll if the field itself is not there.
   const [focusRequest, setFocusRequest] = useState<{ id: string; section: string } | null>(null);
-  // Below xl (1280px) the form and the sheet do not fit side by side: one shows
+  // Below xl (1280px) the form and the paper do not fit side by side: one shows
   // at a time, picked by the tabs in the toolbar. Only CSS classes hide the other
-  // (the sheet is never display:none — the PDF measures it), so at xl and up this
-  // changes nothing. UI only, never saved.
+  // (the paper is never display:none — it measures its own hidden copy to cut
+  // its sheets), so at xl and up this changes nothing. UI only, never saved.
   const [view, setView] = useState<"edit" | "preview">("edit");
   // The page's scroll position in each view, and the one to go back to: hiding
   // the form shrinks the page, so without this "แก้ไข" would reopen at the top of
@@ -1453,7 +1456,6 @@ export default function QuotationPage() {
     lineDiscountTotal,
     afterLineDiscounts,
     discountValue,
-    afterDiscount,
     vat,
     grandTotal,
   } = computeQuoteTotals(q);
@@ -1469,10 +1471,8 @@ export default function QuotationPage() {
   // next time a name goes missing.
   if (showPartyDialog && (isViewOnly || missingParty.length === 0)) setShowPartyDialog(false);
 
-  // Does ANY line actually carry a discount? Drives the whole printed layout:
-  // false (every quotation saved before this feature, and every new one where
-  // the field is left alone) renders the sheet EXACTLY as it rendered before
-  // per-line discounts existed — same six columns, same totals rows.
+  // Does ANY line actually carry a discount? The hint under the bill discount
+  // says what it comes off (the paper's own figures are quotePaperParts').
   const hasLineDiscounts = lineDiscountTotal > 0;
 
   // Duplicate doc-number guard: is this docNo already used by a DIFFERENT saved
@@ -1489,151 +1489,19 @@ export default function QuotationPage() {
   // and the print dialog's "Save as PDF" suggests the same (usePrintFileTitle below).
   const fileBase = quoteFileBase(q);
 
-  // Render the A4 sheet to a real .pdf file and download it (no print dialog).
-  // Libraries are dynamically imported so they only load on click and never run
-  // on the server. html2canvas-pro (vs html2canvas) supports Tailwind v4's oklch
-  // colors. The sheet is rasterized, then sliced across A4 pages if it's tall.
+  // Render the orange paper to a real .pdf file and download it (no print dialog).
+  // Libraries are dynamically imported (paperPdf.ts) so they only load on click and
+  // never run on the server. The paper has already cut itself into fixed A4 sheets
+  // — it measures its own parts in the real layout — so the PDF is one image page
+  // per sheet of the original, exactly where the paper cuts; this page paginates
+  // nothing by hand. prepareForPrint first: the font and the item pictures in, the
+  // sheets dealt (it returns at once when that is already so).
   async function generatePdf() {
-    const originalSheet = document.getElementById("quote-sheet");
-    if (!originalSheet) return;
-    
-    // We dynamically import libraries as they shouldn't run on the server.
-    const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
-      import("html2canvas-pro"),
-      import("jspdf"),
-    ]);
-
-    // Create an offscreen container to hold the paginated sheets
-    const container = document.createElement("div");
-    container.style.position = "absolute";
-    container.style.left = "-9999px";
-    container.style.top = "0";
-    container.style.width = originalSheet.style.width; 
-    document.body.appendChild(container);
-
-    const A4_HEIGHT_PX = originalSheet.offsetWidth * (297 / 210);
-    // Padding logic: keep a bit of space at the bottom (e.g., 14mm)
-    const paddingBottomPx = originalSheet.offsetWidth * (14 / 210);
-    const PAGE_MAX_HEIGHT = A4_HEIGHT_PX - paddingBottomPx;
-
-    const tbody = document.getElementById("quote-tbody");
-    const rows = Array.from(tbody?.querySelectorAll("tr") || []);
-    const rowHeights = rows.map((r) => (r as HTMLElement).offsetHeight);
-
-    const headerHeightFirstPage = document.getElementById("quote-header")?.offsetHeight || 0;
-    const customerInfoHeight = document.getElementById("quote-customer-info")?.offsetHeight || 0;
-    const headerHeightSubsequentPages = headerHeightFirstPage - customerInfoHeight;
-
-    const tableHeaderHeight = document.getElementById("quote-table")?.querySelector("thead")?.offsetHeight || 0;
-    const footerHeight = document.getElementById("quote-footer")?.offsetHeight || 0;
-    const signaturesHeight = document.getElementById("quote-signatures")?.offsetHeight || 0;
-    const extraFooterHeight = footerHeight + signaturesHeight + 80; // 80px extra margin/padding approximation
-
-    const pages: HTMLElement[] = [];
-    
-    // Helper to hide footer elements from a specific cloned page
-    const hideFooter = (clone: HTMLElement) => {
-      const f = clone.querySelector("#quote-footer") as HTMLElement;
-      const s = clone.querySelector("#quote-signatures") as HTMLElement;
-      if (f) f.style.display = "none";
-      if (s) s.style.display = "none";
-    };
-
-    const hideCustomerInfo = (clone: HTMLElement) => {
-      const c = clone.querySelector("#quote-customer-info") as HTMLElement;
-      if (c) c.style.display = "none";
-    };
-
-    let currentClone = originalSheet.cloneNode(true) as HTMLElement;
-    currentClone.style.height = "297mm";
-    currentClone.style.minHeight = "297mm";
-    currentClone.style.overflow = "hidden";
-    currentClone.style.backgroundColor = "white";
-    currentClone.id = "";
-    
-    let currentTbody = currentClone.querySelector("#quote-tbody") as HTMLElement;
-    currentTbody.innerHTML = ""; // Clear for row-by-row insertion
-    
-    // 12mm top padding approximation
-    const paddingTopPx = originalSheet.offsetWidth * (12 / 210);
-    let currentHeight = headerHeightFirstPage + tableHeaderHeight + paddingTopPx;
-
-    let i = 0;
-    while (i < rows.length) {
-      const rh = rowHeights[i];
-      if (currentHeight + rh > PAGE_MAX_HEIGHT && currentTbody.children.length > 0) {
-        // Break page
-        hideFooter(currentClone);
-        pages.push(currentClone);
-        
-        currentClone = originalSheet.cloneNode(true) as HTMLElement;
-        currentClone.style.height = "297mm";
-        currentClone.style.minHeight = "297mm";
-        currentClone.style.overflow = "hidden";
-        currentClone.style.backgroundColor = "white";
-        currentClone.id = "";
-        hideCustomerInfo(currentClone);
-        currentTbody = currentClone.querySelector("#quote-tbody") as HTMLElement;
-        currentTbody.innerHTML = "";
-        currentHeight = headerHeightSubsequentPages + tableHeaderHeight + paddingTopPx;
-      } else {
-        currentTbody.appendChild(rows[i].cloneNode(true));
-        currentHeight += rh;
-        i++;
-      }
-    }
-
-    // Check if footer fits on the last page
-    if (currentHeight + extraFooterHeight > PAGE_MAX_HEIGHT && currentTbody.children.length > 0) {
-      hideFooter(currentClone);
-      pages.push(currentClone);
-      
-      currentClone = originalSheet.cloneNode(true) as HTMLElement;
-      currentClone.style.height = "297mm";
-      currentClone.style.minHeight = "297mm";
-      currentClone.style.overflow = "hidden";
-      currentClone.style.backgroundColor = "white";
-      currentClone.id = "";
-      hideCustomerInfo(currentClone);
-      currentTbody = currentClone.querySelector("#quote-tbody") as HTMLElement;
-      currentTbody.innerHTML = "";
-      pages.push(currentClone);
-    } else {
-      pages.push(currentClone);
-    }
-
-    // Add page numbers if > 1 page
-    if (pages.length > 1) {
-      pages.forEach((page, idx) => {
-        const topRightDiv = page.querySelector(".text-right.shrink-0");
-        if (topRightDiv) {
-          const pageNum = document.createElement("div");
-          pageNum.className = "text-[11px] text-gray-500 mt-2 font-bold text-right";
-          pageNum.innerText = `หน้า ${idx + 1}/${pages.length}`;
-          topRightDiv.appendChild(pageNum);
-        }
-      });
-    }
-
-    for (const p of pages) container.appendChild(p);
-
-    const pdf = new jsPDF({ unit: "mm", format: "a4", orientation: "portrait" });
-    const pageW = pdf.internal.pageSize.getWidth();
-    const pageH = pdf.internal.pageSize.getHeight();
-
-    for (let pIdx = 0; pIdx < pages.length; pIdx++) {
-      const canvas = await html2canvas(pages[pIdx], {
-        scale: 2, // sharper text/images
-        useCORS: true,
-        backgroundColor: "#ffffff",
-      });
-      const imgData = canvas.toDataURL("image/jpeg", 0.95);
-      if (pIdx > 0) pdf.addPage();
-      pdf.addImage(imgData, "JPEG", 0, 0, pageW, pageH);
-    }
-
+    const paper = document.querySelector<HTMLElement>('#quote-paper [data-testid="quotation-paper"]');
+    if (!paper) throw new Error("The quotation paper is not on the page.");
+    await paperRef.current?.prepareForPrint();
+    const pdf = await paperToPdf(paper);
     pdf.save(`${fileBase}.pdf`);
-    document.body.removeChild(container);
   }
 
   // ── Excel — a single styled sheet laid out like the printed document
@@ -1770,10 +1638,10 @@ export default function QuotationPage() {
     jumpTo(p.target, lineBox);
   }
 
-  /** A click anywhere on the sheet (edit mode): the nearest region marked
+  /** A click anywhere on the paper (edit mode): the nearest region marked
    *  `data-jump` says where to go. */
   function onSheetClick(e: { target: EventTarget }) {
-    // Selecting text on the sheet to copy it ends in a click as well.
+    // Selecting text on the paper to copy it ends in a click as well.
     if (window.getSelection()?.toString()) return;
     const target = (e.target as Element).closest("[data-jump]")?.getAttribute("data-jump");
     if (!target) return;
@@ -1840,16 +1708,27 @@ export default function QuotationPage() {
   const markPrintTitle = usePrintFileTitle(fileBase);
 
   // ── Print → (while editing) save first → the browser's print dialog ────────
-  // The image PDF below is a picture of the sheet; this is the sheet itself, so
-  // the text stays sharp and copyable. The print stylesheet (the <style> below)
-  // shows nothing but the sheet. Printing is not a throw-away download, so there
-  // is no keep-or-delete question after it.
+  // The image PDF below is a picture of the paper; this is the paper itself, so
+  // the text stays sharp and copyable. The paper is the print root (its own
+  // stylesheet, PAPER_PRINT_CSS, shows nothing but it); this page only adds the
+  // layout the paper cannot know (the <style> below). Printing is not a
+  // throw-away download, so there is no keep-or-delete question after it.
+
+  /** The browser's print dialog — once the paper has cut itself into the sheets that will print: the font and the item
+   *  pictures in, the parts measured (usually already so, and then it is synchronous). The title carries the file name first
+   *  (some browsers read it before `beforeprint` has run). */
+  function printPaper() {
+    markPrintTitle();
+    const ready = paperRef.current?.prepareForPrint();
+    if (ready) void ready.then(() => window.print(), () => window.print());
+    else window.print();
+  }
+
   async function handlePrint() {
     if (printing || generating || savingRef.current) return;
     // Viewing a saved quotation: print what is on screen, save nothing.
     if (isViewOnly) {
-      markPrintTitle(); // some browsers read the title before `beforeprint` has run
-      window.print();
+      printPaper();
       return;
     }
     // The front half of handleDownload — the same guards.
@@ -1876,8 +1755,7 @@ export default function QuotationPage() {
       showToast("บันทึกใบเสนอราคาไม่สำเร็จ จึงยังไม่ได้พิมพ์ กรุณาลองใหม่", "error");
     }
     if (result !== "saved") return;
-    markPrintTitle();
-    window.print();
+    printPaper();
   }
 
   // ── Download → save record → generate PDF → ask keep/delete ───────────────
@@ -2319,7 +2197,7 @@ export default function QuotationPage() {
           -moz-appearance: textfield;
           appearance: textfield;
         }
-        /* The regions of the sheet that a click jumps from (edit mode). Only
+        /* The regions of the paper that a click jumps from (edit mode). Only
            under the live wrapper: the PDF's clones live in <body>, outside it,
            so they never carry the hint. */
         .quote-preview-live [data-jump] {
@@ -2330,59 +2208,43 @@ export default function QuotationPage() {
           outline-offset: 2px;
         }
 
-        /* "พิมพ์ / PDF คมชัด": only the sheet prints (the way the accounting
-           papers do — paperPrint.ts). The page has no margin of its own: the
-           sheet brings its 12 mm / 14 mm inside itself, and box-decoration-break
-           repeats that on every page a long one runs to.
-           A browser prints with the PAGE's width, so below xl the layout of step
-           E (the off-screen pane, the scale of FitToWidth) is what applies even
-           on a wide screen — it is all taken off again here. */
+        /* "พิมพ์ / PDF คมชัด": only the paper prints. The paper is the print
+           root and brings its own stylesheet (PAPER_PRINT_CSS: A4, no margin,
+           everything hidden but the root, the root at the corner of the page;
+           BILLING_PAPER_CSS: the screen scale taken off the sheets, the
+           measuring copy gone, a page break after every sheet but the last).
+           What is left here is the page's own layout, which the paper cannot
+           know. */
         @media print {
           @page { size: A4; margin: 0; }
           html, body, .min-h-screen { height: auto !important; min-height: 0 !important; background: #fff !important; }
-          body * { visibility: hidden !important; }
-          #quote-sheet, #quote-sheet * { visibility: visible !important; }
-          /* Nothing but the sheet takes room (the toolbar and the summary bar are
+          /* Nothing but the paper takes room (the toolbar and the summary bar are
              sticky: on every page they would sit over it). */
           .no-print, #quote-edit-pane { display: none !important; }
+          /* Below xl the pane is fixed and off-screen in the edit view (and
+             sticky at xl): the paper's absolute root must not be placed against it. */
           #quote-preview-pane {
             position: static !important; left: auto !important; top: auto !important;
             width: auto !important; max-height: none !important; overflow: visible !important;
           }
-          [data-fit="outer"], [data-fit="inner"] {
-            transform: none !important; width: auto !important; height: auto !important;
-          }
-          #quote-sheet {
-            position: absolute !important; left: 0 !important; top: 0 !important; margin: 0 !important;
-            width: 210mm !important; min-height: 0 !important;
-            box-shadow: none !important; border-color: transparent !important; border-radius: 0 !important;
-            -webkit-box-decoration-break: clone; box-decoration-break: clone;
-            -webkit-print-color-adjust: exact; print-color-adjust: exact;
-          }
-          #quote-sheet thead { display: table-header-group; }
-          #quote-header, #quote-customer-info, #quote-tbody tr, #quote-footer, #quote-signatures {
-            break-inside: avoid; page-break-inside: avoid;
-          }
-          /* The signatures stay with the totals. NOT the same for the table: with
-             break-after:avoid on #quote-table Chrome split the totals block in two
-             (checked in a headless print) — a last page of nothing but totals is the
-             lesser evil. */
-          #quote-footer { break-after: avoid; }
         }
       `}</style>
 
       {/* Plain Ctrl+P cannot be stopped, so with the customer's or the company's
-          name empty the PAPER says so instead of the sheet. Rendered — with its
-          own @media print rules — ONLY in that state, and never while viewing a
-          saved quotation. On screen it is `hidden` and the sheet is never
-          touched (the PDF measures it); on paper the sheet is display:none and
-          this shows, at the top of the page with a margin of its own (the page
-          has none). Outside #quote-sheet, #quote-edit-pane and every .no-print. */}
+          name empty the PAPER says so instead of the quotation. Rendered — with
+          its own @media print rules — ONLY in that state, and never while
+          viewing a saved quotation. On screen it is `hidden` and the pane is
+          never touched: it must stay laid out, because the paper measures its
+          own hidden copy to cut its sheets and a box with no layout measures
+          nothing. On paper the pane (the quotation paper with it) is
+          display:none and this shows, at the top of the page with a margin of
+          its own (the page has none). Outside #quote-preview-pane,
+          #quote-edit-pane and every .no-print. */}
       {!isViewOnly && missingParty.length > 0 && (
         <>
           <style>{`
             @media print {
-              #quote-sheet { display: none !important; }
+              #quote-preview-pane { display: none !important; }
               #quote-print-blocked, #quote-print-blocked * { visibility: visible !important; }
               #quote-print-blocked { display: block !important; margin: 24mm 20mm !important; }
             }
@@ -2625,8 +2487,9 @@ export default function QuotationPage() {
                 <label htmlFor="quote-date" className={LABEL}>วันที่ (Date)</label>
                 {/* The shared date picker (yyyy-mm-dd, Thai months) — the
                     browser's own date box showed "11/03/2026" (month first,
-                    from the browser's language) beside a sheet reading
-                    "3 พ.ย. 2569". The sheet's reading is repeated under it. */}
+                    from the browser's language) beside a paper reading
+                    "3 พ.ย. 2569". The paper's own date is dd/mm/yyyy; the Thai
+                    reading is repeated under the box. */}
                 <DatePicker
                   id="quote-date"
                   selected={parseIsoDate(q.docDate)}
@@ -3184,7 +3047,7 @@ export default function QuotationPage() {
 
           {/* The money as it stands, and what is still lacking. Outside the
               fieldset: it edits nothing, and its figures stay in view while a
-              draft waits to be answered. Not inside #quote-sheet. */}
+              draft waits to be answered. Not inside the paper. */}
           <QuoteSummaryBar
             fmt={fmt}
             subtotal={subtotal}
@@ -3198,11 +3061,12 @@ export default function QuotationPage() {
         </div>
         )}
 
-        {/* ══ RIGHT: A4 sheet (what gets printed) ══
+        {/* ══ RIGHT: the orange paper (what gets printed) ══
             Below xl, in the แก้ไข view, it is moved off-screen and made invisible
-            — NEVER display:none: the PDF measures this sheet (its width, its
-            rows' heights), and a box that is not laid out measures 0. Invisible
-            also takes it out of the tab order and the screen reader's reading. */}
+            — NEVER display:none: the paper measures its own hidden copy (its
+            width, its rows' heights) to cut its sheets, and a box that is not
+            laid out measures 0. Invisible also takes it out of the tab order and
+            the screen reader's reading. */}
         <div
           id="quote-preview-pane"
           className={`overflow-x-auto rounded-sm ${
@@ -3213,276 +3077,13 @@ export default function QuotationPage() {
                 }`
           }`}
         >
-          {/* The sheet is scaled to the column by this wrapper (never itself);
-              the click-to-jump and its hover hint are edit mode only. */}
-          <FitToWidth className={isViewOnly ? "" : "quote-preview-live"} onClick={isViewOnly ? undefined : onSheetClick}>
-          <div
-            id="quote-sheet"
-            className="bg-white shadow-lg border border-gray-200 rounded-sm mx-auto text-gray-900"
-            style={{ width: "210mm", minHeight: "297mm", padding: "12mm 14mm", fontSize: "13px", lineHeight: 1.55 }}
-          >
-            {/* Header */}
-            <div id="quote-header">
-              <div className="flex justify-between items-start gap-4 pb-3 border-b-2 border-gray-800">
-                <div className="flex items-start gap-3">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src="/images/profin-logo-3.png"
-                    alt="Profin Lab Scale"
-                    className="shrink-0 object-contain"
-                    style={{ width: "11mm", height: "auto" }}
-                  />
-                  <div>
-                    <div className="text-lg font-bold">{COMPANY.name}</div>
-                    <div className="text-xs text-gray-600">{COMPANY.nameEn}</div>
-                    <div className="text-xs mt-1 max-w-[95mm] whitespace-pre-line">{COMPANY.address}</div>
-                    <div className="text-xs mt-0.5">
-                      {q.companyPhone && <>โทร {q.companyPhone} </>}
-                      {q.companyEmail && <>อีเมล {q.companyEmail}</>}
-                    </div>
-                    {q.companyTaxId && (
-                      <div className="text-xs">เลขประจำตัวผู้เสียภาษี {q.companyTaxId}</div>
-                    )}
-                  </div>
-                </div>
-                <div className="text-right shrink-0">
-                  <div className="text-2xl font-bold tracking-wide">ใบเสนอราคา</div>
-                  <div className="text-sm text-gray-500 tracking-widest">QUOTATION</div>
-                </div>
-              </div>
-
-              {/* Doc info + customer */}
-              <div id="quote-customer-info" className="flex justify-between gap-6 mt-3 text-[12.5px]">
-                <div className="flex-1" data-jump="customer">
-                  <div className="font-bold text-gray-700 mb-1">เรียน (To)</div>
-                  <div className="font-semibold">{q.customerContact || "-"}</div>
-                  {q.customerCompany && <div>{q.customerCompany}</div>}
-                  {q.customerAddress && <div className="whitespace-pre-line text-gray-700">{q.customerAddress}</div>}
-                  {q.customerPhone && <div className="text-gray-700">โทร {formatPhone(q.customerPhone)}</div>}
-                  {q.customerEmail && <div className="text-gray-700 break-all">อีเมล {q.customerEmail}</div>}
-                </div>
-                <table className="shrink-0 self-start text-[12.5px]">
-                  <tbody>
-                    <tr data-jump="document">
-                      <td className="pr-3 py-0.5 font-bold text-gray-700 text-right">เลขที่ (No.)</td>
-                      <td className="py-0.5 text-right">{q.docNo || "-"}</td>
-                    </tr>
-                    <tr data-jump="document">
-                      <td className="pr-3 py-0.5 font-bold text-gray-700 text-right">วันที่ (Date)</td>
-                      <td className="py-0.5 text-right">{thaiDate(q.docDate)}</td>
-                    </tr>
-                    <tr data-jump="document">
-                      <td className="pr-3 py-0.5 font-bold text-gray-700 text-right">ยืนราคา (Valid)</td>
-                      <td className="py-0.5 text-right">{q.validDays} วัน</td>
-                    </tr>
-                    <tr data-jump="seller">
-                      <td className="pr-3 py-0.5 font-bold text-gray-700 align-top text-right">พนักงานขาย</td>
-                      <td className="py-0.5 text-right">
-                        <div className="text-gray-900">{q.sellerName || "-"}</div>
-                      </td>
-                    </tr>
-                    {(q.sellerPhone || q.sellerEmail) && (
-                      <tr data-jump="seller">
-                        <td colSpan={2} className="py-0.5 text-right">
-                          <div className="text-[11.5px] text-gray-500 mt-0.5 flex flex-col items-end">
-                            {q.sellerPhone && <div>โทร: {formatPhone(q.sellerPhone)}</div>}
-                            {q.sellerEmail && <div className="break-all text-right">อีเมล: {q.sellerEmail}</div>}
-                          </div>
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-            {/* Items table */}
-            <table id="quote-table" className="w-full mt-4 border-collapse text-[12.5px]">
-              <thead>
-                <tr className="bg-gray-800 text-white">
-                  <th className="border border-gray-800 px-2 py-1.5 w-[8mm]">ลำดับ</th>
-                  <th className="border border-gray-800 px-2 py-1.5 text-left">รายการ</th>
-                  <th className="border border-gray-800 px-2 py-1.5 w-[14mm]">จำนวน</th>
-                  <th className="border border-gray-800 px-2 py-1.5 w-[14mm]">หน่วย</th>
-                  <th className="border border-gray-800 px-2 py-1.5 w-[24mm]">ราคา/หน่วย</th>
-                  {/* The discount column exists ONLY when a line actually
-                      carries one, so an old quotation prints the identical
-                      six-column table it always did (task 7). */}
-                  {hasLineDiscounts && (
-                    <th className="border border-gray-800 px-2 py-1.5 w-[22mm]">ส่วนลด</th>
-                  )}
-                  <th className="border border-gray-800 px-2 py-1.5 w-[26mm]">จำนวนเงิน (บาท)</th>
-                </tr>
-              </thead>
-              <tbody id="quote-tbody">
-                {q.items.length === 0 && (
-                  <tr data-jump="items">
-                    <td colSpan={hasLineDiscounts ? 7 : 6} className="border border-gray-300 px-2 py-6 text-center text-gray-400">
-                      — ยังไม่มีรายการสินค้า —
-                    </td>
-                  </tr>
-                )}
-                {q.items.map((it, idx) => (
-                  <tr key={it.id} className="align-top" data-item-id={it.id} data-jump={`item:${it.id}`}>
-                    <td className="border border-gray-300 px-2 py-1.5 text-center">{idx + 1}</td>
-                    <td className="border border-gray-300 px-2 py-1.5">
-                      <div className="font-semibold">{it.name || "-"}</div>
-                      {it.description && (
-                        <div className="mt-1 text-gray-600 whitespace-pre-line text-[11.5px]">{it.description}</div>
-                      )}
-                      {/* Image sits below the description, only when one was added */}
-                      {it.imageUrl && (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img src={it.imageUrl} alt="" className="mt-1.5 object-contain" style={{ maxWidth: "40mm", maxHeight: "32mm" }} />
-                      )}
-                    </td>
-                    <td className="border border-gray-300 px-2 py-1.5 text-center">{it.qty}</td>
-                    <td className="border border-gray-300 px-2 py-1.5 text-center">{it.unit}</td>
-                    <td className="border border-gray-300 px-2 py-1.5 text-right">{fmt(it.unitPrice)}</td>
-                    {hasLineDiscounts && (
-                      <td className="border border-gray-300 px-2 py-1.5 text-right">
-                        {(lines[idx]?.discountValue ?? 0) > 0 ? (
-                          <>
-                            -{fmt(lines[idx].discountValue)}
-                            {it.discountType === "percent" && (
-                              <div className="text-[11px] text-gray-500">({it.discount}%)</div>
-                            )}
-                          </>
-                        ) : (
-                          "-"
-                        )}
-                      </td>
-                    )}
-                    {/* With no line discounts this is the exact expression the
-                        sheet has always printed; with them it prints the net,
-                        which is what the discount column and the totals below
-                        add up to. */}
-                    <td className="border border-gray-300 px-2 py-1.5 text-right">
-                      {fmt(hasLineDiscounts ? lines[idx].netAmount : lines[idx]?.amount ?? 0)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-
-            {/* Totals */}
-            <div id="quote-footer" className="flex justify-between gap-6 mt-3">
-              <div className="flex-1 text-[12px]">
-                {/* Only when a condition has something to print — a bare
-                    heading on the customer's copy reads as if terms went missing. */}
-                {(q.conditions || []).some((cond) => cond.label || cond.value) && (
-                  <div className="space-y-0.5 text-gray-700" data-jump="conditions">
-                    <div className="font-bold text-gray-800">เงื่อนไข</div>
-                    {(q.conditions || []).map((cond) => (
-                      (cond.label || cond.value) ? (
-                        <div key={cond.id} className="whitespace-pre-line">
-                          • {cond.label}{cond.label && cond.value ? ': ' : ''}{cond.value}
-                        </div>
-                      ) : null
-                    ))}
-                  </div>
-                )}
-                {q.note && (
-                  <div className="mt-3 space-y-0.5 text-gray-700" data-jump="conditions">
-                    <div className="font-bold text-gray-800">หมายเหตุ</div>
-                    <div className="whitespace-pre-line">{q.note}</div>
-                  </div>
-                )}
-              </div>
-              <table className="shrink-0 self-start w-[70mm] text-[12.5px]" data-jump="totals">
-                <tbody>
-                  {/* Without line discounts: the single "รวมเป็นเงิน" row the
-                      sheet has always had. With them: the gross first, the
-                      line discounts taken off, and "รวมเป็นเงิน" left equal to
-                      the SUM OF THE PRINTED LINE AMOUNTS — so the customer can
-                      still add the column up and land on it. */}
-                  {hasLineDiscounts ? (
-                    <>
-                      <tr>
-                        <td className="py-1 pr-2">รวมราคาก่อนหักส่วนลด</td>
-                        <td className="py-1 text-right">{fmt(subtotal)}</td>
-                      </tr>
-                      <tr>
-                        <td className="py-1 pr-2">ส่วนลดรายรายการ</td>
-                        <td className="py-1 text-right">-{fmt(lineDiscountTotal)}</td>
-                      </tr>
-                      <tr>
-                        <td className="py-1 pr-2">รวมเป็นเงิน</td>
-                        <td className="py-1 text-right">{fmt(afterLineDiscounts)}</td>
-                      </tr>
-                    </>
-                  ) : (
-                    <tr>
-                      <td className="py-1 pr-2">รวมเป็นเงิน</td>
-                      <td className="py-1 text-right">{fmt(subtotal)}</td>
-                    </tr>
-                  )}
-                  {discountValue > 0 && (
-                    <>
-                      <tr>
-                        <td className="py-1 pr-2">
-                          {/* "ท้ายใบ" only when there are line discounts to
-                              tell it apart from — otherwise the old wording. */}
-                          {hasLineDiscounts ? "ส่วนลดท้ายใบ" : "ส่วนลด"}
-                          {q.discountType === "percent" ? ` ${q.discount}%` : ""}
-                        </td>
-                        <td className="py-1 text-right">-{fmt(discountValue)}</td>
-                      </tr>
-                      <tr>
-                        <td className="py-1 pr-2">ยอดหลังหักส่วนลด</td>
-                        <td className="py-1 text-right">{fmt(afterDiscount)}</td>
-                      </tr>
-                    </>
-                  )}
-                  {q.vatEnabled && (
-                    <tr>
-                      <td className="py-1 pr-2">ภาษีมูลค่าเพิ่ม 7%</td>
-                      <td className="py-1 text-right">{fmt(vat)}</td>
-                    </tr>
-                  )}
-                  <tr className="font-bold text-[14px] border-t-2 border-gray-800">
-                    <td className="py-1.5 pr-2">จำนวนเงินรวมทั้งสิ้น</td>
-                    <td className="py-1.5 text-right">{fmt(grandTotal)}</td>
-                  </tr>
-                  {/* The total in Thai words, as a Thai quotation prints it —
-                      rounded exactly as the figure above (bahtText.ts). */}
-                  <tr>
-                    <td colSpan={2} className="pt-0.5 text-right text-[11.5px] text-gray-600" data-testid="quote-total-words">
-                      ({bahtText(grandTotal)})
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-
-            {/* Signatures */}
-            <div id="quote-signatures" className="grid grid-cols-3 gap-6 mt-10 text-center text-[12px]">
-              {[
-                // ผู้เสนอราคา is us — the doc's own docDate already says when it was
-                // issued, so a blank hand-filled date under our own signature was
-                // asking for a second, redundant (and usually never filled-in) date.
-                // ผู้สั่งซื้อ still gets one: that's the customer's actual signing
-                // date, which nothing else on the page records.
-                { title: "ผู้เสนอราคา", name: q.sellerName, showDate: false },
-                null,
-                { title: "ผู้สั่งซื้อ (ลูกค้า)", name: "", showDate: true },
-              ].map((s, idx) =>
-                s ? (
-                  <div key={s.title}>
-                    <div className="border-b border-gray-400 h-12 mb-2" />
-                    <div className="min-h-[18px] mt-2 text-gray-800">{s.name}</div>
-                    <div className="font-bold mt-2">{s.title}</div>
-                    {s.showDate && (
-                      <div className="text-gray-500 mt-2">วันที่ ______ / ______ / ______</div>
-                    )}
-                  </div>
-                ) : (
-                  <div key={`empty-${idx}`} />
-                )
-              )}
-            </div>
+          {/* The paper cuts itself into fixed A4 sheets and scales each to the column
+              (FitToWidth, inside SheetPaper). The click-to-jump and its hover hint are
+              edit mode only: the paper carries the data-jump regions (`jumps`) and this
+              wrapper reads them. */}
+          <div id="quote-paper" className={isViewOnly ? "" : "quote-preview-live"} onClick={isViewOnly ? undefined : onSheetClick}>
+            <QuotationPaper quote={q} jumps={!isViewOnly} ref={paperRef} />
           </div>
-          </FitToWidth>
         </div>
       </div>
     </div>

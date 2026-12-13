@@ -5,10 +5,10 @@ import { FOCUS_RING, SMALL_WARNING_BUTTON } from "./formStyles";
 
 /**
  * The bar stuck to the bottom of the quotation form: the money as it stands
- * (so it is in view while lines are typed, not only on the printed sheet beside
+ * (so it is in view while lines are typed, not only on the printed paper beside
  * it), and — when something is lacking — a button that lists what, each a jump
- * to the field. It is part of the FORM, never of `#quote-sheet`: the sheet is
- * what the PDF is made from.
+ * to the field. It is part of the FORM, never of the paper (`#quote-paper`): the
+ * paper is what the PDF is made from.
  */
 export default function QuoteSummaryBar({
   fmt,

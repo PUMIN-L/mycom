@@ -112,7 +112,7 @@ function installFetch() {
   }));
 }
 
-/** Scoped to the FORM: the printed sheet repeats some labels verbatim. */
+/** Scoped to the FORM: the printed paper repeats some labels verbatim. */
 function field(label: string): HTMLInputElement | HTMLTextAreaElement {
   const lab = Array.from(document.querySelectorAll(".quote-form label")).find((l) => l.textContent?.trim() === label);
   const el = lab?.parentElement?.querySelector("input, textarea");
@@ -121,7 +121,8 @@ function field(label: string): HTMLInputElement | HTMLTextAreaElement {
 }
 const formLabel = (label: string) =>
   Array.from(document.querySelectorAll(".quote-form label")).find((l) => l.textContent?.trim() === label) as HTMLLabelElement;
-const sheet = () => document.getElementById("quote-sheet")!;
+/** The orange paper in the preview (all its text is there twice: its sheets and the hidden copy it measures). */
+const sheet = () => document.querySelector<HTMLElement>('#quote-paper [data-testid="quotation-paper"]')!;
 const status = () => screen.getByTestId("quote-status").textContent;
 const nameInput = () => screen.getByPlaceholderText("ชื่อเครื่อง / รุ่น") as HTMLInputElement;
 const saveButton = () => screen.getByRole("button", { name: "บันทึก" }) as HTMLButtonElement;
@@ -820,7 +821,7 @@ describe("plain Ctrl+P with a name missing: the paper says it cannot be printed"
     );
   });
 
-  it("stands outside the sheet, the form and everything .no-print — it is the one thing the paper shows", async () => {
+  it("stands outside the paper, the form and everything .no-print — it is the one thing the paper shows", async () => {
     await openNew();
     const b = blocked()!;
     expect(sheet().contains(b)).toBe(false);
@@ -830,25 +831,28 @@ describe("plain Ctrl+P with a name missing: the paper says it cannot be printed"
     expect(b.closest("#quote-preview-pane")).toBeNull();
   });
 
-  it("has its own style of @media print rules: the sheet is display:none, the warning shows, on paper only", async () => {
+  it("has its own style of @media print rules: the preview pane (the paper with it) is display:none, the warning shows, on paper only", async () => {
     await openNew();
     const styles = blockedStyles();
     expect(styles).toHaveLength(1);
     const { before, inside, after } = splitPrintBlock(styles[0].textContent || "");
-    // Nothing outside @media print: on screen the sheet is never hidden (the PDF measures it).
+    // Nothing outside @media print: on screen the pane is never hidden (the paper measures its own copy there).
     expect(before.trim()).toBe("");
     expect(after.trim()).toBe("");
-    expect(inside).toMatch(/#quote-sheet\s*\{[^}]*display:\s*none\s*!important/);
+    expect(inside).toMatch(/#quote-preview-pane\s*\{[^}]*display:\s*none\s*!important/);
     expect(inside).toMatch(/#quote-print-blocked\s*\{[^}]*display:\s*block\s*!important/);
     expect(inside).toMatch(/#quote-print-blocked\s*\{[^}]*margin:/);
     expect(inside).toMatch(/#quote-print-blocked,\s*#quote-print-blocked \*\s*\{[^}]*visibility:\s*visible\s*!important/);
     expect(blocked()!.id).toBe("quote-print-blocked");
   });
 
-  it("on SCREEN the sheet is not touched: no inline display, no hiding class, and its markup is as before", async () => {
+  it("on SCREEN the paper is not touched: no inline display on it or its pane, no hiding class, and it is laid out", async () => {
     await openNew();
+    const pane = document.getElementById("quote-preview-pane")!;
     expect(sheet().style.display).toBe("");
-    expect(sheet().className).toBe("bg-white shadow-lg border border-gray-200 rounded-sm mx-auto text-gray-900");
+    expect(pane.style.display).toBe("");
+    expect(sheet().className).not.toMatch(/\bhidden\b/);
+    expect(pane.className.split(/\s+/)).not.toContain("hidden");
     expect(sheet().closest("[hidden]")).toBeNull();
   });
 
