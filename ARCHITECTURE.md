@@ -2381,6 +2381,49 @@ see "The old /billing is removed" below). Files:
         taller than a short screen).
       - Tests: `__tests__/pages/accountingBulkSelection.test.tsx` (hook, bar, box), `accountingBulkDeleteDialog.test.tsx` (the
         window alone, fetch mocked), `accountingBulkDeletePages.test.tsx` (each of the six pages, and the invoices page's whole flow).
+  - **Keeping accounting documents 6 years, then deleting them (Q7, the owner 2026-12-14: "เอกสารบัญชีทั้งหมด: ใบแจ้งหนี้/ใบกำกับภาษี,
+    ใบเสร็จ, ใบวางบิล, ใบลดหนี้, ใบเพิ่มหนี้ เก็บไว้แค่ 6 ปีแล้วลบอัตโนมัติ").** Four steps: **7.1 the rules (done — this bullet)**,
+    7.2 an email with an Excel list to the owner 30 days before each deletion (in the nightly job), 7.3 the delete itself, 7.4 a
+    settings card (next date, Excel download, a pause switch). **Step 7.1 deletes nothing and emails nothing** — no route, no
+    screen, no schema change, and nothing calls it yet.
+    - **The owner's three answers.** (1) The 6 years count from the END of the document's year: everything dated in 2026 is due
+      on **1 January 2033**. (2) Linked documents are ONE SET and go together, and only when EVERY document in the set is past
+      its 6 years. (3) The notice email is 30 days before each deletion (step 7.2).
+    - **The rules** — [`retentionRules.ts`](./app/lib/accounting/retentionRules.ts), pure (no DB, no `server-only`, so a test or
+      the screen can import it): `RETENTION_YEARS = 6`, `retentionDueDate(date)`, `buildRetentionSets({ documents, payments,
+      billingItems, payouts })`, `isDueOn(set, day)`, `setsDueBy(sets, day)`.
+      - **Which documents are one set** (union-find): one's `relatedDocId` is the other's id (receipt → invoice or customer PO,
+        credit / debit note → invoice, invoice → the billing note it was made from — ANY non-empty link, whatever the types);
+        one's `salesOrderId` is the other's id (an invoice delivered from a customer PO); they share a non-empty `salesRecordId`;
+        one `acc_payments` row names both (its `documentId`, `receiptId` and `billingNoteId` are all one set); an
+        `acc_billing_items` row (its note and its invoice). Chains are transitive, so a customer PO, its invoices, their receipts,
+        credit notes and the billing note that gathered them are one set. A link to an id that is not among the documents is
+        ignored (it makes no member and joins nothing); a document with no links is a set of one; drafts and voided documents
+        are members like any other.
+      - **The newest date** of a set is the latest of every member's `issueDate`, the `paidDate` of every payment row that names
+        a member (voided rows too) and the `paidDate` of every commission payout of a member customer PO (voided too) — so a
+        set is never due earlier than its last money movement + 6 years. **The due date** is 1 January of (the year of the
+        newest date + 6 + 1): `2026-03-05` and `2026-12-31` → `2033-01-01`, `2027-01-01` → `2034-01-01`, a leap day like
+        `2028-02-29` → `2035-01-01`.
+      - **An unreadable date means NEVER due** (`newestDate` and `dueDate` are `null`, and `setsDueBy` never returns the set).
+        A date is readable only if `isValidDateString` accepts it AND its year is 2000 or later — the company's system began in
+        2026, so `0026` or `1026` is a typing mistake that would otherwise delete a set almost at once. ONE unreadable date
+        among a set's documents, payments or payouts is enough. A due date that would need five digits (a document of year
+        9993 or later) is `null` too, because the dates are compared as text. `isDueOn(set, day)` is also false when `day`
+        itself is not a real date. The rule is always: keep when in doubt.
+      - **Deterministic**: ids are compared as plain strings (not by locale); `key` is the smallest id of the set; `documentIds`
+        are sorted; `documents` are sorted by issue date, then number (no number last), then id; the sets come out by `dueDate`
+        (null last), then `key` — the same input in any order gives the same output.
+    - **The reading** — [`retention.ts`](./app/lib/accounting/retention.ts) (`server-only`): `loadRetentionSets()` runs four plain
+      SELECTs through `query` (`acc_documents`, `acc_payments`, `acc_billing_items`, `acc_commission_payouts`, only the columns
+      the rules need, every row, no WHERE — accounting volume is a few thousand documents a year), maps the rows (BIGINT as a
+      string → number; a null or empty link, or an empty `docNo`, → null) and calls `buildRetentionSets`. No transaction, no
+      lock, no write.
+    - **The nightly job still says accounting documents are never auto-deleted** —
+      [`app/api/quotations/cleanup/route.ts`](./app/api/quotations/cleanup/route.ts) (the comment on `billingDeleted = 0`). That
+      stays true until steps 7.2 and 7.3 change it; step 7.1 did not touch the route.
+    - Tests: `__tests__/lib/accountingRetentionRules.test.ts` (the rules, pure), `__tests__/lib/accountingRetention.test.ts` (the
+      reading, `query` mocked).
   - **Printing** is the browser's: the paper ([`InvoicePaper.tsx`](./app/accounting/invoices/InvoicePaper.tsx))
     hides the rest of the page in print; "Save as PDF" makes the file. Nothing is
     stored. **The invoice paper is the owner's FlowAccount invoice sample
