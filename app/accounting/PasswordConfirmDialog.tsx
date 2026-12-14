@@ -6,9 +6,11 @@ import { useModalEscape } from "../components/useModalEscape";
 
 /**
  * "Type your password again" before something that matters: changing what
- * every tax invoice prints, deleting an issued document, voiding one. A
- * stolen session alone cannot get past it — the route checks the password
+ * every tax invoice prints, the Excel export, voiding a document or a payment.
+ * A stolen session alone cannot get past it — the route checks the password
  * (lib/twoFactorReauth.requirePassword, its own lockout after five misses).
+ * (Deleting an issued document no longer uses it: that takes the 6-digit code
+ * emailed to the owner — EmailCodeConfirmDialog.)
  *
  * `onSubmit` sends the request with the password and answers the error to
  * show (a wrong password, a refusal), or null when it went through — the

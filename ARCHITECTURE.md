@@ -2172,7 +2172,8 @@ see "The old /billing is removed" below). Files:
 - **Password again** before changing what every tax invoice prints
   (`PUT /api/accounting/settings` → `twoFactorReauth.requirePassword`, its own
   lockout) — [`PasswordConfirmDialog.tsx`](./app/accounting/PasswordConfirmDialog.tsx),
-  reused for deleting issued documents and voiding payments.
+  reused for voiding documents and payments and for the Excel export (deleting an issued document takes the
+  emailed code instead — `EmailCodeConfirmDialog`, §8g Q6).
 - **Our company is kept as VERSIONS** (`acc_seller_versions`, newest =
   current; an unchanged save writes no row). A document points at the version
   it was issued under (`sellerVersionId`) instead of copying it, so a move of
@@ -2262,6 +2263,22 @@ see "The old /billing is removed" below). Files:
       re-checks under the lock: a draft issued in another tab since the route looked (`confirmed: false`) is
       refused, 409 "เอกสารนี้เพิ่งถูกออกเป็นเอกสารจริง — กดลบอีกครั้ง (ต้องใช้รหัสยืนยันจากอีเมล)".
     - **Voiding keeps the password** — every `…/void` route is as before; only deleting moved to the code.
+    - **The window (Q6.2)** — [`DocumentDeleteDialog`](./app/accounting/DocumentDeleteDialog.tsx)'s issued branch is
+      [`EmailCodeConfirmDialog`](./app/accounting/EmailCodeConfirmDialog.tsx) (the sibling of `PasswordConfirmDialog`, which
+      voids, the Excel export and the company settings still use). It opens on what the delete takes with it (every impact
+      line and amber note as before) and the line "การลบเอกสารที่ออกแล้วต้องใช้รหัสยืนยัน 6 หลักที่ส่งไปทางอีเมลของเจ้าของ"
+      with ONE button, **"ส่งรหัสไปที่อีเมล"** — **opening it sends nothing**: reading what a delete would do must not
+      email anyone. The button calls `POST …/documents/[id]/delete-code` (`onRequestCode`); then the window says
+      "ส่งรหัส 6 หลักไปที่ {masked email} แล้ว ใช้ได้ {minutes} นาที" and shows the 6-digit field (digits only, max 6,
+      `inputMode="numeric"`, `autoComplete="one-time-code"`, focused), **"ขอรหัสใหม่"** (asks again, empties the field, green
+      line "ส่งรหัสใหม่แล้ว — ใช้รหัสล่าสุดเท่านั้น") and the red "ลบเอกสาร" button, off until there are six digits. That button
+      sends `DELETE { code }`. Any error (a refused ask — 429, 409 blocked, 503, 502 — or a refused delete — wrong code, expired,
+      used) shows as a red `role="alert"` under the field, in the server's own Thai; after a failed DELETE the field is
+      emptied and focused again and the window stays on the code stage; a failed ask leaves it where it was (on the send
+      button if no code had gone yet). Busy: every button off, "กำลังส่งรหัส…" / "กำลังลบ…", Escape and the backdrop do
+      nothing; a thrown network error says "ส่งข้อมูลไม่สำเร็จ ตรวจสอบการเชื่อมต่อแล้วลองใหม่". A draft and a blocked document
+      are unchanged (`ConfirmDialog`, `{}` / the reason). The seven pages that open `DocumentDeleteDialog` (invoices list and
+      detail, receipts, billing notes, credit notes, debit notes, customer POs) kept its props, so none of them changed.
   - **Printing** is the browser's: the paper ([`InvoicePaper.tsx`](./app/accounting/invoices/InvoicePaper.tsx))
     hides the rest of the page in print; "Save as PDF" makes the file. Nothing is
     stored. **The invoice paper is the owner's FlowAccount invoice sample

@@ -672,13 +672,35 @@ describe("an issued invoice", () => {
     expect(main.querySelector(".max-w-7xl")).toBeNull();
   });
 
-  it("says what deleting takes along, and asks for the password", async () => {
+  it("says what deleting takes along, and offers to email the code — it asks for no password and sends no code on opening", async () => {
     render(<InvoiceDocumentPage />);
     fireEvent.click(await screen.findByRole("button", { name: "ลบเอกสาร" }));
     const dialog = screen.getByRole("dialog", { name: "ลบ INV2026110033?" });
     expect(within(dialog).getByText(/รายการขายใน dashboard ที่สร้างจากใบนี้จะถูกลบด้วย/)).toBeInTheDocument();
     expect(within(dialog).getByText(/ใบถัดไปจะได้เลขนี้แทน/)).toBeInTheDocument();
-    expect(within(dialog).getByLabelText(/รหัสผ่านของคุณ/)).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "ส่งรหัสไปที่อีเมล" })).toBeInTheDocument();
+    expect(within(dialog).queryByLabelText(/รหัสผ่าน/)).not.toBeInTheDocument();
+    expect(calls("/api/accounting/documents/d3/delete-code", "POST")).toHaveLength(0);
+    expect(calls("/api/accounting/documents/d3", "DELETE")).toHaveLength(0);
+  });
+
+  it("deletes with the emailed code: asked on the button, sent as { code }, then back to the list", async () => {
+    override = (path, init) => {
+      if (path === "/api/accounting/documents/d3" && !init?.method) return json({ document: ISSUED_DOC, seller: SELLER, impact: IMPACT });
+      if (path === "/api/accounting/documents/d3/delete-code" && init?.method === "POST") return json({ sent: true, email: "a***@gmail.com", minutes: 10 });
+      if (path === "/api/accounting/documents/d3" && init?.method === "DELETE") return json({ docNo: "INV2026110033" });
+      return undefined;
+    };
+    render(<InvoiceDocumentPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "ลบเอกสาร" }));
+    const dialog = screen.getByRole("dialog", { name: "ลบ INV2026110033?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "ส่งรหัสไปที่อีเมล" }));
+    fireEvent.change(await within(dialog).findByLabelText("รหัส 6 หลักจากอีเมล"), { target: { value: "123456" } });
+    expect(calls("/api/accounting/documents/d3/delete-code", "POST")).toHaveLength(1);
+    fireEvent.click(within(dialog).getByRole("button", { name: "ลบเอกสาร" }));
+    await waitFor(() => expect(calls("/api/accounting/documents/d3", "DELETE")).toHaveLength(1));
+    expect(JSON.parse(String((calls("/api/accounting/documents/d3", "DELETE")[0][1] as RequestInit).body))).toEqual({ code: "123456" });
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/accounting/invoices"));
   });
 
   it("links to its sale on the dashboard", async () => {

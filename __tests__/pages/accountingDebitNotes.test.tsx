@@ -3,7 +3,7 @@
  *  • writing one: the invoice's own lines picked (quantity 1) or a line typed, each with a type (สินค้า / บริการ),
  *    why (a case §86/9 allows), the values the paper will print, and the number it will get — nothing sent while
  *    something is wrong, and NO upper limit on what it adds;
- *  • one debit note: its paper (§86/9) with the one print button (step 3.4), voided with a reason and the password, deleted;
+ *  • one debit note: its paper (§86/9) with the one print button (step 3.4), voided with a reason and the password, deleted with the code emailed to the owner;
  *  • the list; the tab beside ใบลดหนี้;
  *  • the invoice a debit note was added to: เพิ่มหนี้แล้ว, its debit notes, the button, voiding held back.
  */
@@ -1061,23 +1061,80 @@ describe("one debit note", () => {
       expect(within(box).getByText(/รายการขายใน dashboard ที่สร้างจากใบนี้จะถูกลบด้วย/)).toBeInTheDocument();
     });
 
-    it("with the password it is deleted, and the page goes back to the invoice", async () => {
+    /** The delete-code route's answer: the code went to the owner's (masked) email. */
+    const CODE_SENT = { sent: true, email: "a***@gmail.com", minutes: 10 };
+    const answerCode = (path: string, init?: RequestInit) =>
+      path === "/api/accounting/documents/dn1/delete-code" && init?.method === "POST" ? json(CODE_SENT) : undefined;
+
+    it("opening the window sends no code and asks for no password", async () => {
+      override = answerCode;
       await open();
       fireEvent.click(screen.getByRole("button", { name: "ลบเอกสาร" }));
       const box = screen.getByRole("dialog", { name: "ลบ DN2026110001?" });
-      fireEvent.change(within(box).getByLabelText(/รหัสผ่าน/), { target: { value: "pw" } });
+      expect(within(box).getByText("การลบเอกสารที่ออกแล้วต้องใช้รหัสยืนยัน 6 หลักที่ส่งไปทางอีเมลของเจ้าของ")).toBeInTheDocument();
+      expect(within(box).getByRole("button", { name: "ส่งรหัสไปที่อีเมล" })).toBeInTheDocument();
+      expect(within(box).queryByLabelText(/รหัสผ่าน/)).not.toBeInTheDocument();
+      expect(calls("/api/accounting/documents/dn1/delete-code", "POST")).toHaveLength(0);
+      expect(calls("/api/accounting/documents/dn1", "DELETE")).toHaveLength(0);
+      // Closing it again emails nobody either.
+      fireEvent.click(within(box).getByRole("button", { name: "ยกเลิก" }));
+      expect(screen.queryByRole("dialog", { name: "ลบ DN2026110001?" })).not.toBeInTheDocument();
+      expect(calls("/api/accounting/documents/dn1/delete-code", "POST")).toHaveLength(0);
+    });
+
+    it("with the emailed code it is deleted, and the page goes back to the invoice", async () => {
+      override = answerCode;
+      await open();
+      fireEvent.click(screen.getByRole("button", { name: "ลบเอกสาร" }));
+      const box = screen.getByRole("dialog", { name: "ลบ DN2026110001?" });
+      fireEvent.click(within(box).getByRole("button", { name: "ส่งรหัสไปที่อีเมล" }));
+      await waitFor(() => expect(calls("/api/accounting/documents/dn1/delete-code", "POST")).toHaveLength(1));
+      expect(await within(box).findByText("ส่งรหัส 6 หลักไปที่ a***@gmail.com แล้ว ใช้ได้ 10 นาที")).toBeInTheDocument();
+      fireEvent.change(within(box).getByLabelText("รหัส 6 หลักจากอีเมล"), { target: { value: "123456" } });
       fireEvent.click(within(box).getByRole("button", { name: "ลบเอกสาร" }));
       await waitFor(() => expect(calls("/api/accounting/documents/dn1", "DELETE")).toHaveLength(1));
-      expect(bodyOf("/api/accounting/documents/dn1", "DELETE")).toEqual({ password: "pw" });
+      expect(bodyOf("/api/accounting/documents/dn1", "DELETE")).toEqual({ code: "123456" });
       await waitFor(() => expect(router.push).toHaveBeenCalledWith("/accounting/invoices/inv1"));
     });
 
-    it("with no invoice known it goes back to the list", async () => {
-      override = (path) => (path === "/api/accounting/documents/dn1" ? json({ document: DN, seller: SELLER, impact: DN_IMPACT }) : undefined);
+    it("a wrong code says so in the window and the document stays", async () => {
+      override = (path, init) => {
+        if (path === "/api/accounting/documents/dn1" && init?.method === "DELETE") return json({ error: "รหัสไม่ถูกต้อง (ผิดได้อีก 4 ครั้ง)" }, 400);
+        return answerCode(path, init);
+      };
       await open();
       fireEvent.click(screen.getByRole("button", { name: "ลบเอกสาร" }));
       const box = screen.getByRole("dialog", { name: "ลบ DN2026110001?" });
-      fireEvent.change(within(box).getByLabelText(/รหัสผ่าน/), { target: { value: "pw" } });
+      fireEvent.click(within(box).getByRole("button", { name: "ส่งรหัสไปที่อีเมล" }));
+      fireEvent.change(await within(box).findByLabelText("รหัส 6 หลักจากอีเมล"), { target: { value: "000000" } });
+      fireEvent.click(within(box).getByRole("button", { name: "ลบเอกสาร" }));
+      expect(await within(box).findByRole("alert")).toHaveTextContent("รหัสไม่ถูกต้อง (ผิดได้อีก 4 ครั้ง)");
+      expect(within(box).getByLabelText("รหัส 6 หลักจากอีเมล")).toHaveValue("");
+      expect(router.push).not.toHaveBeenCalled();
+    });
+
+    it("a refused ask (too often) shows the server's words and no code field", async () => {
+      override = (path, init) =>
+        path === "/api/accounting/documents/dn1/delete-code" && init?.method === "POST"
+          ? json({ error: "ขอรหัส OTP ถี่เกินไป กรุณารออีก 45 วินาที แล้วลองใหม่" }, 429)
+          : undefined;
+      await open();
+      fireEvent.click(screen.getByRole("button", { name: "ลบเอกสาร" }));
+      const box = screen.getByRole("dialog", { name: "ลบ DN2026110001?" });
+      fireEvent.click(within(box).getByRole("button", { name: "ส่งรหัสไปที่อีเมล" }));
+      expect(await within(box).findByRole("alert")).toHaveTextContent("ขอรหัส OTP ถี่เกินไป กรุณารออีก 45 วินาที แล้วลองใหม่");
+      expect(within(box).queryByLabelText("รหัส 6 หลักจากอีเมล")).not.toBeInTheDocument();
+      expect(within(box).getByRole("button", { name: "ส่งรหัสไปที่อีเมล" })).toBeEnabled();
+      expect(calls("/api/accounting/documents/dn1", "DELETE")).toHaveLength(0);
+    });
+
+    it("with no invoice known it goes back to the list", async () => {
+      override = (path, init) => (path === "/api/accounting/documents/dn1" && !init?.method ? json({ document: DN, seller: SELLER, impact: DN_IMPACT }) : answerCode(path, init));
+      await open();
+      fireEvent.click(screen.getByRole("button", { name: "ลบเอกสาร" }));
+      const box = screen.getByRole("dialog", { name: "ลบ DN2026110001?" });
+      fireEvent.click(within(box).getByRole("button", { name: "ส่งรหัสไปที่อีเมล" }));
+      fireEvent.change(await within(box).findByLabelText("รหัส 6 หลักจากอีเมล"), { target: { value: "123456" } });
       fireEvent.click(within(box).getByRole("button", { name: "ลบเอกสาร" }));
       await waitFor(() => expect(router.push).toHaveBeenCalledWith("/accounting/debit-notes"));
     });
@@ -1092,6 +1149,7 @@ describe("one debit note", () => {
       expect(screen.getByText("ลบเอกสารนี้ไม่ได้")).toBeInTheDocument();
       expect(screen.getByText(/DN2026110001: ลูกค้าชำระยอดของใบเพิ่มหนี้นี้แล้ว/)).toBeInTheDocument();
       expect(screen.queryByLabelText(/รหัสผ่าน/)).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "ส่งรหัสไปที่อีเมล" })).not.toBeInTheDocument();
     });
   });
 
