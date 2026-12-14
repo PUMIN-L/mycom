@@ -981,12 +981,91 @@ export async function deletionImpact(id: string): Promise<DeletionImpact | null>
   });
 }
 
+/** A document as the batch delete (bulkDelete.ts, Q8) describes it: enough to order it, name it and say what it was. */
+export interface DeletionTarget {
+  id: string;
+  docType: AccDocType;
+  status: AccDocStatus;
+  docNo: string | null;
+  /** A customer PO's own number — the customer's. "" on every other document. */
+  customerPoNo: string;
+  buyerName: string;
+  totalSatang: number;
+}
+
+function toDeletionTarget(r: RowDataPacket): DeletionTarget {
+  return {
+    id: String(r.id),
+    docType: String(r.docType) as AccDocType,
+    status: String(r.status) as AccDocStatus,
+    docNo: strOrNull(r.docNo),
+    customerPoNo: str(r.customerPoNo),
+    buyerName: str(r.buyerName),
+    totalSatang: num(r.totalSatang),
+  };
+}
+
+/**
+ * The documents behind `ids` — one read, in no particular order, those that are not there simply missing. With `conn`
+ * it reads inside that transaction; with null, the plain way (a snapshot is enough for ordering and for "are they all
+ * drafts?" — the delete itself locks and checks again).
+ */
+export async function deletionTargets(conn: Exec, ids: string[]): Promise<DeletionTarget[]> {
+  if (ids.length === 0) return [];
+  const rows = await run(
+    conn,
+    `SELECT id, docType, status, docNo, customerPoNo, buyerName, totalSatang FROM acc_documents WHERE id IN (${ids.map(() => "?").join(", ")})`,
+    ids
+  );
+  return rows.map(toDeletionTarget);
+}
+
+/**
+ * What deleting `id` would do, read under the transaction `conn` belongs to — for the batch delete, which decides
+ * document by document whether one can go NOW (the ones before it in the batch may have taken away what blocked it).
+ * It takes the locks a delete takes, in its order (a receipt's, credit note's or debit note's invoice first), so the
+ * reads see what was committed while the batch waited and cannot deadlock a payment change. Null when there is no
+ * such document.
+ */
+export async function deletionImpactTx(conn: PoolConnection, id: string): Promise<{ doc: DeletionTarget; impact: DeletionImpact } | null> {
+  const [peek] = await run(conn, "SELECT docType, relatedDocId FROM acc_documents WHERE id = ?", [id]);
+  if (!peek) return null;
+  const invoiceId = peek.docType === "RE" || peek.docType === "CN" || peek.docType === "DN" ? strOrNull(peek.relatedDocId) : null;
+  if (invoiceId) await run(conn, "SELECT id FROM acc_documents WHERE id = ? FOR UPDATE", [invoiceId]);
+  const [row] = await run(
+    conn,
+    "SELECT id, docType, status, docNo, salesRecordId, relatedDocId, salesOrderId, customerPoNo, buyerName, totalSatang FROM acc_documents WHERE id = ? FOR UPDATE",
+    [id]
+  );
+  if (!row) return null;
+  const impact = await impactOf(conn, {
+    id,
+    docType: String(row.docType),
+    status: String(row.status) as AccDocStatus,
+    docNo: strOrNull(row.docNo),
+    salesRecordId: strOrNull(row.salesRecordId),
+    relatedDocId: strOrNull(row.relatedDocId),
+    salesOrderId: strOrNull(row.salesOrderId),
+  });
+  return { doc: toDeletionTarget(row), impact };
+}
+
 export interface DeletionResult {
   docNo: string | null;
   releasedNumber: boolean;
   machinesDeleted: number;
   machinesKept: number;
   saleDeleted: boolean;
+}
+
+export interface DeleteOptions {
+  confirmed: boolean;
+  spendCode?: (conn: PoolConnection) => Promise<void>;
+  /**
+   * Ends the delete's own audit line in place of the single delete's emailed-code note — for the batch (Q8), which
+   * says in its own words that it was a batch and whether the code confirmed it.
+   */
+  auditNote?: string;
 }
 
 /**
@@ -1004,184 +1083,187 @@ export interface DeletionResult {
  * spends INSIDE the transaction — after the row is locked and the blocks checked, before anything is deleted — so
  * two tabs with one code delete once, and a delete refused in here rolls the spend back. A draft needs neither.
  */
-export async function deleteAccDocument(
-  id: string,
-  actor: Actor,
-  opts: { confirmed: boolean; spendCode?: (conn: PoolConnection) => Promise<void> }
-): Promise<DeletionResult> {
-  return withTransaction(async (conn) => {
-    // A receipt's invoice is locked BEFORE the receipt: the order every
-    // payment change takes (payments.ts), so the two cannot deadlock.
-    const [peek] = await run(conn, "SELECT docType, relatedDocId FROM acc_documents WHERE id = ?", [id]);
-    // A receipt's — or a credit note's, or a debit note's — invoice is locked BEFORE it, the order every change to what an invoice owes takes.
-    const paidInvoiceId = peek?.docType === "RE" || peek?.docType === "CN" || peek?.docType === "DN" ? strOrNull(peek.relatedDocId) : null;
-    const creditedInvoice = peek?.docType === "CN";
-    const debitedInvoice = peek?.docType === "DN";
-    // What a receipt pays: an invoice — or, for a deposit, the customer PO.
-    const [paidInvoice] = paidInvoiceId
-      ? await run(conn, "SELECT id, docType, docNo, salesRecordId, customerPoNo, vatRate FROM acc_documents WHERE id = ? FOR UPDATE", [paidInvoiceId])
-      : [];
-    const depositOf = paidInvoice?.docType === "SO" ? String(paidInvoice.id) : null;
-    const [row] = await run(
-      conn,
-      "SELECT id, docType, status, docNo, salesRecordId, relatedDocId, salesOrderId, customerPoNo, buyerName, totalSatang, vatBaseSatang FROM acc_documents WHERE id = ? FOR UPDATE",
-      [id]
-    );
-    if (!row) throw new ApiError(404, "ไม่พบเอกสารนี้");
-    const doc = {
-      id,
-      docType: String(row.docType),
-      status: String(row.status) as AccDocStatus,
-      docNo: strOrNull(row.docNo),
-      salesRecordId: strOrNull(row.salesRecordId),
-      relatedDocId: strOrNull(row.relatedDocId),
-      salesOrderId: strOrNull(row.salesOrderId),
-    };
-    // Checked again under the lock: a draft issued in another tab since the
-    // route looked must not be deleted without the code an issued one needs.
-    if (doc.status !== "draft" && !opts.confirmed) {
-      throw new ApiError(409, "เอกสารนี้เพิ่งถูกออกเป็นเอกสารจริง — กดลบอีกครั้ง (ต้องใช้รหัสยืนยันจากอีเมล)");
-    }
-    const impact = await impactOf(conn, doc);
-    if (impact.blockedReason) throw new ApiError(409, impact.blockedReason);
-    // The emailed code is spent only now — a blocked delete leaves it good — and in this transaction, so a refusal
-    // below (a deposit still deducted, …) takes the spend back with the rest.
-    const spendCode = doc.status !== "draft" ? opts.spendCode : undefined;
-    if (spendCode) await spendCode(conn);
-    const codeSpent = spendCode !== undefined;
-    // A delivery from a customer PO: the PO locked now (after the invoice —
-    // the order issuing takes), its quantities given back below.
-    const deliveredFrom = doc.docType === "INV" ? strOrNull(row.salesOrderId) : null;
-    const orderLocked = deliveredFrom ? await lockOrderTx(conn, deliveredFrom) : false;
-    // A deposit's receipt cannot go while the invoices still lean on that deposit.
-    if (depositOf && impact.receiptPayment && !impact.receiptPayment.voided) {
-      await assertDepositNotDeductedTx(conn, depositOf, num(paidInvoice.vatRate), num(row.vatBaseSatang));
-    }
+export async function deleteAccDocument(id: string, actor: Actor, opts: DeleteOptions): Promise<DeletionResult> {
+  return withTransaction((conn) => deleteAccDocumentTx(conn, id, actor, opts));
+}
 
-    if (doc.docType === "RE") {
-      await conn.query("DELETE FROM acc_payments WHERE receiptId = ?", [id]);
-    } else if (doc.docType === "SO") {
-      // Only voided deposits can be left (a live one refused above), and its plan goes with it.
-      await conn.query("DELETE FROM acc_payments WHERE documentId = ?", [id]);
-      await conn.query("DELETE FROM acc_plan_items WHERE salesOrderId = ?", [id]);
-    } else if (doc.docType === "BN") {
-      // Its list goes; the payments voided on it stay on their invoices, no longer pointing at it.
-      await conn.query("DELETE FROM acc_billing_items WHERE billingNoteId = ?", [id]);
-      await conn.query("UPDATE acc_payments SET billingNoteId = NULL WHERE billingNoteId = ?", [id]);
-    } else {
-      // Only VOIDED payments can be left here (a live one refused above):
-      // dead rows of a document that is going — kept, they would only take space.
-      await conn.query("DELETE FROM acc_payments WHERE documentId = ?", [id]);
-      // A cancelled billing note's line for it goes too (an open one refused above).
-      await conn.query("DELETE FROM acc_billing_items WHERE invoiceId = ?", [id]);
-    }
+/**
+ * `deleteAccDocument`'s whole body, for a caller that owns the transaction: the batch delete (bulkDelete.ts, Q8) runs
+ * many of these in ONE transaction. It opens none itself, and a throw leaves the connection mid-transaction with
+ * partial writes — the caller must roll back, not carry on.
+ */
+export async function deleteAccDocumentTx(conn: PoolConnection, id: string, actor: Actor, opts: DeleteOptions): Promise<DeletionResult> {
+  // A receipt's invoice is locked BEFORE the receipt: the order every
+  // payment change takes (payments.ts), so the two cannot deadlock.
+  const [peek] = await run(conn, "SELECT docType, relatedDocId FROM acc_documents WHERE id = ?", [id]);
+  // A receipt's — or a credit note's, or a debit note's — invoice is locked BEFORE it, the order every change to what an invoice owes takes.
+  const paidInvoiceId = peek?.docType === "RE" || peek?.docType === "CN" || peek?.docType === "DN" ? strOrNull(peek.relatedDocId) : null;
+  const creditedInvoice = peek?.docType === "CN";
+  const debitedInvoice = peek?.docType === "DN";
+  // What a receipt pays: an invoice — or, for a deposit, the customer PO.
+  const [paidInvoice] = paidInvoiceId
+    ? await run(conn, "SELECT id, docType, docNo, salesRecordId, customerPoNo, vatRate FROM acc_documents WHERE id = ? FOR UPDATE", [paidInvoiceId])
+    : [];
+  const depositOf = paidInvoice?.docType === "SO" ? String(paidInvoice.id) : null;
+  const [row] = await run(
+    conn,
+    "SELECT id, docType, status, docNo, salesRecordId, relatedDocId, salesOrderId, customerPoNo, buyerName, totalSatang, vatBaseSatang FROM acc_documents WHERE id = ? FOR UPDATE",
+    [id]
+  );
+  if (!row) throw new ApiError(404, "ไม่พบเอกสารนี้");
+  const doc = {
+    id,
+    docType: String(row.docType),
+    status: String(row.status) as AccDocStatus,
+    docNo: strOrNull(row.docNo),
+    salesRecordId: strOrNull(row.salesRecordId),
+    relatedDocId: strOrNull(row.relatedDocId),
+    salesOrderId: strOrNull(row.salesOrderId),
+  };
+  // Checked again under the lock: a draft issued in another tab since the
+  // route looked must not be deleted without the code an issued one needs.
+  if (doc.status !== "draft" && !opts.confirmed) {
+    throw new ApiError(409, "เอกสารนี้เพิ่งถูกออกเป็นเอกสารจริง — กดลบอีกครั้ง (ต้องใช้รหัสยืนยันจากอีเมล)");
+  }
+  const impact = await impactOf(conn, doc);
+  if (impact.blockedReason) throw new ApiError(409, impact.blockedReason);
+  // The emailed code is spent only now — a blocked delete leaves it good — and in this transaction, so a refusal
+  // below (a deposit still deducted, …) takes the spend back with the rest.
+  const spendCode = doc.status !== "draft" ? opts.spendCode : undefined;
+  if (spendCode) await spendCode(conn);
+  const codeSpent = spendCode !== undefined;
+  // A delivery from a customer PO: the PO locked now (after the invoice —
+  // the order issuing takes), its quantities given back below.
+  const deliveredFrom = doc.docType === "INV" ? strOrNull(row.salesOrderId) : null;
+  const orderLocked = deliveredFrom ? await lockOrderTx(conn, deliveredFrom) : false;
+  // A deposit's receipt cannot go while the invoices still lean on that deposit.
+  if (depositOf && impact.receiptPayment && !impact.receiptPayment.voided) {
+    await assertDepositNotDeductedTx(conn, depositOf, num(paidInvoice.vatRate), num(row.vatBaseSatang));
+  }
 
-    let machinesDeleted = 0;
-    let machinesKept = 0;
-    let saleDeleted = false;
-    if (impact.sale && !impact.sale.sharedWithOtherDocs) {
-      for (const unit of await machinesOf(conn, impact.sale.id)) {
-        if (unit.hasHistory) {
-          await conn.query("UPDATE customer_equipments SET salesRecordId = '' WHERE id = ?", [unit.id]);
-          machinesKept += 1;
-        } else {
-          await conn.query("DELETE FROM customer_equipments WHERE id = ?", [unit.id]);
-          machinesDeleted += 1;
-        }
+  if (doc.docType === "RE") {
+    await conn.query("DELETE FROM acc_payments WHERE receiptId = ?", [id]);
+  } else if (doc.docType === "SO") {
+    // Only voided deposits can be left (a live one refused above), and its plan goes with it.
+    await conn.query("DELETE FROM acc_payments WHERE documentId = ?", [id]);
+    await conn.query("DELETE FROM acc_plan_items WHERE salesOrderId = ?", [id]);
+  } else if (doc.docType === "BN") {
+    // Its list goes; the payments voided on it stay on their invoices, no longer pointing at it.
+    await conn.query("DELETE FROM acc_billing_items WHERE billingNoteId = ?", [id]);
+    await conn.query("UPDATE acc_payments SET billingNoteId = NULL WHERE billingNoteId = ?", [id]);
+  } else {
+    // Only VOIDED payments can be left here (a live one refused above):
+    // dead rows of a document that is going — kept, they would only take space.
+    await conn.query("DELETE FROM acc_payments WHERE documentId = ?", [id]);
+    // A cancelled billing note's line for it goes too (an open one refused above).
+    await conn.query("DELETE FROM acc_billing_items WHERE invoiceId = ?", [id]);
+  }
+
+  let machinesDeleted = 0;
+  let machinesKept = 0;
+  let saleDeleted = false;
+  if (impact.sale && !impact.sale.sharedWithOtherDocs) {
+    for (const unit of await machinesOf(conn, impact.sale.id)) {
+      if (unit.hasHistory) {
+        await conn.query("UPDATE customer_equipments SET salesRecordId = '' WHERE id = ?", [unit.id]);
+        machinesKept += 1;
+      } else {
+        await conn.query("DELETE FROM customer_equipments WHERE id = ?", [unit.id]);
+        machinesDeleted += 1;
       }
-      // Its line items and cost items first, by hand: the FKs cascade only
-      // where the database enforces them, and orphans would sit in the
-      // tables taking space for nothing.
-      await conn.query("DELETE FROM sales_record_items WHERE salesRecordId = ?", [impact.sale.id]);
-      await conn.query("DELETE FROM sale_cost_items WHERE salesRecordId = ?", [impact.sale.id]);
-      await conn.query("DELETE FROM sales_records WHERE id = ?", [impact.sale.id]);
-      saleDeleted = true;
     }
-    const releasedNumber = doc.docNo && doc.status !== "draft" ? await releaseDocNoIfLatest(conn, doc.docNo) : false;
-    await conn.query("DELETE FROM acc_document_lines WHERE documentId = ?", [id]);
-    await conn.query("DELETE FROM acc_documents WHERE id = ?", [id]);
-    if (deliveredFrom && orderLocked) await recomputeDeliveredTx(conn, deliveredFrom);
+    // Its line items and cost items first, by hand: the FKs cascade only
+    // where the database enforces them, and orphans would sit in the
+    // tables taking space for nothing.
+    await conn.query("DELETE FROM sales_record_items WHERE salesRecordId = ?", [impact.sale.id]);
+    await conn.query("DELETE FROM sale_cost_items WHERE salesRecordId = ?", [impact.sale.id]);
+    await conn.query("DELETE FROM sales_records WHERE id = ?", [impact.sale.id]);
+    saleDeleted = true;
+  }
+  const releasedNumber = doc.docNo && doc.status !== "draft" ? await releaseDocNoIfLatest(conn, doc.docNo) : false;
+  await conn.query("DELETE FROM acc_document_lines WHERE documentId = ?", [id]);
+  await conn.query("DELETE FROM acc_documents WHERE id = ?", [id]);
+  if (deliveredFrom && orderLocked) await recomputeDeliveredTx(conn, deliveredFrom);
 
-    const livePayment = impact.receiptPayment && !impact.receiptPayment.voided ? impact.receiptPayment : null;
-    if (creditedInvoice && paidInvoice) {
-      // A credit note: what it took off goes back on its invoice.
-      await recomputeCreditedTx(conn, String(paidInvoice.id));
-      await writeAudit(conn, {
-        ...actor,
-        action: "doc.delete",
-        documentId: String(paidInvoice.id),
-        docNo: strOrNull(paidInvoice.docNo),
-        detail: `ลบใบลดหนี้ ${doc.docNo ?? ""} — ${formatSatang(num(row.totalSatang))} บาท กลับเป็นยอดของใบนี้`,
-      });
-    } else if (debitedInvoice && paidInvoice) {
-      // A debit note: what it added goes off its invoice — checked before the receipt branch, which would re-sum the payments.
-      await recomputeDebitedTx(conn, String(paidInvoice.id));
-      await writeAudit(conn, {
-        ...actor,
-        action: "doc.delete",
-        documentId: String(paidInvoice.id),
-        docNo: strOrNull(paidInvoice.docNo),
-        detail: `ลบใบเพิ่มหนี้ ${doc.docNo ?? ""} — ${formatSatang(num(row.totalSatang))} บาท ออกจากยอดของใบนี้`,
-      });
-    } else if (paidInvoice && paidInvoice.docType === "BN") {
-      // A billing note's receipt: each invoice it paid owes its share again.
-      for (const invoiceId of impact.receiptPayment?.invoiceIds ?? []) {
-        await recomputePaidSatang(conn, invoiceId);
-        const [inv] = await run(conn, "SELECT docNo, salesRecordId FROM acc_documents WHERE id = ? FOR UPDATE", [invoiceId]);
-        await syncSaleReceiptRef(conn, strOrNull(inv?.salesRecordId), invoiceId);
-        await writeAudit(conn, {
-          ...actor,
-          action: "doc.delete",
-          documentId: invoiceId,
-          docNo: strOrNull(inv?.docNo),
-          detail: `ลบใบเสร็จ ${doc.docNo ?? ""} (ตามใบวางบิล ${str(paidInvoice.docNo)})${livePayment ? " · รายการรับชำระของใบนี้ถูกลบด้วย (กลับเป็นยอดค้าง)" : ""}`,
-        });
-      }
-      await writeAudit(conn, {
-        ...actor,
-        action: "doc.delete",
-        documentId: String(paidInvoice.id),
-        docNo: strOrNull(paidInvoice.docNo),
-        detail: `ลบใบเสร็จ ${doc.docNo ?? ""}${livePayment ? ` · รายการรับชำระ ${formatSatang(livePayment.amountSatang)} บาท ถูกลบด้วย` : ""}`,
-      });
-    } else if (paidInvoice) {
-      const invoiceId = String(paidInvoice.id);
+  const livePayment = impact.receiptPayment && !impact.receiptPayment.voided ? impact.receiptPayment : null;
+  if (creditedInvoice && paidInvoice) {
+    // A credit note: what it took off goes back on its invoice.
+    await recomputeCreditedTx(conn, String(paidInvoice.id));
+    await writeAudit(conn, {
+      ...actor,
+      action: "doc.delete",
+      documentId: String(paidInvoice.id),
+      docNo: strOrNull(paidInvoice.docNo),
+      detail: `ลบใบลดหนี้ ${doc.docNo ?? ""} — ${formatSatang(num(row.totalSatang))} บาท กลับเป็นยอดของใบนี้`,
+    });
+  } else if (debitedInvoice && paidInvoice) {
+    // A debit note: what it added goes off its invoice — checked before the receipt branch, which would re-sum the payments.
+    await recomputeDebitedTx(conn, String(paidInvoice.id));
+    await writeAudit(conn, {
+      ...actor,
+      action: "doc.delete",
+      documentId: String(paidInvoice.id),
+      docNo: strOrNull(paidInvoice.docNo),
+      detail: `ลบใบเพิ่มหนี้ ${doc.docNo ?? ""} — ${formatSatang(num(row.totalSatang))} บาท ออกจากยอดของใบนี้`,
+    });
+  } else if (paidInvoice && paidInvoice.docType === "BN") {
+    // A billing note's receipt: each invoice it paid owes its share again.
+    for (const invoiceId of impact.receiptPayment?.invoiceIds ?? []) {
       await recomputePaidSatang(conn, invoiceId);
-      await syncSaleReceiptRef(conn, strOrNull(paidInvoice.salesRecordId), invoiceId);
+      const [inv] = await run(conn, "SELECT docNo, salesRecordId FROM acc_documents WHERE id = ? FOR UPDATE", [invoiceId]);
+      await syncSaleReceiptRef(conn, strOrNull(inv?.salesRecordId), invoiceId);
       await writeAudit(conn, {
         ...actor,
         action: "doc.delete",
         documentId: invoiceId,
-        docNo: depositOf ? strOrNull(paidInvoice.customerPoNo) : strOrNull(paidInvoice.docNo),
-        detail: depositOf
-          ? `ลบใบเสร็จมัดจำ ${doc.docNo ?? ""}${livePayment ? ` · เงินมัดจำ ${formatSatang(livePayment.amountSatang)} บาท ถูกลบด้วย` : ""}`
-          : `ลบใบเสร็จ ${doc.docNo ?? ""}${livePayment ? ` · รายการรับชำระ ${formatSatang(livePayment.amountSatang)} บาท ถูกลบด้วย (กลับเป็นยอดค้าง)` : ""}`,
+        docNo: strOrNull(inv?.docNo),
+        detail: `ลบใบเสร็จ ${doc.docNo ?? ""} (ตามใบวางบิล ${str(paidInvoice.docNo)})${livePayment ? " · รายการรับชำระของใบนี้ถูกลบด้วย (กลับเป็นยอดค้าง)" : ""}`,
       });
     }
-
-    // A customer PO has no number of ours — the customer's names it.
-    const isOrder = doc.docType === "SO";
-    const label = isOrder ? `PO ลูกค้า ${String(row.customerPoNo ?? "")}` : doc.docNo ?? "ร่าง";
-    const parts = [
-      label,
-      String(row.buyerName ?? ""),
-      `${formatSatang(num(row.totalSatang))} บาท`,
-      livePayment ? `ลบรายการรับชำระของ ${livePayment.invoiceNo ?? "ใบแจ้งหนี้"}` : null,
-      saleDeleted ? "ลบรายการขายใน dashboard" : null,
-      machinesDeleted ? `ลบเครื่อง ${machinesDeleted} เครื่อง` : null,
-      machinesKept ? `เก็บเครื่องที่มีประวัติไว้ ${machinesKept} เครื่อง` : null,
-      releasedNumber ? "คืนเลขเอกสาร" : null,
-      deliveredFrom && orderLocked && doc.status !== "draft" ? "คืนจำนวนที่ส่งให้ PO ลูกค้า" : null,
-    ].filter(Boolean);
     await writeAudit(conn, {
       ...actor,
       action: "doc.delete",
-      documentId: id,
-      docNo: isOrder ? strOrNull(row.customerPoNo) : doc.docNo,
-      detail: `ลบ · ${parts.join(" · ")}${codeSpent ? " (ยืนยันด้วยรหัสจากอีเมล)" : ""}`,
+      documentId: String(paidInvoice.id),
+      docNo: strOrNull(paidInvoice.docNo),
+      detail: `ลบใบเสร็จ ${doc.docNo ?? ""}${livePayment ? ` · รายการรับชำระ ${formatSatang(livePayment.amountSatang)} บาท ถูกลบด้วย` : ""}`,
     });
-    return { docNo: doc.docNo, releasedNumber, machinesDeleted, machinesKept, saleDeleted };
+  } else if (paidInvoice) {
+    const invoiceId = String(paidInvoice.id);
+    await recomputePaidSatang(conn, invoiceId);
+    await syncSaleReceiptRef(conn, strOrNull(paidInvoice.salesRecordId), invoiceId);
+    await writeAudit(conn, {
+      ...actor,
+      action: "doc.delete",
+      documentId: invoiceId,
+      docNo: depositOf ? strOrNull(paidInvoice.customerPoNo) : strOrNull(paidInvoice.docNo),
+      detail: depositOf
+        ? `ลบใบเสร็จมัดจำ ${doc.docNo ?? ""}${livePayment ? ` · เงินมัดจำ ${formatSatang(livePayment.amountSatang)} บาท ถูกลบด้วย` : ""}`
+        : `ลบใบเสร็จ ${doc.docNo ?? ""}${livePayment ? ` · รายการรับชำระ ${formatSatang(livePayment.amountSatang)} บาท ถูกลบด้วย (กลับเป็นยอดค้าง)` : ""}`,
+    });
+  }
+
+  // A customer PO has no number of ours — the customer's names it.
+  const isOrder = doc.docType === "SO";
+  const label = isOrder ? `PO ลูกค้า ${String(row.customerPoNo ?? "")}` : doc.docNo ?? "ร่าง";
+  const parts = [
+    label,
+    String(row.buyerName ?? ""),
+    `${formatSatang(num(row.totalSatang))} บาท`,
+    livePayment ? `ลบรายการรับชำระของ ${livePayment.invoiceNo ?? "ใบแจ้งหนี้"}` : null,
+    saleDeleted ? "ลบรายการขายใน dashboard" : null,
+    machinesDeleted ? `ลบเครื่อง ${machinesDeleted} เครื่อง` : null,
+    machinesKept ? `เก็บเครื่องที่มีประวัติไว้ ${machinesKept} เครื่อง` : null,
+    releasedNumber ? "คืนเลขเอกสาร" : null,
+    deliveredFrom && orderLocked && doc.status !== "draft" ? "คืนจำนวนที่ส่งให้ PO ลูกค้า" : null,
+  ].filter(Boolean);
+  await writeAudit(conn, {
+    ...actor,
+    action: "doc.delete",
+    documentId: id,
+    docNo: isOrder ? strOrNull(row.customerPoNo) : doc.docNo,
+    detail: `ลบ · ${parts.join(" · ")}${opts.auditNote ?? (codeSpent ? " (ยืนยันด้วยรหัสจากอีเมล)" : "")}`,
   });
+  return { docNo: doc.docNo, releasedNumber, machinesDeleted, machinesKept, saleDeleted };
 }
 
 // ── Void an issued invoice (step 8) ─────────────────────────────────────────

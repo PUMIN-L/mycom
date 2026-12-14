@@ -26,6 +26,9 @@ import { formatSatang } from "./money";
 //   • the code is spent in the same transaction that deletes (spendDeleteCodeTx), so two tabs with one code delete
 //     once, and a delete refused inside the transaction gives the code back with the rollback.
 // The address is the fixed PASSWORD_OTP_EMAIL — never the contact email, which an admin session can change.
+// The same code also opens a BATCH delete (bulkDelete.ts, Q8, the owner 2026-12-14): it is bound to the exact set of
+// documents instead of one, under the same key — so there is still one live code at a time — and everything below that
+// is not about the document (issuing, the guess-taking read, spending, clearing) is shared with it.
 
 interface Actor {
   userId: string;
@@ -37,6 +40,9 @@ const OTP_KEY = "acc_delete_otp";
 const STATE_KEY = `${OTP_KEY}_state`;
 
 const NO_REQUEST = "ไม่มีคำขอลบเอกสารนี้ หรือรหัสหมดอายุแล้ว กรุณาขอรหัสใหม่";
+
+/** The amber box that ends every delete-code email. */
+export const NOT_YOU_WARNING = "ถ้าไม่ใช่คุณเป็นคนขอ อย่ากรอกรหัสนี้ที่ไหน และตรวจสอบความปลอดภัยของบัญชีผู้ดูแลระบบทันที";
 
 /** What the owner is told the document is: its type in Thai and its number — a customer PO has the customer's. */
 function documentName(doc: Pick<AccDocument, "docType" | "docNo" | "isTaxInvoice" | "customerPoNo">): { name: string; number: string } {
@@ -75,9 +81,40 @@ export function deleteCodeEmail(c: DeleteCodeEmailInput): { subject: string; htm
       },
       { kind: "note", text: "รหัสนี้ใช้ลบได้เฉพาะเอกสารใบนี้เท่านั้น" },
     ],
-    warning: "ถ้าไม่ใช่คุณเป็นคนขอ อย่ากรอกรหัสนี้ที่ไหน และตรวจสอบความปลอดภัยของบัญชีผู้ดูแลระบบทันที",
+    warning: NOT_YOU_WARNING,
   });
   return { subject: `[รหัสยืนยัน] ลบเอกสาร ${c.doc.docType === "SO" ? name : number}`, html, text };
+}
+
+/** What a code is asked for: one document, or the exact set of a batch. */
+export type DeleteCodeBinding = { documentId: string } | { documentIds: string[] };
+
+/**
+ * Makes the one live code for `binding`, as `actor`, and emails it to the owner (`makeEmail` builds the message from
+ * the code and the instant, an ISO string). `allowed: false` when codes are asked for too often (one a minute, five an
+ * hour — every delete, single or batch, shares them). A code whose email failed is withdrawn (502). The caller has
+ * already refused what must not be asked for and checked that mail is set up.
+ */
+export async function issueDeleteCode(
+  actor: Actor,
+  binding: DeleteCodeBinding,
+  makeEmail: (otp: string, at: string) => { subject: string; html: string; text: string }
+): Promise<{ allowed: true } | { allowed: false; retryAfterSeconds: number }> {
+  const claim = await claimOtpIssue(OTP_KEY);
+  if (!claim.allowed) return claim;
+  const now = Date.now();
+  const otp = randomInt(100000, 1000000).toString();
+  await setSetting(STATE_KEY, JSON.stringify({ otp, expiresAt: now + DELETE_CODE_TTL_MINUTES * 60 * 1000, ...binding, userId: actor.userId }));
+  await resetOtpAttempts(OTP_KEY);
+  try {
+    const email = makeEmail(otp, new Date(now).toISOString());
+    await sendSystemHtmlEmail(PASSWORD_OTP_EMAIL, email.subject, email.html, email.text);
+  } catch (error) {
+    console.error("[accounting] the delete code email failed:", error);
+    await setSetting(STATE_KEY, "");
+    throw new ApiError(502, "ส่งอีเมลรหัสยืนยันไม่สำเร็จ กรุณาลองใหม่");
+  }
+  return { allowed: true };
 }
 
 /**
@@ -97,21 +134,9 @@ export async function requestDeleteCode(
   const doc = await getAccDocument(documentId);
   if (!doc) throw new ApiError(404, "ไม่พบเอกสารนี้");
   if (!isMailConfigured()) throw new ApiError(503, "ระบบอีเมลยังไม่ได้ตั้งค่า จึงส่งรหัสยืนยันไม่ได้");
-  const claim = await claimOtpIssue(OTP_KEY);
-  if (!claim.allowed) return claim;
-  const now = Date.now();
-  const otp = randomInt(100000, 1000000).toString();
-  await setSetting(STATE_KEY, JSON.stringify({ otp, expiresAt: now + DELETE_CODE_TTL_MINUTES * 60 * 1000, documentId, userId: actor.userId }));
-  await resetOtpAttempts(OTP_KEY);
-  try {
-    const email = deleteCodeEmail({ otp, doc, username: actor.username, at: new Date(now).toISOString(), minutes: DELETE_CODE_TTL_MINUTES });
-    await sendSystemHtmlEmail(PASSWORD_OTP_EMAIL, email.subject, email.html, email.text);
-  } catch (error) {
-    console.error("[accounting] the delete code email failed:", error);
-    await setSetting(STATE_KEY, "");
-    throw new ApiError(502, "ส่งอีเมลรหัสยืนยันไม่สำเร็จ กรุณาลองใหม่");
-  }
-  return { allowed: true };
+  return issueDeleteCode(actor, { documentId }, (otp, at) =>
+    deleteCodeEmail({ otp, doc, username: actor.username, at, minutes: DELETE_CODE_TTL_MINUTES })
+  );
 }
 
 function sameCode(expected: string, typed: string): boolean {
@@ -120,32 +145,35 @@ function sameCode(expected: string, typed: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+/** The stored state, as far as it is trusted: every field is checked before it is believed. */
+export interface DeleteCodeState {
+  otp?: unknown;
+  expiresAt?: unknown;
+  documentId?: unknown;
+  documentIds?: unknown;
+  userId?: unknown;
+}
+
 /**
- * The code typed, for deleting `documentId` as `actor`: 400 for anything but six digits, for no request / an
- * expired code / a code asked for another document or by another user (one answer for all), for a wrong code and
- * for too many wrong ones. The guess is taken BEFORE comparing, so a burst cannot get more than five.
+ * The code typed, against the live code — which must be for what `isForThis` says (one document, or one batch), asked
+ * for by `actor`, and not expired: 400 for anything but six digits, for no request / an expired code / a code asked for
+ * something else or by another user (one answer for all), for a wrong code and for too many wrong ones. The guess is
+ * taken BEFORE comparing, so a burst cannot get more than five.
  *
  * Returns the stored state it read: the delete spends exactly that code, inside its transaction
  * (`spendDeleteCodeTx`). Call this BEFORE the transaction — it spends nothing itself.
  */
-export async function checkDeleteCode(typed: unknown, documentId: string, actor: Actor): Promise<string> {
+export async function checkStoredDeleteCode(typed: unknown, actor: Actor, isForThis: (state: DeleteCodeState) => boolean): Promise<string> {
   if (typeof typed !== "string" || !/^\d{6}$/.test(typed.trim())) throw new ApiError(400, "กรุณากรอกรหัส 6 หลักจากอีเมล");
   const code = typed.trim();
   const raw = await getSetting(STATE_KEY);
-  let state: { otp?: unknown; expiresAt?: unknown; documentId?: unknown; userId?: unknown } | null = null;
+  let state: DeleteCodeState | null = null;
   try {
     state = raw ? JSON.parse(raw) : null;
   } catch {
     state = null;
   }
-  if (
-    !raw ||
-    !state ||
-    state.documentId !== documentId ||
-    state.userId !== actor.userId ||
-    typeof state.otp !== "string" ||
-    !(Number(state.expiresAt) > Date.now())
-  ) {
+  if (!raw || !state || !isForThis(state) || state.userId !== actor.userId || typeof state.otp !== "string" || !(Number(state.expiresAt) > Date.now())) {
     throw new ApiError(400, NO_REQUEST);
   }
   const attempt = await takeOtpAttempt(OTP_KEY);
@@ -156,6 +184,14 @@ export async function checkDeleteCode(typed: unknown, documentId: string, actor:
   }
   if (wrong) throw new ApiError(400, "รหัสยืนยันไม่ถูกต้อง");
   return raw;
+}
+
+/**
+ * The code typed, for deleting the ONE document `documentId` as `actor` (see `checkStoredDeleteCode`). A code asked
+ * for a batch never opens it, even a batch of just this document.
+ */
+export async function checkDeleteCode(typed: unknown, documentId: string, actor: Actor): Promise<string> {
+  return checkStoredDeleteCode(typed, actor, (state) => state.documentId === documentId && state.documentIds === undefined);
 }
 
 /**

@@ -2279,6 +2279,63 @@ see "The old /billing is removed" below). Files:
       nothing; a thrown network error says "ส่งข้อมูลไม่สำเร็จ ตรวจสอบการเชื่อมต่อแล้วลองใหม่". A draft and a blocked document
       are unchanged (`ConfirmDialog`, `{}` / the reason). The seven pages that open `DocumentDeleteDialog` (invoices list and
       detail, receipts, billing notes, credit notes, debit notes, customer POs) kept its props, so none of them changed.
+  - **Deleting MANY documents at once, with ONE emailed code (Q8, the owner 2026-12-14: "ทำให้เลือกลบพร้อมกันหลายๆใบได้ด้วย
+    ถ้าอยากเลือกลบ").** Q6's delete done in a batch, server side
+    ([`bulkDelete.ts`](./app/lib/accounting/bulkDelete.ts); the tick boxes on the six lists are the next step, Q8.2).
+    **No schema change.**
+    - **Three routes**, all behind `requireAccountingUser()`, all `noStoreJson`, all `maxDuration = 60` (route segment
+      config, documented in `node_modules/next/dist/docs/01-app/03-api-reference/03-file-conventions/02-route-segment-config/maxDuration.md`
+      for `route.ts`; the platform decides what it does with it — a batch of 100 is thousands of queries, and the code route
+      previews the batch too, so it has the minute as well as the preview and the delete):
+      `POST /api/accounting/documents/bulk-delete/preview { ids }` → `{ deleted, skipped, needsCode }`;
+      `POST …/bulk-delete/code { ids }` → `{ sent, email (masked), minutes: 10, preview }` or 429 + `Retry-After`;
+      `POST …/bulk-delete { ids, code? }` → `{ deleted, skipped }`. `deleted` is in the order they went; `skipped` is in the
+      order selected, each with its `reason`; an item is `{ id, docType, docNo, customerPoNo, buyerName, totalSatang,
+      status }` (an id that is not there has only `id`, `docType: ""`).
+    - **The limit: 1 to 100 distinct ids** (`BULK_DELETE_LIMIT`; "เลือกได้ครั้งละไม่เกิน 100 ใบ"), a non-string, empty or
+      repeated id is a 400 — checked first by every entry point, before any transaction, code or email.
+    - **The order, and why.** `runBulkDelete(conn, ids, actor, { codeUsed, refused })` runs in ONE transaction. A document goes
+      only when nothing is left that holds it, so a pass goes receipts (RE), credit notes (CN), debit notes (DN), invoices,
+      billing notes, customer POs — the latest number of a type first (`parseDocNo`: month, then sequence, so each latest
+      number goes back to the counter in turn; drafts last) — and asks for **each** document's impact (`deletionImpactTx`,
+      locking reads in the single delete's lock order) only when its turn comes, AFTER the ones before it have gone: a
+      receipt goes before its invoice, which then has no live payment left. A document that is still held is left for the
+      next pass (an invoice on an open billing note: the note comes after it in the order, so it goes in the same pass and
+      the invoice in the next). Passes repeat until one deletes nothing.
+    - **What is skipped, and the reason** (the single delete's own words): a document whose `impact.blockedReason` is set, or
+      that has `livePayments` ("มีรายการรับชำระแล้ว — ยกเลิกรายการรับชำระก่อนจึงจะลบได้") or `dependentDocs` ("มีเอกสารอื่นอ้างถึงใบนี้ —
+      ลบเอกสารนั้นก่อน"); an id that is not there ("ไม่พบเอกสารนี้ (อาจถูกลบไปแล้ว)"). It never stops the others.
+    - **The preview** (`previewBulkDelete`) runs that same batch with the real deletes inside a transaction it THROWS AWAY (a
+      sentinel thrown out of `withTransaction`, so never a commit), so every later document sees what the earlier ones took
+      away, and returns what would happen. `needsCode` = a selected document that exists is not a draft — exactly the
+      rule `bulkDelete` applies (NOT "something that would go is not a draft": with a draft to go and an issued one that
+      stays, `bulkDelete` still wants the code, so the screen must be told so too). The code request previews first, so the
+      owner is told what is skipped and why **before** a code is used up or sent.
+    - **A refusal from INSIDE a delete** (a check that runs after the impact check and some writes — a deposit still
+      deducted, `assertDepositNotDeductedTx`): the transaction may hold partial writes, so `runBulkDelete` does not carry on —
+      it throws `BulkDocRefused { id, message }`; the caller (`withRefusalRetry`) rolls the transaction back and runs the batch
+      again in a fresh one with that id skipped (reason: the refusal's message), at most one more try than there are ids. Any
+      other error is a real fault: the batch fails (500) and nothing is deleted.
+    - **ONE code for the batch** — `requestBulkDeleteCode`: preview, then nothing deletable (409 "ไม่มีเอกสารที่ลบได้ในรายการที่เลือก"),
+      only drafts selected (400 "ใบร่างลบได้ทันที ไม่ต้องใช้รหัสยืนยัน"), mail not set up (503), `claimOtpIssue`. It shares Q6's key
+      `acc_delete_otp` (so one live code at a time across single and batch, one a minute and five an hour — `issueDeleteCode`
+      is the issuing both use), to `PASSWORD_OTP_EMAIL` only, 10 minutes, once; the state is `{ otp, expiresAt, documentIds:
+      the sorted ids, userId }`. A code made for ONE document (`documentId`) never opens a batch and a batch's never opens a
+      single delete (`checkDeleteCode` refuses a state that has `documentIds`); another selection needs a new code. The email
+      (`bulkDeleteCodeEmail`) gives the count, the total, who and when, a table of the documents to be deleted in the order they
+      go (เอกสาร, ลูกค้า, ยอดรวม, สถานะ — a customer PO as "PO ลูกค้า ‹number›") and, when there are any, the table "ข้ามไป (ลบไม่ได้)"
+      with the reasons — no address or tax id.
+    - **Deleting** — `bulkDelete`: every selected id that exists is a draft → no code; otherwise `checkBulkDeleteCode` BEFORE the
+      transaction (the same six-digit, five-guess rules as the single code; the stored `documentIds` must equal the sorted
+      ids). In ONE `withTransaction`: `spendDeleteCodeTx` first (inside every try — a rolled-back try gives the code back),
+      then `runBulkDelete`; after the commit `clearDeleteCodeAttempts`. If nothing at all could be deleted the spend is still
+      committed (the code was used on that selection) and the answer is the empty `deleted` with the reasons. A drafts-only
+      batch runs with `confirmed: false`, so a draft issued in another tab since the lookup is refused by the delete under its
+      lock (skipped, not deleted without a code).
+    - **The audit**: `deleteAccDocumentTx(conn, id, actor, { confirmed, spendCode?, auditNote? })` is `deleteAccDocument`'s body
+      for a caller that owns the transaction (`deleteAccDocument` is `withTransaction` around it, unchanged); each delete in the
+      batch writes its own `doc.delete` line ending `auditNote` — " (ลบหลายใบพร้อมกัน · ยืนยันด้วยรหัสจากอีเมล)", or
+      " (ลบหลายใบพร้อมกัน)" for drafts only — in place of the single delete's " (ยืนยันด้วยรหัสจากอีเมล)".
   - **Printing** is the browser's: the paper ([`InvoicePaper.tsx`](./app/accounting/invoices/InvoicePaper.tsx))
     hides the rest of the page in print; "Save as PDF" makes the file. Nothing is
     stored. **The invoice paper is the owner's FlowAccount invoice sample
@@ -3940,7 +3997,7 @@ route verifies them. All go through
   bad request uses nothing up. A new OTP route must call it.
 - **Users of this machinery in the accounting module** (each with its own `otpKey`, so a code asked
   for one can never be spent on another): the commission rate table (`commission_rates_otp`, §8h) and
-  deleting an issued or voided accounting document (`acc_delete_otp`, §8g, Q6).
+  deleting an issued or voided accounting document, one or a batch of them (`acc_delete_otp`, §8g, Q6 and Q8).
 
 **Changing the password, and "ลืมรหัสผ่าน"** ([`lib/passwordReset.ts`](./app/lib/passwordReset.ts),
 rules in [`lib/passwordRules.ts`](./app/lib/passwordRules.ts)):
