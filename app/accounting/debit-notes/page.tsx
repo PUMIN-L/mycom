@@ -4,6 +4,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import AccountingFrame from "../AccountingFrame";
+import BulkDeleteControls from "../BulkDeleteControls";
+import { BulkHeaderCell, BulkRowCell } from "../BulkSelectBox";
+import { useBulkSelection } from "../useBulkSelection";
 import SearchBox from "../../components/SearchBox";
 import SearchableDropdown from "../../components/SearchableDropdown";
 import Spinner from "../../components/Spinner";
@@ -84,9 +87,11 @@ function DebitNoteList() {
     const q = search.trim().toLowerCase();
     return q ? rows.filter((r) => [r.docNo, r.buyerName, r.invoiceNo].some((v) => String(v ?? "").toLowerCase().includes(q))) : rows;
   }, [rows, search]);
+  // The tick boxes (Q8.2) cover the rows on screen, in the order shown — nothing is ticked while the list loads.
+  const bulk = useBulkSelection(status === "ok" ? visible.map((r) => r.id) : []);
 
   return (
-    <div className="space-y-5">
+    <div className={`space-y-5 ${bulk.count > 0 ? "pb-20" : ""}`}>
       <div className="flex flex-wrap items-center gap-2 justify-between">
         <p className="text-sm text-gray-500">ออกใบเพิ่มหนี้ได้จากหน้าใบแจ้งหนี้ที่ออกแล้ว — ปุ่ม «ออกใบเพิ่มหนี้»</p>
         <div className="flex flex-wrap items-center gap-2">
@@ -130,6 +135,7 @@ function DebitNoteList() {
           <table className="w-full text-sm" data-testid="debit-table">
             <thead>
               <tr className="bg-sky-600 text-white text-left">
+                <BulkHeaderCell selection={bulk} />
                 <th className="py-3 px-4 font-semibold">วันที่</th>
                 <th className="py-3 px-4 font-semibold">เลขที่</th>
                 <th className="py-3 px-4 font-semibold">ลูกค้า</th>
@@ -142,7 +148,12 @@ function DebitNoteList() {
               {visible.map((r) => {
                 const voided = r.status === "void";
                 return (
-                  <tr key={r.id} className={`border-t border-gray-100 hover:bg-sky-50/40 cursor-pointer tabular-nums ${voided ? "text-gray-400" : ""}`} onClick={() => router.push(`/accounting/debit-notes/${r.id}`)}>
+                  <tr
+                    key={r.id}
+                    className={`border-t border-gray-100 hover:bg-sky-50/40 cursor-pointer tabular-nums ${voided ? "text-gray-400" : ""} ${bulk.isSelected(r.id) ? "bg-sky-50" : ""}`}
+                    onClick={() => router.push(`/accounting/debit-notes/${r.id}`)}
+                  >
+                    <BulkRowCell selection={bulk} id={r.id} label={`เลือก ${r.docNo ?? "ร่าง"}`} />
                     <td className="py-3 px-4 whitespace-nowrap">{formatDisplayDate(r.issueDate)}</td>
                     <td className="py-3 px-4 whitespace-nowrap">
                       <Link href={`/accounting/debit-notes/${r.id}`} onClick={(e) => e.stopPropagation()} className={`font-semibold hover:text-sky-700 ${voided ? "line-through" : ""}`}>{r.docNo}</Link>
@@ -163,6 +174,14 @@ function DebitNoteList() {
           </table>
         </div>
       )}
+
+      <BulkDeleteControls
+        selection={bulk}
+        onDeleted={() => {
+          setStatus("loading");
+          setReload((n) => n + 1);
+        }}
+      />
     </div>
   );
 }

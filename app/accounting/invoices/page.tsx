@@ -7,6 +7,9 @@ import { createPortal } from "react-dom";
 import AccountingFrame from "../AccountingFrame";
 import StatusBadge, { BillingStateBadge, StatusDot } from "../StatusBadge";
 import DocumentDeleteDialog, { type DeletionImpactView } from "../DocumentDeleteDialog";
+import BulkDeleteControls from "../BulkDeleteControls";
+import BulkSelectBox, { BulkHeaderCell, BulkRowCell } from "../BulkSelectBox";
+import { useBulkSelection } from "../useBulkSelection";
 import SearchBox from "../../components/SearchBox";
 import SearchableDropdown from "../../components/SearchableDropdown";
 import Spinner from "../../components/Spinner";
@@ -149,6 +152,8 @@ function InvoiceList() {
         (!q || [r.docNo, r.buyerName, r.projectName, r.customerPoNo].some((v) => String(v ?? "").toLowerCase().includes(q)))
     );
   }, [withStatus, tab, search]);
+  // The tick boxes (Q8.2) cover the rows on screen, in the order shown — nothing is ticked while the list loads.
+  const bulk = useBulkSelection(status === "ok" ? visible.map((r) => r.id) : []);
 
   const askDelete = async (row: Row) => {
     setNotice(null);
@@ -162,7 +167,7 @@ function InvoiceList() {
   };
 
   return (
-    <div className="space-y-5">
+    <div className={`space-y-5 ${bulk.count > 0 ? "pb-20" : ""}`}>
       {summary && (
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4" data-testid="invoice-summary">
           <SummaryCard label="รอเก็บเงินทั้งหมด" value={summary.outstandingSatang} note={`${summary.outstandingCount} ใบ`} tone="text-orange-600" />
@@ -234,6 +239,7 @@ function InvoiceList() {
           <table className="w-full hidden md:table" data-testid="invoice-table">
             <thead>
               <tr className="bg-sky-600 text-white text-left text-sm">
+                <BulkHeaderCell selection={bulk} />
                 <th className="py-3 px-4 font-semibold">วันที่</th>
                 <th className="py-3 px-4 font-semibold">เลขที่เอกสาร</th>
                 <th className="py-3 px-4 font-semibold">ชื่อลูกค้า / โปรเจค</th>
@@ -245,7 +251,12 @@ function InvoiceList() {
             </thead>
             <tbody>
               {visible.map((r) => (
-                <tr key={r.id} className="border-t border-gray-100 hover:bg-sky-50/40 cursor-pointer" onClick={() => router.push(`/accounting/invoices/${r.id}`)}>
+                <tr
+                  key={r.id}
+                  className={`border-t border-gray-100 hover:bg-sky-50/40 cursor-pointer ${bulk.isSelected(r.id) ? "bg-sky-50" : ""}`}
+                  onClick={() => router.push(`/accounting/invoices/${r.id}`)}
+                >
+                  <BulkRowCell selection={bulk} id={r.id} label={`เลือก ${r.docNo ?? "ร่าง"}`} />
                   <td className="py-3 px-4 tabular-nums whitespace-nowrap">{formatDisplayDate(r.issueDate)}</td>
                   <td className="py-3 px-4">
                     <span className="inline-flex items-center gap-2 font-semibold tabular-nums">
@@ -294,8 +305,11 @@ function InvoiceList() {
 
           <ul className="md:hidden divide-y divide-gray-100">
             {visible.map((r) => (
-              <li key={r.id}>
-                <Link href={`/accounting/invoices/${r.id}`} className="block p-4 space-y-1">
+              <li key={r.id} className={`flex items-start ${bulk.isSelected(r.id) ? "bg-sky-50" : ""}`}>
+                <div className="shrink-0 pl-4 pt-4.5">
+                  <BulkSelectBox label={`เลือก ${r.docNo ?? "ร่าง"}`} checked={bulk.isSelected(r.id)} onChange={() => bulk.toggle(r.id)} />
+                </div>
+                <Link href={`/accounting/invoices/${r.id}`} className="block min-w-0 flex-1 p-4 pl-3 space-y-1">
                   <div className="flex items-center justify-between gap-3">
                     <span className="inline-flex items-center gap-2 font-semibold tabular-nums">
                       <StatusDot status={r.display} />
@@ -333,6 +347,15 @@ function InvoiceList() {
           }}
         />
       )}
+
+      <BulkDeleteControls
+        selection={bulk}
+        onDeleted={() => {
+          setNotice(null);
+          setStatus("loading");
+          setReload((n) => n + 1);
+        }}
+      />
     </div>
   );
 }

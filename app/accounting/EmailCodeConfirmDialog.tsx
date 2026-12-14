@@ -129,7 +129,7 @@ export default function EmailCodeConfirmDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="email-code-title"
-        className="relative bg-white rounded-2xl shadow-2xl p-6 w-full max-w-md"
+        className="relative bg-white rounded-2xl shadow-2xl p-6 w-full max-w-md max-h-[90vh] overflow-y-auto"
       >
         <h2 id="email-code-title" className="text-lg font-bold text-gray-900 mb-3">{title}</h2>
         {children && <div className="text-sm text-gray-700 mb-4 space-y-2">{children}</div>}

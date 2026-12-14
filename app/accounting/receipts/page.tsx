@@ -5,6 +5,9 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import AccountingFrame from "../AccountingFrame";
 import StatusBadge from "../StatusBadge";
+import BulkDeleteControls from "../BulkDeleteControls";
+import BulkSelectBox, { BulkHeaderCell, BulkRowCell } from "../BulkSelectBox";
+import { useBulkSelection } from "../useBulkSelection";
 import SearchBox from "../../components/SearchBox";
 import SearchableDropdown from "../../components/SearchableDropdown";
 import Spinner from "../../components/Spinner";
@@ -96,9 +99,11 @@ function ReceiptList() {
     return rows.filter((r) => [r.docNo, r.buyerName, r.projectName, r.relatedDocNo].some((v) => String(v ?? "").toLowerCase().includes(q)));
   }, [rows, search]);
   const liveTotal = useMemo(() => visible.filter((r) => r.status !== "void").reduce((s, r) => s + r.totalSatang, 0), [visible]);
+  // The tick boxes (Q8.2) cover the rows on screen, in the order shown — nothing is ticked while the list loads.
+  const bulk = useBulkSelection(status === "ok" ? visible.map((r) => r.id) : []);
 
   return (
-    <div className="space-y-5">
+    <div className={`space-y-5 ${bulk.count > 0 ? "pb-20" : ""}`}>
       <div className="flex flex-col sm:flex-row sm:items-center gap-3">
         <p className="text-sm text-gray-600">
           ใบเสร็จออกจากปุ่ม <span className="font-semibold">รับชำระเงิน</span> ในหน้าใบแจ้งหนี้
@@ -145,6 +150,7 @@ function ReceiptList() {
           <table className="w-full hidden md:table" data-testid="receipt-table">
             <thead>
               <tr className="bg-sky-600 text-white text-left text-sm">
+                <BulkHeaderCell selection={bulk} />
                 <th className="py-3 px-4 font-semibold">วันที่</th>
                 <th className="py-3 px-4 font-semibold">เลขที่</th>
                 <th className="py-3 px-4 font-semibold">ลูกค้า</th>
@@ -155,7 +161,12 @@ function ReceiptList() {
             </thead>
             <tbody>
               {visible.map((r) => (
-                <tr key={r.id} className="border-t border-gray-100 hover:bg-sky-50/40 cursor-pointer" onClick={() => router.push(`/accounting/receipts/${r.id}`)}>
+                <tr
+                  key={r.id}
+                  className={`border-t border-gray-100 hover:bg-sky-50/40 cursor-pointer ${bulk.isSelected(r.id) ? "bg-sky-50" : ""}`}
+                  onClick={() => router.push(`/accounting/receipts/${r.id}`)}
+                >
+                  <BulkRowCell selection={bulk} id={r.id} label={`เลือก ${r.docNo ?? "ร่าง"}`} />
                   <td className="py-3 px-4 tabular-nums whitespace-nowrap">{formatDisplayDate(r.issueDate)}</td>
                   <td className="py-3 px-4">
                     <Link href={`/accounting/receipts/${r.id}`} onClick={(e) => e.stopPropagation()} className="font-semibold tabular-nums hover:text-sky-700">
@@ -183,7 +194,7 @@ function ReceiptList() {
             </tbody>
             <tfoot>
               <tr className="border-t border-gray-200 bg-gray-50 text-sm">
-                <td colSpan={4} className="py-3 px-4 text-gray-600">รวม (ไม่นับที่ยกเลิก)</td>
+                <td colSpan={5} className="py-3 px-4 text-gray-600">รวม (ไม่นับที่ยกเลิก)</td>
                 <td className="py-3 px-4 text-right tabular-nums font-bold">{formatSatang(liveTotal)}</td>
                 <td />
               </tr>
@@ -192,8 +203,11 @@ function ReceiptList() {
 
           <ul className="md:hidden divide-y divide-gray-100">
             {visible.map((r) => (
-              <li key={r.id}>
-                <Link href={`/accounting/receipts/${r.id}`} className="block p-4 space-y-1">
+              <li key={r.id} className={`flex items-start ${bulk.isSelected(r.id) ? "bg-sky-50" : ""}`}>
+                <div className="shrink-0 pl-4 pt-4.5">
+                  <BulkSelectBox label={`เลือก ${r.docNo ?? "ร่าง"}`} checked={bulk.isSelected(r.id)} onChange={() => bulk.toggle(r.id)} />
+                </div>
+                <Link href={`/accounting/receipts/${r.id}`} className="block min-w-0 flex-1 p-4 pl-3 space-y-1">
                   <div className="flex items-center justify-between gap-3">
                     <span className="font-semibold tabular-nums">{r.docNo}</span>
                     <StatusBadge status={r.status === "void" ? "void" : "paid"} />
@@ -209,6 +223,14 @@ function ReceiptList() {
           </ul>
         </div>
       )}
+
+      <BulkDeleteControls
+        selection={bulk}
+        onDeleted={() => {
+          setStatus("loading");
+          setReload((n) => n + 1);
+        }}
+      />
     </div>
   );
 }

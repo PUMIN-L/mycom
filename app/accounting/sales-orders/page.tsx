@@ -4,6 +4,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import AccountingFrame from "../AccountingFrame";
+import BulkDeleteControls from "../BulkDeleteControls";
+import BulkSelectBox, { BulkHeaderCell, BulkRowCell } from "../BulkSelectBox";
+import { useBulkSelection } from "../useBulkSelection";
 import SearchBox from "../../components/SearchBox";
 import SearchableDropdown from "../../components/SearchableDropdown";
 import Spinner from "../../components/Spinner";
@@ -121,9 +124,11 @@ function SalesOrderList() {
         (!q || [r.customerPoNo, r.buyerName, r.projectName].some((v) => String(v ?? "").toLowerCase().includes(q)))
     );
   }, [rows, tab, search]);
+  // The tick boxes (Q8.2) cover the rows on screen, in the order shown — nothing is ticked while the list loads.
+  const bulk = useBulkSelection(status === "ok" ? visible.map((r) => r.id) : []);
 
   return (
-    <div className="space-y-5">
+    <div className={`space-y-5 ${bulk.count > 0 ? "pb-20" : ""}`}>
       {backlog && (
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4" data-testid="order-summary">
           <Card label="รอส่งของทั้งหมด (ก่อน VAT)" value={`฿${formatSatang(backlog.totals.backlogSatang)}`} note={`${backlog.totals.count} PO · ณ วันนี้`} tone="text-orange-600" />
@@ -193,6 +198,7 @@ function SalesOrderList() {
           <table className="w-full hidden md:table" data-testid="order-table">
             <thead>
               <tr className="bg-sky-600 text-white text-left text-sm">
+                <BulkHeaderCell selection={bulk} />
                 <th className="py-3 px-4 font-semibold">วันที่ PO</th>
                 <th className="py-3 px-4 font-semibold">เลขที่ PO ลูกค้า</th>
                 <th className="py-3 px-4 font-semibold">ลูกค้า / โปรเจค</th>
@@ -205,7 +211,12 @@ function SalesOrderList() {
             </thead>
             <tbody>
               {visible.map((r) => (
-                <tr key={r.id} className="border-t border-gray-100 hover:bg-sky-50/40 cursor-pointer" onClick={() => router.push(`/accounting/sales-orders/${r.id}`)}>
+                <tr
+                  key={r.id}
+                  className={`border-t border-gray-100 hover:bg-sky-50/40 cursor-pointer ${bulk.isSelected(r.id) ? "bg-sky-50" : ""}`}
+                  onClick={() => router.push(`/accounting/sales-orders/${r.id}`)}
+                >
+                  <BulkRowCell selection={bulk} id={r.id} label={`เลือก ${r.customerPoNo}`} />
                   <td className="py-3 px-4 tabular-nums whitespace-nowrap">{formatDisplayDate(r.issueDate)}</td>
                   <td className="py-3 px-4">
                     <Link href={`/accounting/sales-orders/${r.id}`} onClick={(e) => e.stopPropagation()} className="font-semibold tabular-nums hover:text-sky-700">
@@ -237,8 +248,11 @@ function SalesOrderList() {
 
           <ul className="md:hidden divide-y divide-gray-100">
             {visible.map((r) => (
-              <li key={r.id}>
-                <Link href={`/accounting/sales-orders/${r.id}`} className="block p-4 space-y-1">
+              <li key={r.id} className={`flex items-start ${bulk.isSelected(r.id) ? "bg-sky-50" : ""}`}>
+                <div className="shrink-0 pl-4 pt-4.5">
+                  <BulkSelectBox label={`เลือก ${r.customerPoNo}`} checked={bulk.isSelected(r.id)} onChange={() => bulk.toggle(r.id)} />
+                </div>
+                <Link href={`/accounting/sales-orders/${r.id}`} className="block min-w-0 flex-1 p-4 pl-3 space-y-1">
                   <div className="flex items-center justify-between gap-3">
                     <span className="font-semibold tabular-nums">{r.customerPoNo}</span>
                     <OrderStatusBadge status={r.orderStatus} late={r.late} />
@@ -254,6 +268,14 @@ function SalesOrderList() {
           </ul>
         </div>
       )}
+
+      <BulkDeleteControls
+        selection={bulk}
+        onDeleted={() => {
+          setStatus("loading");
+          setReload((n) => n + 1);
+        }}
+      />
     </div>
   );
 }

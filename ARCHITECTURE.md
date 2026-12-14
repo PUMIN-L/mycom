@@ -2281,7 +2281,7 @@ see "The old /billing is removed" below). Files:
       detail, receipts, billing notes, credit notes, debit notes, customer POs) kept its props, so none of them changed.
   - **Deleting MANY documents at once, with ONE emailed code (Q8, the owner 2026-12-14: "ทำให้เลือกลบพร้อมกันหลายๆใบได้ด้วย
     ถ้าอยากเลือกลบ").** Q6's delete done in a batch, server side
-    ([`bulkDelete.ts`](./app/lib/accounting/bulkDelete.ts); the tick boxes on the six lists are the next step, Q8.2).
+    ([`bulkDelete.ts`](./app/lib/accounting/bulkDelete.ts); the tick boxes on the six lists are "The screen (Q8.2)", last bullet below).
     **No schema change.**
     - **Three routes**, all behind `requireAccountingUser()`, all `noStoreJson`, all `maxDuration = 60` (route segment
       config, documented in `node_modules/next/dist/docs/01-app/03-api-reference/03-file-conventions/02-route-segment-config/maxDuration.md`
@@ -2336,6 +2336,51 @@ see "The old /billing is removed" below). Files:
       for a caller that owns the transaction (`deleteAccDocument` is `withTransaction` around it, unchanged); each delete in the
       batch writes its own `doc.delete` line ending `auditNote` — " (ลบหลายใบพร้อมกัน · ยืนยันด้วยรหัสจากอีเมล)", or
       " (ลบหลายใบพร้อมกัน)" for drafts only — in place of the single delete's " (ยืนยันด้วยรหัสจากอีเมล)".
+    - **The screen (Q8.2)** — tick boxes on EVERY accounting list (invoices, receipts, billing notes, credit notes, debit
+      notes, customer POs: `app/accounting/{invoices,receipts,billing-notes,credit-notes,debit-notes,sales-orders}/page.tsx`)
+      and the window that goes with them. **No schema change.**
+      - [`useBulkSelection(shownIds)`](./app/accounting/useBulkSelection.ts) — the ticks, over the rows the page SHOWS, in the
+        order it shows them: `isSelected`, `toggle`, `allShownSelected`, `someShownSelected` (SOME but not all — the header
+        box's half-ticked state), `toggleAllShown`, `clear`, `selectedIds`, `count`. When the shown rows change (a search, a
+        status tab, a range, a reload) an id that is no longer shown drops out **in that very render** (state adjusted while
+        rendering, not in an effect) and does not come back ticked when shown again, and `toggle` ignores an id that is not
+        shown — so nothing hidden can ever be handed to the delete. A page passes `[]` while its list is loading or failed.
+      - [`BulkSelectBox`](./app/accounting/BulkSelectBox.tsx) — the checkbox (its `aria-label`, the `indeterminate` property,
+        and a click that never reaches the row), with `BulkHeaderCell` (first `<th>`, "เลือกทั้งหมดที่แสดงอยู่") and
+        `BulkRowCell` (first `<td>`, "เลือก ‹number›" — "ร่าง" for a draft, the customer's PO number for a customer PO; it
+        swallows clicks, so neither the box nor the space round it opens the row). A ticked row is `bg-sky-50`. The pages with
+        a `md:hidden` card list (invoices, receipts, customer POs) put the same box in each card OUTSIDE its `<Link>`; the
+        billing, credit and debit note tables are the same table on every width, so they have no cards. The receipts total
+        line's `colSpan` went from 4 to 5 for the new column.
+      - [`BulkDeleteBar`](./app/accounting/BulkDeleteBar.tsx) — shown only while something is ticked: a white bar fixed to the
+        bottom (`z-40`: above the page, under the dialogs' `z-110`) with "เลือกแล้ว {n} ใบ", the red "ลบที่เลือก" and "ยกเลิกการเลือก".
+        Over 100 (`BULK_DELETE_MAX`, pinned by a test to the server's `BULK_DELETE_LIMIT`, which a client file cannot import
+        because bulkDelete.ts is `server-only`) the red button is off and the bar says "เลือกได้ครั้งละไม่เกิน 100 ใบ". The page's
+        list container gets `pb-20` while the bar shows, so the last row is never under it, and the bar's content has
+        `pl-24 md:pl-32` of left padding because the admin bell (`GlobalAdminBell`, `z-[90]`) floats over the bottom-left corner.
+      - [`BulkDeleteControls`](./app/accounting/BulkDeleteControls.tsx) — the bar and the window as ONE piece for a page: it
+        opens the window on `selection.selectedIds` as they are at that moment; on `onDone` it clears the ticks and calls the
+        page's `onDeleted` (`setStatus("loading")` + `setReload`, the page's own way); closing with `onCancel` keeps the ticks.
+      - [`BulkDeleteDialog`](./app/accounting/BulkDeleteDialog.tsx) `{ ids, onCancel, onDone(result) }` — works from the ids it
+        was opened with (a later prop change is ignored: what is read and what is sent are one set). **On open** it POSTs
+        `…/bulk-delete/preview` (spinner "กำลังตรวจสอบเอกสารที่เลือก…") and **emails nothing, deletes nothing** — a failed preview
+        shows the server's words with "ลองอีกครั้ง" and "ปิด". Then two lists, each scrollable: "จะลบ {n} ใบ" (in the server's
+        delete order — "‹Thai type› ‹number›" through `docTypeLabel` (exportRules.ts, the label map the email uses), a customer
+        PO as "PO ลูกค้า ‹number›", a draft as "‹type› (ร่าง)" — the customer and the total, and "ยอดรวม ‹sum› บาท") and the amber
+        "ลบไม่ได้ — จะข้ามไป {m} ใบ" with each reason, under the note "ระบบจะลบตามลำดับนี้เอง … ลบแล้วกู้คืนไม่ได้". Nothing deletable →
+        the skipped list, "ไม่มีเอกสารที่ลบได้ในรายการที่เลือก" and only "ปิด". `needsCode` false (drafts only) → a red
+        "ลบ {n} ใบ" that POSTs `…/bulk-delete { ids }` with no code. `needsCode` true → the Q6.2 window
+        (`EmailCodeConfirmDialog`, not copied) with the lists as its children, titled "ลบเอกสาร {n} ใบ?", confirm "ลบ {n} ใบ", red:
+        `onRequestCode` POSTs `…/bulk-delete/code { ids }` and, when the answer carries a `preview`, the lists update to it (what
+        will go may have changed since the window opened — an amber line says so when the two lists differ from what was first
+        shown); `onSubmit(code)` POSTs `…/bulk-delete { ids, code }`. After a successful delete: "ลบแล้ว {k} ใบ" (what the SERVER
+        deleted, not what the preview promised), the amber "ข้ามไป {m} ใบ" with reasons if it skipped any, and "ปิด" — which, like
+        Escape and the backdrop, calls `onDone(result)` so the list always reloads. Busy: no Escape, no backdrop, every button
+        off; a network failure says "ส่งข้อมูลไม่สำเร็จ ตรวจสอบการเชื่อมต่อแล้วลองใหม่". `role="dialog"`, `aria-modal`, the title as its
+        name, `useModalEscape`. `EmailCodeConfirmDialog` only gained `max-h-[90vh] overflow-y-auto` on its panel (two lists made it
+        taller than a short screen).
+      - Tests: `__tests__/pages/accountingBulkSelection.test.tsx` (hook, bar, box), `accountingBulkDeleteDialog.test.tsx` (the
+        window alone, fetch mocked), `accountingBulkDeletePages.test.tsx` (each of the six pages, and the invoices page's whole flow).
   - **Printing** is the browser's: the paper ([`InvoicePaper.tsx`](./app/accounting/invoices/InvoicePaper.tsx))
     hides the rest of the page in print; "Save as PDF" makes the file. Nothing is
     stored. **The invoice paper is the owner's FlowAccount invoice sample

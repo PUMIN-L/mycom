@@ -1001,7 +1001,7 @@ describe("the billing-note list", () => {
     expect(within(typed).getByText("2,675.00")).toBeInTheDocument();
     // ยังค้าง: none.
     const cells = typed.querySelectorAll("td");
-    expect(cells[5]).toHaveTextContent("—");
+    expect(cells[6]).toHaveTextContent("—"); // cells[0] is the tick box (Q8.2)
     expect(within(typed).getByRole("link", { name: "BN2026120001" })).toHaveAttribute("href", "/accounting/billing-notes/bn2");
     // The note of invoices is as it was.
     const bills = table.getByRole("link", { name: "BN2026110001" }).closest("tr")!;

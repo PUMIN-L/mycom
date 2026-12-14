@@ -1199,7 +1199,7 @@ describe("the debit-note list", () => {
     withRows(ROWS);
     render(<DebitNoteListPage />);
     const table = await screen.findByTestId("debit-table");
-    expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["วันที่", "เลขที่", "ลูกค้า", "ของใบแจ้งหนี้", "เหตุที่เพิ่มหนี้", "ยอดเพิ่มหนี้"]);
+    expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["", "วันที่", "เลขที่", "ลูกค้า", "ของใบแจ้งหนี้", "เหตุที่เพิ่มหนี้", "ยอดเพิ่มหนี้"]); // "" = the tick-box column (Q8.2)
     const rows = within(table).getAllByRole("row");
     expect(rows).toHaveLength(3);
     expect(rows[1]).toHaveTextContent("19 Nov 2026");
