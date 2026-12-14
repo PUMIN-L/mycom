@@ -5,6 +5,7 @@ import { purgeExpiredAlertSnoozes } from "../../../lib/crmStore";
 import { purgeExpiredPurchaseOrders } from "../../../lib/poStore";
 import { purgeExpiredLoginFailures } from "../../../lib/loginThrottle";
 import { QUOTATION_RETENTION_DAYS } from "../../../lib/quotationRetention";
+import { sendRetentionNotices, type RetentionNoticeResult } from "../../../lib/accounting/retentionNotice";
 
 // GET /api/quotations/cleanup — invoked daily by Vercel Cron (see vercel.json)
 // to delete quotations past their retention window (RETENTION_DAYS below) plus
@@ -68,12 +69,15 @@ export const GET = withRoute(
     }
     try {
       const deleted = await purgeExpiredQuotations(RETENTION_DAYS);
-      // Billing documents (invoice/billing note/receipt) are real financial
-      // and tax records, unlike throwaway quotation drafts — they must NEVER
-      // be auto-deleted, so there is no purge call for them here anymore
-      // (and the old billing module, with its tables, is gone).
-      // `billingDeleted` is kept in the response shape for compatibility
-      // with anything parsing this cron's JSON output.
+      // Accounting documents (invoice / billing note / receipt / credit and
+      // debit note) are real financial and tax records, unlike throwaway
+      // quotation drafts. The owner's decision of 2026-12-14 replaced "never
+      // auto-deleted": they are kept 6 years and then deleted, 30 days after
+      // the owner is told — this job sends that 30-day notice (Q7.2, see
+      // sendRetentionNotices below) and the deletion itself comes in Q7.3.
+      // `billingDeleted` stays 0 until then: nothing here deletes one yet.
+      // It is kept in the response shape for compatibility with anything
+      // parsing this cron's JSON output.
       const billingDeleted = 0;
       const docNosPurged = 0; // Legacy: docNos are no longer purged to preserve conversion rate analytics.
       // Expired alert snoozes. A snoozed alert whose snooze has run out is
@@ -98,11 +102,40 @@ export const GET = withRoute(
       // deletes them; an ended window already counts as no failures, so no
       // login's outcome changes (see purgeExpiredLoginFailures).
       const loginFailuresPurged = await purgeExpiredLoginFailures();
+      // The 30-day notice before accounting documents are deleted (Q7.2): the
+      // sets that are due within 30 days go to the owner in one email with an
+      // Excel list. It deletes nothing, and it is its OWN try/catch on purpose —
+      // an email that will not go must not fail the cleanups above (the run
+      // would be marked FAILED for something that is not theirs); it can only
+      // DELAY a deletion, because the delete needs the notice on record. A
+      // failure is logged here, and tomorrow's run tries again.
+      let retentionNotice: RetentionNoticeResult["status"] | "failed" = "failed";
+      let retentionSets = 0;
+      let retentionDocs = 0;
+      try {
+        const notice = await sendRetentionNotices();
+        retentionNotice = notice.status;
+        retentionSets = notice.sets;
+        retentionDocs = notice.documents;
+      } catch (err) {
+        console.error("[cron:quotations-cleanup] retention notice FAILED", err);
+      }
       // Structured success line so a MISSING nightly run is detectable in logs.
       console.log(
-        `[cron:quotations-cleanup] ok deleted=${deleted} billingDeleted=${billingDeleted} docNosPurged=${docNosPurged} snoozesPurged=${snoozesPurged} posPurged=${posPurged} loginFailuresPurged=${loginFailuresPurged}`
+        `[cron:quotations-cleanup] ok deleted=${deleted} billingDeleted=${billingDeleted} docNosPurged=${docNosPurged} snoozesPurged=${snoozesPurged} posPurged=${posPurged} loginFailuresPurged=${loginFailuresPurged} retentionNotice=${retentionNotice} retentionSets=${retentionSets} retentionDocs=${retentionDocs}`
       );
-      return NextResponse.json({ ok: true, deleted, billingDeleted, docNosPurged, snoozesPurged, posPurged, loginFailuresPurged });
+      return NextResponse.json({
+        ok: true,
+        deleted,
+        billingDeleted,
+        docNosPurged,
+        snoozesPurged,
+        posPurged,
+        loginFailuresPurged,
+        retentionNotice,
+        retentionSets,
+        retentionDocs,
+      });
     } catch (err) {
       // Log then rethrow so withRoute returns 500 → Vercel marks the cron run
       // FAILED instead of the failure disappearing silently. (Note: withRoute

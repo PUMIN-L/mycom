@@ -13,7 +13,7 @@ import { repairTruncatedRichText } from "./sanitizeHtml";
 // did not lower the 33 already written to `settings`, so the next change to
 // reuse 33 was skipped entirely and its tables were never created in
 // production. Reverting a migration means moving FORWARD to a new number.
-const SCHEMA_VERSION = 65;
+const SCHEMA_VERSION = 66;
 
 type DbPool = ReturnType<typeof mysql.createPool>;
 
@@ -2008,6 +2008,31 @@ async function bootstrapSchemaOnce(): Promise<void> {
         if (!isBenignSchemaError(error)) throw error;
       }
     }
+
+    // ── v66: who has been told about the 6-year delete (the owner, 2026-12-14) ──
+    // Accounting documents are kept 6 years and then deleted; 30 days before, the
+    // owner is emailed an Excel list of exactly what will go (accounting/
+    // retentionNotice.ts). One row per SET of documents told about: `idsHash` is
+    // the sha256 of the set's sorted document ids, UNIQUE, so the same documents
+    // are told once (even from two runs at once) and a set that gained or lost a
+    // document is a new one, told again. `deleteOn` is the earliest day the delete
+    // may run; `deletedAt` is for the delete step. A new table, created with its
+    // indexes — a fresh database and an existing one get it the same way.
+    await connection.query(`
+      CREATE TABLE IF NOT EXISTS acc_retention_notices (
+        id VARCHAR(36) PRIMARY KEY,
+        setKey VARCHAR(36) NOT NULL,
+        idsHash CHAR(64) NOT NULL,
+        documentIds MEDIUMTEXT NOT NULL,
+        documentCount INT NOT NULL,
+        dueDate VARCHAR(10) NOT NULL,
+        deleteOn VARCHAR(10) NOT NULL,
+        noticedAt VARCHAR(30) NOT NULL,
+        deletedAt VARCHAR(30) DEFAULT NULL,
+        UNIQUE INDEX uq_arn_hash (idsHash),
+        INDEX idx_arn_delete (deleteOn)
+      )
+    `);
 
     // ── Seed default admin user ────────────────────────────────────────────
     // Credentials come from the environment, never from source. If

@@ -1,6 +1,8 @@
-// Shared client-side XLSX export helper. Client component code only — this
+// Shared XLSX export helper. `downloadExcel` is client component code only — it
 // dynamically imports the ~7.2MB "xlsx" package itself so it's never bundled
-// unless an export button is actually clicked.
+// unless an export button is actually clicked. `buildExcelWorkbook` is the
+// part both sides share: the client's download writes the workbook to a file,
+// the server's (xlsxServer.ts, Q7.2's email attachment) writes it to a Buffer.
 
 // A string that STARTS with one of these characters is interpreted by Excel
 // as a formula (or, for '@'/tab/CR, a DDE trigger) when the cell opens —
@@ -41,9 +43,13 @@ export interface ExcelSheet {
   moneyColumns?: string[];
 }
 
-/** Build and download a .xlsx workbook from one or more sheets of row objects. */
-export async function downloadExcel(filename: string, sheets: ExcelSheet[]): Promise<void> {
-  const XLSX = await import("xlsx");
+/**
+ * The workbook for one or more sheets of row objects — heading lines, the
+ * table, money shown as money, column widths, and every text cell made safe
+ * for Excel. `XLSX` is the module itself (`await import("xlsx")`), so this
+ * file never imports the package and stays out of a bundle that does not need it.
+ */
+export function buildExcelWorkbook(XLSX: typeof import("xlsx"), sheets: ExcelSheet[]) {
   const wb = XLSX.utils.book_new();
 
   for (const sheet of sheets) {
@@ -86,5 +92,11 @@ export async function downloadExcel(filename: string, sheets: ExcelSheet[]): Pro
     XLSX.utils.book_append_sheet(wb, ws, sheet.name);
   }
 
-  XLSX.writeFile(wb, filename);
+  return wb;
+}
+
+/** Build and download a .xlsx workbook from one or more sheets of row objects. */
+export async function downloadExcel(filename: string, sheets: ExcelSheet[]): Promise<void> {
+  const XLSX = await import("xlsx");
+  XLSX.writeFile(buildExcelWorkbook(XLSX, sheets), filename);
 }

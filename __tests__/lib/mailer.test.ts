@@ -26,6 +26,7 @@ import {
   sendOrphanDeleteOtpEmail,
   sendEquipmentDeleteOtpEmail,
   sendNewDeviceLoginEmail,
+  sendSystemHtmlEmail,
   type ContactMessage,
 } from '@/app/lib/mailer';
 
@@ -295,6 +296,34 @@ describe('mailer', () => {
     it('propagates SMTP failures (throws)', async () => {
       sendMailMock.mockRejectedValueOnce(new Error('SMTP down'));
       await expect(sendNewDeviceLoginEmail('owner@site.com', info)).rejects.toThrow('SMTP down');
+    });
+  });
+
+  describe('sendSystemHtmlEmail', () => {
+    it('sends the HTML and the text from the system sender to one plain address, with NO attachments key unless given', async () => {
+      process.env.SMTP_USER = 'system@example.com';
+      await sendSystemHtmlEmail('owner@site.com', 'หัวข้อ', '<p>เนื้อหา</p>', 'เนื้อหา');
+      const mail = sendMailMock.mock.calls[0][0];
+      expect(mail.from).toEqual({ name: 'ระบบเว็บไซต์ (Profin Lab Scale)', address: 'system@example.com' });
+      expect(mail.to).toEqual({ name: '', address: 'owner@site.com' });
+      expect(mail.subject).toBe('หัวข้อ');
+      expect(mail.html).toBe('<p>เนื้อหา</p>');
+      expect(mail.text).toBe('เนื้อหา');
+      expect('attachments' in mail).toBe(false);
+    });
+
+    it('hands a file to nodemailer as an attachment when one is given (the 30-day notice\'s Excel list)', async () => {
+      const content = Buffer.from('xlsx-bytes');
+      const type = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+      await sendSystemHtmlEmail('owner@site.com', 's', '<p>h</p>', 't', [{ filename: 'เอกสาร.xlsx', content, contentType: type }]);
+      const mail = sendMailMock.mock.calls[0][0];
+      expect(mail.attachments).toEqual([{ filename: 'เอกสาร.xlsx', content, contentType: type }]);
+      expect(mail.html).toBe('<p>h</p>');
+    });
+
+    it('propagates SMTP failures (throws), so a caller can undo what it wrote', async () => {
+      sendMailMock.mockRejectedValueOnce(new Error('SMTP down'));
+      await expect(sendSystemHtmlEmail('owner@site.com', 's', '<p>h</p>', 't', [{ filename: 'a.xlsx', content: Buffer.from('x') }])).rejects.toThrow('SMTP down');
     });
   });
 });

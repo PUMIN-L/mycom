@@ -148,12 +148,27 @@ async function sendOtpNotification(to: string, subject: string, text: string): P
   });
 }
 
+/** A file sent with a system email (the 30-day notice's Excel list). */
+export interface MailAttachment {
+  filename: string;
+  content: Buffer;
+  contentType?: string;
+}
+
 /**
  * A designed system email (lib/emailHtml.ts renders it): the HTML, and the
  * same facts as plain text for a mail app that shows no HTML. Same sender as
- * the OTP notifications. Throws on SMTP failure.
+ * the OTP notifications. Optionally with files attached — passed to nodemailer
+ * only when given, so every other caller sends exactly what it always did.
+ * Throws on SMTP failure.
  */
-export async function sendSystemHtmlEmail(to: string, subject: string, html: string, text: string): Promise<void> {
+export async function sendSystemHtmlEmail(
+  to: string,
+  subject: string,
+  html: string,
+  text: string,
+  attachments?: MailAttachment[]
+): Promise<void> {
   const transport = createTransport();
   await transport.sendMail({
     from: { name: "ระบบเว็บไซต์ (Profin Lab Scale)", address: process.env.SMTP_USER ?? "" },
@@ -161,6 +176,7 @@ export async function sendSystemHtmlEmail(to: string, subject: string, html: str
     subject,
     text,
     html,
+    ...(attachments ? { attachments } : {}),
   });
 }
 

@@ -1599,7 +1599,8 @@ concurrency. A Vercel Cron (`/api/quotations/cleanup`, gated by `CRON_SECRET`) p
 quotations past `RETENTION_DAYS` **and expired `alert_snoozes` rows**
 (`purgeExpiredAlertSnoozes` in `crmStore.ts`, `snoozesPurged` in the log line),
 plus login lockout rows whose window has ended (`purgeExpiredLoginFailures`,
-`loginFailuresPurged` — §10).
+`loginFailuresPurged` — §10), and — since Q7.2 — sends the owner the 30-day notice before
+accounting documents are deleted (`sendRetentionNotices`, its own `try/catch`; §8g Q7).
 That purge is one day conservative on purpose — it deletes with `<` against
 today's Bangkok date, a strict subset of the `snoozeUntil <= today` the alert
 queries already treat as spent, so no alert can reappear early because of it.
@@ -2382,10 +2383,11 @@ see "The old /billing is removed" below). Files:
       - Tests: `__tests__/pages/accountingBulkSelection.test.tsx` (hook, bar, box), `accountingBulkDeleteDialog.test.tsx` (the
         window alone, fetch mocked), `accountingBulkDeletePages.test.tsx` (each of the six pages, and the invoices page's whole flow).
   - **Keeping accounting documents 6 years, then deleting them (Q7, the owner 2026-12-14: "เอกสารบัญชีทั้งหมด: ใบแจ้งหนี้/ใบกำกับภาษี,
-    ใบเสร็จ, ใบวางบิล, ใบลดหนี้, ใบเพิ่มหนี้ เก็บไว้แค่ 6 ปีแล้วลบอัตโนมัติ").** Four steps: **7.1 the rules (done — this bullet)**,
-    7.2 an email with an Excel list to the owner 30 days before each deletion (in the nightly job), 7.3 the delete itself, 7.4 a
-    settings card (next date, Excel download, a pause switch). **Step 7.1 deletes nothing and emails nothing** — no route, no
-    screen, no schema change, and nothing calls it yet.
+    ใบเสร็จ, ใบวางบิล, ใบลดหนี้, ใบเพิ่มหนี้ เก็บไว้แค่ 6 ปีแล้วลบอัตโนมัติ").** Four steps: **7.1 the rules (done)**,
+    **7.2 the 30-day notice — an email with an Excel list to the owner (done — "Step 7.2" below)**, 7.3 the delete itself, 7.4 a
+    settings card (next date, Excel download, a pause switch). **Steps 7.1 and 7.2 delete nothing.** Step 7.1 emailed nothing and
+    had no route, no screen and no schema change; step 7.2 emails the notice from the nightly job (schema v66) and still has no
+    screen and no pause switch.
     - **The owner's three answers.** (1) The 6 years count from the END of the document's year: everything dated in 2026 is due
       on **1 January 2033**. (2) Linked documents are ONE SET and go together, and only when EVERY document in the set is past
       its 6 years. (3) The notice email is 30 days before each deletion (step 7.2).
@@ -2419,11 +2421,85 @@ see "The old /billing is removed" below). Files:
       the rules need, every row, no WHERE — accounting volume is a few thousand documents a year), maps the rows (BIGINT as a
       string → number; a null or empty link, or an empty `docNo`, → null) and calls `buildRetentionSets`. No transaction, no
       lock, no write.
-    - **The nightly job still says accounting documents are never auto-deleted** —
-      [`app/api/quotations/cleanup/route.ts`](./app/api/quotations/cleanup/route.ts) (the comment on `billingDeleted = 0`). That
-      stays true until steps 7.2 and 7.3 change it; step 7.1 did not touch the route.
+    - **The nightly job no longer says accounting documents are never auto-deleted** —
+      [`app/api/quotations/cleanup/route.ts`](./app/api/quotations/cleanup/route.ts): the comment on `billingDeleted = 0` now
+      records the owner's decision of 2026-12-14 (kept 6 years, then deleted, 30 days after the owner is told), says this job sends
+      the notice (step 7.2) and that the deletion itself comes in step 7.3. `billingDeleted` stays 0 — and in the JSON for
+      compatibility — until 7.3 makes the job delete.
     - Tests: `__tests__/lib/accountingRetentionRules.test.ts` (the rules, pure), `__tests__/lib/accountingRetention.test.ts` (the
       reading, `query` mocked).
+    - **Step 7.2, the notice (the owner: "30 วันก่อนลบ ส่งอีเมลมาที่เรา พร้อมไฟล์ Excel รายการที่จะลบ") — deletes NOTHING; schema v66.**
+      Every night the cleanup job calls `sendRetentionNotices(today?)` ([`retentionNotice.ts`](./app/lib/accounting/retentionNotice.ts),
+      `server-only`): the sets due within the next `NOTICE_DAYS` (30) days — and any already overdue — that the owner has not
+      been told about are emailed to the owner's fixed address (`PASSWORD_OTP_EMAIL`, the one Q6's codes use) in ONE email with ONE
+      Excel file attached, and each is written down as told.
+      - **The table** — `acc_retention_notices` (**v66**, one `CREATE TABLE IF NOT EXISTS` with its indexes inside — a fresh database
+        and an existing one get it the same way; no foreign keys): `id`, `setKey` (the set's smallest id), `idsHash CHAR(64)`
+        (UNIQUE `uq_arn_hash`), `documentIds MEDIUMTEXT` (the JSON array of the set's sorted ids), `documentCount`, `dueDate` (the
+        set's, from 7.1), `deleteOn` (INDEX `idx_arn_delete`: the earliest day step 7.3 may delete it), `noticedAt` (ISO instant the
+        email went) and `deletedAt` (NULL until step 7.3 sets it).
+      - **Told ONCE per exact set.** `retentionIdsHash(ids)` is the sha256 (hex) of `JSON.stringify(sortedIds)`; a set whose hash
+        already has a row is dropped from the night's work. A set that GAINED or LOST a document has another hash, so it counts as
+        not yet told and the owner is told again — which can only delay a deletion, never hurry one. Nothing due and untold → status
+        `none`: no email, no write, and the documents are not even read.
+      - **The horizon and `deleteOn`.** `setsDueBy(sets, today + 30 days)` (7.1): a set due exactly today + 30 is in, today + 31 is
+        not, an overdue one is in. `deleteOn` = the LATER of today + 30 and the set's own `dueDate` — so an overdue set is never
+        deleted sooner than 30 days after it was told (in practice every set of a night has the same `deleteOn`, today + 30, because
+        the horizon is the due-by day; the later-of is the guarantee, the earliest is what the email and the file name say).
+      - **One transaction, the email inside it.** The rows are INSERTed (batches of up to 50 sets), THEN `sendSystemHtmlEmail` is called,
+        THEN the transaction commits — all in one `withTransaction`. An email that throws rolls the rows back and the error comes out
+        (the nightly job logs it and tomorrow tries again): **no email = no row = no delete later**. If an INSERT hits the unique hash
+        (`ER_DUP_ENTRY`: another run told the owner a moment ago) it rolls back, sends nothing and answers `already`. (A transient
+        database error exactly at the commit can run the body again, and then the owner gets the same email twice — harmless, since
+        a delete needs a row.) Every read is a plain SELECT done BEFORE the transaction, so it stays short.
+      - **Mail off.** `isMailConfigured()` false (checked after the untold sets are known, before any document is read) → one
+        `console.warn` line and status `mail-off`: NOTHING is written, so nothing can be deleted until the owner has been told.
+      - **Reading the details** — only for the sets to tell, in `IN (…)` lists of at most 500 ids (every `?` a value, nothing
+        spliced into the SQL): `acc_documents` (id, docType, docNo, status, isTaxInvoice, issueDate, buyerName, buyerTaxId, buyerBranch,
+        customerPoNo, projectName, vatBaseSatang, vatSatang, totalSatang, paidSatang, voidReason), `acc_document_lines` by
+        `documentId`, and `acc_payments` where `documentId`, `receiptId` OR `billingNoteId` is one of them (a payment that names
+        documents in two lists comes back twice and is kept once, by its id). BIGINT / DECIMAL arrive as strings and are turned
+        into numbers.
+      - **The Excel** — [`retentionSheets.ts`](./app/lib/accounting/retentionSheets.ts), pure: `retentionSheets({ sets, deleteOn,
+        documents, lines, payments })` → three sheets, each with two heading lines (what it is, and the delete day), satang in and
+        baht out as numbers listed in `moneyColumns`, dates through `formatDisplayDate`. **"เอกสาร"** — one row per document, set by
+        set (ชุดที่ 1..N in the order given) then in the set's own member order: ชุดที่, วันที่จะลบ, ประเภทเอกสาร (`docTypeLabel`; a
+        customer PO is "PO ลูกค้า"), เลขที่ (a customer PO's own number; "(ร่าง)" for a draft with none), สถานะ (ร่าง / ออกแล้ว /
+        ยกเลิกแล้ว), วันที่เอกสาร, ลูกค้า, เลขประจำตัวผู้เสียภาษี, สาขา, PO ลูกค้า, โปรเจค, มูลค่าก่อนภาษี, ภาษีมูลค่าเพิ่ม, ยอดรวม, รับชำระแล้ว,
+        เหตุผลที่ยกเลิก (only on a void). **"รายการสินค้า"** — one row per line, document by document in that order, each by
+        `sortOrder`: ชุดที่, เลขที่เอกสาร, ลำดับ, สินค้า/บริการ, รายละเอียด, จำนวน, หน่วย, ราคาต่อหน่วย, ส่วนลด, จำนวนเงิน, หมายเลขเครื่อง.
+        **"รับชำระ"** — one row per payment row that names a document of the notice, by paid date: ชุดที่, เอกสาร, ใบเสร็จ, ใบวางบิล
+        (the numbers of its `documentId`, `receiptId`, `billingNoteId`), วันที่รับ, วิธีรับ (`methodLabel`), จำนวนเงิน, หัก ณ ที่จ่าย,
+        ค่าธรรมเนียม, หมายเหตุ, สถานะ ("ยกเลิกแล้ว" for a voided payment). A document whose full row could not be read (it went
+        between the two reads) is still listed, from what the rules know, with its other money cells empty. The file is
+        `retentionFileName(deleteOn)` = `เอกสารบัญชีครบ6ปี-ลบวันที่-<YYYY-MM-DD>.xlsx`.
+      - **The bytes** — `buildExcelWorkbook(XLSX, sheets)` was lifted out of the client's `downloadExcel` in
+        [`xlsxExport.ts`](./app/lib/xlsxExport.ts) (the download button behaves as before; the module is still never imported there,
+        it is handed in), and [`xlsxServer.ts`](./app/lib/xlsxServer.ts) (`server-only`) `excelFileBuffer(sheets)` writes it to a
+        `Buffer` with `await import("xlsx")`. Text that looks like a formula is neutralised exactly as in every other export.
+      - **The email** — `retentionNoticeEmail({ sets, deleteOn, taxInvoiceIds? })` through `renderEmail`, in the style of `bulkDeleteCodeEmail`:
+        subject `[แจ้งล่วงหน้า] เอกสารบัญชีครบ 6 ปี <n> ใบ จะถูกลบวันที่ <date>`; title "เอกสารบัญชีที่จะถูกลบอัตโนมัติ"; an intro (past 6
+        years counted from the end of their year, deleted on or after the day, linked documents together as a set); the facts
+        (วันที่จะลบ, จำนวนชุด, จำนวนเอกสาร, and "มูลค่าใบแจ้งหนี้รวม (ไม่นับที่ยกเลิก)" — the sum of `totalSatang` of the documents whose
+        `docType` is `INV` and that are not void, and **only those**: a set also holds its receipts, credit and debit notes, billing
+        note and customer PO, which are the same money again, so adding every document would show a 1,000 baht sale with its receipt
+        as 2,000; a notice with no invoice shows 0.00 บาท); a table (ชุดที่, เอกสาร, วันที่, ลูกค้า, ยอดรวม — the per-row column
+        stays: one row is one document) of **at most `EMAIL_ROWS_MAX` = 100 rows** then "และอีก N ใบ — ดูทั้งหมดในไฟล์ Excel ที่แนบมา";
+        and a note that the attached file is a full copy to keep. A document is named as it is printed, the same as in the Excel
+        (`docTypeLabel(docType, isTaxInvoice)`: "ใบแจ้งหนี้/ใบกำกับภาษี" for a tax invoice): the email takes the optional
+        `taxInvoiceIds` (a `ReadonlySet` of ids) and `sendRetentionNotices` passes the ids of the detail rows read for the Excel whose
+        `isTaxInvoice` is true — none given means every document is named plain. **No "if it was not you" warning** — nobody asked
+        for this email.
+        `sendSystemHtmlEmail` gained an optional 5th argument `attachments` (`{ filename, content: Buffer, contentType? }[]`), passed
+        to nodemailer only when given, so every other caller is unchanged.
+      - **The nightly job** — after the existing purges, in its OWN `try/catch`: a notice that throws is logged
+        (`[cron:quotations-cleanup] retention notice FAILED`) and the run still answers 200 — it must not fail the other cleanups, and it
+        can only delay a deletion. The JSON and the `ok` log line gained `retentionNotice` (`none` / `sent` / `mail-off` / `already`,
+        or `failed`), `retentionSets` and `retentionDocs`. The auth logic is untouched.
+      - Tests: `__tests__/lib/accountingRetentionSheets.test.ts` (the sheets, pure), `accountingRetentionNotice.test.ts` (the notice
+        and the email — `db`, `mailer`, `xlsxServer` and `retention` mocked; the transaction really keeps or drops what was
+        written), `xlsxServer.test.ts` (the REAL `xlsx`: built, read back), the `sendSystemHtmlEmail` cases in `mailer.test.ts`,
+        the v66 cases in `db.test.ts`, and the retention cases of the cleanup route in `__tests__/api/quotations.test.ts`.
   - **Printing** is the browser's: the paper ([`InvoicePaper.tsx`](./app/accounting/invoices/InvoicePaper.tsx))
     hides the rest of the page in print; "Save as PDF" makes the file. Nothing is
     stored. **The invoice paper is the owner's FlowAccount invoice sample
@@ -3757,7 +3833,9 @@ CSS only, no picture fetched from the web — built from blocks (facts, from →
 a big code, tables with right-aligned numbers and highlighted changes, a warning
 box). Every value is escaped (`escapeHtml` lives here now; mailer.ts imports
 it), and the same facts go as plain text for a mail app that shows no HTML. The
-OTP notifications are still plain text.
+OTP notifications are still plain text. `sendSystemHtmlEmail(to, subject, html, text,
+attachments?)` can carry files (`{ filename, content: Buffer, contentType? }[]`, handed to
+nodemailer only when given) — the 30-day retention notice attaches its Excel list this way (§8g Q7.2).
 
 ### 9a. Edit history (revisions)
 Every `updateProduct` / `updateContent` / `updateDocument` that actually changes
@@ -4561,6 +4639,7 @@ the public pages follow; `__tests__/components/MobileLayout.test.tsx` pins them:
   database — a branch bumping `SCHEMA_VERSION` must not alter prod before merge.
   Set `ALLOW_DB_BOOTSTRAP=1` for an environment with its own throwaway DB.
 - **v65** adds `salespeople.signatureUrl` (`VARCHAR(1000) DEFAULT NULL`) — an `ALTER … ADD COLUMN IF NOT EXISTS`, additive only, nothing is read back or rewritten. A preview deploy of the branch never bootstraps (below), so it meets the live database WITHOUT the column until production's first cold start after the merge runs v65 — saving a salesperson or asking whether a picture is in use would fail on that preview until then.
+- **v66** adds the table `acc_retention_notices` (§8g Q7.2 — who the owner has been told about before the 6-year delete: one row per set of documents, `idsHash CHAR(64)` UNIQUE) — one `CREATE TABLE IF NOT EXISTS` with its two indexes inside, nothing existing altered, nothing written by the bootstrap. Only the nightly cron reads or writes it, and Vercel Cron runs on production alone — whose first cold start after the merge runs v66 before the next night's run (and if it ever did not, the notice would fail and be logged, with nothing else affected).
 - Tables (`db.ts` is the authoritative list): `users`, `product_categories`,
   `products`, `product_specs`, `contents`, `documents`, `settings`, `quotations`,
   `used_docnos`, `contact_messages`, `revisions`, plus the CRM/sales family —

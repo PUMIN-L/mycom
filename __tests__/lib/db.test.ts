@@ -40,14 +40,14 @@ process.env.DB_USER = 'tester';
 process.env.DB_PASSWORD = 'pw';
 process.env.DB_NAME = 'testdb';
 
-// A version SELECT result that MATCHES SCHEMA_VERSION (65) → bootstrap fast-path,
+// A version SELECT result that MATCHES SCHEMA_VERSION (66) → bootstrap fast-path,
 // skipping DDL. Value is a string because settings stores VARCHAR values.
 //
 // ⚠️ This constant only ever goes UP, in step with db.ts. The bootstrap's fast
 // path is `stored >= SCHEMA_VERSION`, so a number the live database has already
 // recorded can never trigger a migration again — reusing one silently skips the
 // entire migration in production (that is how v33 was burned).
-const SCHEMA_VERSION = '65';
+const SCHEMA_VERSION = '66';
 const SCHEMA_MATCH: [Array<{ value: string }>, unknown[]] = [[{ value: SCHEMA_VERSION }], []];
 // An empty result → no schema_version row / no admin row → full bootstrap.
 const EMPTY: [unknown[], unknown[]] = [[], []];
@@ -946,6 +946,32 @@ describe('db.ts', () => {
       expect(hasSql(/ALTER TABLE acc_documents ADD COLUMN IF NOT EXISTS creditedSatang BIGINT NOT NULL DEFAULT 0/)).toBe(true);
       expect(hasSql(/ALTER TABLE acc_documents ADD COLUMN IF NOT EXISTS creditedVatSatang BIGINT NOT NULL DEFAULT 0/)).toBe(true);
       expect(hasSql(/ALTER TABLE acc_documents ADD COLUMN IF NOT EXISTS refValueSatang BIGINT DEFAULT NULL/)).toBe(true);
+    });
+
+    it('v66: the 30-day notices before the 6-year delete are kept in acc_retention_notices — one row per set, unique per exact set of documents', async () => {
+      const db = await freshImport();
+      mockConnection.query.mockResolvedValue(EMPTY);
+
+      await db.getDbConnection();
+      const ddl = bootstrapSql().find((s) => /CREATE TABLE IF NOT EXISTS acc_retention_notices/.test(s))!;
+      expect(ddl).toBeDefined();
+      for (const column of [
+        /id VARCHAR\(36\) PRIMARY KEY/,
+        /setKey VARCHAR\(36\) NOT NULL/,
+        /idsHash CHAR\(64\) NOT NULL/,
+        /documentIds MEDIUMTEXT NOT NULL/,
+        /documentCount INT NOT NULL/,
+        /dueDate VARCHAR\(10\) NOT NULL/,
+        /deleteOn VARCHAR\(10\) NOT NULL/,
+        /noticedAt VARCHAR\(30\) NOT NULL/,
+        /deletedAt VARCHAR\(30\) DEFAULT NULL/,
+      ]) {
+        expect(ddl).toMatch(column);
+      }
+      // The hash is what stops a second notice for the same documents, even from two runs at once.
+      expect(ddl).toMatch(/UNIQUE INDEX uq_arn_hash \(idsHash\)/);
+      expect(ddl).toMatch(/INDEX idx_arn_delete \(deleteOn\)/);
+      expect(ddl).not.toMatch(/REFERENCES|FOREIGN KEY/i);
     });
 
     it('issues the whole v35 DDL: three tables, every standalone index, the composite PK — and NOT ONE foreign key', async () => {
@@ -2101,8 +2127,8 @@ describe("v65 — a salesperson's signature picture", () => {
     expect(mockConnection.query).not.toHaveBeenCalledWith(expect.stringContaining('INSERT INTO settings'), [SCHEMA_VERSION]);
   });
 
-  it('is stamped as version 65 after the ALTER — and a database already at 64 runs the migration (the fast path is only for >= 65)', async () => {
-    expect(SCHEMA_VERSION).toBe('65');
+  it('is stamped after the ALTER — and a database already at 64 runs the migration (the fast path is only for >= the current version)', async () => {
+    expect(Number(SCHEMA_VERSION)).toBeGreaterThanOrEqual(65);
     const db = await freshImport();
     mockConnection.query.mockResolvedValue(EMPTY);
     await db.getDbConnection();
@@ -2120,12 +2146,59 @@ describe("v65 — a salesperson's signature picture", () => {
     await db64.getDbConnection();
     expect(indexOfSql(ALTER)).toBeGreaterThanOrEqual(0);
 
-    // At 65 the fast path is taken: nothing is altered.
+    // At the current version the fast path is taken: nothing is altered.
     mockConnection.query.mockClear();
-    const db65 = await freshImport();
+    const dbNow = await freshImport();
     mockConnection.query.mockResolvedValue(SCHEMA_MATCH);
-    await db65.getDbConnection();
+    await dbNow.getDbConnection();
     expect(indexOfSql('ALTER TABLE salespeople')).toBe(-1);
+  });
+});
+
+// ── v66: who has been told about the 6-year delete (Q7.2) ────────────────────
+// A new table, created with its indexes in the one CREATE TABLE IF NOT EXISTS — so a fresh database and an
+// existing one get it the same way, and re-running it is harmless.
+describe('v66 — acc_retention_notices', () => {
+  const CREATE = 'CREATE TABLE IF NOT EXISTS acc_retention_notices';
+
+  it('is created before the version is stamped, and nothing else about the existing tables changes with it', async () => {
+    expect(Number(SCHEMA_VERSION)).toBeGreaterThanOrEqual(66);
+    const db = await freshImport();
+    mockConnection.query.mockResolvedValue(EMPTY);
+    await db.getDbConnection();
+    const createAt = indexOfSql(CREATE);
+    const stampAt = mockConnection.query.mock.calls.findIndex((c) => Array.isArray(c[1]) && c[1][0] === SCHEMA_VERSION);
+    expect(createAt).toBeGreaterThanOrEqual(0);
+    expect(stampAt).toBeGreaterThan(createAt);
+    // Only that table: no ALTER, UPDATE or DROP mentions it, and it is never written to by the bootstrap.
+    const touching = bootstrapSql().map((s) => s.replace(/\s+/g, ' ').trim()).filter((s) => /acc_retention_notices/.test(s));
+    expect(touching).toHaveLength(1);
+    expect(touching[0].startsWith(CREATE)).toBe(true);
+  });
+
+  it('a database already at 65 runs the migration; at the current version the fast path creates nothing', async () => {
+    const db65 = await freshImport();
+    mockConnection.query.mockImplementation((sql: string) =>
+      /FROM settings WHERE name = 'schema_version'/.test(String(sql)) ? Promise.resolve([[{ value: '65' }], []]) : Promise.resolve(EMPTY),
+    );
+    await db65.getDbConnection();
+    expect(indexOfSql(CREATE)).toBeGreaterThanOrEqual(0);
+
+    mockConnection.query.mockClear();
+    const dbNow = await freshImport();
+    mockConnection.query.mockResolvedValue(SCHEMA_MATCH);
+    await dbNow.getDbConnection();
+    expect(indexOfSql(CREATE)).toBe(-1);
+  });
+
+  it('a real failure of the CREATE is not swallowed — and the version is not stamped', async () => {
+    const fatal = { code: 'ER_ACCESS_DENIED_ERROR', message: 'denied' };
+    const db = await freshImport();
+    mockConnection.query.mockImplementation((sql: string) =>
+      new RegExp(CREATE).test(String(sql)) ? Promise.reject(fatal) : Promise.resolve(EMPTY),
+    );
+    await expect(db.getDbConnection()).rejects.toBe(fatal);
+    expect(mockConnection.query).not.toHaveBeenCalledWith(expect.stringContaining('INSERT INTO settings'), [SCHEMA_VERSION]);
   });
 });
 
