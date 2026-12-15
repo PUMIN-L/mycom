@@ -46,6 +46,11 @@ export interface InvoiceInput {
   buyerName: string;
   buyerAddress: string;
   buyerTaxId: string;
+  /**
+   * The customer has no tax id (a private person, a foreign company) — ticked INSTEAD of a number, so the document may be
+   * issued without one (the owner, 2026-12-15; v67). Stored false whenever `buyerTaxId` has a value (`cleanInvoiceInput`).
+   */
+  buyerNoTaxId: boolean;
   /** "" none · "00000" สำนักงานใหญ่ · five digits a branch. */
   buyerBranch: string;
   priceMode: PriceMode;
@@ -142,6 +147,7 @@ export function cleanInvoiceInput(raw: unknown): InvoiceInput {
     };
   });
   const branch = normalizeBranchCode(text(body.buyerBranch, 30));
+  const buyerTaxId = text(body.buyerTaxId, INVOICE_LIMITS.buyerTaxId).replace(/^(\d)-?(\d{4})-?(\d{5})-?(\d{2})-?(\d)$/, "$1$2$3$4$5");
   return {
     issueDate: text(body.issueDate, 10),
     creditDays: int(body.creditDays, 0),
@@ -150,7 +156,9 @@ export function cleanInvoiceInput(raw: unknown): InvoiceInput {
     salespersonId: text(body.salespersonId, 255),
     buyerName: text(body.buyerName, INVOICE_LIMITS.buyerName),
     buyerAddress: text(body.buyerAddress, INVOICE_LIMITS.buyerAddress),
-    buyerTaxId: text(body.buyerTaxId, INVOICE_LIMITS.buyerTaxId).replace(/^(\d)-?(\d{4})-?(\d{5})-?(\d{2})-?(\d)$/, "$1$2$3$4$5"),
+    buyerTaxId,
+    // A number wins over the tick, so the two can never disagree on a stored document (v67).
+    buyerNoTaxId: body.buyerNoTaxId === true && buyerTaxId === "",
     buyerBranch: branch ?? "",
     priceMode: body.priceMode === "inclusive" ? "inclusive" : "exclusive",
     discountSatang: int(body.discountSatang, 0),
@@ -239,9 +247,19 @@ export function invoiceProblems(input: InvoiceInput, vatRate: number, opts: { ma
   return { fields, lines, first };
 }
 
+/** The customer's tax id, or the tick that says they have none — needed to issue (the owner, 2026-12-15). */
+export const BUYER_TAX_ID_NEEDED = "กรุณาใส่เลขประจำตัวผู้เสียภาษีของลูกค้า หรือติ๊ก \"ลูกค้าไม่มีเลขผู้เสียภาษี\"";
+
+/** True when the document has neither the customer's tax id nor the tick — shared by the editor and the API. */
+export function missingBuyerTaxId(input: { buyerTaxId: string; buyerNoTaxId: boolean }): boolean {
+  return input.buyerTaxId.trim() === "" && !input.buyerNoTaxId;
+}
+
 /**
  * What issuing needs beyond a savable draft: something to charge, a contact
- * to register machines under, and — on a tax invoice — the buyer's address.
+ * to register machines under, the buyer's address on a tax invoice, and the
+ * customer's tax id — or the tick that says they have none (v67). Saving a
+ * draft never asks for the tax id.
  */
 export function issueProblems(input: InvoiceInput, totals: DocTotals): string[] {
   const problems: string[] = [];
@@ -252,6 +270,7 @@ export function issueProblems(input: InvoiceInput, totals: DocTotals): string[] 
   if (input.lines.some((l) => l.isMachine) && !input.customerId) {
     problems.push("มีเครื่องที่ต้องลงทะเบียน — กรุณาเลือกผู้ติดต่อของลูกค้าที่จะผูกเครื่องไว้");
   }
+  if (missingBuyerTaxId(input)) problems.push(BUYER_TAX_ID_NEEDED);
   return problems;
 }
 

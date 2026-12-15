@@ -114,7 +114,7 @@ function SalesOrder({ id, onTitle }: { id: string; onTitle: (title: string) => v
         <InvoiceEditor
           key={o.updatedAt}
           mode="order"
-          initial={{ ...o, docNo: null, salesOrderId: null }}
+          initial={{ ...o, buyerNoTaxId: o.buyerNoTaxId === true, docNo: null, salesOrderId: null }}
           vatRate={accSettings.vatRate}
           defaultCreditDays={accSettings.creditDays}
           seller={null}

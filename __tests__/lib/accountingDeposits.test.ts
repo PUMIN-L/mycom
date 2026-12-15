@@ -177,6 +177,20 @@ describe("recordDeposit", () => {
     expect(result.receipt).toMatchObject({ docNo: "RE2026110007", title: "ใบเสร็จรับเงิน/ใบกำกับภาษี" });
   });
 
+  // v67 (the owner, 2026-12-15): the deposit's receipt copies the customer from the PO — the "no tax id" tick too — and
+  // is never refused for lacking a tax id (a customer PO is internal, never printed, so it is not blocked either).
+  it("its receipt copies the PO's customer, the 'no tax id' tick (v67) with it — and is not refused without a tax id", async () => {
+    lockedDb();
+    vi.mocked(getAccDocument).mockResolvedValue({ ...ORDER, buyerTaxId: "", buyerNoTaxId: true } as never);
+    await recordDeposit("so1", INPUT, actor);
+    expect([insertOf("acc_documents")("buyerTaxId"), insertOf("acc_documents")("buyerNoTaxId")]).toEqual(["", 1]);
+    conn.query.mockClear();
+    lockedDb();
+    vi.mocked(getAccDocument).mockResolvedValue({ ...ORDER, buyerTaxId: "", buyerNoTaxId: false } as never);
+    await recordDeposit("so1", INPUT, actor);
+    expect([insertOf("acc_documents")("buyerTaxId"), insertOf("acc_documents")("buyerNoTaxId")]).toEqual(["", 0]);
+  });
+
   it("refuses more than the PO still holds — said in Thai before anything is written", async () => {
     // 90,000.00 held → at most 96,300.00
     await expect(recordDeposit("so1", { ...INPUT, amountSatang: 9630001 }, actor)).rejects.toMatchObject({ status: 400, message: "มัดจำเกินมูลค่าที่ยังไม่ได้ส่ง (รวมมัดจำที่ยังไม่ได้หัก)" });

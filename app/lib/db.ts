@@ -13,7 +13,7 @@ import { repairTruncatedRichText } from "./sanitizeHtml";
 // did not lower the 33 already written to `settings`, so the next change to
 // reuse 33 was skipped entirely and its tables were never created in
 // production. Reverting a migration means moving FORWARD to a new number.
-const SCHEMA_VERSION = 66;
+const SCHEMA_VERSION = 67;
 
 type DbPool = ReturnType<typeof mysql.createPool>;
 
@@ -2034,6 +2034,22 @@ async function bootstrapSchemaOnce(): Promise<void> {
       )
     `);
 
+    // ── v67: "ลูกค้าไม่มีเลขผู้เสียภาษี" (the owner, 2026-12-15) ────────────
+    // Every accounting document carries the CUSTOMER's tax id; a customer that
+    // has none (a private person, a foreign company) is ticked instead, and
+    // the document goes through without one — the tick shows in the history.
+    // 0 on every row until someone ticks it. An ALTER for an existing database;
+    // a fresh one has the column in its CREATE TABLE as well.
+    for (const statement of [
+      "ALTER TABLE acc_documents ADD COLUMN IF NOT EXISTS buyerNoTaxId TINYINT(1) NOT NULL DEFAULT 0",
+    ]) {
+      try {
+        await connection.query(statement);
+      } catch (error) {
+        if (!isBenignSchemaError(error)) throw error;
+      }
+    }
+
     // ── Seed default admin user ────────────────────────────────────────────
     // Credentials come from the environment, never from source. If
     // ADMIN_PASSWORD is unset we skip the seed instead of creating a weak
@@ -2562,6 +2578,7 @@ async function createAccountingTables(connection: mysql.PoolConnection): Promise
         buyerName VARCHAR(255) ${TEXT} NOT NULL DEFAULT '',
         buyerAddress VARCHAR(500) ${TEXT} NOT NULL DEFAULT '',
         buyerTaxId VARCHAR(30) NOT NULL DEFAULT '',
+        buyerNoTaxId TINYINT(1) NOT NULL DEFAULT 0,
         buyerBranch VARCHAR(5) NOT NULL DEFAULT '',
         sellerVersionId VARCHAR(36) DEFAULT NULL,
         priceMode VARCHAR(10) NOT NULL DEFAULT 'exclusive',

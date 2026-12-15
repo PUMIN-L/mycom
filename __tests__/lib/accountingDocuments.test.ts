@@ -47,6 +47,7 @@ vi.mock("@/app/lib/accounting/numbering", async (importOriginal) => ({
 import { allocateDocNo, releaseDocNoIfLatest } from "@/app/lib/accounting/numbering";
 
 import {
+  columnsOf,
   createInvoiceDraft,
   deleteAccDocument,
   deletionImpact,
@@ -81,7 +82,7 @@ const statements = () => vi.mocked(conn.query).mock.calls.map(([sql]) => String(
 
 const INPUT: InvoiceInput = {
   issueDate: "2026-11-18", creditDays: 30, companyId: "co1", customerId: "c1", salespersonId: "sp1",
-  buyerName: "บริษัท เอ จำกัด", buyerAddress: "1 ถนนงามวงศ์วาน", buyerTaxId: "0107537000114", buyerBranch: "00000",
+  buyerName: "บริษัท เอ จำกัด", buyerAddress: "1 ถนนงามวงศ์วาน", buyerTaxId: "0107537000114", buyerNoTaxId: false, buyerBranch: "00000",
   priceMode: "exclusive", discountSatang: 0, isTaxInvoice: true, customerPoNo: "PO-1", projectName: "", note: "",
   lines: [{ lineType: "goods", productId: "p1", name: "เครื่องชั่ง AND GR-200", qty: 1, unit: "เครื่อง", unitPriceSatang: 5800000, discountSatang: 0, isMachine: true, serials: "D42", warrantyMonths: 12 }],
 };
@@ -89,7 +90,7 @@ const INPUT: InvoiceInput = {
 const DOC_ROW = {
   id: "d1", docType: "INV", docNo: null, status: "draft", source: "internal", externalNote: "", isTaxInvoice: 1,
   issueDate: "2026-11-18", dueDate: "2026-12-18", creditDays: 30, companyId: "co1", customerId: "c1", salespersonId: "sp1",
-  buyerName: "บริษัท เอ จำกัด", buyerAddress: "1 ถนนงามวงศ์วาน", buyerTaxId: "0107537000114", buyerBranch: "00000",
+  buyerName: "บริษัท เอ จำกัด", buyerAddress: "1 ถนนงามวงศ์วาน", buyerTaxId: "0107537000114", buyerNoTaxId: 0, buyerBranch: "00000",
   sellerVersionId: null, priceMode: "exclusive", vatRate: "7.00", subtotalSatang: 5800000, discountSatang: 0, depositSatang: 0,
   vatBaseSatang: 5800000, vatSatang: 406000, totalSatang: 6206000, paidSatang: 0, customerPoNo: "PO-1", projectName: "", note: "",
   quotationId: null, salesOrderId: null, relatedDocId: null, salesRecordId: null, issuedAt: null, issuedBy: null,
@@ -302,6 +303,114 @@ describe("what an invoice's debit notes added to it (v64 — `debitedSatang` / `
     const cols = String(insert[0]).match(/\(([^)]+)\) VALUES/)![1].split(", ");
     expect(cols).not.toContain("debitedSatang");
     expect(cols).not.toContain("debitedVatSatang");
+  });
+});
+
+// v67 — the customer's tax id, or the tick that says they have none (the owner, 2026-12-15).
+describe("the customer's tax id — or the tick that says they have none (v67 — `buyerNoTaxId`)", () => {
+  const NEEDED = 'กรุณาใส่เลขประจำตัวผู้เสียภาษีของลูกค้า หรือติ๊ก "ลูกค้าไม่มีเลขผู้เสียภาษี"';
+  const TICK_NOTE = " · ลูกค้าไม่มีเลขผู้เสียภาษี";
+  const NO_ID = { buyerTaxId: "", buyerNoTaxId: 0 };
+  const loadDraftWith = (over: Record<string, unknown>) =>
+    vi.mocked(query).mockImplementation(router([
+      [/FROM acc_documents WHERE id/, () => [{ ...DOC_ROW, ...over }]],
+      [/FROM acc_document_lines/, () => [LINE_ROW]],
+      [/FROM products WHERE id IN/, () => [{ id: "p1", categoryId: 4 }]],
+    ]) as never);
+  const insertColumns = () => {
+    const insert = vi.mocked(conn.query).mock.calls.find(([sql]) => String(sql).startsWith("INSERT INTO acc_documents"))!;
+    const cols = String(insert[0]).match(/\(([^)]+)\) VALUES/)![1].split(", ");
+    return { cols, at: (col: string) => (insert[1] as unknown[])[cols.indexOf(col)] };
+  };
+
+  it("columnsOf writes the column — 1 for the tick, 0 for none", () => {
+    const totals = { subtotalSatang: 0, discountSatang: 0, depositSatang: 0, vatBaseSatang: 0, vatSatang: 0, totalSatang: 0 };
+    expect(columnsOf({ ...INPUT, buyerTaxId: "", buyerNoTaxId: true }, totals, 7)).toMatchObject({ buyerTaxId: "", buyerNoTaxId: 1 });
+    expect(columnsOf({ ...INPUT, buyerNoTaxId: false }, totals, 7)).toMatchObject({ buyerNoTaxId: 0 });
+  });
+
+  it("reads it back as a boolean — 1 is ticked; 0, NULL and a missing column (an older row) are not", async () => {
+    for (const [stored, expected] of [[1, true], ["1", true], [0, false], ["0", false], [null, false], [undefined, false]] as const) {
+      vi.mocked(query).mockImplementation(router([
+        [/FROM acc_documents WHERE id/, () => [{ ...DOC_ROW, buyerNoTaxId: stored }]],
+        [/FROM acc_document_lines/, () => [LINE_ROW]],
+      ]) as never);
+      conn.query.mockResolvedValue([{}, []]);
+      const doc = await createInvoiceDraft(INPUT, actor);
+      expect(doc.buyerNoTaxId, String(stored)).toBe(expected);
+    }
+  });
+
+  describe("saving a DRAFT is never blocked by it", () => {
+    it("a new draft with neither a tax id nor the tick is written", async () => {
+      loadDraftWith(NO_ID);
+      conn.query.mockResolvedValue([{}, []]);
+      await createInvoiceDraft({ ...INPUT, buyerTaxId: "", buyerNoTaxId: false }, actor);
+      const { at } = insertColumns();
+      expect(at("buyerTaxId")).toBe("");
+      expect(at("buyerNoTaxId")).toBe(0);
+    });
+
+    it("a new draft with the tick writes 1", async () => {
+      loadDraftWith({ buyerTaxId: "", buyerNoTaxId: 1 });
+      conn.query.mockResolvedValue([{}, []]);
+      await createInvoiceDraft({ ...INPUT, buyerTaxId: "", buyerNoTaxId: true }, actor);
+      expect(insertColumns().at("buyerNoTaxId")).toBe(1);
+    });
+
+    it("saving over a draft with neither is written too", async () => {
+      loadDraftWith(NO_ID);
+      conn.query.mockImplementation(router([[/FOR UPDATE/, () => [{ status: "draft", updatedAt: DOC_ROW.updatedAt }]]]));
+      await updateInvoiceDraft("d1", { ...INPUT, buyerTaxId: "", buyerNoTaxId: false }, actor, DOC_ROW.updatedAt);
+      const update = vi.mocked(conn.query).mock.calls.find(([sql]) => String(sql).startsWith("UPDATE acc_documents SET"))!;
+      const set = String(update[0]).match(/SET (.+) WHERE/)![1].split(", ").map((c) => c.replace(" = ?", ""));
+      expect((update[1] as unknown[])[set.indexOf("buyerNoTaxId")]).toBe(0);
+    });
+  });
+
+  describe("issuing", () => {
+    it("is refused (400, the owner's words) for a draft with neither — before any number is spent or sale made", async () => {
+      loadDraftWith(NO_ID);
+      await expect(issueInvoice("d1", actor)).rejects.toMatchObject({ status: 400, message: NEEDED });
+      expect(withTransaction).not.toHaveBeenCalled();
+      expect(allocateDocNo).not.toHaveBeenCalled();
+      expect(insertPreparedSaleTx).not.toHaveBeenCalled();
+    });
+
+    it("is refused for spaces alone (a stored '   ' is no tax id)", async () => {
+      loadDraftWith({ buyerTaxId: "   ", buyerNoTaxId: 0 });
+      await expect(issueInvoice("d1", actor)).rejects.toMatchObject({ status: 400, message: NEEDED });
+    });
+
+    it("goes through with the tick — and the history says the tick was used, at the end of the line", async () => {
+      loadDraftWith({ buyerTaxId: "", buyerNoTaxId: 1 });
+      conn.query.mockImplementation(router([[/FOR UPDATE/, () => [{ status: "draft", updatedAt: DOC_ROW.updatedAt }]]]));
+      await issueInvoice("d1", actor, DOC_ROW.updatedAt);
+      expect(allocateDocNo).toHaveBeenCalled();
+      const audit = vi.mocked(writeAudit).mock.calls.find(([, a]) => (a as { action: string }).action === "doc.issue")![1] as { detail: string };
+      expect(audit.detail.endsWith(TICK_NOTE)).toBe(true);
+      expect(audit.detail).toContain("ออกใบแจ้งหนี้ · บริษัท เอ จำกัด · 62,060.00 บาท");
+    });
+
+    it("goes through with a tax id — and the history does not mention the tick", async () => {
+      loadDraftWith({ buyerTaxId: "0107537000114", buyerNoTaxId: 0 });
+      conn.query.mockImplementation(router([[/FOR UPDATE/, () => [{ status: "draft", updatedAt: DOC_ROW.updatedAt }]]]));
+      await issueInvoice("d1", actor, DOC_ROW.updatedAt);
+      const audit = vi.mocked(writeAudit).mock.calls.find(([, a]) => (a as { action: string }).action === "doc.issue")![1] as { detail: string };
+      expect(audit.detail).not.toContain("ลูกค้าไม่มีเลขผู้เสียภาษี");
+    });
+  });
+
+  it("an outside invoice (printed elsewhere) is NOT blocked without either", async () => {
+    vi.mocked(query).mockImplementation(router([
+      [/WHERE docType = 'INV' AND docNo = \? LIMIT 1/, () => []],
+      [/FROM products WHERE id IN/, () => []],
+      [/FROM acc_documents WHERE id/, () => [{ ...DOC_ROW, ...NO_ID, status: "issued", source: "external", docNo: "IV-2569/0042" }]],
+      [/FROM acc_document_lines/, () => [LINE_ROW]],
+    ]) as never);
+    conn.query.mockResolvedValue([{}, []]);
+    await recordExternalInvoice({ ...INPUT, buyerTaxId: "", buyerNoTaxId: false }, { docNo: "IV-2569/0042", externalNote: "แฟ้ม", vatSatangOverride: null }, actor);
+    expect(insertColumns().at("status")).toBe("issued");
   });
 });
 

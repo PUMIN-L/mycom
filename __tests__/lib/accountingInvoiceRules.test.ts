@@ -7,6 +7,7 @@
  */
 import { describe, it, expect } from "vitest";
 import {
+  BUYER_TAX_ID_NEEDED,
   cleanExternalFields,
   cleanInvoiceInput,
   externalProblems,
@@ -19,6 +20,7 @@ import {
   invoiceProblems,
   invoiceTitle,
   issueProblems,
+  missingBuyerTaxId,
   splitSerials,
   type DocLineInput,
   type InvoiceInput,
@@ -34,7 +36,7 @@ const service = (over: Partial<DocLineInput> = {}): DocLineInput => ({
 });
 const invoice = (over: Partial<InvoiceInput> = {}): InvoiceInput => ({
   issueDate: "2026-11-18", creditDays: 30, companyId: "co1", customerId: "c1", salespersonId: "",
-  buyerName: "บริษัท เอ จำกัด", buyerAddress: "1 ถนนงามวงศ์วาน", buyerTaxId: "0107537000114", buyerBranch: "00000",
+  buyerName: "บริษัท เอ จำกัด", buyerAddress: "1 ถนนงามวงศ์วาน", buyerTaxId: "0107537000114", buyerNoTaxId: false, buyerBranch: "00000",
   priceMode: "exclusive", discountSatang: 0, isTaxInvoice: true, customerPoNo: "", projectName: "", note: "",
   lines: [goods()], ...over,
 });
@@ -99,6 +101,65 @@ describe("cleanInvoiceInput", () => {
     it("a service line keeps it too (it is not a machine's field)", () => {
       const line = cleanInvoiceInput({ lines: [{ lineType: "service", name: "ติดตั้ง", qty: 1, unitPriceSatang: 100, description: "รวมค่าเดินทาง" }] }).lines[0];
       expect(line).toMatchObject({ lineType: "service", description: "รวมค่าเดินทาง" });
+    });
+  });
+});
+
+describe("the customer's tax id — or the tick that says they have none (the owner, 2026-12-15)", () => {
+  it("the message is the one the owner's screen and the API both say", () => {
+    expect(BUYER_TAX_ID_NEEDED).toBe('กรุณาใส่เลขประจำตัวผู้เสียภาษีของลูกค้า หรือติ๊ก "ลูกค้าไม่มีเลขผู้เสียภาษี"');
+  });
+
+  describe("cleanInvoiceInput reads the tick", () => {
+    it("is on only for a real true — anything else (text, 1, null, absent) is off", () => {
+      expect(cleanInvoiceInput({ buyerNoTaxId: true }).buyerNoTaxId).toBe(true);
+      for (const v of ["true", 1, "1", null, undefined, {}, false]) expect(cleanInvoiceInput({ buyerNoTaxId: v }).buyerNoTaxId).toBe(false);
+      expect(cleanInvoiceInput({}).buyerNoTaxId).toBe(false);
+    });
+
+    it("a tax id wins over the tick: with a number the tick is stored off, so the two can never disagree", () => {
+      expect(cleanInvoiceInput({ buyerTaxId: "0107537000114", buyerNoTaxId: true })).toMatchObject({ buyerTaxId: "0107537000114", buyerNoTaxId: false });
+      // The dashed form is a number too.
+      expect(cleanInvoiceInput({ buyerTaxId: "0-1075-37000-11-4", buyerNoTaxId: true }).buyerNoTaxId).toBe(false);
+      // Any text is a tax id as far as this rule goes (its shape is warned about on the screen).
+      expect(cleanInvoiceInput({ buyerTaxId: "123", buyerNoTaxId: true }).buyerNoTaxId).toBe(false);
+    });
+
+    it("spaces alone are no tax id: the tick stays on", () => {
+      expect(cleanInvoiceInput({ buyerTaxId: "   ", buyerNoTaxId: true })).toMatchObject({ buyerTaxId: "", buyerNoTaxId: true });
+    });
+  });
+
+  describe("missingBuyerTaxId", () => {
+    it("is true only when there is neither a number nor the tick", () => {
+      expect(missingBuyerTaxId({ buyerTaxId: "", buyerNoTaxId: false })).toBe(true);
+      expect(missingBuyerTaxId({ buyerTaxId: "   ", buyerNoTaxId: false })).toBe(true);
+      expect(missingBuyerTaxId({ buyerTaxId: "0107537000114", buyerNoTaxId: false })).toBe(false);
+      expect(missingBuyerTaxId({ buyerTaxId: "", buyerNoTaxId: true })).toBe(false);
+      expect(missingBuyerTaxId({ buyerTaxId: "0107537000114", buyerNoTaxId: true })).toBe(false);
+    });
+  });
+
+  describe("issueProblems", () => {
+    it("says it when the invoice has neither", () => {
+      const none = invoice({ buyerTaxId: "", buyerNoTaxId: false });
+      expect(issueProblems(none, totalsOf(none))).toEqual([BUYER_TAX_ID_NEEDED]);
+    });
+
+    it("says nothing with a tax id, or with the tick", () => {
+      const withId = invoice({ buyerTaxId: "0107537000114", buyerNoTaxId: false });
+      expect(issueProblems(withId, totalsOf(withId))).toEqual([]);
+      const ticked = invoice({ buyerTaxId: "", buyerNoTaxId: true });
+      expect(issueProblems(ticked, totalsOf(ticked))).toEqual([]);
+    });
+
+    it("comes after the total check and the address check — the first problem the API throws stays what it was", () => {
+      const zero = invoice({ buyerTaxId: "", buyerAddress: "", lines: [goods({ unitPriceSatang: 0 })] });
+      expect(issueProblems(zero, totalsOf(zero))).toEqual(["ยอดรวมต้องมากกว่า 0 บาท", "ใบกำกับภาษีต้องมีที่อยู่ของลูกค้า", BUYER_TAX_ID_NEEDED]);
+    });
+
+    it("does not block SAVING a draft — invoiceProblems never asks for it", () => {
+      expect(invoiceProblems(invoice({ buyerTaxId: "", buyerNoTaxId: false }), 7).first).toBeNull();
     });
   });
 });

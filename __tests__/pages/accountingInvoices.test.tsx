@@ -425,6 +425,8 @@ describe("a new invoice", () => {
     await loaded();
     fireEvent.change(screen.getByLabelText(/ชื่อลูกค้าที่พิมพ์ในเอกสาร/), { target: { value: "บริษัท เอ จำกัด" } });
     fireEvent.change(screen.getByLabelText(/ที่อยู่ลูกค้าที่พิมพ์ในเอกสาร/), { target: { value: "1 ถนนงามวงศ์วาน" } });
+    // Issuing needs the customer's tax id now (v67) — or the tick, which the form gets in the next step.
+    fireEvent.change(screen.getByLabelText("เลขประจำตัวผู้เสียภาษี"), { target: { value: "0107537000114" } });
     fireEvent.change(screen.getByLabelText("ชื่อรายการที่ 1"), { target: { value: "อะไหล่ Grip" } });
     fireEvent.change(screen.getByLabelText("ราคา/หน่วย (บาท)"), { target: { value: "19000" } });
     fireEvent.click(screen.getByRole("button", { name: "ออกเอกสาร ▸" }));
@@ -622,6 +624,32 @@ describe("a saved draft — a line's รายละเอียด (v62)", () =
     await waitFor(() => expect(calls("/api/accounting/documents/d4", "PUT")).toHaveLength(1));
     const sent = JSON.parse(String((calls("/api/accounting/documents/d4", "PUT")[0][1] as RequestInit).body));
     expect(sent.lines.map((l: { description: string }) => l.description)).toEqual(["0.001 ความละเอียด\nรุ่นพิเศษ", "ยาว 5 เมตร"]);
+  });
+
+  // v67 (the owner, 2026-12-15): the tick "ลูกค้าไม่มีเลขผู้เสียภาษี" lives on the draft — saving over it must not lose it
+  // (the box itself is the next step's; here the stored value only has to go round and come back).
+  it("a draft with the 'no tax id' tick sends it again when saved over — a save never drops it by accident", async () => {
+    override = (path, init) => {
+      if (path !== "/api/accounting/documents/d4") return undefined;
+      const ticked = { ...DRAFT_DOC, buyerTaxId: "", buyerNoTaxId: true };
+      if (init?.method === "PUT") return json({ ...ticked, updatedAt: "t2" });
+      return json({ document: ticked, seller: SELLER, impact: { ...IMPACT, status: "draft", docNo: null } });
+    };
+    render(<InvoiceDocumentPage />);
+    fireEvent.change(await screen.findByLabelText("รายละเอียดรายการ 2"), { target: { value: "ยาว 5 เมตร" } });
+    fireEvent.click(screen.getByRole("button", { name: "บันทึกร่าง" }));
+    await waitFor(() => expect(calls("/api/accounting/documents/d4", "PUT")).toHaveLength(1));
+    const sent = JSON.parse(String((calls("/api/accounting/documents/d4", "PUT")[0][1] as RequestInit).body));
+    expect([sent.buyerTaxId, sent.buyerNoTaxId]).toEqual(["", true]);
+  });
+
+  it("a draft with a tax id sends the tick off — a number wins over it", async () => {
+    render(<InvoiceDocumentPage />);
+    fireEvent.change(await screen.findByLabelText("รายละเอียดรายการ 2"), { target: { value: "ยาว 5 เมตร" } });
+    fireEvent.click(screen.getByRole("button", { name: "บันทึกร่าง" }));
+    await waitFor(() => expect(calls("/api/accounting/documents/d4", "PUT")).toHaveLength(1));
+    const sent = JSON.parse(String((calls("/api/accounting/documents/d4", "PUT")[0][1] as RequestInit).body));
+    expect([sent.buyerTaxId, sent.buyerNoTaxId]).toEqual(["0107537000114", false]);
   });
 });
 

@@ -30,7 +30,7 @@ import { invoiceProblems, type DocLineInput } from "@/app/lib/accounting/invoice
 
 const ORDER: OrderInput = {
   issueDate: "2026-11-10", creditDays: 30, companyId: "co1", customerId: "c1", salespersonId: "",
-  buyerName: "บริษัท เอ จำกัด", buyerAddress: "1 ถนนงามวงศ์วาน", buyerTaxId: "", buyerBranch: "",
+  buyerName: "บริษัท เอ จำกัด", buyerAddress: "1 ถนนงามวงศ์วาน", buyerTaxId: "", buyerNoTaxId: false, buyerBranch: "",
   priceMode: "exclusive", discountSatang: 0, isTaxInvoice: false, customerPoNo: "PO-6611", projectName: "", note: "",
   lines: [{ lineType: "goods", productId: "p1", name: "เครื่องชั่ง", qty: 2, unit: "เครื่อง", unitPriceSatang: 5000000, discountSatang: 0, isMachine: true, serials: "", warrantyMonths: 12 }],
   salesOrderId: "", expectedDeliveryDate: "2026-11-30", storageNote: "แฟ้ม PO ลูกค้า 2569",
@@ -57,6 +57,11 @@ describe("cleanOrderInput", () => {
     expect(cleaned.lines.map((l) => l.description)).toEqual(["0.001 ความละเอียด\nรุ่นพิเศษ", ""]);
   });
 
+  it("reads the 'no tax id' tick (v67) as an invoice does — a tax id wins over it", () => {
+    expect(cleanOrderInput({ ...ORDER, buyerTaxId: "", buyerNoTaxId: true })).toMatchObject({ buyerTaxId: "", buyerNoTaxId: true });
+    expect(cleanOrderInput({ ...ORDER, buyerTaxId: "0107537000114", buyerNoTaxId: true }).buyerNoTaxId).toBe(false);
+  });
+
   it("deducts no deposit — its delivery invoices do", () => {
     expect(cleanOrderInput({ ...ORDER, depositSatang: 500000 }).depositSatang).toBe(0);
   });
@@ -75,6 +80,10 @@ describe("orderProblems", () => {
     const p = orderProblems({ ...ORDER, customerPoNo: "", buyerName: "" }, 7);
     expect(p.fields.customerPoNo).toBe("กรุณากรอกเลขที่ PO ของลูกค้า");
     expect(p.first).toBe("กรุณากรอกเลขที่ PO ของลูกค้า");
+  });
+
+  it("does not ask for the customer's tax id — a customer PO is internal and never printed (v67: only issued documents need it)", () => {
+    expect(orderProblems({ ...ORDER, buyerTaxId: "", buyerNoTaxId: false }, 7).first).toBeNull();
   });
 
   it("names the date as the PO's", () => {

@@ -3889,6 +3889,30 @@ see "The old /billing is removed" below). Files:
   it, or above when there is no room; kept on screen), following the page
   while it scrolls, marked `data-dropdown-panel`. Anything new that pops out of
   a list row must do the same.
+- **Customer tax id — or the tick (v67, step 1 of 2: the server; the owner, 2026-12-15).** Every accounting document carries
+  the CUSTOMER's tax id; our own is already required. Step 1 is the server and the rules; step 2 (the form: the tick box and
+  the message under the tax-id field) is still to do. Papers and Excel exports are unchanged.
+  - **Issuing needs one of two things.** Issuing an invoice (`issueInvoice`, rule `issueProblems`) and making a typed billing
+    note (`typedBillingProblems`) is refused without the customer's tax id, unless the document carries the tick `buyerNoTaxId`
+    ("ลูกค้าไม่มีเลขผู้เสียภาษี"). The message is `BUYER_TAX_ID_NEEDED`; the rule is `missingBuyerTaxId`, both in
+    [`invoiceRules.ts`](./app/lib/accounting/invoiceRules.ts), and it is the LAST problem in `issueProblems`.
+  - **What is never refused.** A DRAFT invoice may still be saved without it (`invoiceProblems` never asks), so an outside
+    invoice (`recordExternalInvoice`) and a customer PO are never refused either. A document made FROM an invoice is never
+    refused: it COPIES the tick from the document it comes from. That covers the billing note from invoices (the latest
+    invoice decides; the company record's tax id still wins), the credit note, the debit note, every receipt
+    (`insertReceiptTx` — deposit and billing-note receipts too), and the invoice made from a billing note or from a customer PO
+    (through the editor's seed).
+  - **How the tick is stored.** `cleanInvoiceInput` keeps it true only for a real `true` with an empty tax id (a number
+    wins over the tick). `columnsOf` writes it as given, so the clearing lives at the route boundary, not there.
+  - **The update rule for a typed billing note.** A note needs the tax id or the tick ONLY while its customer part can still
+    change: on create, always; on update, only when no invoice has been made from it. `updateTypedBillingNote` plans with
+    `requireTaxId: false` (`typedBillingProblems(input, vatRate, { requireTaxId })`, default true) and, inside the transaction,
+    after `madeInvoiceOf` and the locked-change 409, refuses with `BUYER_TAX_ID_NEEDED` when `!made && missingBuyerTaxId(after)`.
+    Once an invoice is made only ผู้ขาย and หมายเหตุ can change and the rule is not asked, so an old note made without a tax
+    id can still have those edited. The editor passes `{ requireTaxId: !locked }`, so the screen and the server agree.
+  - **The audit log shows the tick.** ` · ลูกค้าไม่มีเลขผู้เสียภาษี` ends the `doc.issue` line of an invoice and of a typed
+    billing note; a typed-note update says `ติ๊ก "ลูกค้าไม่มีเลขผู้เสียภาษี"` or `เอาติ๊ก "ลูกค้าไม่มีเลขผู้เสียภาษี" ออก`.
+  - **Old documents** issued without a tax id stay as they are and may still be printed.
 
 ### 8h. Commission — ฟอร์ด and พี่ต่อ (ค่าคอมมิชชั่น, the owner 2026-11-25)
 Part of the accounting module (same gate: admin + two-factor, no-store). The
@@ -4948,6 +4972,7 @@ the public pages follow; `__tests__/components/MobileLayout.test.tsx` pins them:
   Set `ALLOW_DB_BOOTSTRAP=1` for an environment with its own throwaway DB.
 - **v65** adds `salespeople.signatureUrl` (`VARCHAR(1000) DEFAULT NULL`) — an `ALTER … ADD COLUMN IF NOT EXISTS`, additive only, nothing is read back or rewritten. A preview deploy of the branch never bootstraps (below), so it meets the live database WITHOUT the column until production's first cold start after the merge runs v65 — saving a salesperson or asking whether a picture is in use would fail on that preview until then.
 - **v66** adds the table `acc_retention_notices` (§8g Q7.2 — who the owner has been told about before the 6-year delete: one row per set of documents, `idsHash CHAR(64)` UNIQUE) — one `CREATE TABLE IF NOT EXISTS` with its two indexes inside, nothing existing altered, nothing written by the bootstrap. Only the nightly cron reads or writes it, and Vercel Cron runs on production alone — whose first cold start after the merge runs v66 before the next night's run (and if it ever did not, the notice would fail and be logged, with nothing else affected).
+- **v67** adds the column `acc_documents.buyerNoTaxId TINYINT(1) NOT NULL DEFAULT 0` (§8g, "Customer tax id — or the tick": the tick "ลูกค้าไม่มีเลขผู้เสียภาษี" that lets a document be issued without the customer's tax id) — an `ALTER TABLE … ADD COLUMN IF NOT EXISTS`, additive only, nothing existing altered and nothing written by the bootstrap; the column is also in the base `CREATE TABLE`. A deploy that meets a database without the column (a Vercel preview on the live database before production's first cold start) fails on it until v67 has run.
 - Tables (`db.ts` is the authoritative list): `users`, `product_categories`,
   `products`, `product_specs`, `contents`, `documents`, `settings`, `quotations`,
   `used_docnos`, `contact_messages`, `revisions`, plus the CRM/sales family —

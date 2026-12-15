@@ -40,14 +40,14 @@ process.env.DB_USER = 'tester';
 process.env.DB_PASSWORD = 'pw';
 process.env.DB_NAME = 'testdb';
 
-// A version SELECT result that MATCHES SCHEMA_VERSION (66) → bootstrap fast-path,
+// A version SELECT result that MATCHES SCHEMA_VERSION (67) → bootstrap fast-path,
 // skipping DDL. Value is a string because settings stores VARCHAR values.
 //
 // ⚠️ This constant only ever goes UP, in step with db.ts. The bootstrap's fast
 // path is `stored >= SCHEMA_VERSION`, so a number the live database has already
 // recorded can never trigger a migration again — reusing one silently skips the
 // entire migration in production (that is how v33 was burned).
-const SCHEMA_VERSION = '66';
+const SCHEMA_VERSION = '67';
 const SCHEMA_MATCH: [Array<{ value: string }>, unknown[]] = [[{ value: SCHEMA_VERSION }], []];
 // An empty result → no schema_version row / no admin row → full bootstrap.
 const EMPTY: [unknown[], unknown[]] = [[], []];
@@ -2199,6 +2199,87 @@ describe('v66 — acc_retention_notices', () => {
     );
     await expect(db.getDbConnection()).rejects.toBe(fatal);
     expect(mockConnection.query).not.toHaveBeenCalledWith(expect.stringContaining('INSERT INTO settings'), [SCHEMA_VERSION]);
+  });
+});
+
+// ── v67: "ลูกค้าไม่มีเลขผู้เสียภาษี" — the tick that lets a document through without the customer's tax id ──
+// The owner (2026-12-15): every accounting document carries the customer's tax id; a customer that has none (a private
+// person, a foreign company) is ticked instead. A flag on acc_documents, 0 on every row until someone ticks it — added
+// after the table exists (an ALTER, so an existing database gets it) and in its CREATE (so a fresh one has it at once).
+describe('v67 — the customer has no tax id', () => {
+  const COLUMN = 'buyerNoTaxId TINYINT(1) NOT NULL DEFAULT 0';
+  const ALTER = `ALTER TABLE acc_documents ADD COLUMN IF NOT EXISTS ${COLUMN}`;
+
+  it('adds the column — TINYINT(1), NOT NULL, 0 by default — after the documents table exists and after the v66 table; the fresh CREATE has it too', async () => {
+    const db = await freshImport();
+    mockConnection.query.mockResolvedValue(EMPTY);
+    await db.getDbConnection();
+    const sql = bootstrapSql().map((s) => s.replace(/\s+/g, ' ').trim());
+    const create = sql.findIndex((s) => /CREATE TABLE IF NOT EXISTS acc_documents \(/.test(s));
+    const v66 = sql.findIndex((s) => s.startsWith('CREATE TABLE IF NOT EXISTS acc_retention_notices'));
+    const alter = sql.indexOf(ALTER);
+    expect(create).toBeGreaterThanOrEqual(0);
+    expect(v66).toBeGreaterThan(create);
+    expect(alter).toBeGreaterThan(v66);
+    expect(sql[create]).toContain(COLUMN);
+  });
+
+  it('is purely additive: the only statement touching it is the ADD COLUMN — no UPDATE of existing documents, no DROP', async () => {
+    const db = await freshImport();
+    mockConnection.query.mockResolvedValue(EMPTY);
+    await db.getDbConnection();
+    const sql = bootstrapSql().map((s) => s.replace(/\s+/g, ' ').trim());
+    const touching = sql.filter((s) => /\bbuyerNoTaxId\b/.test(s) && !/^CREATE TABLE/.test(s));
+    expect(touching).toEqual([ALTER]);
+    expect(sql.some((s) => /^UPDATE acc_documents SET buyerNoTaxId/.test(s))).toBe(false);
+    expect(sql.some((s) => /^ALTER TABLE acc_documents DROP/.test(s))).toBe(false);
+  });
+
+  it('a database that already has the column (a benign duplicate-column error) goes on to the version stamp', async () => {
+    const dupColumn = { code: 'ER_DUP_FIELDNAME', message: 'Duplicate column name' };
+    const db = await freshImport();
+    mockConnection.query.mockImplementation((sql: string) =>
+      /ALTER TABLE acc_documents ADD COLUMN IF NOT EXISTS buyerNoTaxId/.test(String(sql)) ? Promise.reject(dupColumn) : Promise.resolve(EMPTY),
+    );
+    await db.getDbConnection();
+    expect(mockConnection.query).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO settings'), [SCHEMA_VERSION]);
+  });
+
+  it('any other error from the ALTER is not swallowed — and the version is not stamped', async () => {
+    const fatal = { code: 'ER_ACCESS_DENIED_ERROR', message: 'denied' };
+    const db = await freshImport();
+    mockConnection.query.mockImplementation((sql: string) =>
+      /ALTER TABLE acc_documents ADD COLUMN IF NOT EXISTS buyerNoTaxId/.test(String(sql)) ? Promise.reject(fatal) : Promise.resolve(EMPTY),
+    );
+    await expect(db.getDbConnection()).rejects.toBe(fatal);
+    expect(mockConnection.query).not.toHaveBeenCalledWith(expect.stringContaining('INSERT INTO settings'), [SCHEMA_VERSION]);
+  });
+
+  it('is stamped after the ALTER — and a database already at 66 runs the migration (the fast path is only for >= the current version)', async () => {
+    expect(Number(SCHEMA_VERSION)).toBeGreaterThanOrEqual(67);
+    const db = await freshImport();
+    mockConnection.query.mockResolvedValue(EMPTY);
+    await db.getDbConnection();
+    const alterAt = indexOfSql('ALTER TABLE acc_documents ADD COLUMN IF NOT EXISTS buyerNoTaxId');
+    const stampAt = mockConnection.query.mock.calls.findIndex((c) => Array.isArray(c[1]) && c[1][0] === SCHEMA_VERSION);
+    expect(alterAt).toBeGreaterThanOrEqual(0);
+    expect(stampAt).toBeGreaterThan(alterAt);
+
+    // At 66 the version SELECT answers 66 — below 67, so the whole DDL (this ALTER included) runs.
+    mockConnection.query.mockClear();
+    const db66 = await freshImport();
+    mockConnection.query.mockImplementation((sql: string) =>
+      /FROM settings WHERE name = 'schema_version'/.test(String(sql)) ? Promise.resolve([[{ value: '66' }], []]) : Promise.resolve(EMPTY),
+    );
+    await db66.getDbConnection();
+    expect(indexOfSql('ALTER TABLE acc_documents ADD COLUMN IF NOT EXISTS buyerNoTaxId')).toBeGreaterThanOrEqual(0);
+
+    // At the current version the fast path is taken: nothing is altered.
+    mockConnection.query.mockClear();
+    const dbNow = await freshImport();
+    mockConnection.query.mockResolvedValue(SCHEMA_MATCH);
+    await dbNow.getDbConnection();
+    expect(indexOfSql('ALTER TABLE acc_documents')).toBe(-1);
   });
 });
 

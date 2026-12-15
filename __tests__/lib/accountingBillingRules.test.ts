@@ -40,7 +40,7 @@ import {
   type TypedBillingNoteChanges,
   type TypedBillingState,
 } from "@/app/lib/accounting/billingRules";
-import { cleanInvoiceInput, type InvoiceInput } from "@/app/lib/accounting/invoiceRules";
+import { BUYER_TAX_ID_NEEDED, cleanInvoiceInput, type InvoiceInput } from "@/app/lib/accounting/invoiceRules";
 
 describe("cleanBillingNoteInput / billingNoteProblems", () => {
   it("takes each invoice once, in the order given", () => {
@@ -286,7 +286,7 @@ describe("billingStatusOf", () => {
 describe("typedBillingInputOf — what a note of typed items does not carry is forced off", () => {
   const typed: InvoiceInput = {
     issueDate: "2026-12-08", creditDays: 30, companyId: "co1", customerId: "c1", salespersonId: "sp1", buyerName: "บริษัท เอ จำกัด",
-    buyerAddress: "1 ถนนงามวงศ์วาน", buyerTaxId: "0107537000114", buyerBranch: "00000", priceMode: "inclusive", discountSatang: 500,
+    buyerAddress: "1 ถนนงามวงศ์วาน", buyerTaxId: "0107537000114", buyerNoTaxId: false, buyerBranch: "00000", priceMode: "inclusive", discountSatang: 500,
     isTaxInvoice: true, customerPoNo: "PO-1", projectName: "โครงการ", note: "นัดรับเช็ค", salesOrderId: "so1", depositSatang: 10000,
     lines: [
       { lineType: "goods", productId: "p1", name: "เครื่องชั่ง", qty: 2, unit: "เครื่อง", unitPriceSatang: 100000, discountSatang: 1000, isMachine: true, serials: "SN-1, SN-2", warrantyMonths: 12, sourceLineId: "L1" },
@@ -314,6 +314,11 @@ describe("typedBillingInputOf — what a note of typed items does not carry is f
       ["goods", "p1", "เครื่องชั่ง", 2, "เครื่อง", 100000, 1000],
       ["service", "", "ติดตั้ง", 1, "งาน", 50000, 0],
     ]);
+  });
+
+  it("the customer's tax id and the 'no tax id' tick (v67) are carried as they are — a note of typed items has them too", () => {
+    expect(typedBillingInputOf({ ...typed, buyerTaxId: "", buyerNoTaxId: true })).toMatchObject({ buyerTaxId: "", buyerNoTaxId: true });
+    expect(typedBillingInputOf(typed)).toMatchObject({ buyerTaxId: "0107537000114", buyerNoTaxId: false });
   });
 
   it("each line's description (v62) is kept — a note prints it under the name as an invoice does", () => {
@@ -378,6 +383,11 @@ describe("cleanTypedBillingInput — a note of typed items as the route reads th
     expect(out.lines.map((l) => l.description)).toEqual(["0.001 ความละเอียด\nรุ่นพิเศษ", "", "ก".repeat(1000)]);
   });
 
+  it("the 'no tax id' tick (v67) is read as the invoice's is — a tax id wins over it", () => {
+    expect(cleanTypedBillingInput({ ...body([line()]), buyerTaxId: "", buyerNoTaxId: true })).toMatchObject({ buyerTaxId: "", buyerNoTaxId: true });
+    expect(cleanTypedBillingInput({ ...body([line()]), buyerTaxId: "0107537000114", buyerNoTaxId: true }).buyerNoTaxId).toBe(false);
+  });
+
   it("an invoice's own cleaning is unchanged: its lines get NO whtPercent", () => {
     for (const l of cleanInvoiceInput(body([line({ whtPercent: 3 })])).lines) expect(l).not.toHaveProperty("whtPercent");
   });
@@ -397,7 +407,7 @@ describe("cleanTypedBillingInput — a note of typed items as the route reads th
 describe("typedBillingProblems — the invoice's own rules, and each line's withholding rate", () => {
   const VALID: InvoiceInput = {
     issueDate: "2026-12-08", creditDays: 30, companyId: "co1", customerId: "", salespersonId: "", buyerName: "บริษัท เอ จำกัด",
-    buyerAddress: "", buyerTaxId: "", buyerBranch: "", priceMode: "exclusive", discountSatang: 0, isTaxInvoice: false, customerPoNo: "", projectName: "", note: "",
+    buyerAddress: "", buyerTaxId: "0107537000114", buyerNoTaxId: false, buyerBranch: "", priceMode: "exclusive", discountSatang: 0, isTaxInvoice: false, customerPoNo: "", projectName: "", note: "",
     lines: [{ lineType: "service", productId: "", name: "ติดตั้ง", qty: 1, unit: "งาน", unitPriceSatang: 50000, discountSatang: 0, isMachine: false, serials: "", warrantyMonths: null, whtPercent: 3 }],
   };
   const withRate = (whtPercent: number | null | undefined, extra: Record<string, unknown> = {}): InvoiceInput => ({ ...VALID, lines: [{ ...VALID.lines[0], whtPercent, ...extra }] });
@@ -436,6 +446,64 @@ describe("typedBillingProblems — the invoice's own rules, and each line's with
     expect(both.lines[0]).toEqual({ name: "กรุณากรอกชื่อรายการ", whtPercent: WRONG });
     expect(both.first).toBe("กรุณากรอกชื่อรายการ");
     expect(typedBillingProblems({ ...withRate(150), buyerName: "" }, 7).first).toBe("กรุณาเลือกหรือกรอกชื่อลูกค้า");
+  });
+
+  // The owner (2026-12-15): a note of typed items is issued the moment it is made, so it cannot be made without the
+  // customer's tax id — or the tick that says they have none. Said under the tax id field (the editor shows it there).
+  describe("the customer's tax id — or the tick that says they have none (v67)", () => {
+    it("neither: refused, under the buyerTaxId field, in the owner's words — and it is the first problem when nothing else is wrong", () => {
+      const p = typedBillingProblems({ ...VALID, buyerTaxId: "", buyerNoTaxId: false }, 7);
+      expect(p.fields).toEqual({ buyerTaxId: BUYER_TAX_ID_NEEDED });
+      expect(p.first).toBe(BUYER_TAX_ID_NEEDED);
+      expect(p.lines).toEqual({});
+    });
+
+    it("spaces alone are no tax id", () => {
+      expect(typedBillingProblems({ ...VALID, buyerTaxId: "  ", buyerNoTaxId: false }, 7).first).toBe(BUYER_TAX_ID_NEEDED);
+    });
+
+    it("a tax id passes; the tick passes; both pass", () => {
+      expect(typedBillingProblems({ ...VALID, buyerTaxId: "0107537000114", buyerNoTaxId: false }, 7).first).toBeNull();
+      expect(typedBillingProblems({ ...VALID, buyerTaxId: "", buyerNoTaxId: true }, 7).first).toBeNull();
+      expect(typedBillingProblems({ ...VALID, buyerTaxId: "0107537000114", buyerNoTaxId: true }, 7).first).toBeNull();
+    });
+
+    it("the other header problems come first; then this one; and a line's problem (said under the line) comes after it", () => {
+      const noName = typedBillingProblems({ ...VALID, buyerName: "", buyerTaxId: "", buyerNoTaxId: false }, 7);
+      expect(noName.first).toBe("กรุณาเลือกหรือกรอกชื่อลูกค้า");
+      expect(noName.fields.buyerTaxId).toBe(BUYER_TAX_ID_NEEDED);
+      const badRate = typedBillingProblems({ ...withRate(150), buyerTaxId: "", buyerNoTaxId: false }, 7);
+      expect(badRate.fields.buyerTaxId).toBe(BUYER_TAX_ID_NEEDED);
+      expect(badRate.lines[0]).toEqual({ whtPercent: WRONG });
+      expect(badRate.first).toBe(BUYER_TAX_ID_NEEDED);
+    });
+
+    // The customer part of a note an invoice was made from is locked — the rule must not stand in the way of its ผู้ขาย / หมายเหตุ edit.
+    describe("requireTaxId: false — a note whose customer part can no longer change", () => {
+      const NEITHER = { ...VALID, buyerTaxId: "", buyerNoTaxId: false };
+
+      it("asks for it by default — and with requireTaxId: true", () => {
+        expect(typedBillingProblems(NEITHER, 7).first).toBe(BUYER_TAX_ID_NEEDED);
+        expect(typedBillingProblems(NEITHER, 7, {}).first).toBe(BUYER_TAX_ID_NEEDED);
+        expect(typedBillingProblems(NEITHER, 7, { requireTaxId: true }).first).toBe(BUYER_TAX_ID_NEEDED);
+      });
+
+      it("false: no tax-id problem at all — neither the field's nor the first", () => {
+        const p = typedBillingProblems(NEITHER, 7, { requireTaxId: false });
+        expect(p.fields).toEqual({});
+        expect(p.lines).toEqual({});
+        expect(p.first).toBeNull();
+        expect(typedBillingProblems({ ...NEITHER, buyerTaxId: "  " }, 7, { requireTaxId: false }).first).toBeNull();
+      });
+
+      it("false: everything else is asked for as before — the name, an item, a withholding rate", () => {
+        expect(typedBillingProblems({ ...NEITHER, buyerName: "" }, 7, { requireTaxId: false }).first).toBe("กรุณาเลือกหรือกรอกชื่อลูกค้า");
+        const badRate = typedBillingProblems({ ...withRate(150), buyerTaxId: "", buyerNoTaxId: false }, 7, { requireTaxId: false });
+        expect(badRate.fields.buyerTaxId).toBeUndefined();
+        expect(badRate.lines[0]).toEqual({ whtPercent: WRONG });
+        expect(badRate.first).toBe(WRONG);
+      });
+    });
   });
 });
 
@@ -500,7 +568,7 @@ describe("lineWhtSatang — the withholding of a note whose lines each have thei
 
 describe("a rate change alone is a change of the note's lines", () => {
   const base = {
-    companyId: "co1", customerId: "c1", buyerName: "บริษัท เอ จำกัด", buyerAddress: "1", buyerTaxId: "0107537000114", buyerBranch: "00000",
+    companyId: "co1", customerId: "c1", buyerName: "บริษัท เอ จำกัด", buyerAddress: "1", buyerTaxId: "0107537000114", buyerNoTaxId: false, buyerBranch: "00000",
     issueDate: "2026-12-08", creditDays: 30, salespersonId: "sp1", priceMode: "exclusive" as const, discountSatang: 0, note: "",
     lines: [{ lineType: "goods", productId: "", name: "ก", description: "", qty: 1, unit: "ชิ้น", unitPriceSatang: 100, discountSatang: 0, whtPercent: 0 }],
   };
@@ -520,7 +588,7 @@ describe("a rate change alone is a change of the note's lines", () => {
 
 describe("typedBillingNoteChanges — what an edit of a note of typed items changes", () => {
   const before: TypedBillingState = {
-    companyId: "co1", customerId: "c1", buyerName: "บริษัท เอ จำกัด", buyerAddress: "1 ถนนงามวงศ์วาน", buyerTaxId: "0107537000114", buyerBranch: "00000",
+    companyId: "co1", customerId: "c1", buyerName: "บริษัท เอ จำกัด", buyerAddress: "1 ถนนงามวงศ์วาน", buyerTaxId: "0107537000114", buyerNoTaxId: false, buyerBranch: "00000",
     issueDate: "2026-12-08", creditDays: 30, salespersonId: "sp1", priceMode: "exclusive", discountSatang: 0, note: "นัดรับเช็ค",
     lines: [
       { lineType: "goods", productId: "p1", name: "เครื่องชั่ง", description: "", qty: 2, unit: "เครื่อง", unitPriceSatang: 100000, discountSatang: 0, whtPercent: 0 },
@@ -541,6 +609,12 @@ describe("typedBillingNoteChanges — what an edit of a note of typed items chan
     for (const field of ["companyId", "customerId", "buyerName", "buyerAddress", "buyerTaxId", "buyerBranch"] as const) {
       expect(typedBillingNoteChanges(before, { ...copy(), [field]: "อื่น" })).toEqual({ ...none, customer: true });
     }
+  });
+
+  it("the 'no tax id' tick (v67) on its own is a change of the customer — ticked, and taken off again", () => {
+    expect(typedBillingNoteChanges(before, { ...copy(), buyerNoTaxId: true })).toEqual({ ...none, customer: true });
+    expect(typedBillingNoteChanges({ ...copy(), buyerTaxId: "", buyerNoTaxId: true }, { ...copy(), buyerTaxId: "", buyerNoTaxId: false })).toEqual({ ...none, customer: true });
+    expect(typedBillingNoteChanges({ ...copy(), buyerTaxId: "", buyerNoTaxId: true }, { ...copy(), buyerTaxId: "", buyerNoTaxId: true })).toEqual(none);
   });
 
   it("the date, the credit, the ผู้ขาย, the price mode, the bill discount and the note — each on its own", () => {

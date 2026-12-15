@@ -67,6 +67,8 @@ export interface DeliveryOrder extends OrderForDelivery {
   buyerName: string;
   buyerAddress: string;
   buyerTaxId: string;
+  /** The PO's "no tax id" tick (v67) — the delivery invoice opens with it; absent from an older answer. */
+  buyerNoTaxId?: boolean;
   buyerBranch: string;
   priceMode: PriceMode;
   creditDays: number;
@@ -123,6 +125,8 @@ interface Draft {
   buyerName: string;
   buyerAddress: string;
   buyerTaxId: string;
+  /** The customer has no tax id (v67) — ticked instead of a number; the box for it is on the form. Sent only while the number is empty. */
+  buyerNoTaxId: boolean;
   /** "" · "สำนักงานใหญ่" · "สาขา 00001" (customers/formHelpers.branchDraftOf). */
   buyerBranch: string;
   priceMode: PriceMode;
@@ -225,6 +229,7 @@ function draftOf(
       buyerName: seed.buyerName ?? blank.buyerName,
       buyerAddress: seed.buyerAddress ?? blank.buyerAddress,
       buyerTaxId: seed.buyerTaxId ?? blank.buyerTaxId,
+      buyerNoTaxId: seed.buyerNoTaxId ?? blank.buyerNoTaxId,
       buyerBranch: seed.buyerBranch !== undefined ? branchDraftOf(seed.buyerBranch) : blank.buyerBranch,
       priceMode: seed.priceMode ?? blank.priceMode,
       discount: seed.discountSatang !== undefined ? moneyText(seed.discountSatang) : blank.discount,
@@ -247,6 +252,7 @@ function draftOf(
       buyerName: order.buyerName,
       buyerAddress: order.buyerAddress,
       buyerTaxId: order.buyerTaxId,
+      buyerNoTaxId: order.buyerNoTaxId === true,
       buyerBranch: branchDraftOf(order.buyerBranch),
       priceMode: order.priceMode,
       discount: moneyText(discount),
@@ -268,6 +274,7 @@ function draftOf(
       buyerName: "",
       buyerAddress: "",
       buyerTaxId: "",
+      buyerNoTaxId: false,
       buyerBranch: "",
       priceMode: "exclusive",
       discount: "",
@@ -297,6 +304,7 @@ function draftOf(
     buyerName: doc.buyerName,
     buyerAddress: doc.buyerAddress,
     buyerTaxId: doc.buyerTaxId,
+    buyerNoTaxId: doc.buyerNoTaxId === true,
     buyerBranch: branchDraftOf(doc.buyerBranch),
     priceMode: doc.priceMode,
     discount: moneyText(doc.discountSatang),
@@ -335,6 +343,8 @@ function inputOf(d: Draft, billing = false): InvoiceInput {
     buyerName: d.buyerName.trim(),
     buyerAddress: d.buyerAddress.trim(),
     buyerTaxId: d.buyerTaxId.trim(),
+    // A number wins over the tick, as the server stores it (cleanInvoiceInput).
+    buyerNoTaxId: d.buyerNoTaxId && d.buyerTaxId.trim() === "",
     buyerBranch: normalizeBranchCode(d.buyerBranch) ?? "",
     priceMode: d.priceMode,
     discountSatang: money(d.discount, 0),
@@ -506,7 +516,7 @@ export default function InvoiceEditor({
     [input, draft.expectedDeliveryDate, draft.storageNote]
   );
   const problems = useMemo(() => {
-    const p: ReturnType<typeof orderProblems> = ordering ? orderProblems(orderInput, vatRate) : billing ? typedBillingProblems(input, vatRate) : invoiceProblems(input, vatRate);
+    const p: ReturnType<typeof orderProblems> = ordering ? orderProblems(orderInput, vatRate) : billing ? typedBillingProblems(input, vatRate, { requireTaxId: !locked }) : invoiceProblems(input, vatRate);
     // A delivery never sends more of a PO line than is left on it.
     if (order && input.salesOrderId) {
       const over = overDeliveryProblems(order, input.lines);
@@ -526,7 +536,7 @@ export default function InvoiceEditor({
       return { ...p, fields: { ...p.fields, buyerBranch: branch }, first: p.first ?? branch };
     }
     return p;
-  }, [input, orderInput, ordering, billing, order, vatRate, draft.buyerBranch]);
+  }, [input, orderInput, ordering, billing, locked, order, vatRate, draft.buyerBranch]);
   const firstExternal = Object.values(externalIssues).find(Boolean) ?? null;
   const shown = attempted ? problems : { fields: {}, lines: {}, first: null };
   const shownExternal = attempted ? externalIssues : {};
@@ -589,6 +599,7 @@ export default function InvoiceEditor({
       buyerName: company.name,
       buyerAddress: companyAddressText(company as Parameters<typeof companyAddressText>[0]),
       buyerTaxId: company.taxId ?? "",
+      buyerNoTaxId: false,
       buyerBranch: branchDraftOf(company.branchCode ?? ""),
     });
   };

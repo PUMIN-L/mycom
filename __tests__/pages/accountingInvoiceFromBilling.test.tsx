@@ -130,6 +130,17 @@ describe("invoiceSeedFromBillingNote — what the note hands to the invoice", ()
     for (const line of seed.lines) expect(line).not.toHaveProperty("whtPercent");
   });
 
+  // v67 (the owner, 2026-12-15): the invoice made from a note COPIES the customer — the 'no tax id' tick too — so a note made with
+  // the tick opens an invoice that already has it; a tax id wins over the tick.
+  it("the 'no tax id' tick (v67) is carried — and only while the note has no tax id", () => {
+    expect(invoiceSeedFromBillingNote({ ...NOTE, buyerTaxId: "", buyerNoTaxId: true })).toMatchObject({ buyerTaxId: "", buyerNoTaxId: true });
+    expect(invoiceSeedFromBillingNote({ ...NOTE, buyerNoTaxId: true }).buyerNoTaxId).toBe(false);
+    expect(invoiceSeedFromBillingNote(NOTE).buyerNoTaxId).toBe(false);
+    // An older answer (no such field) or anything but true: off.
+    expect(invoiceSeedFromBillingNote({ ...NOTE, buyerTaxId: "" }).buyerNoTaxId).toBe(false);
+    expect(invoiceSeedFromBillingNote({ ...NOTE, buyerTaxId: "", buyerNoTaxId: 1 as never }).buyerNoTaxId).toBe(false);
+  });
+
   it("the issue date, the PO no., the project, the PO link and the deposit are not seeded — the invoice's own, a new one is dated today", () => {
     const seed = invoiceSeedFromBillingNote(NOTE) as Record<string, unknown>;
     for (const key of ["issueDate", "customerPoNo", "projectName", "salesOrderId", "depositSatang", "isTaxInvoice", "docNo", "id"]) expect(seed).not.toHaveProperty(key);
@@ -483,6 +494,32 @@ describe("editing a billing note that has an invoice made from it — only ผ�
     expect(sent).toMatchObject({ kind: "items", expectedUpdatedAt: "2026-12-08T03:00:00.000Z", note: "เลื่อนนัดรับเช็ค", creditDays: 45, priceMode: "inclusive", discountSatang: 10000, buyerName: "บริษัท เอ จำกัด" });
     expect(sent.lines).toHaveLength(2);
     expect(sent.lines[1]).toMatchObject({ name: "ติดตั้ง", whtPercent: 3 });
+  });
+
+  // The owner (2026-12-15): a note needs the customer's tax id (or the tick) only while its customer part can still change.
+  it("an OLD note with no tax id and no tick, an invoice made from it: the tax-id rule is not asked — saving the หมายเหตุ sends the PUT", async () => {
+    await opened({ ...withMade(MADE, "open"), note: { ...NOTE, buyerTaxId: "", buyerNoTaxId: false } });
+    expect(screen.getByLabelText("เลขประจำตัวผู้เสียภาษี")).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("หมายเหตุ (พิมพ์ในเอกสาร)"), { target: { value: "เลื่อนนัดรับเช็ค" } });
+    fireEvent.click(screen.getByRole("button", { name: "บันทึกการแก้ไข" }));
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/accounting/billing-notes/bn1"));
+    expect(screen.queryByText(/กรุณาใส่เลขประจำตัวผู้เสียภาษีของลูกค้า/)).not.toBeInTheDocument();
+    expect(bodyOf(NOTE_PATH, "PUT")).toMatchObject({ kind: "items", note: "เลื่อนนัดรับเช็ค", buyerTaxId: "", buyerNoTaxId: false });
+  });
+
+  it("the same old note with NO invoice made from it: saved only with a tax id or the tick — the browser says so and sends nothing", async () => {
+    override = (path, init) => (path === NOTE_PATH && (init?.method ?? "GET") === "GET" ? json({ ...DETAIL, note: { ...NOTE, buyerTaxId: "", buyerNoTaxId: false } }) : undefined);
+    render(<EditBillingNotePage />);
+    await screen.findByTestId("billing-banner");
+    await waitFor(() => expect(screen.getByLabelText("ผู้ขาย")).toHaveTextContent("สมหญิง ขายเก่ง"));
+    fireEvent.change(screen.getByLabelText("หมายเหตุ (พิมพ์ในเอกสาร)"), { target: { value: "เลื่อนนัดรับเช็ค" } });
+    fireEvent.click(screen.getByRole("button", { name: "บันทึกการแก้ไข" }));
+    expect(await screen.findByText(/ยังบันทึกไม่ได้: กรุณาใส่เลขประจำตัวผู้เสียภาษีของลูกค้า/)).toBeInTheDocument();
+    expect(calls(NOTE_PATH, "PUT")).toHaveLength(0);
+    fireEvent.change(screen.getByLabelText("เลขประจำตัวผู้เสียภาษี"), { target: { value: "0107537000114" } });
+    fireEvent.click(screen.getByRole("button", { name: "บันทึกการแก้ไข" }));
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/accounting/billing-notes/bn1"));
+    expect(bodyOf(NOTE_PATH, "PUT")).toMatchObject({ buyerTaxId: "0107537000114", buyerNoTaxId: false });
   });
 
   it("a note with NO invoice made from it edits everything, as before — no banner, nothing disabled", async () => {

@@ -232,7 +232,7 @@ export interface RecordedPayment {
 /** The document a receipt pays — its buyer is copied onto the receipt as printed. */
 type ReceiptFor = Pick<
   AccDocument,
-  "companyId" | "customerId" | "salespersonId" | "buyerName" | "buyerAddress" | "buyerTaxId" | "buyerBranch" | "vatRate" | "customerPoNo" | "projectName"
+  "companyId" | "customerId" | "salespersonId" | "buyerName" | "buyerAddress" | "buyerTaxId" | "buyerNoTaxId" | "buyerBranch" | "vatRate" | "customerPoNo" | "projectName"
 >;
 
 /**
@@ -262,6 +262,8 @@ export async function insertReceiptTx(
     buyerName: r.pays.buyerName,
     buyerAddress: r.pays.buyerAddress,
     buyerTaxId: r.pays.buyerTaxId,
+    // The receipt copies the customer from what it pays — the "no tax id" tick too (v67); it is never refused for lacking one.
+    buyerNoTaxId: r.pays.buyerNoTaxId ? 1 : 0,
     buyerBranch: r.pays.buyerBranch,
     sellerVersionId: r.versionId,
     priceMode: "exclusive",

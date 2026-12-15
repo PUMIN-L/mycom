@@ -114,6 +114,28 @@ describe("recordPayment", () => {
     expect(result.paidSatang).toBe(2033000);
   });
 
+  // v67 (the owner, 2026-12-15): a receipt COPIES the customer from what it pays — the "no tax id" tick too — and is never
+  // refused for lacking a tax id: an invoice issued before the rule has neither, and an issued invoice cannot be edited.
+  it("copies the invoice's customer, the 'no tax id' tick (v67) with it — written as 1 or 0", async () => {
+    firstPayment();
+    vi.mocked(getAccDocument).mockResolvedValue({ ...INVOICE, buyerTaxId: "", buyerNoTaxId: true } as never);
+    await recordPayment("inv1", PAYMENT, actor);
+    expect([insertOf("acc_documents")!("buyerTaxId"), insertOf("acc_documents")!("buyerNoTaxId")]).toEqual(["", 1]);
+    conn.query.mockClear();
+    firstPayment();
+    vi.mocked(getAccDocument).mockResolvedValue(INVOICE as never);
+    await recordPayment("inv1", PAYMENT, actor);
+    expect([insertOf("acc_documents")!("buyerTaxId"), insertOf("acc_documents")!("buyerNoTaxId")]).toEqual(["0107537000114", 0]);
+  });
+
+  it("is NOT refused for an invoice with neither a tax id nor the tick — its receipt must still be possible", async () => {
+    firstPayment();
+    vi.mocked(getAccDocument).mockResolvedValue({ ...INVOICE, buyerTaxId: "", buyerNoTaxId: false } as never);
+    const result = await recordPayment("inv1", PAYMENT, actor);
+    expect(result.receipt).not.toBeNull();
+    expect([insertOf("acc_documents")!("buyerTaxId"), insertOf("acc_documents")!("buyerNoTaxId")]).toEqual(["", 0]);
+  });
+
   it("records the payment against the invoice with its withholding, pointing at the receipt", async () => {
     firstPayment();
     await recordPayment("inv1", { ...PAYMENT, cert50Received: true, cert50Note: "แฟ้ม 50 ทวิ" }, actor);

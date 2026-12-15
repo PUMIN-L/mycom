@@ -50,7 +50,7 @@ const statements = () => conn.query.mock.calls.map(([sql]) => String(sql));
 
 const INPUT: OrderInput = {
   issueDate: "2026-11-10", creditDays: 30, companyId: "co1", customerId: "c1", salespersonId: "sp1",
-  buyerName: "บริษัท เอ จำกัด", buyerAddress: "1 ถนนงามวงศ์วาน", buyerTaxId: "0107537000114", buyerBranch: "00000",
+  buyerName: "บริษัท เอ จำกัด", buyerAddress: "1 ถนนงามวงศ์วาน", buyerTaxId: "0107537000114", buyerNoTaxId: false, buyerBranch: "00000",
   priceMode: "exclusive", discountSatang: 0, isTaxInvoice: false, customerPoNo: "PO-6611", projectName: "โรงงานบางนา", note: "",
   lines: [{ lineType: "goods", productId: "p1", name: "เครื่องชั่ง", qty: 2, unit: "เครื่อง", unitPriceSatang: 5000000, discountSatang: 0, isMachine: true, serials: "", warrantyMonths: 12, sourceLineId: "" }],
   salesOrderId: "", expectedDeliveryDate: "2026-11-30", storageNote: "แฟ้ม PO ลูกค้า 2569",
@@ -109,6 +109,23 @@ describe("createSalesOrder", () => {
     const lineCols = String(lines[0]).match(/\(([^)]+)\) VALUES/)![1].split(", ");
     expect((lines[1] as unknown[])[lineCols.indexOf("sourceLineId")]).toBeNull();
     expect(writeAudit).toHaveBeenCalledWith(conn, expect.objectContaining({ action: "doc.create", docNo: "PO-6611", detail: expect.stringContaining("รับ PO ลูกค้า PO-6611") }));
+  });
+
+  // v67 (the owner, 2026-12-15): a customer PO is internal and never printed — it is NOT blocked without a tax id; it keeps
+  // the 'no tax id' tick so the delivery invoices made from it open with it.
+  it("is NOT refused without a tax id or the tick — and writes the tick (1 or 0) for its delivery invoices to copy", async () => {
+    vi.mocked(query).mockImplementation(router(stored()) as never);
+    conn.query.mockResolvedValue([{}, []]);
+    const col = () => {
+      const insert = conn.query.mock.calls.find(([sql]) => String(sql).startsWith("INSERT INTO acc_documents"))!;
+      const cols = String(insert[0]).match(/\(([^)]+)\) VALUES/)![1].split(", ");
+      return (c: string) => (insert[1] as unknown[])[cols.indexOf(c)];
+    };
+    await createSalesOrder({ ...INPUT, buyerTaxId: "", buyerNoTaxId: false }, actor);
+    expect([col()("buyerTaxId"), col()("buyerNoTaxId")]).toEqual(["", 0]);
+    conn.query.mockClear();
+    await createSalesOrder({ ...INPUT, buyerTaxId: "", buyerNoTaxId: true }, actor);
+    expect([col()("buyerTaxId"), col()("buyerNoTaxId")]).toEqual(["", 1]);
   });
 
   it("refuses one without the customer's PO number, before anything is written", async () => {

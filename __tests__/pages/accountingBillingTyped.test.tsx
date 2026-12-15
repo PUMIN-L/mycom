@@ -183,9 +183,10 @@ describe("making a note of typed items", () => {
     render(<NewBillingNotePage />);
     await screen.findByTestId("billing-banner");
   }
-  /** A customer, one item of 2 × 1,000.00 — enough to issue. */
+  /** A customer (with a tax id — a note without one is refused, v67), one item of 2 × 1,000.00 — enough to issue. */
   function fillIn() {
     fireEvent.change(screen.getByLabelText(/ชื่อลูกค้าที่พิมพ์ในเอกสาร/), { target: { value: "บริษัท เอ จำกัด" } });
+    fireEvent.change(screen.getByLabelText("เลขประจำตัวผู้เสียภาษี"), { target: { value: "0107537000114" } });
     fireEvent.change(screen.getByLabelText("ชื่อรายการที่ 1"), { target: { value: "เครื่องชั่ง" } });
     fireEvent.change(screen.getByLabelText("จำนวน"), { target: { value: "2" } });
     fireEvent.change(screen.getByLabelText("หน่วย"), { target: { value: "เครื่อง" } });
@@ -253,6 +254,11 @@ describe("making a note of typed items", () => {
     expect(await screen.findByText(/ยังบันทึกไม่ได้: กรุณาเลือกหรือกรอกชื่อลูกค้า/)).toBeInTheDocument();
     expect(calls(NOTES, "POST")).toHaveLength(0);
     fireEvent.change(screen.getByLabelText(/ชื่อลูกค้าที่พิมพ์ในเอกสาร/), { target: { value: "บริษัท เอ จำกัด" } });
+    issue();
+    // The customer's tax id (v67) — or the tick that says they have none — comes next.
+    expect(await screen.findByText(/ยังบันทึกไม่ได้: กรุณาใส่เลขประจำตัวผู้เสียภาษีของลูกค้า/)).toBeInTheDocument();
+    expect(calls(NOTES, "POST")).toHaveLength(0);
+    fireEvent.change(screen.getByLabelText("เลขประจำตัวผู้เสียภาษี"), { target: { value: "0107537000114" } });
     issue();
     expect(await screen.findByText(/ยังบันทึกไม่ได้: กรุณากรอกชื่อรายการ/)).toBeInTheDocument();
     expect(calls(NOTES, "POST")).toHaveLength(0);

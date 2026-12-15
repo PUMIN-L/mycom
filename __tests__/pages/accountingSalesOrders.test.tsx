@@ -29,6 +29,7 @@ import SalesOrderListPage from "@/app/accounting/sales-orders/page";
 import NewSalesOrderPage from "@/app/accounting/sales-orders/new/page";
 import SalesOrderPage from "@/app/accounting/sales-orders/[id]/page";
 import { orderSeedFromQuotation } from "@/app/accounting/sales-orders/quotationSeed";
+import { deliveryOrderOf, type OrderDetailView } from "@/app/accounting/sales-orders/orderClient";
 import NewInvoicePage from "@/app/accounting/invoices/new/page";
 import RecordExternalInvoicePage from "@/app/accounting/invoices/record-external/page";
 import ReceiptDocumentPage from "@/app/accounting/receipts/[id]/page";
@@ -438,6 +439,15 @@ describe("whose commission a customer PO is (ค่าคอมของ)", () =
     choose("commission-kind", "ลูกค้าพี่ต่อ");
     fireEvent.click(within(dialog).getByRole("button", { name: "บันทึก" }));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("จ่ายค่าคอมของ PO นี้แล้ว — ยกเลิกการบันทึกจ่ายก่อน");
+  });
+});
+
+// v67 (the owner, 2026-12-15): a delivery invoice COPIES the customer from its PO — the 'no tax id' tick too.
+describe("deliveryOrderOf — the 'no tax id' tick (v67) goes with the customer to the delivery invoice", () => {
+  it("carries the PO's tick — and an older answer (no such field) is off", () => {
+    expect(deliveryOrderOf({ ...DETAIL, order: { ...ORDER, buyerTaxId: "", buyerNoTaxId: true } } as unknown as OrderDetailView)).toMatchObject({ buyerTaxId: "", buyerNoTaxId: true });
+    expect(deliveryOrderOf({ ...DETAIL, order: { ...ORDER, buyerNoTaxId: false } } as unknown as OrderDetailView).buyerNoTaxId).toBe(false);
+    expect(deliveryOrderOf(DETAIL as unknown as OrderDetailView).buyerNoTaxId).toBe(false);
   });
 });
 

@@ -104,7 +104,7 @@ export function debitNoteProblems(input: DebitNoteInput, invoice: DebitInvoice):
   // The lines follow an invoice's own rules (a name, a quantity, a price).
   const asInvoice = invoiceProblems(
     {
-      issueDate: invoice.issueDate, creditDays: 0, companyId: "", customerId: "", salespersonId: "", buyerName: "-", buyerAddress: "", buyerTaxId: "",
+      issueDate: invoice.issueDate, creditDays: 0, companyId: "", customerId: "", salespersonId: "", buyerName: "-", buyerAddress: "", buyerTaxId: "", buyerNoTaxId: false,
       buyerBranch: "", priceMode: invoice.priceMode, discountSatang: 0, isTaxInvoice: false, customerPoNo: "", projectName: "", note: "", lines: input.lines,
     },
     invoice.vatRate

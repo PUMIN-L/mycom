@@ -214,6 +214,28 @@ describe("issueCreditNote", () => {
     expect(audits[1]).toEqual(["doc.update", "INV2026110001", "ลดหนี้ 1,070.00 บาท (ใบลดหนี้ CN2026110001)"]);
   });
 
+  // v67 (the owner, 2026-12-15): a credit note COPIES the customer from its invoice — the "no tax id" tick too — and is
+  // never refused for lacking a tax id: an invoice issued before the rule has neither, and an issued invoice cannot be edited.
+  it("copies the invoice's customer, the 'no tax id' tick (v67) with it — written as 1 or 0", async () => {
+    txDb();
+    vi.mocked(getAccDocument).mockImplementation(async () => ({ ...INVOICE, buyerTaxId: "", buyerNoTaxId: true } as never));
+    await issueCreditNote(INPUT, actor);
+    expect([inserted()("buyerTaxId"), inserted()("buyerNoTaxId")]).toEqual(["", 1]);
+    conn.query.mockClear();
+    txDb();
+    vi.mocked(getAccDocument).mockImplementation(async () => INVOICE as never);
+    await issueCreditNote(INPUT, actor);
+    expect([inserted()("buyerTaxId"), inserted()("buyerNoTaxId")]).toEqual(["0107537000114", 0]);
+  });
+
+  it("is NOT refused for an invoice with neither a tax id nor the tick — an old invoice cannot be edited, so its credit note must still be possible", async () => {
+    txDb();
+    vi.mocked(getAccDocument).mockImplementation(async () => ({ ...INVOICE, buyerTaxId: "", buyerNoTaxId: false } as never));
+    await issueCreditNote(INPUT, actor);
+    expect(allocateDocNo).toHaveBeenCalled();
+    expect([inserted()("buyerTaxId"), inserted()("buyerNoTaxId")]).toEqual(["", 0]);
+  });
+
   // v63: the paper prints "สาเหตุ: <the reason>", then the หมายเหตุ apart — two columns, two sources.
   it("keeps the reason in `note` and the หมายเหตุ in `remark` — each as given, none moved into the other", async () => {
     txDb();

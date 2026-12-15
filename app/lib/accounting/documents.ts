@@ -69,6 +69,8 @@ export interface AccDocument {
   buyerName: string;
   buyerAddress: string;
   buyerTaxId: string;
+  /** The customer has no tax id — ticked instead of a number, so the document could be issued without one (v67). */
+  buyerNoTaxId: boolean;
   buyerBranch: string;
   sellerVersionId: string | null;
   priceMode: "exclusive" | "inclusive";
@@ -198,6 +200,7 @@ function rowToDoc(r: RowDataPacket, lines: AccDocumentLine[]): AccDocument {
     buyerName: str(r.buyerName),
     buyerAddress: str(r.buyerAddress),
     buyerTaxId: str(r.buyerTaxId),
+    buyerNoTaxId: Number(r.buyerNoTaxId) === 1,
     buyerBranch: str(r.buyerBranch),
     sellerVersionId: strOrNull(r.sellerVersionId),
     priceMode: r.priceMode === "inclusive" ? "inclusive" : "exclusive",
@@ -472,6 +475,7 @@ export function columnsOf(input: InvoiceInput, totals: DocTotals, vatRate: numbe
       buyerName: input.buyerName,
       buyerAddress: input.buyerAddress,
       buyerTaxId: input.buyerTaxId,
+      buyerNoTaxId: input.buyerNoTaxId ? 1 : 0,
       buyerBranch: input.buyerBranch,
       priceMode: input.priceMode,
       vatRate,
@@ -671,6 +675,7 @@ function inputOf(doc: AccDocument): InvoiceInput {
     buyerName: doc.buyerName,
     buyerAddress: doc.buyerAddress,
     buyerTaxId: doc.buyerTaxId,
+    buyerNoTaxId: doc.buyerNoTaxId,
     buyerBranch: doc.buyerBranch,
     priceMode: doc.priceMode,
     discountSatang: doc.discountSatang,
@@ -760,7 +765,8 @@ export async function issueInvoice(id: string, actor: Actor, expectedUpdatedAt?:
       action: "doc.issue",
       documentId: id,
       docNo,
-      detail: `ออกใบแจ้งหนี้ · ${doc.buyerName} · ${formatSatang(doc.totalSatang)} บาท`,
+      // The tick is on the history: a document went out without the customer's tax id (v67).
+      detail: `ออกใบแจ้งหนี้ · ${doc.buyerName} · ${formatSatang(doc.totalSatang)} บาท${doc.buyerNoTaxId ? " · ลูกค้าไม่มีเลขผู้เสียภาษี" : ""}`,
     });
   });
   return (await getAccDocument(id))!;

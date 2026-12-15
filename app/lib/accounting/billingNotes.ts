@@ -33,7 +33,7 @@ import {
   type BillingStatus,
   type TypedBillingState,
 } from "./billingRules";
-import { dueDateOf, type InvoiceInput } from "./invoiceRules";
+import { BUYER_TAX_ID_NEEDED, dueDateOf, missingBuyerTaxId, type InvoiceInput } from "./invoiceRules";
 import { effectiveInvoice, owedSatang } from "./creditRules";
 import { netTotalSql, owingSql } from "./netTotal";
 import { paperDebitedSatang, type BillingInvoicePaper, type PaperInvoiceIn, type PaperLineIn } from "./billingPaperTotals";
@@ -216,7 +216,7 @@ async function lockedInvoicesFor(
 ): Promise<RowDataPacket[]> {
   const rows = await run(
     conn,
-    `SELECT id, docType, status, docNo, issueDate, companyId, customerId, salespersonId, buyerName, buyerAddress, buyerTaxId, buyerBranch,
+    `SELECT id, docType, status, docNo, issueDate, companyId, customerId, salespersonId, buyerName, buyerAddress, buyerTaxId, buyerNoTaxId, buyerBranch,
             vatRate, totalSatang, paidSatang, creditedSatang, debitedSatang
        FROM acc_documents WHERE id IN (${marks(input.invoiceIds.length)}) FOR UPDATE`,
     input.invoiceIds
@@ -237,7 +237,8 @@ async function lockedInvoicesFor(
 /**
  * The customer as printed on the latest of the invoices (the first of a tie, in the
  * order given) — with the tax ID the paper prints: an invoice made before the
- * customer's record had one lacks it, so the record's own is taken then.
+ * customer's record had one lacks it, so the record's own is taken then. The "no tax id" tick (v67) is copied from
+ * the same invoice — but only when the note ends with no tax id (a number, the record's included, wins over the tick).
  */
 async function buyerSnapshotOf(conn: Pick<PoolConnection, "query">, invoices: RowDataPacket[]) {
   const latest = [...invoices].sort((a, b) => str(b.issueDate).localeCompare(str(a.issueDate)))[0];
@@ -250,7 +251,8 @@ async function buyerSnapshotOf(conn: Pick<PoolConnection, "query">, invoices: Ro
       buyerBranch = buyerBranch || str(company.branchCode).trim();
     }
   }
-  return { latest, buyerTaxId, buyerBranch };
+  const buyerNoTaxId = Number(latest.buyerNoTaxId) === 1 && !buyerTaxId;
+  return { latest, buyerTaxId, buyerNoTaxId, buyerBranch };
 }
 
 /**
@@ -266,7 +268,7 @@ export async function createBillingNote(input: BillingNoteInput, actor: Actor): 
   if (!versionId) throw new ApiError(409, "ยังไม่ได้ตั้งข้อมูลบริษัทสำหรับพิมพ์บนเอกสาร — ไปที่ ตั้งค่าบัญชี ก่อน");
   const id = await withTransaction(async (conn) => {
     const invoices = await lockedInvoicesFor(conn, input);
-    const { latest, buyerTaxId, buyerBranch } = await buyerSnapshotOf(conn, invoices);
+    const { latest, buyerTaxId, buyerNoTaxId, buyerBranch } = await buyerSnapshotOf(conn, invoices);
     // ผู้ขาย: the one chosen on the form ("" none) — or, not given, the latest invoice's as before.
     const chosen = input.salespersonId !== null && input.salespersonId !== undefined;
     const salespersonId = chosen ? input.salespersonId! : str(latest.salespersonId);
@@ -299,6 +301,7 @@ export async function createBillingNote(input: BillingNoteInput, actor: Actor): 
       buyerName: str(latest.buyerName),
       buyerAddress: str(latest.buyerAddress),
       buyerTaxId,
+      buyerNoTaxId: buyerNoTaxId ? 1 : 0,
       buyerBranch,
       sellerVersionId: versionId,
       priceMode: "exclusive",
@@ -416,7 +419,7 @@ export async function updateBillingNote(id: string, input: BillingNoteInput, act
       // The new set, locked AFTER the note. Those already on it are kept at what they were billed at.
       const kept = new Map(items.map((it) => [String(it.invoiceId), num(it.amountSatang)]));
       const invoices = await lockedInvoicesFor(conn, input, kept);
-      const { latest, buyerTaxId, buyerBranch } = await buyerSnapshotOf(conn, invoices);
+      const { latest, buyerTaxId, buyerNoTaxId, buyerBranch } = await buyerSnapshotOf(conn, invoices);
       const amounts = invoices.map((r) => kept.get(String(r.id)) ?? owingOf(r));
       const total = amounts.reduce((s, a) => s + a, 0);
       await conn.query("DELETE FROM acc_billing_items WHERE billingNoteId = ?", [id]);
@@ -431,6 +434,7 @@ export async function updateBillingNote(id: string, input: BillingNoteInput, act
         buyerName: str(latest.buyerName),
         buyerAddress: str(latest.buyerAddress),
         buyerTaxId,
+        buyerNoTaxId: buyerNoTaxId ? 1 : 0,
         buyerBranch,
         vatRate: num(latest.vatRate),
         totalSatang: total,
@@ -505,12 +509,13 @@ const typedStatusOf = (status: string, made: Pick<MadeInvoice, "status" | "total
  * What a note of typed items is made of, checked: the invoice's own rules for its header and
  * items (the same words) and each line's withholding rate, what a note does not carry forced off,
  * the totals the SERVER works out (never the browser's) at the accounting settings' VAT rate, and
- * a total above 0 baht.
+ * a total above 0 baht. `requireTaxId`: whether the customer's tax id — or the tick — is asked for here (v67): always when making a
+ * note; when editing one only if no invoice is made from it (that is read under the lock, so the edit asks for it there instead).
  */
-async function typedBillingPlan(raw: InvoiceInput): Promise<{ input: InvoiceInput; vatRate: number; totals: DocTotals }> {
+async function typedBillingPlan(raw: InvoiceInput, opts: { requireTaxId: boolean }): Promise<{ input: InvoiceInput; vatRate: number; totals: DocTotals }> {
   const input = typedBillingInputOf(raw);
   const vatRate = await getVatRate();
-  const problem = typedBillingProblems(input, vatRate).first;
+  const problem = typedBillingProblems(input, vatRate, { requireTaxId: opts.requireTaxId }).first;
   if (problem) throw new ApiError(400, problem);
   const totals = computeTotals({ lines: input.lines, discountSatang: input.discountSatang, depositSatang: 0, priceMode: input.priceMode, vatRate });
   if (totals.totalSatang <= 0) throw new ApiError(400, "ยอดรวมต้องมากกว่า 0 บาท");
@@ -524,7 +529,7 @@ async function typedBillingPlan(raw: InvoiceInput): Promise<{ input: InvoiceInpu
  * A ผู้ขาย chosen must exist — checked before the number is taken, so none is spent.
  */
 export async function createTypedBillingNote(rawInput: InvoiceInput, actor: Actor): Promise<AccDocument> {
-  const { input, vatRate, totals } = await typedBillingPlan(rawInput);
+  const { input, vatRate, totals } = await typedBillingPlan(rawInput, { requireTaxId: true });
   // It prints our company as it is now — and keeps pointing at that version.
   const { versionId } = await getSellerProfile();
   if (!versionId) throw new ApiError(409, "ยังไม่ได้ตั้งข้อมูลบริษัทสำหรับพิมพ์บนเอกสาร — ไปที่ ตั้งค่าบัญชี ก่อน");
@@ -561,7 +566,7 @@ export async function createTypedBillingNote(rawInput: InvoiceInput, actor: Acto
       action: "doc.issue",
       documentId: docId,
       docNo,
-      detail: `ออกใบวางบิล (พิมพ์รายการเอง) · ${input.buyerName} · ${input.lines.length} รายการ · ${formatSatang(totals.totalSatang)} บาท · เครดิต ${input.creditDays} วัน · ครบกำหนด ${formatDisplayDate(dueDateOf(input.issueDate, input.creditDays) ?? "")}${salespersonName ? ` · ผู้ขาย ${salespersonName}` : ""}`,
+      detail: `ออกใบวางบิล (พิมพ์รายการเอง) · ${input.buyerName} · ${input.lines.length} รายการ · ${formatSatang(totals.totalSatang)} บาท · เครดิต ${input.creditDays} วัน · ครบกำหนด ${formatDisplayDate(dueDateOf(input.issueDate, input.creditDays) ?? "")}${salespersonName ? ` · ผู้ขาย ${salespersonName}` : ""}${input.buyerNoTaxId ? " · ลูกค้าไม่มีเลขผู้เสียภาษี" : ""}`,
     });
     return docId;
   });
@@ -578,13 +583,15 @@ export async function createTypedBillingNote(rawInput: InvoiceInput, actor: Acto
  * A note that bills invoices (no lines of its own) is refused — it has its own form.
  * Once an invoice is made from it (draft or issued, read under the lock) only the ผู้ขาย and the หมายเหตุ may change
  * (409 otherwise) — and then ONLY those two columns are written, never the items or the totals.
+ * The customer's tax id — or the tick (v67) — is asked for only while the customer part can still change: with no invoice made
+ * (checked below, under that same lock); an old note made without one can still have its ผู้ขาย and หมายเหตุ edited once an invoice stands.
  */
 export async function updateTypedBillingNote(id: string, rawInput: InvoiceInput, actor: Actor, expectedUpdatedAt?: string): Promise<AccDocument> {
-  const { input, vatRate, totals } = await typedBillingPlan(rawInput);
+  const { input, vatRate, totals } = await typedBillingPlan(rawInput, { requireTaxId: false });
   await withTransaction(async (conn) => {
     const [bn] = await run(
       conn,
-      `SELECT id, docType, status, docNo, issueDate, creditDays, companyId, customerId, salespersonId, buyerName, buyerAddress, buyerTaxId, buyerBranch,
+      `SELECT id, docType, status, docNo, issueDate, creditDays, companyId, customerId, salespersonId, buyerName, buyerAddress, buyerTaxId, buyerNoTaxId, buyerBranch,
               priceMode, discountSatang, totalSatang, note, updatedAt
          FROM acc_documents WHERE id = ? FOR UPDATE`,
       [id]
@@ -606,6 +613,7 @@ export async function updateTypedBillingNote(id: string, rawInput: InvoiceInput,
       buyerName: str(bn.buyerName),
       buyerAddress: str(bn.buyerAddress),
       buyerTaxId: str(bn.buyerTaxId),
+      buyerNoTaxId: Number(bn.buyerNoTaxId) === 1,
       buyerBranch: str(bn.buyerBranch),
       issueDate: str(bn.issueDate),
       creditDays: num(bn.creditDays),
@@ -632,6 +640,7 @@ export async function updateTypedBillingNote(id: string, rawInput: InvoiceInput,
       buyerName: input.buyerName,
       buyerAddress: input.buyerAddress,
       buyerTaxId: input.buyerTaxId,
+      buyerNoTaxId: input.buyerNoTaxId,
       buyerBranch: input.buyerBranch,
       issueDate: input.issueDate,
       creditDays: input.creditDays,
@@ -659,6 +668,8 @@ export async function updateTypedBillingNote(id: string, rawInput: InvoiceInput,
     if (made && typedBillingLockedChange(changes)) {
       throw new ApiError(409, `ใบวางบิลนี้มีใบแจ้งหนี้ ${made.docNo ?? "(ร่าง)"} แล้ว — แก้ได้เฉพาะผู้ขายและหมายเหตุ`);
     }
+    // With no invoice made the customer part is still open, so the note needs the tax id (or the tick) as when it was made (v67).
+    if (!made && missingBuyerTaxId(after)) throw new ApiError(400, BUYER_TAX_ID_NEEDED);
 
     // ผู้ขาย: a new one must be there; an unchanged one is never checked (an old note may point at a deleted salesperson).
     const peopleNames = new Map<string, string>();
@@ -674,7 +685,11 @@ export async function updateTypedBillingNote(id: string, rawInput: InvoiceInput,
     if (changes.issueDate) parts.push(`วันที่ ${formatDisplayDate(before.issueDate)} → ${formatDisplayDate(after.issueDate)}`);
     if (changes.creditDays) parts.push(`เครดิต ${before.creditDays} → ${after.creditDays} วัน`);
     if (changes.salesperson) parts.push(`ผู้ขาย ${peopleNames.get(before.salespersonId) || "–"} → ${peopleNames.get(after.salespersonId) || "–"}`);
-    if (changes.customer) parts.push(before.buyerName !== after.buyerName ? `ลูกค้า ${before.buyerName} → ${after.buyerName}` : `แก้ข้อมูลลูกค้า ${before.buyerName}`);
+    // The tick (v67) is said on its own; the customer part is only for the other customer fields (a tick alone is no 'แก้ข้อมูลลูกค้า').
+    if (typedBillingNoteChanges({ ...before, buyerNoTaxId: after.buyerNoTaxId }, after).customer) {
+      parts.push(before.buyerName !== after.buyerName ? `ลูกค้า ${before.buyerName} → ${after.buyerName}` : `แก้ข้อมูลลูกค้า ${before.buyerName}`);
+    }
+    if (before.buyerNoTaxId !== after.buyerNoTaxId) parts.push(after.buyerNoTaxId ? `ติ๊ก "ลูกค้าไม่มีเลขผู้เสียภาษี"` : `เอาติ๊ก "ลูกค้าไม่มีเลขผู้เสียภาษี" ออก`);
     if (changes.lines || changes.priceMode || changes.discount) parts.push("แก้รายการ");
     // With an invoice made, the totals are never rewritten — no ยอด part.
     if (!made && totals.totalSatang !== num(bn.totalSatang)) parts.push(`ยอด ${formatSatang(num(bn.totalSatang))} → ${formatSatang(totals.totalSatang)} บาท`);

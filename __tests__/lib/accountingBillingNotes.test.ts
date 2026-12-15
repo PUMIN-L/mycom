@@ -220,7 +220,7 @@ describe("openInvoicesFor", () => {
 
 describe("createBillingNote", () => {
   const INPUT = { companyId: "co1", buyerName: "", invoiceIds: ["A", "B"], issueDate: "2026-11-19", creditDays: 11, note: "นัดรับเช็ควันศุกร์" };
-  const lockedDb = (rows = INV_ROWS) => conn.query.mockImplementation(router([[/FROM acc_documents WHERE id IN \(\?, \?\) FOR UPDATE/, () => rows]]));
+  const lockedDb = (rows: Record<string, unknown>[] = INV_ROWS) => conn.query.mockImplementation(router([[/FROM acc_documents WHERE id IN \(\?, \?\) FOR UPDATE/, () => rows]]));
 
   it("numbers it at once and lists each invoice with what it owes now — read under the invoices' locks", async () => {
     lockedDb([INV_ROWS[0], { ...INV_ROWS[1], paidSatang: 3500 }]);
@@ -291,6 +291,66 @@ describe("createBillingNote", () => {
     conn.query.mockImplementation(router([[/FROM acc_documents WHERE id IN \(\?, \?\) FOR UPDATE/, () => INV_ROWS.map((r) => ({ ...r, buyerTaxId: "", buyerBranch: "" }))]]));
     await createBillingNote(INPUT, actor);
     expect([inserts("acc_documents")[0]("buyerTaxId"), inserts("acc_documents")[0]("buyerBranch")]).toEqual(["", ""]);
+  });
+
+  // The owner (2026-12-15): a note made from invoices COPIES the customer — and the "no tax id" tick — from the latest of
+  // them, and is never refused for lacking a tax id (an invoice issued before the rule has neither, and cannot be edited).
+  describe("the 'no tax id' tick (v67)", () => {
+    const NO_ID = { buyerTaxId: "", buyerBranch: "" };
+    const tickOf = () => [inserts("acc_documents")[0]("buyerTaxId"), inserts("acc_documents")[0]("buyerNoTaxId")];
+
+    it("the invoices are read WITH the tick", async () => {
+      lockedDb();
+      vi.mocked(getAccDocument).mockResolvedValue(BN as never);
+      await createBillingNote(INPUT, actor);
+      expect(statements()[0]).toContain("buyerNoTaxId");
+    });
+
+    it("is copied from the latest invoice when it has the tick and the customer record has no tax id either", async () => {
+      lockedDb(INV_ROWS.map((r) => ({ ...r, ...NO_ID, buyerNoTaxId: 1 })));
+      vi.mocked(getAccDocument).mockResolvedValue(BN as never);
+      await createBillingNote(INPUT, actor);
+      expect(tickOf()).toEqual(["", 1]);
+    });
+
+    it("the customer record's own tax id still wins — the note then has the number and the tick is off", async () => {
+      conn.query.mockImplementation(router([
+        [/FROM acc_documents WHERE id IN \(\?, \?\) FOR UPDATE/, () => INV_ROWS.map((r) => ({ ...r, ...NO_ID, buyerNoTaxId: 1 }))],
+        [/SELECT taxId, branchCode FROM companies WHERE id = \?/, () => [{ taxId: "0105551132071", branchCode: "00001" }]],
+      ]));
+      vi.mocked(getAccDocument).mockResolvedValue(BN as never);
+      await createBillingNote(INPUT, actor);
+      expect(tickOf()).toEqual(["0105551132071", 0]);
+    });
+
+    it("the LATEST invoice decides — an older invoice's tick is not copied, and a later one's is", async () => {
+      // A (1 Nov) ticked, B (5 Nov, the latest) has a tax id.
+      lockedDb([{ ...INV_ROWS[0], ...NO_ID, buyerNoTaxId: 1 }, { ...INV_ROWS[1], buyerNoTaxId: 0 }]);
+      vi.mocked(getAccDocument).mockResolvedValue(BN as never);
+      await createBillingNote(INPUT, actor);
+      expect(tickOf()).toEqual(["0107537000114", 0]);
+      conn.query.mockClear();
+      seq = 0;
+      // A has a tax id, B (the latest) is ticked.
+      lockedDb([{ ...INV_ROWS[0], buyerNoTaxId: 0 }, { ...INV_ROWS[1], ...NO_ID, buyerNoTaxId: 1 }]);
+      await createBillingNote(INPUT, actor);
+      expect(tickOf()).toEqual(["", 1]);
+    });
+
+    it("is NOT refused when the invoices have neither a tax id nor the tick — an old invoice cannot be edited, so its note must still be possible", async () => {
+      lockedDb(INV_ROWS.map((r) => ({ ...r, ...NO_ID, buyerNoTaxId: 0 })));
+      vi.mocked(getAccDocument).mockResolvedValue(BN as never);
+      await createBillingNote(INPUT, actor);
+      expect(allocateDocNo).toHaveBeenCalled();
+      expect(tickOf()).toEqual(["", 0]);
+    });
+
+    it("an older row without the column at all reads as no tick", async () => {
+      lockedDb(INV_ROWS.map((r) => ({ ...r, ...NO_ID })));
+      vi.mocked(getAccDocument).mockResolvedValue(BN as never);
+      await createBillingNote(INPUT, actor);
+      expect(tickOf()).toEqual(["", 0]);
+    });
   });
 
   it("is for one customer only, and only invoices still owing", async () => {
@@ -446,6 +506,20 @@ describe("recordBillingPayment", () => {
     expect(conn.query).toHaveBeenCalledWith("UPDATE acc_documents SET paidSatang = ? WHERE id = ?", [0, "B"]);
     expect(result.receipts.map((r) => r.title)).toEqual(["ใบเสร็จรับเงิน", "ใบเสร็จรับเงิน/ใบกำกับภาษี"]);
     expect(writeAudit).toHaveBeenCalledWith(conn, expect.objectContaining({ action: "payment.create", documentId: "bn1", detail: expect.stringContaining("2 ใบแจ้งหนี้") }));
+  });
+
+  it("its receipts copy the note's customer — the 'no tax id' tick (v67) too — and are never refused for lacking a tax id", async () => {
+    noteDb();
+    vi.mocked(getAccDocument).mockResolvedValue({ ...BN, buyerTaxId: "", buyerNoTaxId: true } as never);
+    await recordBillingPayment("bn1", PAY, actor);
+    for (const receipt of inserts("acc_documents")) expect([receipt("docType"), receipt("buyerTaxId"), receipt("buyerNoTaxId")]).toEqual(["RE", "", 1]);
+    expect(inserts("acc_documents")).toHaveLength(2);
+    conn.query.mockClear();
+    seq = 0;
+    noteDb();
+    vi.mocked(getAccDocument).mockResolvedValue({ ...BN, buyerTaxId: "", buyerNoTaxId: false } as never);
+    await recordBillingPayment("bn1", PAY, actor);
+    for (const receipt of inserts("acc_documents")) expect([receipt("buyerTaxId"), receipt("buyerNoTaxId")]).toEqual(["", 0]);
   });
 
   it("issues ONE receipt when every invoice is of one kind", async () => {
@@ -858,6 +932,26 @@ describe("updateBillingNote — everything until money is received, then only �
       expect([updateOf()!.get("buyerTaxId"), updateOf()!.get("buyerBranch")]).toEqual(["0105551132071", "00001"]);
     });
 
+    it("the latest invoice's 'no tax id' tick (v67) goes on the note with the rest of the customer — and a set with neither is not refused", async () => {
+      editDb({ invoices: [{ ...INV_ROWS[0], buyerTaxId: "", buyerBranch: "", buyerNoTaxId: 1 }, { ...INV_C, buyerTaxId: "", buyerBranch: "", buyerNoTaxId: 1 }] });
+      await updateBillingNote("bn1", { ...INPUT, invoiceIds: ["A", "C"] }, actor);
+      expect([updateOf()!.get("buyerTaxId"), updateOf()!.get("buyerNoTaxId")]).toEqual(["", 1]);
+      conn.query.mockClear();
+      editDb({ invoices: [{ ...INV_ROWS[0], buyerTaxId: "", buyerBranch: "" }, { ...INV_C, buyerTaxId: "", buyerBranch: "" }] });
+      await updateBillingNote("bn1", { ...INPUT, invoiceIds: ["A", "C"] }, actor);
+      expect([updateOf()!.get("buyerTaxId"), updateOf()!.get("buyerNoTaxId")]).toEqual(["", 0]);
+    });
+
+    it("the customer record's tax id, found for an invoice that lacks it, turns the tick off", async () => {
+      conn.query.mockReset();
+      editDb({ invoices: [{ ...INV_ROWS[0], buyerTaxId: "", buyerBranch: "", buyerNoTaxId: 1 }, { ...INV_C, buyerTaxId: "", buyerBranch: "", buyerNoTaxId: 1 }] });
+      const base = conn.query.getMockImplementation()!;
+      conn.query.mockImplementation(async (sql: string, params: unknown[] = []) =>
+        /SELECT taxId, branchCode FROM companies WHERE id = \?/.test(sql) ? [[{ taxId: "0105551132071", branchCode: "00001" }], []] : base(sql, params));
+      await updateBillingNote("bn1", { ...INPUT, invoiceIds: ["A", "C"] }, actor);
+      expect([updateOf()!.get("buyerTaxId"), updateOf()!.get("buyerNoTaxId")]).toEqual(["0105551132071", 0]);
+    });
+
     it("reordering alone rewrites the items in the new order — the billed amounts kept, the total the same", async () => {
       editDb();
       await updateBillingNote("bn1", { ...INPUT, invoiceIds: ["B", "A"] }, actor);
@@ -999,7 +1093,7 @@ describe("a note of typed items", () => {
   ];
   const TYPED: InvoiceInput = {
     issueDate: "2026-12-08", creditDays: 30, companyId: "co1", customerId: "c1", salespersonId: "sp1", buyerName: "บริษัท เอ จำกัด",
-    buyerAddress: "1 ถนนงามวงศ์วาน", buyerTaxId: "0107537000114", buyerBranch: "00000", priceMode: "exclusive", discountSatang: 0,
+    buyerAddress: "1 ถนนงามวงศ์วาน", buyerTaxId: "0107537000114", buyerNoTaxId: false, buyerBranch: "00000", priceMode: "exclusive", discountSatang: 0,
     isTaxInvoice: false, customerPoNo: "", projectName: "", note: "นัดรับเช็ค", salesOrderId: "", depositSatang: 0, lines: ITEMS,
   };
   /** What a browser might send: everything a note does not carry switched ON. */
@@ -1039,6 +1133,44 @@ describe("a note of typed items", () => {
       expect(note("salespersonId")).toBe("sp1");
       expect([note("issuedBy"), note("createdBy")]).toEqual(["admin", "admin"]);
       expect(note("issuedAt")).toEqual(expect.any(String));
+    });
+
+    // The owner (2026-12-15): issued the moment it is made, so it cannot be made without the customer's tax id — or the tick.
+    describe("the customer's tax id — or the 'no tax id' tick (v67)", () => {
+      const NEEDED = 'กรุณาใส่เลขประจำตัวผู้เสียภาษีของลูกค้า หรือติ๊ก "ลูกค้าไม่มีเลขผู้เสียภาษี"';
+      const NO_ID = { ...TYPED, buyerTaxId: "", buyerNoTaxId: false };
+
+      it("with neither: 400 in the owner's words, before a transaction is opened — no number spent, nothing written", async () => {
+        peopleDb();
+        await expect(createTypedBillingNote(NO_ID, actor)).rejects.toMatchObject({ status: 400, message: NEEDED });
+        expect(withTransaction).not.toHaveBeenCalled();
+        expect(allocateDocNo).not.toHaveBeenCalled();
+        expect(conn.query).not.toHaveBeenCalled();
+      });
+
+      it("spaces alone are no tax id", async () => {
+        await expect(createTypedBillingNote({ ...NO_ID, buyerTaxId: "   " }, actor)).rejects.toMatchObject({ status: 400, message: NEEDED });
+      });
+
+      it("with the tick: made, the column written as 1 — and the history says the tick was used, at the end of the line", async () => {
+        peopleDb();
+        vi.mocked(getAccDocument).mockResolvedValue({ ...BN, lines: [{}] } as never);
+        await createTypedBillingNote({ ...NO_ID, buyerNoTaxId: true }, actor);
+        const [note] = inserts("acc_documents");
+        expect([note("buyerTaxId"), note("buyerNoTaxId")]).toEqual(["", 1]);
+        const detail = String(vi.mocked(writeAudit).mock.calls.find(([, a]) => a.action === "doc.issue")![1].detail);
+        expect(detail.endsWith(" · ลูกค้าไม่มีเลขผู้เสียภาษี")).toBe(true);
+        expect(detail).toContain("ออกใบวางบิล (พิมพ์รายการเอง) · บริษัท เอ จำกัด");
+      });
+
+      it("with a tax id: made, the tick written as 0 — and the history does not mention it", async () => {
+        peopleDb();
+        vi.mocked(getAccDocument).mockResolvedValue({ ...BN, lines: [{}] } as never);
+        await createTypedBillingNote(TYPED, actor);
+        const [note] = inserts("acc_documents");
+        expect([note("buyerTaxId"), note("buyerNoTaxId")]).toEqual(["0107537000114", 0]);
+        expect(String(vi.mocked(writeAudit).mock.calls[0][1].detail)).not.toContain("ลูกค้าไม่มีเลขผู้เสียภาษี");
+      });
     });
 
     it("writes its items as the lines of the note — in order, each with its amount — and NO billing items (it bills no invoice)", async () => {
@@ -1198,7 +1330,7 @@ describe("a note of typed items", () => {
     // The note as stored: the same two items, ผู้ขาย Pumin, credit 30 days, dated 8 Dec.
     const NOTE_ROW = {
       id: "bn1", docType: "BN", status: "issued", docNo: "BN2026120001", issueDate: "2026-12-08", creditDays: 30, companyId: "co1", customerId: "c1", salespersonId: "sp1",
-      buyerName: "บริษัท เอ จำกัด", buyerAddress: "1 ถนนงามวงศ์วาน", buyerTaxId: "0107537000114", buyerBranch: "00000", priceMode: "exclusive", discountSatang: 0,
+      buyerName: "บริษัท เอ จำกัด", buyerAddress: "1 ถนนงามวงศ์วาน", buyerTaxId: "0107537000114", buyerNoTaxId: 0, buyerBranch: "00000", priceMode: "exclusive", discountSatang: 0,
       totalSatang: 267500, note: "นัดรับเช็ค", updatedAt: "2026-12-08T03:00:00.000Z",
     };
     // As the database gives them back: qty as text, no product as null, the rate as text ("0.00").
@@ -1383,6 +1515,94 @@ describe("a note of typed items", () => {
       await updateTypedBillingNote("bn1", { ...TYPED, buyerAddress: "99 ถนนใหม่" }, actor);
       expect(updateOf()!.get("buyerAddress")).toBe("99 ถนนใหม่");
       expect(auditDetail()).toBe("แก้ไขใบวางบิล · แก้ข้อมูลลูกค้า บริษัท เอ จำกัด");
+    });
+
+    // The owner (2026-12-15): the same rule as making one — a note cannot be saved without the customer's tax id or the tick.
+    describe("the customer's tax id — or the 'no tax id' tick (v67)", () => {
+      const NEEDED = 'กรุณาใส่เลขประจำตัวผู้เสียภาษีของลูกค้า หรือติ๊ก "ลูกค้าไม่มีเลขผู้เสียภาษี"';
+      const TICK = 'ติ๊ก "ลูกค้าไม่มีเลขผู้เสียภาษี"';
+      const UNTICK = 'เอาติ๊ก "ลูกค้าไม่มีเลขผู้เสียภาษี" ออก';
+      // A note made WITH the tick: no tax id, the column 1.
+      const TICKED_ROW = { buyerTaxId: "", buyerNoTaxId: 1 };
+
+      // The rule is for a note whose customer part can still change — it is checked INSIDE the transaction, once the invoice made from
+      // the note (if any) has been read under the lock; before it the plan only checks everything else.
+      it("with neither, and no invoice made from the note: 400 in the owner's words, from inside the transaction — nothing written, no history", async () => {
+        editDb();
+        await expect(updateTypedBillingNote("bn1", { ...TYPED, buyerTaxId: "", buyerNoTaxId: false }, actor)).rejects.toMatchObject({ status: 400, message: NEEDED });
+        expect(withTransaction).toHaveBeenCalled();
+        expect(wrote()).toBe(false);
+        expect(writeAudit).not.toHaveBeenCalled();
+      });
+
+      it("spaces alone are no tax id on an update either", async () => {
+        editDb();
+        await expect(updateTypedBillingNote("bn1", { ...TYPED, buyerTaxId: "   ", buyerNoTaxId: false }, actor)).rejects.toMatchObject({ status: 400, message: NEEDED });
+        expect(wrote()).toBe(false);
+      });
+
+      it("an old note with neither (stored so) and no invoice made, only its หมายเหตุ changed: refused too — the customer part is still open, so it must be completed", async () => {
+        editDb({ note: { buyerTaxId: "", buyerNoTaxId: 0 } });
+        await expect(updateTypedBillingNote("bn1", { ...TYPED, buyerTaxId: "", buyerNoTaxId: false, note: "ใหม่" }, actor)).rejects.toMatchObject({ status: 400, message: NEEDED });
+        expect(wrote()).toBe(false);
+      });
+
+      it("an old note with neither, saved again with NOTHING changed: nothing written, no history, no refusal (nothing to complete — nothing changed)", async () => {
+        editDb({ note: { buyerTaxId: "", buyerNoTaxId: 0 } });
+        await updateTypedBillingNote("bn1", { ...TYPED, buyerTaxId: "", buyerNoTaxId: false }, actor);
+        expect(wrote()).toBe(false);
+        expect(writeAudit).not.toHaveBeenCalled();
+      });
+
+      it("an old note with neither, the tick put on: it saves (the tick is one of the two ways)", async () => {
+        editDb({ note: { buyerTaxId: "", buyerNoTaxId: 0 } });
+        await updateTypedBillingNote("bn1", { ...TYPED, buyerTaxId: "", buyerNoTaxId: true, note: "ใหม่" }, actor);
+        expect(updateOf()!.get("buyerNoTaxId")).toBe(1);
+      });
+
+      it("what else is wrong is still said first, before a transaction is opened — an item with no name is a 400 of its own", async () => {
+        await expect(updateTypedBillingNote("bn1", { ...TYPED, buyerTaxId: "", buyerNoTaxId: false, lines: [{ ...ITEMS[0], name: "" }] }, actor)).rejects.toMatchObject({
+          status: 400, message: expect.stringContaining("กรุณากรอกชื่อรายการ"),
+        });
+        expect(withTransaction).not.toHaveBeenCalled();
+        expect(conn.query).not.toHaveBeenCalled();
+      });
+
+      it("the tick put on (the number taken away): one update with the column 1 and the number emptied; the history says so", async () => {
+        editDb();
+        await updateTypedBillingNote("bn1", { ...TYPED, buyerTaxId: "", buyerNoTaxId: true }, actor);
+        const u = updateOf()!;
+        expect([u.get("buyerTaxId"), u.get("buyerNoTaxId")]).toEqual(["", 1]);
+        expect(auditDetail()).toBe(`แก้ไขใบวางบิล · แก้ข้อมูลลูกค้า บริษัท เอ จำกัด · ${TICK}`);
+      });
+
+      it("the tick alone changed (the number was already empty — an old note): only the tick is said", async () => {
+        editDb({ note: { buyerTaxId: "" } });
+        await updateTypedBillingNote("bn1", { ...TYPED, buyerTaxId: "", buyerNoTaxId: true }, actor);
+        expect(updateOf()!.get("buyerNoTaxId")).toBe(1);
+        expect(auditDetail()).toBe(`แก้ไขใบวางบิล · ${TICK}`);
+      });
+
+      it("the tick taken off and a tax id typed: the column 0 and the number written; the history says both", async () => {
+        editDb({ note: TICKED_ROW });
+        await updateTypedBillingNote("bn1", TYPED, actor);
+        const u = updateOf()!;
+        expect([u.get("buyerTaxId"), u.get("buyerNoTaxId")]).toEqual(["0107537000114", 0]);
+        expect(auditDetail()).toBe(`แก้ไขใบวางบิล · แก้ข้อมูลลูกค้า บริษัท เอ จำกัด · ${UNTICK}`);
+      });
+
+      it("a note that already has the tick, saved again with it: nothing changed — nothing written, no line in the history", async () => {
+        editDb({ note: TICKED_ROW });
+        await updateTypedBillingNote("bn1", { ...TYPED, buyerTaxId: "", buyerNoTaxId: true }, actor);
+        expect(wrote()).toBe(false);
+        expect(writeAudit).not.toHaveBeenCalled();
+      });
+
+      it("the note is read WITH the tick (the select names the column)", async () => {
+        editDb();
+        await updateTypedBillingNote("bn1", TYPED, actor);
+        expect(statements()[0]).toContain("buyerNoTaxId");
+      });
     });
 
     describe("ผู้ขาย — must exist when it is changed to someone, never checked when unchanged", () => {
@@ -1593,7 +1813,7 @@ describe("a note of typed items", () => {
     ];
     const SAME: InvoiceInput = {
       issueDate: "2026-12-08", creditDays: 30, companyId: "co1", customerId: "c1", salespersonId: "sp1", buyerName: "บริษัท เอ จำกัด",
-      buyerAddress: "1 ถนนงามวงศ์วาน", buyerTaxId: "0107537000114", buyerBranch: "00000", priceMode: "exclusive", discountSatang: 0,
+      buyerAddress: "1 ถนนงามวงศ์วาน", buyerTaxId: "0107537000114", buyerNoTaxId: false, buyerBranch: "00000", priceMode: "exclusive", discountSatang: 0,
       isTaxInvoice: false, customerPoNo: "", projectName: "", note: "นัดรับเช็ค", salesOrderId: "", depositSatang: 0, lines: ITEMS_,
     };
     const NOTE_ROW_ = {
@@ -1606,9 +1826,9 @@ describe("a note of typed items", () => {
       { lineType: "service", productId: null, name: "ติดตั้ง", qty: "1.00", unit: "งาน", unitPriceSatang: 50000, discountSatang: 0, whtPercent: "0.00" },
     ];
     const PEOPLE_ = [{ id: "sp1", name: "Pumin Lomwong" }, { id: "sp9", name: "สมหญิง ขายเก่ง" }];
-    const editDb = (made: Record<string, unknown> | null) => {
+    const editDb = (made: Record<string, unknown> | null, note: Record<string, unknown> = {}) => {
       conn.query.mockImplementation(router([
-        [/FROM acc_documents WHERE id = \? FOR UPDATE/, () => [NOTE_ROW_]],
+        [/FROM acc_documents WHERE id = \? FOR UPDATE/, () => [{ ...NOTE_ROW_, ...note }]],
         [/FROM acc_document_lines WHERE documentId = \? ORDER BY sortOrder ASC FOR UPDATE/, () => STORED_],
         [MADE, () => (made ? [made] : [])],
         [/FROM salespeople WHERE id IN/, (p) => PEOPLE_.filter((x) => p.includes(x.id))],
@@ -1709,6 +1929,55 @@ describe("a note of typed items", () => {
           status: 409, message: "ใบวางบิลนี้มีใบแจ้งหนี้ (ร่าง) แล้ว — แก้ได้เฉพาะผู้ขายและหมายเหตุ",
         });
         expect(wrote()).toBe(false);
+      });
+
+      // The owner (2026-12-15): a note needs the customer's tax id — or the tick — ONLY while its customer part can still change.
+      describe("the customer's tax id (v67) is not asked for once the customer part is locked", () => {
+        const NEEDED = 'กรุณาใส่เลขประจำตัวผู้เสียภาษีของลูกค้า หรือติ๊ก "ลูกค้าไม่มีเลขผู้เสียภาษี"';
+        /** An OLD note: made before v67, with no tax id and no tick. */
+        const OLD = { buyerTaxId: "", buyerNoTaxId: 0 };
+        const OLD_SAME: InvoiceInput = { ...SAME, buyerTaxId: "", buyerNoTaxId: false };
+
+        it("an invoice made (issued): only the หมายเหตุ changed on an old note with neither — it SAVES, those columns only", async () => {
+          editDb(madeRow(), OLD);
+          await updateTypedBillingNote("bn1", { ...OLD_SAME, note: "เลื่อนนัด" }, actor);
+          expect(updates()).toHaveLength(1);
+          expect(updates()[0][0]).toBe("UPDATE acc_documents SET note = ?, updatedAt = ? WHERE id = ?");
+          expect(auditDetail()).toBe("แก้ไขใบวางบิล · แก้หมายเหตุ");
+        });
+
+        it("an invoice made: only the ผู้ขาย changed — it SAVES (a draft invoice counts too)", async () => {
+          editDb(madeRow({ status: "draft", docNo: null }), OLD);
+          await updateTypedBillingNote("bn1", { ...OLD_SAME, salespersonId: "sp9" }, actor);
+          expect(updates()[0][0]).toBe("UPDATE acc_documents SET salespersonId = ?, updatedAt = ? WHERE id = ?");
+          expect(auditDetail()).toBe("แก้ไขใบวางบิล · ผู้ขาย Pumin Lomwong → สมหญิง ขายเก่ง");
+        });
+
+        it("an invoice made: a change to the locked part is still the 409 — not the tax-id 400", async () => {
+          editDb(madeRow(), OLD);
+          await expect(updateTypedBillingNote("bn1", { ...OLD_SAME, buyerAddress: "99 ถนนใหม่" }, actor)).rejects.toMatchObject({
+            status: 409, message: "ใบวางบิลนี้มีใบแจ้งหนี้ INV2026120005 แล้ว — แก้ได้เฉพาะผู้ขายและหมายเหตุ",
+          });
+          expect(wrote()).toBe(false);
+        });
+
+        it("NO invoice made, the same old note, only the หมายเหตุ changed: refused with the tax-id words — nothing written", async () => {
+          editDb(null, OLD);
+          await expect(updateTypedBillingNote("bn1", { ...OLD_SAME, note: "เลื่อนนัด" }, actor)).rejects.toMatchObject({ status: 400, message: NEEDED });
+          expect(wrote()).toBe(false);
+          expect(writeAudit).not.toHaveBeenCalled();
+        });
+
+        it("NO invoice made, with the tick: it saves; with a tax id typed: it saves", async () => {
+          editDb(null, OLD);
+          await updateTypedBillingNote("bn1", { ...OLD_SAME, buyerNoTaxId: true, note: "เลื่อนนัด" }, actor);
+          expect(wrote()).toBe(true);
+          conn.query.mockClear();
+          vi.mocked(writeAudit).mockClear();
+          editDb(null, OLD);
+          await updateTypedBillingNote("bn1", { ...OLD_SAME, buyerTaxId: "0107537000114", note: "เลื่อนนัด" }, actor);
+          expect(wrote()).toBe(true);
+        });
       });
 
       it("WITHOUT an invoice made from it: everything is open and written as ever — the items, the totals, the history's 'ยอด'", async () => {

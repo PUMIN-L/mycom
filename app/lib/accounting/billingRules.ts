@@ -11,7 +11,16 @@
 // A note may instead be of TYPED ITEMS, with no invoice (owner, 2026-12-08) — a statement
 // only (แจ้งยอด): see `typedBillingInputOf` and `typedBillingNoteChanges` below.
 import { daysBetweenDateStrings, isValidDateString } from "../dateFormat";
-import { INVOICE_LIMITS, cleanInvoiceInput, dueDateOf, invoiceProblems, type InvoiceInput, type InvoiceProblems } from "./invoiceRules";
+import {
+  BUYER_TAX_ID_NEEDED,
+  INVOICE_LIMITS,
+  cleanInvoiceInput,
+  dueDateOf,
+  invoiceProblems,
+  missingBuyerTaxId,
+  type InvoiceInput,
+  type InvoiceProblems,
+} from "./invoiceRules";
 import { allocateProportionally, type PriceMode } from "./money";
 import { receiptVatSatang, suggestedWhtSatang } from "./paymentRules";
 
@@ -215,9 +224,18 @@ export function cleanTypedBillingInput(raw: unknown): InvoiceInput {
 /** A rate the server accepts: a number from 0 to 100 with at most two decimals. */
 const isWhtRate = (rate: number): boolean => Number.isFinite(rate) && rate >= 0 && rate <= 100 && Math.abs(Math.round(rate * 100) - rate * 100) < 1e-6;
 
-/** What is wrong with a note of typed items: the invoice's own rules, and each line's withholding rate (said under the line). */
-export function typedBillingProblems(input: InvoiceInput, vatRate: number): InvoiceProblems {
+/**
+ * What is wrong with a note of typed items: the invoice's own rules, the customer's tax id — or the tick that says they
+ * have none (it is issued the moment it is made, so it needs one of the two; said under the tax id field; v67) — and each
+ * line's withholding rate (said under the line).
+ *
+ * `requireTaxId: false` leaves the tax id out: for a note an invoice has been made from, whose customer part is locked —
+ * only its ผู้ขาย and หมายเหตุ may change, and an old note made without one must still be able to change those (v67).
+ * Default true: making a note, and editing one whose customer part is still open.
+ */
+export function typedBillingProblems(input: InvoiceInput, vatRate: number, opts: { requireTaxId?: boolean } = {}): InvoiceProblems {
   const p = invoiceProblems(input, vatRate);
+  if (opts.requireTaxId !== false && missingBuyerTaxId(input)) p.fields.buyerTaxId = BUYER_TAX_ID_NEEDED;
   input.lines.forEach((line, i) => {
     if (!isWhtRate(line.whtPercent ?? 0)) p.lines[i] = { ...p.lines[i], whtPercent: "หัก ณ ที่จ่ายไม่ถูกต้อง" };
   });
@@ -257,6 +275,8 @@ export interface TypedBillingState {
   buyerName: string;
   buyerAddress: string;
   buyerTaxId: string;
+  /** The customer has no tax id (v67) — ticked instead of a number. */
+  buyerNoTaxId: boolean;
   buyerBranch: string;
   issueDate: string;
   creditDays: number;
@@ -301,7 +321,7 @@ export const typedBillingLockedChange = (c: TypedBillingNoteChanges): boolean =>
   Object.entries(c).some(([part, changed]) => changed && part !== "salesperson" && part !== "note");
 
 /**
- * What an edit of a note of typed items changes. Any of the six customer fields
+ * What an edit of a note of typed items changes. Any of the seven customer fields (the "no tax id" tick, v67, included)
  * is a change of the customer; the lines differ when the lists do — a field of
  * any line (its description too; qty and the withholding rate compared as numbers: the database's "2.00" is 2), or their ORDER.
  */
@@ -323,6 +343,7 @@ export function typedBillingNoteChanges(before: TypedBillingState, after: TypedB
       before.buyerName !== after.buyerName ||
       before.buyerAddress !== after.buyerAddress ||
       before.buyerTaxId !== after.buyerTaxId ||
+      before.buyerNoTaxId !== after.buyerNoTaxId ||
       before.buyerBranch !== after.buyerBranch,
     issueDate: before.issueDate !== after.issueDate,
     creditDays: before.creditDays !== after.creditDays,

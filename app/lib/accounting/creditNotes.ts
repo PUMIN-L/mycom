@@ -172,6 +172,8 @@ export async function issueCreditNote(input: CreditNoteInput, actor: Actor): Pro
       buyerName: invoice.buyerName,
       buyerAddress: invoice.buyerAddress,
       buyerTaxId: invoice.buyerTaxId,
+      // Copied from the invoice, the "no tax id" tick too (v67) — never refused for lacking one: an invoice issued before the rule has neither.
+      buyerNoTaxId: invoice.buyerNoTaxId ? 1 : 0,
       buyerBranch: invoice.buyerBranch,
       sellerVersionId: versionId,
       priceMode: invoice.priceMode,

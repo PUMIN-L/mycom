@@ -15,6 +15,8 @@ export interface BillingNoteForInvoice {
   buyerName?: string | null;
   buyerAddress?: string | null;
   buyerTaxId?: string | null;
+  /** The note's "no tax id" tick (v67) — absent from an older answer. */
+  buyerNoTaxId?: boolean | null;
   buyerBranch?: string | null;
   priceMode?: string | null;
   discountSatang?: number | null;
@@ -49,6 +51,8 @@ export function invoiceSeedFromBillingNote(note: BillingNoteForInvoice): Invoice
     buyerName: text(note.buyerName),
     buyerAddress: text(note.buyerAddress),
     buyerTaxId: text(note.buyerTaxId),
+    // The invoice copies the customer — the tick too (v67), but a tax id wins over it.
+    buyerNoTaxId: note.buyerNoTaxId === true && text(note.buyerTaxId).trim() === "",
     buyerBranch: text(note.buyerBranch),
     priceMode: note.priceMode === "inclusive" ? "inclusive" : "exclusive",
     discountSatang: Number(note.discountSatang) || 0,

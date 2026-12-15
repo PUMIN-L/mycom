@@ -25,6 +25,8 @@ export interface OrderDetailView {
     buyerName: string;
     buyerAddress: string;
     buyerTaxId: string;
+    /** The PO's "no tax id" tick (v67) — absent from an older answer. */
+    buyerNoTaxId?: boolean;
     buyerBranch: string;
     priceMode: PriceMode;
     vatRate: number;
@@ -82,6 +84,7 @@ export function deliveryOrderOf(detail: OrderDetailView): DeliveryOrder {
     buyerName: o.buyerName,
     buyerAddress: o.buyerAddress,
     buyerTaxId: o.buyerTaxId,
+    buyerNoTaxId: o.buyerNoTaxId === true,
     buyerBranch: o.buyerBranch,
     priceMode: o.priceMode,
     creditDays: o.creditDays,

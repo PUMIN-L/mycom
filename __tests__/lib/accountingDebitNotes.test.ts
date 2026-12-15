@@ -175,6 +175,28 @@ describe("issueDebitNote", () => {
     expect(conn.query).not.toHaveBeenCalled();
   });
 
+  // v67 (the owner, 2026-12-15): a debit note COPIES the customer from its invoice — the "no tax id" tick too — and is
+  // never refused for lacking a tax id: an invoice issued before the rule has neither, and an issued invoice cannot be edited.
+  it("copies the invoice's customer, the 'no tax id' tick (v67) with it — written as 1 or 0", async () => {
+    txDb();
+    vi.mocked(getAccDocument).mockImplementation(async () => ({ ...INVOICE, buyerTaxId: "", buyerNoTaxId: true } as never));
+    await issueDebitNote(INPUT, actor);
+    expect([inserted()("buyerTaxId"), inserted()("buyerNoTaxId")]).toEqual(["", 1]);
+    conn.query.mockClear();
+    txDb();
+    vi.mocked(getAccDocument).mockImplementation(async () => INVOICE as never);
+    await issueDebitNote(INPUT, actor);
+    expect([inserted()("buyerTaxId"), inserted()("buyerNoTaxId")]).toEqual(["0107537000114", 0]);
+  });
+
+  it("is NOT refused for an invoice with neither a tax id nor the tick — an old invoice cannot be edited, so its debit note must still be possible", async () => {
+    txDb();
+    vi.mocked(getAccDocument).mockImplementation(async () => ({ ...INVOICE, buyerTaxId: "", buyerNoTaxId: false } as never));
+    await issueDebitNote(INPUT, actor);
+    expect(allocateDocNo).toHaveBeenCalled();
+    expect([inserted()("buyerTaxId"), inserted()("buyerNoTaxId")]).toEqual(["", 0]);
+  });
+
   it("issues it in one transaction: the invoice locked first, numbered DN, its lines, the invoice's debit re-summed", async () => {
     txDb();
     await issueDebitNote(INPUT, actor);
