@@ -148,7 +148,7 @@ describe("one paper in the owner's purple", () => {
     }
     expect(original().getByText("ลูกค้า")).toHaveStyle({ color: PURPLE_RGB });
     expect(original().getByText("หมายเหตุ")).toHaveStyle({ color: PURPLE_RGB });
-    for (const label of ["รวมเป็นเงิน", "หักส่วนลด 10%", "ภาษีมูลค่าเพิ่ม", "จำนวนเงินรวมทั้งสิ้น", "ยอดจ่าย"]) {
+    for (const label of ["รวมเป็นเงิน", "หักส่วนลด 10%", "ภาษีมูลค่าเพิ่ม 7%", "จำนวนเงินรวมทั้งสิ้น", "ยอดจ่าย"]) {
       expect(original().getByText(label), label).toHaveStyle({ color: PURPLE_RGB });
     }
     expect(container.innerHTML).not.toMatch(/#754595|rgb\(117, 69, 149\)|#2c97ce|rgb\(44, 151, 206\)|#0b4792|rgb\(11, 71, 146\)|#56af31|rgb\(86, 175, 49\)/i);
@@ -185,6 +185,22 @@ describe("our block and the customer's", () => {
     expect(block.textContent).toContain("โทร. 062-012-9895 · sales@profinlab.co.th");
   });
 
+  // The owner (2026-12-15): "0125569024424 เลขประจำตัวผู้เสียภาษีของบริษัทในใบเสนอราคาให้ใช้เลขนี้". Our tax id is the fixed
+  // COMPANY.taxId on every quotation; the quotation's own `companyTaxId` — blank on a new one, anything on an old one — is not printed.
+  it.each([
+    ["blank", ""],
+    ["only blanks", "   "],
+    ["a different number", "0-1234-56789-01-2"],
+    ["the right number, with dashes", "0-1255-69024-42-4"],
+  ])("our tax id is 0125569024424 on a quotation whose own is %s — never a dash, never the other number", (_name, companyTaxId) => {
+    render(paper({ companyTaxId }));
+    const block = original().getByTestId("quotation-seller-name").parentElement!;
+    expect(block.textContent).toContain("เลขประจำตัวผู้เสียภาษี 0125569024424");
+    expect(block.textContent).not.toContain("เลขประจำตัวผู้เสียภาษี —");
+    expect(block.textContent).not.toContain("0123456789012");
+    expect(block.textContent).not.toContain("0-1234-56789-01-2");
+  });
+
   it("the customer's block, in order: ลูกค้า, the company, ผู้ติดต่อ …, the address, โทร. … · e-mail", () => {
     render(paper());
     const lines = [...sheet().querySelectorAll(".bn-customer > p")].map((p) => p.textContent);
@@ -214,11 +230,40 @@ describe("the details box", () => {
       ["เลขที่", "QT071226-22"],
       ["วันที่", "07/12/2026"],
       ["เครดิต", "15 วัน"],
-      ["ยืนราคา", "30 วัน"],
+      ["ยืนราคา", "30 วัน (ถึงวันที่ 06/01/2027)"],
       ["ผู้ขาย", "คุณวิชัย ยอดขาย"],
       ["โทร.", "086-111-1111"],
       ["อีเมล", "wichai@profinlab.co.th"],
     ]);
+  });
+
+  // The owner (2026-12-15): the ยืนราคา row says the day it runs to — docDate + validDays (2026-12-07 + 30 = 06/01/2027).
+  it("ยืนราคา reads 'N วัน (ถึงวันที่ dd/mm/yyyy)' on the paper — on one line, with the label still ยืนราคา — and เครดิต stays plain", () => {
+    render(paper({ docDate: "2026-12-15", validDays: 30 }));
+    const dd = original().getByText("ยืนราคา", { selector: "dt" }).nextElementSibling as HTMLElement;
+    expect(dd.tagName).toBe("DD");
+    expect(dd.textContent).toBe("30 วัน (ถึงวันที่ 14/01/2027)");
+    expect(dd.querySelector("br")).toBeNull();
+    expect(dd.textContent).not.toMatch(/[\r\n]/);
+    expect(original().getByText("เครดิต", { selector: "dt" }).nextElementSibling!.textContent).toBe("15 วัน");
+    expect(original().getByText("วันที่", { selector: "dt" }).nextElementSibling!.textContent).toBe("15/12/2026");
+  });
+
+  it("…the same text in the copy the paginator measures (the measure must see the same height)", () => {
+    const { container } = render(paper({ docDate: "2026-12-15", validDays: 30 }));
+    const measurer = container.querySelector('[data-testid="quotation-measurer"]') as HTMLElement;
+    const dts = [...measurer.querySelectorAll(".bn-details dt")];
+    const row = dts.find((dt) => dt.textContent === "ยืนราคา")!;
+    expect(row.nextElementSibling!.textContent).toBe("30 วัน (ถึงวันที่ 14/01/2027)");
+  });
+
+  it("no date on the quotation (or none that is real): the plain 'N วัน', no brackets", () => {
+    for (const docDate of ["", "2026-02-30"]) {
+      cleanup();
+      render(paper({ docDate, validDays: 30 }));
+      const dd = original().getByText("ยืนราคา", { selector: "dt" }).nextElementSibling as HTMLElement;
+      expect(dd.textContent, `docDate "${docDate}"`).toBe("30 วัน");
+    }
   });
 
   it("a quotation with no เครดิต says —, and no seller phone / e-mail leaves out those two rows", () => {
@@ -229,7 +274,7 @@ describe("the details box", () => {
       ["เลขที่", "QT071226-22"],
       ["วันที่", "07/12/2026"],
       ["เครดิต", "—"],
-      ["ยืนราคา", "30 วัน"],
+      ["ยืนราคา", "30 วัน (ถึงวันที่ 06/01/2027)"],
       ["ผู้ขาย", "คุณวิชัย ยอดขาย"],
     ]);
   });
@@ -386,6 +431,29 @@ describe("the totals", () => {
     cleanup();
     render(paper({ discount: 0 }));
     expect(totalRows().some((r) => r.getAttribute("data-row") === "discount")).toBe(false);
+  });
+
+  // The owner (2026-12-15): the VAT row names its rate — "ภาษีมูลค่าเพิ่ม 7%" (built from VAT_RATE in quotePaper.ts).
+  it("the VAT row reads 'ภาษีมูลค่าเพิ่ม 7%' — on the paper and in the measuring copy; the other rows keep their labels", () => {
+    const { container } = render(paper());
+    const labelOf = (key: string) => totalRows().find((r) => r.getAttribute("data-row") === key)!.querySelector(".bn-tl")!.textContent;
+    expect(["subtotal", "discount", "vat", "grand", "payable"].map(labelOf)).toEqual([
+      "รวมเป็นเงิน",
+      "หักส่วนลด 10%",
+      "ภาษีมูลค่าเพิ่ม 7%",
+      "จำนวนเงินรวมทั้งสิ้น",
+      "ยอดจ่าย",
+    ]);
+    const measurer = container.querySelector('[data-testid="quotation-measurer"]') as HTMLElement;
+    expect(measurer.querySelector('[data-row="vat"] .bn-tl')!.textContent).toBe("ภาษีมูลค่าเพิ่ม 7%");
+    expect(original().getByTestId("quotation-paper-totals").textContent).toContain("ภาษีมูลค่าเพิ่ม 7%185.85");
+  });
+
+  it("VAT off: the row is the plain 'ภาษีมูลค่าเพิ่ม' (no rate is charged) with 0.00 — no 7% anywhere in the totals", () => {
+    render(paper({ vatEnabled: false }));
+    const box = original().getByTestId("quotation-paper-totals");
+    expect(totalRows().find((r) => r.getAttribute("data-row") === "vat")!.querySelector(".bn-tl")!.textContent).toBe("ภาษีมูลค่าเพิ่ม");
+    expect(box.textContent).not.toContain("7%");
   });
 
   it("VAT off: the VAT row says 0.00 and the total is the base — the rows are the same ones", () => {

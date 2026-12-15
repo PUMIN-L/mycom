@@ -6,10 +6,23 @@
  * number is typed, REMOVED when the box is emptied, and never left behind as `undefined` / `null` / `NaN`.
  */
 import { describe, it, expect } from "vitest";
-import { withCreditDays } from "@/app/quotation/creditDays";
+import { withCreditDays, DEFAULT_CREDIT_DAYS } from "@/app/quotation/creditDays";
 
 type Doc = { docNo: string; creditDays?: number };
 const OLD: Doc = { docNo: "QT1" };
+
+describe("DEFAULT_CREDIT_DAYS", () => {
+  // The owner (2026-12-15): "เครดิตในใบเสนอราคาให้ค่าเริ่มต้นเป็น 30 วัน" — a NEW quotation's เครดิต box starts at 30.
+  it("is 30 — what a brand-new quotation starts with (the page puts it on `freshState` only, never on an old saved one)", () => {
+    expect(DEFAULT_CREDIT_DAYS).toBe(30);
+  });
+
+  it("is a number the box accepts as it stands: typing it again changes nothing, emptying the box still removes the key", () => {
+    const fresh: Doc = { ...OLD, creditDays: DEFAULT_CREDIT_DAYS };
+    expect(withCreditDays(fresh, String(DEFAULT_CREDIT_DAYS))).toBe(fresh);
+    expect("creditDays" in withCreditDays(fresh, "")).toBe(false);
+  });
+});
 
 describe("withCreditDays", () => {
   it("a typed number is written", () => {

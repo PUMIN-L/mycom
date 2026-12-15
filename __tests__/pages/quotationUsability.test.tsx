@@ -317,8 +317,10 @@ describe("5 · our company's lines on a new quotation", () => {
     await openNew();
     await waitFor(() => expect(sheet().textContent).toContain("โทร. 062-012-9895"));
     expect(sheet().textContent).toContain("sales@profinlab.co.th");
-    // The paper prints the tax id as plain digits.
-    expect(sheet().textContent).toContain("เลขประจำตัวผู้เสียภาษี 0125512345678");
+    // The tax id is NOT one of them any more (the owner, 2026-12-15): the paper prints the fixed 0125569024424 as plain digits,
+    // never the number the latest quotation carried (DEFAULTS.companyTaxId, 0-1255-12345-67-8).
+    expect(sheet().textContent).toContain("เลขประจำตัวผู้เสียภาษี 0125569024424");
+    expect(sheet().textContent).not.toContain("0125512345678");
     // Filled in by the page: still a clean new quotation.
     expect(status()).toBe("ใบใหม่");
   });
@@ -345,6 +347,84 @@ describe("5 · our company's lines on a new quotation", () => {
     await openNew();
     await new Promise((r) => setTimeout(r, 50));
     expect(sheet().textContent).not.toContain("062-012-9895");
+  });
+});
+
+// ── 5b ────────────────────────────────────────────────────────────────────
+// The owner (2026-12-15): "0125569024424 เลขประจำตัวผู้เสียภาษีของบริษัทในใบเสนอราคาให้ใช้เลขนี้". Our tax id is ONE fixed number
+// (COMPANY.taxId) on every quotation: the form shows it as text — no box to type it in — and the paper prints it whatever the
+// quotation itself carries (the stored `companyTaxId` stays in old documents, it is simply no longer shown, edited or printed).
+describe("5b · our tax id is fixed: 0125569024424", () => {
+  const LABEL = "เลขผู้เสียภาษี (บริษัทเรา)";
+  const SHOWN = "0-1255-69024-42-4"; // the number as the accounting settings page shows it (formatTaxId)
+  const section = () => document.getElementById("quote-section-seller") as HTMLElement;
+
+  it("the seller section shows the label, the number as read-only text and the hint — and no box to type it in", async () => {
+    await openNew();
+    openSeller();
+    // The label is still there, under the same words — but it labels no field.
+    const label = Array.from(section().querySelectorAll("p, label, span, div")).find((el) => el.children.length === 0 && el.textContent?.trim() === LABEL);
+    expect(label, "the label").toBeDefined();
+    expect(() => field(LABEL)).toThrow();
+    expect(label!.closest("label")).toBeNull();
+    // The number is text (not an input, not a textarea), grouped as the accounting settings page groups it.
+    const value = screen.getByTestId("quote-company-tax-id");
+    expect(value.tagName).not.toBe("INPUT");
+    expect(value.tagName).not.toBe("TEXTAREA");
+    expect(value.textContent).toBe(SHOWN);
+    expect(value.closest("label")).toBeNull();
+    expect(section().contains(value)).toBe(true);
+    // The small gray hint.
+    const hint = within(section()).getByText("เลขนี้ใช้กับใบเสนอราคาทุกใบ");
+    expect(hint.className).toContain("text-gray-500");
+    // Not one input in the section is for the tax id: the old box's placeholder is gone, and none holds the number.
+    expect(section().querySelector('input[placeholder="0-0000-00000-00-0"]')).toBeNull();
+    for (const el of section().querySelectorAll<HTMLInputElement>("input, textarea")) {
+      expect(el.value.replace(/[\s-]/g, "")).not.toBe("0125569024424");
+      expect(el.value.replace(/[\s-]/g, "")).not.toBe("0125512345678");
+    }
+  });
+
+  it("it is the same number whatever the latest quotation carried (DEFAULTS has another one) — and typing elsewhere in the section does not change it", async () => {
+    await openNew();
+    openSeller();
+    await waitFor(() => expect(sheet().textContent).toContain("โทร. 062-012-9895")); // the defaults have arrived
+    expect(screen.getByTestId("quote-company-tax-id").textContent).toBe(SHOWN);
+    expect(section().textContent).not.toContain("0-1255-12345-67-8");
+    fireEvent.change(field("โทรบริษัท"), { target: { value: "02-999-9999" } });
+    expect(screen.getByTestId("quote-company-tax-id").textContent).toBe(SHOWN);
+  });
+
+  it("the collapsed summary names the fixed number, from COMPANY and not from the quotation", async () => {
+    window.localStorage.setItem("quotation-last-seller-v1", JSON.stringify({ sellerName: "คุณวิชัย ยอดขาย" }));
+    await openNew();
+    await waitFor(() => expect(screen.getByTestId("seller-summary").textContent).toContain("โทร 062-012-9895"));
+    expect(screen.getByTestId("seller-summary").textContent).toBe(`คุณวิชัย ยอดขาย · โทร 062-012-9895 · เลขภาษี ${SHOWN}`);
+    expect(screen.getByTestId("seller-summary").textContent).not.toContain("0-1255-12345-67-8");
+  });
+
+  it("…even when the lookup failed and nothing else is known (the number is always there)", async () => {
+    defaults = null;
+    window.localStorage.setItem("quotation-last-seller-v1", JSON.stringify({ sellerName: "คุณวิชัย ยอดขาย" }));
+    await openNew();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.getByTestId("seller-summary").textContent).toBe(`คุณวิชัย ยอดขาย · เลขภาษี ${SHOWN}`);
+  });
+
+  it("a SAVED quotation that carries another number: the form shows the fixed one and the paper prints it", async () => {
+    savedRecord = { ...SAVED, data: { ...SAVED.data, companyTaxId: "0-1234-56789-01-2" } };
+    await openSaved();
+    openSeller();
+    expect(screen.getByTestId("quote-company-tax-id").textContent).toBe(SHOWN);
+    expect(section().textContent).not.toContain("0-1234-56789-01-2");
+    expect(sheet().textContent).toContain("เลขประจำตัวผู้เสียภาษี 0125569024424");
+    expect(sheet().textContent).not.toContain("0123456789012");
+  });
+
+  it("…and one whose own is blank prints it too (it used to print a dash)", async () => {
+    await openSaved();
+    expect(sheet().textContent).toContain("เลขประจำตัวผู้เสียภาษี 0125569024424");
+    expect(sheet().textContent).not.toContain("เลขประจำตัวผู้เสียภาษี —");
   });
 });
 
@@ -897,13 +977,14 @@ describe("เครดิต (วัน)", () => {
   };
   const WITH_CREDIT = { ...SAVED, data: { ...SAVED.data, creditDays: 45 } };
 
-  it("is the fourth box of ① เอกสาร, after ยืนราคา (วัน): a text input for digits, empty on a new quotation", async () => {
+  it("is the fourth box of ① เอกสาร, after ยืนราคา (วัน): a text input for digits, starting at 30 on a new quotation", async () => {
     await openNew();
     const box = credit();
     expect(box.id).toBe("quote-credit-days");
     expect(box.type).toBe("text");
     expect(box.getAttribute("inputmode")).toBe("numeric");
-    expect(box.value).toBe("");
+    // The owner (2026-12-15): "เครดิตในใบเสนอราคาให้ค่าเริ่มต้นเป็น 30 วัน" — a NEW quotation starts with 30 in the box.
+    expect(box.value).toBe("30");
     // The labels of the section, in order (the grid is the box's parent's parent).
     const grid = box.parentElement!.parentElement!;
     expect([...grid.querySelectorAll("label")].map((l) => l.textContent?.trim())).toEqual(["เลขที่ (No.)", "วันที่ (Date)", "ยืนราคา (วัน)", "เครดิต (วัน)"]);
@@ -957,10 +1038,108 @@ describe("เครดิต (วัน)", () => {
     expect("creditDays" in data).toBe(false);
   });
 
-  it("a quotation nobody typed a เครดิต into saves with no creditDays key at all", async () => {
+  it("a quotation nobody typed a เครดิต into saves with the starting 30 — a NUMBER, not a string", async () => {
     await openNew();
     nameTheCustomer();
-    expect("creditDays" in (await saveNow())).toBe(false);
+    expect((await saveNow()).creditDays).toBe(30);
+  });
+
+  // The owner (2026-12-15): "เครดิตในใบเสนอราคาให้ค่าเริ่มต้นเป็น 30 วัน". Only a BRAND-NEW quotation gets the 30: it is put on by the page's
+  // `freshState` (a new document: the first one, and "เริ่มใหม่"), NOT in `emptyState()` — every saved quotation, kept draft and new
+  // version is spread over `emptyState()`, so a 30 there would open an old quotation (which has no creditDays key) with 30 in it.
+  describe("the starting 30 belongs to a brand-new quotation only", () => {
+    const OLD_DRAFT_OF_NEW = (extra: Record<string, unknown> = {}) => ({
+      savedAt: new Date().toISOString(),
+      autoDocNo: true,
+      state: { ...SAVED.data, id: "dn1", docNo: "QT-DRAFT", customerContact: "คุณร่าง", ...extra },
+    });
+
+    it("a new quotation shows 30 in the box and holds creditDays: 30 — and is still a clean 'ใบใหม่', kept as no draft", async () => {
+      await openNew();
+      expect(credit().value).toBe("30");
+      expect(status()).toBe("ใบใหม่");
+      // Untouched: the 30 alone is not an edit, so nothing is written as a draft.
+      await new Promise((r) => setTimeout(r, 700));
+      expect(drafts()).toEqual({});
+    });
+
+    it("typing another number or emptying the box still works on a new quotation; emptying REMOVES the key", async () => {
+      await openNew();
+      type("45");
+      expect(credit().value).toBe("45");
+      expect(status()).toBe("ยังไม่ได้บันทึก");
+      type("");
+      expect(credit().value).toBe("");
+      nameTheCustomer();
+      expect("creditDays" in (await saveNow())).toBe(false);
+    });
+
+    it("the paper of a new quotation says เครดิต 30 วัน", async () => {
+      await openNew();
+      expect(detail("เครดิต")).toBe("30 วัน");
+    });
+
+    it("every way of starting a new quotation gives 30 — a second visit to ?new=1 after the first was changed and left starts at 30 again", async () => {
+      const first = await openNew();
+      type("90");
+      expect(credit().value).toBe("90");
+      first.unmount();
+      window.localStorage.clear(); // (the unsaved 90 would otherwise be offered back as a draft)
+      await openNew();
+      expect(credit().value).toBe("30");
+      expect(status()).toBe("ใบใหม่");
+    });
+
+    it("an OLD saved quotation (no creditDays key) opens with the box EMPTY — the 30 is never put on it — and has no such key when saved", async () => {
+      await openSaved();
+      expect(credit().value).toBe("");
+      expect(status()).toBe("บันทึกแล้ว");
+      expect(detail("เครดิต")).toBe("—");
+      expect("creditDays" in (await saveNow())).toBe(false);
+    });
+
+    it("viewing an old saved quotation (?view=1) shows no 30 either", async () => {
+      await openSaved("?id=q1&view=1");
+      expect(detail("เครดิต")).toBe("—");
+      expect(document.body.textContent).not.toMatch(/เครดิต\s*30 วัน/);
+    });
+
+    it("a new version (New Ver.) of an old quotation keeps what its source has — no key, an empty box — not 30", async () => {
+      visit("?id=q1&action=clone");
+      render(<QuotationPage />);
+      await waitFor(() => expect(document.body.textContent).toContain("QT031126-30v1"));
+      expect(credit().value).toBe("");
+      expect(detail("เครดิต")).toBe("—");
+      nameTheCustomer();
+      expect("creditDays" in (await saveNow())).toBe(false);
+    });
+
+    it("a new version made from the open quotation (แก้ไข New Ver.) keeps its source's value too — 45 stays 45, none stays none", async () => {
+      savedRecord = WITH_CREDIT;
+      await openSaved("?id=q1&view=1");
+      fireEvent.click(screen.getByRole("button", { name: /New Ver/ }));
+      await waitFor(() => expect(document.body.textContent).toContain("QT031126-30v1"));
+      expect(credit().value).toBe("45");
+      cleanup();
+      savedRecord = SAVED;
+      await openSaved("?id=q1&view=1");
+      fireEvent.click(screen.getByRole("button", { name: /New Ver/ }));
+      await waitFor(() => expect(document.body.textContent).toContain("QT031126-30v1"));
+      expect(credit().value).toBe("");
+    });
+
+    it("restoring a draft keeps what the draft holds: one made before there was a 30 (no key) opens EMPTY, one with 45 opens with 45", async () => {
+      window.localStorage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify({ "new": OLD_DRAFT_OF_NEW() }));
+      await openNew();
+      fireEvent.click(within(await screen.findByTestId("draft-offer")).getByRole("button", { name: "กู้คืน" }));
+      expect(credit().value).toBe("");
+      cleanup();
+      window.localStorage.clear();
+      window.localStorage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify({ "new": OLD_DRAFT_OF_NEW({ creditDays: 45 }) }));
+      await openNew();
+      fireEvent.click(within(await screen.findByTestId("draft-offer")).getByRole("button", { name: "กู้คืน" }));
+      expect(credit().value).toBe("45");
+    });
   });
 
   it("an OLD saved quotation (no creditDays) opens with the box empty and is NOT unsaved — and saved again it still has no such key", async () => {
@@ -993,8 +1172,9 @@ describe("เครดิต (วัน)", () => {
 
   it("it is kept in the browser draft with the rest of the document", async () => {
     await openNew();
-    type("30");
-    await waitFor(() => expect(drafts().new?.state.creditDays).toBe(30), { timeout: 2000 });
+    // (A new quotation already holds 30, so typing 30 would change nothing — 45 is an edit.)
+    type("45");
+    await waitFor(() => expect(drafts().new?.state.creditDays).toBe(45), { timeout: 2000 });
   });
 
   it("แก้ไข (New Ver.) carries it into the new version", async () => {
@@ -1009,11 +1189,29 @@ describe("เครดิต (วัน)", () => {
     savedRecord = WITH_CREDIT;
     await openSaved();
     expect(detail("เครดิต")).toBe("45 วัน");
-    expect(detail("ยืนราคา")).toBe("30 วัน");
+    // (วันที่ 2026-11-03 + 30 days — the owner, 2026-12-15: ยืนราคา says the day it runs to.)
+    expect(detail("ยืนราคา")).toBe("30 วัน (ถึงวันที่ 03/12/2026)");
     cleanup();
     savedRecord = SAVED;
     await openSaved();
     expect(detail("เครดิต")).toBe("—");
-    expect(detail("ยืนราคา")).toBe("30 วัน");
+    expect(detail("ยืนราคา")).toBe("30 วัน (ถึงวันที่ 03/12/2026)");
+  });
+});
+
+// ── ยืนราคา — the day it runs to (the owner, 2026-12-15) ───────────────────────────────────────────────
+describe("ยืนราคา on the paper says the day it runs to", () => {
+  it("follows the box on the page: วันที่ 2026-11-03 + 45 days is 18/12/2026; emptying the box (0) is the day itself", async () => {
+    await openSaved();
+    expect(detail("ยืนราคา")).toBe("30 วัน (ถึงวันที่ 03/12/2026)");
+    fireEvent.change(field("ยืนราคา (วัน)"), { target: { value: "45" } });
+    expect(detail("ยืนราคา")).toBe("45 วัน (ถึงวันที่ 18/12/2026)");
+    fireEvent.change(field("ยืนราคา (วัน)"), { target: { value: "0" } });
+    expect(detail("ยืนราคา")).toBe("0 วัน (ถึงวันที่ 03/11/2026)");
+  });
+
+  it("a new quotation is dated today, so it already says the day it runs to", async () => {
+    await openNew();
+    expect(detail("ยืนราคา")).toMatch(/^30 วัน \(ถึงวันที่ \d{2}\/\d{2}\/\d{4}\)$/);
   });
 });

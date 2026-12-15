@@ -34,7 +34,9 @@ export interface QuoteState {
   // JSON blob, so one saved before this has no such key and opens unchanged.
   // The key is written only when a number is typed and REMOVED (never
   // `undefined` / `null` / `NaN` left behind) when the box is emptied —
-  // `withCreditDays` (creditDays.ts) is the one place that does it.
+  // `withCreditDays` (creditDays.ts) is the one place that does it. A BRAND-NEW
+  // quotation starts at `DEFAULT_CREDIT_DAYS` (30, the owner 2026-12-15) — the page
+  // puts it on `freshState` only, never on an old saved document.
   creditDays?: number;
   sellerId?: string;
   sellerName: string;

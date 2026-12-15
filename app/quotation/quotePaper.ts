@@ -7,14 +7,16 @@
 // dropped "QUOTATION" and the company's English name); "ในนาม …" names the customer's COMPANY — the contact when there is none
 // (the "ไม่มีบริษัท" tick). The items' table has NO ภาษี and NO หัก ณ ที่จ่าย column and the totals NO มูลค่าที่ไม่มี/ยกเว้นภาษี,
 // มูลค่าที่คำนวณภาษี or หักภาษี ณ ที่จ่ายทั้งสิ้น row (the owner, 2026-12-15): VAT is worked out only at the end, in ภาษีมูลค่าเพิ่ม and
-// the total. The quotation's own arithmetic (`computeQuoteTotals`, with its `totalsVersion`) prints unchanged. The foot carries THREE signature blocks in one row (step
+// the total, whose row names its rate ("ภาษีมูลค่าเพิ่ม 7%", the owner, 2026-12-15) when VAT is on. The ยืนราคา row names the day it
+// runs to ("30 วัน (ถึงวันที่ 14/01/2027)", the owner, 2026-12-15) when the quotation has a real date. Our tax id is the fixed
+// `COMPANY.taxId`, never the quotation's own. The quotation's own arithmetic (`computeQuoteTotals`, with its `totalsVersion`) prints unchanged. The foot carries THREE signature blocks in one row (step
 // 5.2): ผู้สั่งซื้อสินค้า (the customer signs by hand), ผู้เสนอราคา (the quotation's salesperson) and ผู้อนุมัติ (our approver) —
 // the last two ONE sign box each — their picture over the line, then their name and the role; no date (the owner took it off).
 import type { SheetPaperJump, SheetPaperProps, SheetPaperRow, SheetPaperSignature } from "../accounting/SheetPaper";
 import type { BillingPaperFigures, PaperRow, PaperTotalsRow } from "../lib/accounting/billingPaperTotals";
 import type { SellerProfile } from "../lib/accounting/types";
-import { formatSlashDate } from "../lib/dateFormat";
-import { computeQuoteTotals, round2 } from "../lib/quotationTotals";
+import { addDaysToDateString, formatSlashDate, isValidDateString } from "../lib/dateFormat";
+import { VAT_RATE, computeQuoteTotals, round2 } from "../lib/quotationTotals";
 import { COMPANY } from "./quoteCompany";
 import { formatPhone } from "./formatPhone";
 import type { QuoteState } from "./quoteTypes";
@@ -35,8 +37,30 @@ const text = (value: unknown): string => (typeof value === "string" ? value.trim
  */
 const satang = (baht: number): number => Math.round(round2(baht) * 100);
 
+/**
+ * The VAT rate as the paper writes it, from the very constant the arithmetic multiplies by: 0.07 → "7", 0.075 → "7.5". Rounded
+ * first — `0.07 * 100` is 7.000000000000001 in JavaScript — so no floating-point tail reaches the paper.
+ */
+const ratePercent = (rate: number): string => String(Number((rate * 100).toFixed(2)));
+
 /** "30 วัน" for a number of days from 0 up; anything else (an old quotation has no เครดิต) is —. */
 const daysText = (days: unknown): string => (typeof days === "number" && Number.isFinite(days) && days >= 0 ? `${days} วัน` : NONE);
+
+/**
+ * ยืนราคา: "30 วัน", and — when the quotation has a real date and a whole number of days from 0 up — the day the price holds to
+ * written after it: "30 วัน (ถึงวันที่ 14/01/2027)" (the owner, 2026-12-15). The day is the quotation's date + that many calendar
+ * days (`addDaysToDateString`), printed as the วันที่ row prints a date (dd/mm/yyyy). No usable date, or days that are not a whole
+ * number (half a day would only be a guess), or so many days that the year would not have four digits: exactly `daysText`, with no
+ * date and no brackets. Only this row: เครดิต does not run from the quotation's date but from the delivery or the invoice.
+ */
+const validityText = (docDate: unknown, validDays: unknown): string => {
+  const days = daysText(validDays);
+  const start = text(docDate);
+  if (days === NONE || !isValidDateString(start) || !Number.isInteger(validDays)) return days;
+  const end = addDaysToDateString(start, validDays as number);
+  // A year past 9999 (or before 1000) would not be a dd/mm/yyyy date at all.
+  return /^\d{4}-\d{2}-\d{2}$/.test(end) ? `${days} (ถึงวันที่ ${formatSlashDate(end)})` : days;
+};
 
 export interface QuotePaperParts {
   /** The ruled box under the title. */
@@ -64,7 +88,7 @@ export function quotePaperParts(q: QuoteState): QuotePaperParts {
     { label: "เลขที่", value: text(q.docNo) || NONE },
     { label: "วันที่", value: formatSlashDate(text(q.docDate)) || NONE },
     { label: "เครดิต", value: daysText(q.creditDays) },
-    { label: "ยืนราคา", value: daysText(q.validDays) },
+    { label: "ยืนราคา", value: validityText(q.docDate, q.validDays) },
     { label: "ผู้ขาย", value: text(q.sellerName) || NONE },
   ];
   const sellerPhone = formatPhone(text(q.sellerPhone));
@@ -76,6 +100,8 @@ export function quotePaperParts(q: QuoteState): QuotePaperParts {
   // ตำบล, so "ตำบล บางเขน" opens the second line). The sheet leaves an address that has a break of its own above the
   // district as it is, so this paper no longer breaks before อำเภอ — the accounting papers still do. Only the white space
   // inside each line is tidied (runs of blanks → one space, each line trimmed, empty lines dropped). Never the English name.
+  // The tax id is ALWAYS the fixed `COMPANY.taxId` (the owner, 2026-12-15) — every quotation, old ones too; the quotation's own
+  // `companyTaxId` (blank on a new one, anything on an old one) is not read. The phone and e-mail still come from the quotation.
   const seller: SellerProfile = {
     name: COMPANY.name,
     address: COMPANY.address
@@ -83,7 +109,7 @@ export function quotePaperParts(q: QuoteState): QuotePaperParts {
       .map((line) => line.replace(/[ \t\u00a0]+/g, " ").trim())
       .filter(Boolean)
       .join("\n"),
-    taxId: text(q.companyTaxId),
+    taxId: COMPANY.taxId,
     branchCode: HEAD_OFFICE,
     phone: text(q.companyPhone),
     email: text(q.companyEmail),
@@ -149,8 +175,10 @@ export function quotePaperParts(q: QuoteState): QuotePaperParts {
   if (discountSatang > 0) {
     totalRows.push({ key: "discount", label: q.discountType === "percent" ? `หักส่วนลด ${q.discount}%` : "หักส่วนลด", amountSatang: discountSatang });
   }
+  // The VAT row names its rate — "ภาษีมูลค่าเพิ่ม 7%" (the owner, 2026-12-15) — built from VAT_RATE so the label and the arithmetic can never
+  // disagree. With VAT off the row stays (0.00) but no rate is charged, so it says no rate. Only the quotation: the accounting papers' row is as ever.
   totalRows.push(
-    { key: "vat", label: "ภาษีมูลค่าเพิ่ม", amountSatang: vatSatang },
+    { key: "vat", label: q.vatEnabled ? `ภาษีมูลค่าเพิ่ม ${ratePercent(VAT_RATE)}%` : "ภาษีมูลค่าเพิ่ม", amountSatang: vatSatang },
     { key: "grand", label: "จำนวนเงินรวมทั้งสิ้น", amountSatang: grandTotalSatang },
     // Nothing is withheld on a quotation: the amount to pay is the total.
     { key: "payable", label: "ยอดจ่าย", amountSatang: grandTotalSatang },

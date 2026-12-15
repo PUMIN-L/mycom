@@ -18,6 +18,7 @@ import { measureBillingPaper } from "@/app/accounting/billing-notes/measureBilli
 import { BILLING_PAPER_CSS, BILLING_PURPLE, INVOICE_BLUE, RECEIPT_GREEN, RECEIPT_PAY } from "@/app/accounting/billing-notes/billingPaperStyle";
 import { PAPER_PRINT_CSS } from "@/app/accounting/paperPrint";
 import type { ReceiptPaysRef } from "@/app/lib/accounting/receiptPaperTotals";
+import { BILLING_SHEET, billingBodyLimits } from "@/app/lib/accounting/billingPages";
 
 // jsdom has no layout: without a measure the paper is one sheet per copy.
 vi.mock("@/app/accounting/billing-notes/measureBillingPaper", () => ({ measureBillingPaper: vi.fn(() => null) }));
@@ -479,7 +480,9 @@ describe("the payment row — pinned above the signatures, on both copies", () =
   it("the values sit 5 pt above their rules — clear of them, and still under the boxes", () => {
     render(paper());
     const px = (el: HTMLElement) => parseFloat(el.style.top);
-    expect(RECEIPT_PAY.valueTop).toBe(22.27);
+    // (Line 2's block-relative tops are 8 pt = 10.67 px lower since the owner's 2026-12-15 request — see the describe below: the block's
+    // top moved UP by that much, so line 2's own place on the sheet is where it always was.)
+    expect(RECEIPT_PAY.valueTop).toBe(32.94);
     const fields = [["bank", "ธนาคาร"], ["no", "เลขที่"], ["date", "วันที่"], ["amount", "จำนวนเงิน"]] as const;
     for (const copy of [original(), duplicate()]) {
       const block = copy.getByTestId("receipt-closing-block");
@@ -489,16 +492,132 @@ describe("the payment row — pinned above the signatures, on both copies", () =
         const value = block.querySelector(`[data-testid="receipt-pay-field-${key}"]`) as HTMLElement;
         const rule = value.previousElementSibling as HTMLElement;
         const label = within(block).getByText(word, { selector: ".bn-pay-text" });
-        expect(value.style.top, `${key} value`).toBe("22.27px");
+        expect(value.style.top, `${key} value`).toBe("32.94px");
         expect(rule.className, `${key} rule`).toContain("bn-pay-rule");
-        expect(rule.style.top, `${key} rule`).toBe("39.23px");
-        expect(label.style.top, `${key} label`).toBe("29.07px");
+        expect(rule.style.top, `${key} rule`).toBe("49.9px");
+        expect(label.style.top, `${key} label`).toBe("39.74px");
         // The value's baseline (its top + 10.8 px) is 5 pt = 6.67 px above the centre line of its 1 px rule.
         expect(px(rule) + 0.5 - (px(value) + 10.8), `${key} gap`).toBeCloseTo(5 * (4 / 3), 1);
         // Raised, but never as far as the boxes above.
         expect(px(value), `${key} under the boxes`).toBeGreaterThan(boxBottom);
       }
     }
+  });
+
+  // The owner (2026-12-15), pointing at the two lines of the payment block: "ในใบเสร็จรับเงิน 2 บรรทัดนี้เพิ่มความห่างอีกหน่อย" — 8 pt more between
+  // them. Line 2 (labels, rules, values) is already close to the signatures, so it does NOT move down: LINE 1 (the sentence and the boxes with
+  // their words) moves UP by 8 pt = 10.67 px — the block's `topPx` goes up by that much and line 2's tops, which are measured from the block's
+  // top, grow by it, so every place of line 2 on the sheet is exactly where it was.
+  describe("8 pt more between the two lines (the owner, 2026-12-15): line 1 moves up, line 2 stays", () => {
+    const EXTRA_PX = 8 * (4 / 3);
+    /** The block's geometry before the change (block-relative tops, and the block's top from the sheet's top), all in px. */
+    const OLD = { topPx: 877.6, sentence: 0.93, wordTop: 0.93, boxTop: 0.13, labelTop: 29.07, ruleTop: 39.23, valueTop: 22.27 };
+    const BASELINE = 10.8;
+
+    it("the block's top is 8 pt higher on the sheet", () => {
+      expect(RECEIPT_PAY.topPx).toBeCloseTo(OLD.topPx - EXTRA_PX, 1);
+      expect(RECEIPT_PAY.topPx).toBeCloseTo(866.93, 2);
+    });
+
+    it("line 1 — the sentence, the boxes, their words — keeps its place inside the block, so on the sheet it is 8 pt higher", () => {
+      expect(RECEIPT_PAY.sentence.top).toBeCloseTo(OLD.sentence, 2);
+      expect(RECEIPT_PAY.wordTop).toBeCloseTo(OLD.wordTop, 2);
+      expect(RECEIPT_PAY.boxTop).toBeCloseTo(OLD.boxTop, 2);
+      // On the sheet: each is 10.67 px higher than it was.
+      expect(RECEIPT_PAY.topPx + RECEIPT_PAY.sentence.top).toBeCloseTo(OLD.topPx + OLD.sentence - EXTRA_PX, 1);
+      expect(RECEIPT_PAY.topPx + RECEIPT_PAY.boxTop).toBeCloseTo(OLD.topPx + OLD.boxTop - EXTRA_PX, 1);
+    });
+
+    it("line 2 — the labels, the rules, the values — is 10.67 px lower inside the block, so on the sheet it is exactly where it was", () => {
+      expect(RECEIPT_PAY.labelTop).toBeCloseTo(OLD.labelTop + EXTRA_PX, 1);
+      expect(RECEIPT_PAY.ruleTop).toBeCloseTo(OLD.ruleTop + EXTRA_PX, 1);
+      expect(RECEIPT_PAY.valueTop).toBeCloseTo(OLD.valueTop + EXTRA_PX, 1);
+      expect(RECEIPT_PAY.topPx + RECEIPT_PAY.labelTop).toBeCloseTo(OLD.topPx + OLD.labelTop, 1);
+      expect(RECEIPT_PAY.topPx + RECEIPT_PAY.ruleTop).toBeCloseTo(OLD.topPx + OLD.ruleTop, 1);
+      expect(RECEIPT_PAY.topPx + RECEIPT_PAY.valueTop).toBeCloseTo(OLD.topPx + OLD.valueTop, 1);
+    });
+
+    it("the two lines are 8 pt further apart than they were: the labels' top is 38.81 px under the sentence's (29.1 pt), not 28.14 px (21.1 pt)", () => {
+      const was = OLD.labelTop - OLD.sentence;
+      const now = RECEIPT_PAY.labelTop - RECEIPT_PAY.sentence.top;
+      expect(was).toBeCloseTo(28.14, 2);
+      expect(now - was).toBeCloseTo(EXTRA_PX, 1);
+      expect(now).toBeCloseTo(38.81, 1);
+      // In points: the baselines were 21.1 pt apart (667.0 → 688.1), now 29.1.
+      expect(now / (4 / 3)).toBeCloseTo(21.1 + 8, 1);
+    });
+
+    it("the values still sit 5 pt above their rules, and the rules and labels keep their own spacing", () => {
+      expect(RECEIPT_PAY.ruleTop + 0.5 - (RECEIPT_PAY.valueTop + BASELINE)).toBeCloseTo(5 * (4 / 3), 1);
+      expect(RECEIPT_PAY.ruleTop - RECEIPT_PAY.labelTop).toBeCloseTo(OLD.ruleTop - OLD.labelTop, 1);
+      expect(RECEIPT_PAY.labelTop - RECEIPT_PAY.valueTop).toBeCloseTo(OLD.labelTop - OLD.valueTop, 1);
+    });
+
+    it("the boxes stay aligned with line 1's words: each word is where it was, against its box, and the sentence shares the words' top", () => {
+      expect(RECEIPT_PAY.wordTop - RECEIPT_PAY.boxTop).toBeCloseTo(OLD.wordTop - OLD.boxTop, 2);
+      expect(RECEIPT_PAY.sentence.top).toBe(RECEIPT_PAY.wordTop);
+      render(paper());
+      for (const copy of [original(), duplicate()]) {
+        const block = copy.getByTestId("receipt-closing-block");
+        const sentence = within(block).getByText("การชำระเงินจะสมบูรณ์เมื่อบริษัทได้รับเงินเรียบร้อยแล้ว");
+        expect(sentence.style.top).toBe(`${RECEIPT_PAY.sentence.top}px`);
+        for (const m of RECEIPT_PAY.methods) {
+          const box = block.querySelector(`[data-testid="receipt-pay-box-${m.key}"]`) as HTMLElement;
+          const word = within(block).getByText(m.label, { selector: ".bn-pay-text" });
+          expect(box.style.top, `${m.key} box`).toBe(`${RECEIPT_PAY.boxTop}px`);
+          expect(word.style.top, `${m.key} word`).toBe(`${RECEIPT_PAY.wordTop}px`);
+          expect(word.style.top, `${m.key} word`).toBe(sentence.style.top);
+        }
+      }
+    });
+
+    it("drawn on the sheet, on both copies: the block is pinned at the new top, line 1 and line 2 at their places inside it", () => {
+      render(paper());
+      for (const copy of [original(), duplicate()]) {
+        const block = copy.getByTestId("receipt-closing-block");
+        expect(block.style.top).toBe(`${RECEIPT_PAY.topPx}px`);
+        for (const f of RECEIPT_PAY.fields) {
+          expect(within(block).getByText(f.label, { selector: ".bn-pay-text" }).style.top, `${f.key} label`).toBe(`${RECEIPT_PAY.labelTop}px`);
+          const value = block.querySelector(`[data-testid="receipt-pay-field-${f.key}"]`) as HTMLElement;
+          expect(value.style.top, `${f.key} value`).toBe(`${RECEIPT_PAY.valueTop}px`);
+          expect((value.previousElementSibling as HTMLElement).style.top, `${f.key} rule`).toBe(`${RECEIPT_PAY.ruleTop}px`);
+        }
+      }
+    });
+
+    it("line 2 still ends above the signatures, with room: its rule is at ≈ 916.8 px on the sheet, the signatures start at 944.5", () => {
+      expect(RECEIPT_PAY.topPx + RECEIPT_PAY.ruleTop + 1).toBeLessThan(BILLING_SHEET.signTopPx);
+      expect(RECEIPT_PAY.topPx + RECEIPT_PAY.ruleTop).toBeCloseTo(916.83, 1);
+    });
+
+    it("the room above the block (what the paginator is given) is 10.67 px smaller: the closing unit has to end 48 px above the block's NEW top", () => {
+      const limits = billingBodyLimits(319.4, RECEIPT_PAY.topPx);
+      expect(limits.closingLimit).toBeCloseTo(OLD.topPx - 48 - 319.4 - EXTRA_PX, 1);
+      expect(limits.closingLimit).toBeCloseTo(RECEIPT_PAY.topPx - BILLING_SHEET.signGapPx - 319.4, 5);
+    });
+
+    // bodyTop 300 → the room above the block was 877.6 − 48 − 300 = 529.6 px, now 866.93 − 48 − 300 = 518.93. The closing unit is the head (24)
+    // + the one row + the totals (207) + the note (0).
+    it("end to end: a closing unit 514 px tall still fits on the closing sheet; one of 524 px — which fitted before — gets its own sheet, in both copies", () => {
+      const sheetsOf = (copy: "original" | "duplicate") => [...document.querySelectorAll<HTMLElement>(`[data-testid="receipt-copy-${copy}"] [data-testid="receipt-sheet"]`)];
+      const rowHeight = (closingUnit: number) => closingUnit - 24 - 207;
+
+      measure.mockReturnValue({ bodyTop: 300, tableHead: 24, units: [rowHeight(514)], totals: 207, note: 0 });
+      render(paper());
+      for (const copy of ["original", "duplicate"] as const) expect(sheetsOf(copy), copy).toHaveLength(1);
+      cleanup();
+
+      measure.mockReturnValue({ bodyTop: 300, tableHead: 24, units: [rowHeight(524)], totals: 207, note: 0 });
+      render(paper());
+      for (const copy of ["original", "duplicate"] as const) {
+        const sheets = sheetsOf(copy);
+        expect(sheets, copy).toHaveLength(2);
+        expect(sheets.map((s) => !!s.querySelector('[data-testid="receipt-closing-block"]')), copy).toEqual([false, true]);
+        expect(sheets.map((s) => !!s.querySelector('[data-testid="receipt-signatures"]')), copy).toEqual([false, true]);
+        // The items and the totals end on the first sheet, above the block.
+        expect(sheets[0].querySelector('[data-testid="receipt-paper-totals"]'), copy).not.toBeNull();
+      }
+    });
   });
 
   describe("filled from the recorded payment", () => {

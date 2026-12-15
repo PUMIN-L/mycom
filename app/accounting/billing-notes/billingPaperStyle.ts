@@ -86,14 +86,21 @@ export const RECEIPT_COLUMN_WIDTHS: number[] = RECEIPT_COLUMN_ENDS_PT.map((end, 
  * "การชำระเงินจะสมบูรณ์เมื่อบริษัทได้รับเงินเรียบร้อยแล้ว", four 12-pt boxes (เงินสด · เช็ค · โอนเงิน · บัตรเครดิต, each with its
  * word) and, under them, ธนาคาร / เลขที่ / วันที่ / จำนวนเงิน, each followed by a rule to write on. Every place is in px from the
  * block's top-left corner (its left is the sheet's text margin), converted from the sample's pt:
- *  · the block's top is the boxes' top, 658.3 pt = 877.7 px — kept at 877.6 (the brief's figure): the boxes sit 0.13 px under it;
+ *  · the SAMPLE's block top is the boxes' top, 658.3 pt = 877.7 px — kept at 877.6 (the brief's figure): the boxes sit 0.13 px under it;
  *  · the sentence and the boxes' words share the baseline 667.0 pt, the second line's words 688.1 pt, its rules 688.0 pt;
  *  · a value is written 4 pt after its rule's start and 5 pt above it (its baseline), on one line — the owner asked for more room
- *    between a value and its rule (the sample's 2 pt sat right on it).
+ *    between a value and its rule (the sample's 2 pt sat right on it);
+ *  · the owner asked for 8 pt MORE between the two lines (2026-12-15: "ในใบเสร็จรับเงิน 2 บรรทัดนี้เพิ่มความห่างอีกหน่อย"). Line 2 is
+ *    already close to the signatures, so it stays where it is and LINE 1 moves up: the block's top (`PAY_TOP_PX`) is 8 pt higher than
+ *    the sample's, line 1's places are still worked out from the sample's top (they keep their place inside the block, so on the sheet
+ *    they rise with it) and line 2's from the new top (inside the block they grow by the 8 pt, so on the sheet they do not move).
  */
-const PAY_TOP_PX = 877.6;
+const SAMPLE_PAY_TOP_PX = 877.6;
+const PAY_LINES_EXTRA_GAP_PT = 8;
+const PAY_TOP_PX = round2(SAMPLE_PAY_TOP_PX - PAY_LINES_EXTRA_GAP_PT * PT);
 const payX = (xPt: number) => round2((xPt - MARGIN_PT) * PT);
-const payY = (yPt: number) => round2(yPt * PT - PAY_TOP_PX);
+/** A place on line 1 (the sentence, the boxes, their words), from the sample's top: the same inside the block as in the sample. */
+const payLine1Y = (yPt: number) => round2(yPt * PT - SAMPLE_PAY_TOP_PX);
 export const RECEIPT_PAY = {
   /** The block's top, px from the sheet's top: the closing room ends `signGapPx` above it. */
   topPx: PAY_TOP_PX,
@@ -103,7 +110,7 @@ export const RECEIPT_PAY = {
   boxRadiusPx: 2.67,
   /** The box line's colour — a CSS border could not be: the stylesheet keeps ONE rule colour (#d5d5d5). */
   boxColor: "#999999",
-  sentence: { left: payX(35), top: round2(667.0 * PT - BASELINE_PX - PAY_TOP_PX) },
+  sentence: { left: payX(35), top: round2(667.0 * PT - BASELINE_PX - SAMPLE_PAY_TOP_PX) },
   /** The boxes, in this order; `wordLeft` is where its word starts (15 pt after the box). */
   methods: [
     { key: "cash", label: "เงินสด", boxLeft: payX(229.3), wordLeft: payX(244.3) },
@@ -111,9 +118,9 @@ export const RECEIPT_PAY = {
     { key: "transfer", label: "โอนเงิน", boxLeft: payX(312.8), wordLeft: payX(327.8) },
     { key: "card", label: "บัตรเครดิต", boxLeft: payX(362.6), wordLeft: payX(377.6) },
   ] as const,
-  boxTop: payY(658.3),
-  wordTop: round2(667.0 * PT - BASELINE_PX - PAY_TOP_PX),
-  /** The second line: each label, then the rule to write on. */
+  boxTop: payLine1Y(658.3),
+  wordTop: round2(667.0 * PT - BASELINE_PX - SAMPLE_PAY_TOP_PX),
+  /** The second line: each label, then the rule to write on. Its tops are worked out from the block's NEW top (see above). */
   fields: [
     { key: "bank", label: "ธนาคาร", labelLeft: payX(35), ruleLeft: payX(61.5), ruleWidth: round2((195.3 - 61.5) * PT) },
     { key: "no", label: "เลขที่", labelLeft: payX(195.3), ruleLeft: payX(212.9), ruleWidth: round2((335.3 - 212.9) * PT) },

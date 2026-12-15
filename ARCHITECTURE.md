@@ -1348,7 +1348,15 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
       this opens with the box empty, is never "unsaved" because of it, and saves
       with no such key. `emptyState()` does not carry it. It travels with the
       whole document — saved, kept in the browser draft, copied by "New Ver." —
-      because all of those copy the state as it is.
+      because all of those copy the state as it is. **A brand-new quotation
+      starts at 30** (`DEFAULT_CREDIT_DAYS` in `creditDays.ts`; the owner,
+      2026-12-15: "เครดิตในใบเสนอราคาให้ค่าเริ่มต้นเป็น 30 วัน"), put on by the page's
+      `freshState` only (what makes every new document, the reset dialog's
+      included) — and NEVER on `emptyState()`: every saved quotation, kept draft and new version is
+      spread over `emptyState()`, so a 30 there would open an old quotation with
+      30 in it. An old quotation stays without the key; a new version and a
+      restored draft keep what their source / draft holds; emptying the box still
+      removes the key.
     - **What the paper prints, from what** (`quotePaperParts(q)` in
       [`quotePaper.ts`](./app/quotation/quotePaper.ts), pure and unit-tested;
       [`QuotationPaper.tsx`](./app/quotation/QuotationPaper.tsx) hands the parts to
@@ -1356,13 +1364,32 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
       `billingPaperStyle.ts` (the owner's colour, 2026-12-13; it was the sample's orange #f49739),
       `copyWords={null}` and `single`). Details box: เลขที่,
       วันที่ (dd/mm/yyyy), เครดิต, ยืนราคา (each "{n} วัน", — when it is not a
-      number from 0 up), ผู้ขาย, then โทร. and อีเมล of the salesperson only when
+      number from 0 up; **ยืนราคา also names the day it runs to** — "30 วัน
+      (ถึงวันที่ 14/01/2027)", the owner 2026-12-15 — = the quotation's date + that
+      many days through `addDaysToDateString`, in the วันที่ row's own dd/mm/yyyy,
+      only when the date is real and the days a whole number; otherwise the plain
+      "{n} วัน". The label stays exactly "ยืนราคา" (the click-to-jump reads it);
+      เครดิต is NOT dated — it runs from delivery or the invoice. The longest
+      value, "999 วัน (ถึงวันที่ 31/12/2029)", measures about 137 px in CS ChatThai
+      at 15 px against the 181 px of the box's value column, so it is one line),
+      ผู้ขาย, then โทร. and อีเมล of the salesperson only when
       filled. Our block: `COMPANY.name` and its address with the line break it is
       stored with, so it prints on TWO lines, broken before ตำบล (the owner,
       2026-12-15; the sheet leaves an address with a break of its own above the
       district as it is — the accounting papers still break at อำเภอ), head
-      office "00000", tax id, phone and
-      e-mail from the quotation — never the English name. The customer: the
+      office "00000", the tax id and the phone and e-mail. **The tax id is the
+      fixed `COMPANY.taxId` = 0125569024424 on every quotation, old ones too**
+      (the owner, 2026-12-15: "เลขประจำตัวผู้เสียภาษีของบริษัทในใบเสนอราคาให้ใช้เลขนี้"),
+      never the quotation's own `companyTaxId` — that field, its type,
+      `latestCompanyDefaults` and the company-defaults route are left as they
+      were (an old document still carries it), it is simply no longer printed or
+      edited. The form's "เลขผู้เสียภาษี (บริษัทเรา)" is read-only text
+      (`data-testid="quote-company-tax-id"`, grouped 0-1255-69024-42-4 by
+      `formatTaxId`, with the gray hint "เลขนี้ใช้กับใบเสนอราคาทุกใบ" — no
+      `<input>`), and the folded seller summary always ends "เลขภาษี …" from
+      `COMPANY.taxId`; the purchase-order page, a different document, keeps its
+      own box. The phone and e-mail come from the quotation — never the
+      English name. The customer: the
       COMPANY, or the contact when there is none (nothing typed, or the
       "ไม่มีบริษัท" tick even with a company still typed behind it); "ผู้ติดต่อ …"
       under the company's name only when both exist, and one last line
@@ -1384,7 +1411,13 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
       seven still add up to the nine's 99.99 %). The rows keep their `vatText` /
       `whtText` (the row type asks for them) but nothing draws them. Totals:
       รวมเป็นเงิน, หักส่วนลด (only when the bill discount takes something off;
-      "… 10%" when a percent), ภาษีมูลค่าเพิ่ม (0.00 without VAT), จำนวนเงินรวมทั้งสิ้น,
+      "… 10%" when a percent), **ภาษีมูลค่าเพิ่ม 7%** (the owner, 2026-12-15 — one
+      space, no space before the %; the "7" is worked out from `VAT_RATE` in
+      `quotationTotals.ts`, rounded because `0.07 * 100` is 7.000000000000001, so
+      the label and the arithmetic cannot disagree; with VAT off the row stays at
+      0.00 but reads plain ภาษีมูลค่าเพิ่ม — no rate is charged; the accounting
+      papers' row is unchanged; `quotePaperVatLabel.test.ts` moves the constant
+      and watches the label follow), จำนวนเงินรวมทั้งสิ้น,
       ยอดจ่าย = the total — nothing else ("เหลือแค่คิดราคารวมภาษีตอนท้าย"): **no
       มูลค่าที่ไม่มี/ยกเว้นภาษี, no มูลค่าที่คำนวณภาษี and no หักภาษี ณ ที่จ่ายทั้งสิ้น
       row** (keys `exempt`, `taxable`, `wht`), with VAT on or off. `figures` still
@@ -2833,10 +2866,17 @@ see "The old /billing is removed" below). Files:
     (the documents without VAT, never more than the base), มูลค่าที่คำนวณภาษี, ภาษีมูลค่าเพิ่ม {rate}%,
     จำนวนเงินรวมทั้งสิ้น (exempt + taxed + VAT = the total, to the satang), the heavy rule, หักภาษี ณ ที่จ่ายทั้งสิ้น
     (**the sum of the rows' own column — ONE figure**; the payment's is read only when there is no row) and ยอดชำระ;
-    the bank's fee is not on the paper. Pinned above the signatures (`closingBlock`, top 877.6 px) is the
+    the bank's fee is not on the paper. Pinned above the signatures (`closingBlock`, top 866.93 px) is the
     **payment row**: "การชำระเงินจะสมบูรณ์เมื่อบริษัทได้รับเงินเรียบร้อยแล้ว", boxes เงินสด · เช็ค · โอนเงิน · บัตรเครดิต
     (a box only — the system has no such method) drawn as an inline SVG (the stylesheet keeps one rule colour,
-    #d5d5d5; the boxes are #999999) and ธนาคาร / เลขที่ / วันที่ / จำนวนเงิน on rules. It is **filled** from the
+    #d5d5d5; the boxes are #999999) and ธนาคาร / เลขที่ / วันที่ / จำนวนเงิน on rules. **The two lines are 8 pt
+    further apart than the sample's** (the owner, 2026-12-15, "2 บรรทัดนี้เพิ่มความห่างอีกหน่อย"): line 2 is already
+    close to the signatures, so it did not move down — line 1 (the sentence and the boxes with their words) moved UP:
+    `RECEIPT_PAY.topPx` is the sample's 877.6 px less 8 pt (10.67 px), line 1's tops inside the block are as they were
+    (worked out from the sample's top, `SAMPLE_PAY_TOP_PX`) and line 2's (`labelTop`, `ruleTop`, `valueTop`) are
+    10.67 px larger, so line 2 sits where it always sat on the sheet; the closing room above the block (the
+    paginator's `signGapPx` above `topPx`) is 10.67 px smaller. Only the receipt reads `RECEIPT_PAY` — the billing
+    note and the invoice are untouched. It is **filled** from the
     payment (the method's box ticked, วันที่, จำนวนเงิน = amount − withholding; ธนาคาร and เลขที่ for a TRANSFER
     only — a cheque's are the customer's) unless the page's switch "เติมวิธีชำระเงินที่บันทึกไว้ในใบเสร็จ"
     (on by default, hidden when there is no payment) is off: then the whole row is blank for handwriting — a choice
@@ -4455,6 +4495,33 @@ every admin page — `NavButton` with the home icon, "กลับหน้า�
 [`lib/dialogLayer.ts`](./app/lib/dialogLayer.ts)). Import the shared version
 instead of defining a local one. A client reading a failed response's message
 uses [`lib/apiErrorMessage.ts`](./app/lib/apiErrorMessage.ts)'s `errorMessageOf`.
+
+**"กลับขึ้นด้านบน" — the back-to-top button**
+([`BackToTopButton`](./app/components/BackToTopButton.tsx); the owner, 2026-12-15:
+every page longer than one screen gets a button at its foot that goes back to the
+top). It is mounted **once**, in the root layout (`app/layout.tsx`) right after
+`{children}` inside the providers — `<BackToTopButton yieldToSiteFooter />` — and
+the layout also draws an invisible `<div id="page-top" tabIndex={-1}>` at the very
+top of `<body>`: a click scrolls to the top (smoothly, or at once for
+`prefers-reduced-motion`) and then focuses that target with `preventScroll`, so
+keyboard focus is back at the top without a second jump. It draws **only while the
+page is taller than the window** — nothing on the server's first paint (so no
+hydration mismatch), measured after mount, again on a window resize, when `<body>`
+changes size (a `ResizeObserver`; pages such as /dashboard load their data after
+mount) and when the route changes; its own height is taken off the page's, so a
+page that is only "tall" because of the button loses it. It sits in the page's
+flow, centred (nothing floats, so it never lands on the admin bell or the "opening
+a sale" pill), and is `print:hidden`. **The layout's copy is a full-width white bar
+with a thin top border** — a deliberate foot under the grey admin pages, where a
+bare button would be a stray white strip. **On the public pages the site footer's
+own copy is used instead**: `Footer.tsx` renders the button above its dark area, on
+the page's own background, and carries `data-site-footer`, which makes the
+layout's copy draw nothing — so there is never a second one. No page mounts its
+own (a test walks `app/` and fails if any file but the layout and the footer
+contains `<BackToTopButton`). Tests:
+`__tests__/components/BackToTopButton.test.tsx` (when it shows, the click, the
+look, where it is mounted), the "back to top" block of `Footer.test.tsx`, and
+"draws no … of its own" in `dashboardOverview.test.tsx`.
 
 **Dropdowns are always [`SearchableDropdown`](./app/components/SearchableDropdown.tsx),
 never a native `<select>`.** The OS paints a native one, so on a dark-mode machine

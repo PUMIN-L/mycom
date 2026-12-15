@@ -6,6 +6,13 @@
 // written only when a number is typed, and REMOVED when the box is emptied; it is never left behind as `undefined`, `null` or
 // `NaN` (a `null` would even survive the JSON and change the blob).
 
+/**
+ * What a BRAND-NEW quotation's box starts with (the owner, 2026-12-15: "เครดิตในใบเสนอราคาให้ค่าเริ่มต้นเป็น 30 วัน"). The page puts it
+ * on a new document only (`freshState`) — never on `emptyState()`, which every saved quotation is spread over: an old one has no
+ * key and must keep having none. The box can still be changed or emptied (the key then goes, below).
+ */
+export const DEFAULT_CREDIT_DAYS = 30;
+
 /** The most digits the box takes: 999 days is far beyond any real credit term. */
 const MAX_DIGITS = 3;
 

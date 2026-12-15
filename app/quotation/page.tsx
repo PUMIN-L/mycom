@@ -77,7 +77,9 @@ import { PRESET_CONDITIONS, presetChoices } from "./conditionPresets";
 import { useConditionHistory } from "./useConditionHistory";
 import { quoteFileBase } from "./quoteFileName";
 import type { QuoteItem, QuoteState } from "./quoteTypes";
-import { withCreditDays } from "./creditDays";
+import { COMPANY } from "./quoteCompany";
+import { formatTaxId } from "../lib/thaiTaxId";
+import { DEFAULT_CREDIT_DAYS, withCreditDays } from "./creditDays";
 import { signatureOf, withApprover, withDefaultSignatures, withHideSellerSignature, withSellerSignature } from "./signatures";
 import { usePrintFileTitle } from "../accounting/usePrintFileTitle";
 
@@ -130,6 +132,9 @@ function rememberSeller(q: SellerFields, owner: string) {
     // A browser that will not store it just starts the next one blank.
   }
 }
+
+/** Our tax id as the form reads it — grouped like the accounting settings page (0-1255-69024-42-4); the paper prints the plain digits. */
+const OUR_TAX_ID = formatTaxId(COMPANY.taxId);
 
 type CompanyFields = Pick<QuoteState, "companyPhone" | "companyEmail" | "companyTaxId">;
 const COMPANY_FIELDS: (keyof CompanyFields)[] = ["companyPhone", "companyEmail", "companyTaxId"];
@@ -672,7 +677,9 @@ export default function QuotationPage() {
   const freshState = useCallback((iso: string, docNo: string): QuoteState => {
     // A NEW document: the current arithmetic. Not in emptyState() — every
     // reopened quotation is spread over that, and one saved without the key
-    // must keep the arithmetic it was issued under.
+    // must keep the arithmetic it was issued under. The same goes for the
+    // starting เครดิต of 30 days (the owner, 2026-12-15): an old quotation has
+    // no `creditDays` and must open, compare and save without one.
     return fillCompanyDefaults(
       {
         ...emptyState(),
@@ -682,6 +689,7 @@ export default function QuotationPage() {
         docNo,
         items: [newItem()],
         totalsVersion: CURRENT_TOTALS_VERSION,
+        creditDays: DEFAULT_CREDIT_DAYS,
       },
       companyDefaultsRef.current
     );
@@ -2581,7 +2589,8 @@ export default function QuotationPage() {
               <div>
                 {/* How many days the customer has to pay. Digits only, three at most; the key is written
                     only when a number is typed and goes again when the box is emptied (withCreditDays), so
-                    a quotation saved before this box existed opens, compares and saves as it was. A phone
+                    a quotation saved before this box existed opens, compares and saves as it was. A BRAND-NEW
+                    quotation starts at 30 (DEFAULT_CREDIT_DAYS, put on by freshState only). A phone
                     keeps the row the number has, the date and ยืนราคา share the next, and this one the row after. */}
                 <label className={LABEL}>เครดิต (วัน)</label>
                 <input
@@ -3053,7 +3062,7 @@ export default function QuotationPage() {
                 </span>
                 {!sellerExpanded && (
                   <span className={`block truncate mt-0.5 ${HINT}`} data-testid="seller-summary">
-                    {[q.sellerName, q.approverName && `ผู้อนุมัติ ${q.approverName}`, q.companyPhone && `โทร ${q.companyPhone}`, q.companyTaxId && `เลขภาษี ${q.companyTaxId}`]
+                    {[q.sellerName, q.approverName && `ผู้อนุมัติ ${q.approverName}`, q.companyPhone && `โทร ${q.companyPhone}`, `เลขภาษี ${OUR_TAX_ID}`]
                       .filter(Boolean)
                       .join(" · ")}
                   </span>
@@ -3109,10 +3118,11 @@ export default function QuotationPage() {
                     <label className={LABEL}>อีเมลบริษัท</label>
                     <input className={INPUT} value={q.companyEmail} onChange={(e) => set("companyEmail", e.target.value)} />
                   </div>
+                  {/* Our tax id is ONE fixed number on every quotation (COMPANY.taxId, the owner 2026-12-15): shown, never typed. */}
                   <div className="col-span-2">
-                    <label className={LABEL}>เลขผู้เสียภาษี (บริษัทเรา)</label>
-                    <input className={INPUT} placeholder="0-0000-00000-00-0" value={q.companyTaxId}
-                      onChange={(e) => set("companyTaxId", e.target.value)} />
+                    <p className={LABEL}>เลขผู้เสียภาษี (บริษัทเรา)</p>
+                    <p className="text-sm text-gray-900 tabular-nums" data-testid="quote-company-tax-id">{OUR_TAX_ID}</p>
+                    <p className={`mt-0.5 ${HINT}`}>เลขนี้ใช้กับใบเสนอราคาทุกใบ</p>
                   </div>
                 </div>
                 {/* The signatures at the foot of the paper (step 5.2). The salesperson's picture comes with the person picked above;

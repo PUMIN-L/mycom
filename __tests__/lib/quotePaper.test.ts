@@ -67,7 +67,7 @@ describe("quotePaperParts — the details box", () => {
       { label: "เลขที่", value: "QT071226-22" },
       { label: "วันที่", value: "07/12/2026" },
       { label: "เครดิต", value: "15 วัน" },
-      { label: "ยืนราคา", value: "30 วัน" },
+      { label: "ยืนราคา", value: "30 วัน (ถึงวันที่ 06/01/2027)" },
       { label: "ผู้ขาย", value: "คุณวิชัย ยอดขาย" },
       { label: "โทร.", value: "086-111-1111" },
       { label: "อีเมล", value: "wichai@profinlab.co.th" },
@@ -92,12 +92,113 @@ describe("quotePaperParts — the details box", () => {
     expect(quotePaperParts({ ...quote(), creditDays: null as unknown as number }).details[2].value).toBe("—");
   });
 
-  it("ยืนราคา is the quotation's days; none or a bad value is —", () => {
-    expect(quotePaperParts(quote({ validDays: 45 })).details[3]).toEqual({ label: "ยืนราคา", value: "45 วัน" });
-    expect(quotePaperParts(quote({ validDays: 0 })).details[3].value).toBe("0 วัน");
+  it("ยืนราคา is the quotation's days (and, with a date on the quotation, the day it runs to); none or a bad value is —", () => {
+    // docDate 2026-12-07: 45 days on is 2027-01-21; 0 days is the day itself.
+    expect(quotePaperParts(quote({ validDays: 45 })).details[3]).toEqual({ label: "ยืนราคา", value: "45 วัน (ถึงวันที่ 21/01/2027)" });
+    expect(quotePaperParts(quote({ validDays: 0 })).details[3].value).toBe("0 วัน (ถึงวันที่ 07/12/2026)");
     expect(quotePaperParts(quote({ validDays: Number.NaN })).details[3].value).toBe("—");
     expect(quotePaperParts(quote({ validDays: -1 })).details[3].value).toBe("—");
     expect(quotePaperParts({ ...quote(), validDays: undefined as unknown as number }).details[3].value).toBe("—");
+  });
+
+  // The owner (2026-12-15), pointing at the ยืนราคา row of the quotation's box: "30 วัน" gets the date it runs to written after it.
+  // docDate + validDays calendar days (`addDaysToDateString`), printed as the วันที่ row prints a date (dd/mm/yyyy, Christian year).
+  // Only this row: เครดิต counts from delivery or the invoice, not from the quotation's date.
+  describe("ยืนราคา — 'N วัน (ถึงวันที่ dd/mm/yyyy)'", () => {
+    const validity = (over: Partial<QuoteState>) => quotePaperParts(quote(over)).details.find((r) => r.label === "ยืนราคา")!.value;
+
+    it("2026-12-15 + 30 days is 14/01/2027", () => {
+      expect(validity({ docDate: "2026-12-15", validDays: 30 })).toBe("30 วัน (ถึงวันที่ 14/01/2027)");
+    });
+
+    it("the text is exactly 'N วัน (ถึงวันที่ …)': one space before the bracket, none inside it, the date in the วันที่ row's own form", () => {
+      const row = quotePaperParts(quote({ docDate: "2026-12-15", validDays: 30 })).details;
+      const date = row.find((r) => r.label === "วันที่")!.value;
+      expect(date).toBe("15/12/2026");
+      expect(validity({ docDate: "2026-12-15", validDays: 30 })).toMatch(/^30 วัน \(ถึงวันที่ \d{2}\/\d{2}\/\d{4}\)$/);
+    });
+
+    it.each([
+      ["a month end: 2026-01-31 + 30", "02/03/2026", "2026-01-31", 30],
+      ["a month end: 2026-04-30 + 1", "01/05/2026", "2026-04-30", 1],
+      ["a year end: 2026-12-31 + 1", "01/01/2027", "2026-12-31", 1],
+      ["a year end: 2026-12-31 + 365", "31/12/2027", "2026-12-31", 365],
+      ["not a leap year: 2027-02-28 + 1", "01/03/2027", "2027-02-28", 1],
+      ["a leap year: 2028-02-28 + 1", "29/02/2028", "2028-02-28", 1],
+      ["a leap year: 2028-02-28 + 2", "01/03/2028", "2028-02-28", 2],
+      ["a leap day itself: 2028-02-29 + 365", "28/02/2029", "2028-02-29", 365],
+      ["the longest the box takes: 2026-12-15 + 999", "09/09/2029", "2026-12-15", 999],
+    ])("%s is %s", (_name, expected, docDate, validDays) => {
+      expect(validity({ docDate, validDays })).toBe(`${validDays} วัน (ถึงวันที่ ${expected})`);
+    });
+
+    it("0 days is the same day", () => {
+      expect(validity({ docDate: "2026-12-15", validDays: 0 })).toBe("0 วัน (ถึงวันที่ 15/12/2026)");
+    });
+
+    it("the date is trimmed, like the วันที่ row's", () => {
+      expect(validity({ docDate: "  2026-12-15 ", validDays: 30 })).toBe("30 วัน (ถึงวันที่ 14/01/2027)");
+    });
+
+    it.each([
+      ["blank", ""],
+      ["only blanks", "   "],
+      ["a day that does not exist", "2026-02-30"],
+      ["a month that does not exist", "2026-13-01"],
+      ["the wrong shape", "15/12/2026"],
+      ["text", "วันนี้"],
+      ["a date with a time", "2026-12-15T10:00:00"],
+    ])("no usable date (%s): the plain 'N วัน', no date and no brackets", (_name, docDate) => {
+      expect(validity({ docDate, validDays: 30 })).toBe("30 วัน");
+    });
+
+    it("no date at all on an old saved quotation (not a string): the plain 'N วัน'", () => {
+      expect(validity({ docDate: undefined as unknown as string, validDays: 30 })).toBe("30 วัน");
+      expect(validity({ docDate: null as unknown as string, validDays: 30 })).toBe("30 วัน");
+    });
+
+    it("no number of days: exactly what it shows today — — — with no date and no brackets", () => {
+      expect(validity({ docDate: "2026-12-15", validDays: undefined as unknown as number })).toBe("—");
+      expect(validity({ docDate: "2026-12-15", validDays: null as unknown as number })).toBe("—");
+      expect(validity({ docDate: "2026-12-15", validDays: "30" as unknown as number })).toBe("—");
+      expect(validity({ docDate: "2026-12-15", validDays: Number.NaN })).toBe("—");
+      expect(validity({ docDate: "2026-12-15", validDays: -1 })).toBe("—");
+      expect(validity({ docDate: "2026-12-15", validDays: Number.POSITIVE_INFINITY })).toBe("—");
+    });
+
+    it("days that are not a whole number: as today ('2.5 วัน'), with no date — a date for half a day would be a guess", () => {
+      expect(validity({ docDate: "2026-12-15", validDays: 2.5 })).toBe("2.5 วัน");
+    });
+
+    it("days so many the date would not fit a four-digit year: the plain 'N วัน'", () => {
+      expect(validity({ docDate: "2026-12-15", validDays: 3_000_000 })).toBe("3000000 วัน");
+    });
+
+    it("only this row changes: เครดิต keeps its plain 'N วัน' (it runs from delivery or the invoice, not from this date), and so does everything else", () => {
+      const details = quotePaperParts(quote({ docDate: "2026-12-15", validDays: 30, creditDays: 15 })).details;
+      expect(details).toEqual([
+        { label: "เลขที่", value: "QT071226-22" },
+        { label: "วันที่", value: "15/12/2026" },
+        { label: "เครดิต", value: "15 วัน" },
+        { label: "ยืนราคา", value: "30 วัน (ถึงวันที่ 14/01/2027)" },
+        { label: "ผู้ขาย", value: "คุณวิชัย ยอดขาย" },
+        { label: "โทร.", value: "086-111-1111" },
+        { label: "อีเมล", value: "wichai@profinlab.co.th" },
+      ]);
+    });
+
+    it("the label stays exactly 'ยืนราคา' — the click-to-jump reads the row by it", () => {
+      const q = quote({ docDate: "2026-12-15", validDays: 30 });
+      const details = quotePaperParts(q).details;
+      expect(details.filter((r) => r.label === "ยืนราคา")).toHaveLength(1);
+      expect(quotePaperJump(q, details).details?.[details.findIndex((r) => r.label === "ยืนราคา")]).toBe("document");
+    });
+
+    it("the text fits the box on ONE line: no line break in it, and no longer than 'NNN วัน (ถึงวันที่ dd/mm/yyyy)' (the longest the box can make)", () => {
+      const longest = validity({ docDate: "2026-12-15", validDays: 999 });
+      expect(longest).not.toMatch(/[\r\n]/);
+      expect(longest.length).toBeLessThanOrEqual("999 วัน (ถึงวันที่ 31/12/2029)".length);
+    });
   });
 
   it("empty values say —: number, date, seller", () => {
@@ -130,16 +231,39 @@ describe("quotePaperParts — our block", () => {
     expect(seller.address.split("\n")).toHaveLength(2);
     expect(seller.address).not.toMatch(/\r/);
     expect(seller.branchCode).toBe("00000");
-    expect(seller.taxId).toBe("0-1255-69024-42-4");
+    expect(seller.taxId).toBe("0125569024424");
     expect(seller.phone).toBe("062-012-9895");
     expect(seller.email).toBe("sales@profinlab.co.th");
   });
 
-  it("the tax id, phone and e-mail are trimmed; blank ones stay empty", () => {
-    const { seller } = quotePaperParts(quote({ companyTaxId: " 0125569024424 ", companyPhone: " 062 ", companyEmail: "  x@y.co " }));
+  // The owner (2026-12-15): "0125569024424 เลขประจำตัวผู้เสียภาษีของบริษัทในใบเสนอราคาให้ใช้เลขนี้" — our tax id is ONE fixed number
+  // (COMPANY.taxId), whatever the quotation's own, now unused, `companyTaxId` holds — blank, spaced, or another number altogether.
+  it("our tax id is the fixed 0125569024424 — 13 digits, no dashes", () => {
+    expect(COMPANY.taxId).toBe("0125569024424");
+    expect(COMPANY.taxId).toMatch(/^\d{13}$/);
+  });
+
+  it.each([
+    ["the same number with blanks round it", " 0125569024424 "],
+    ["blank", ""],
+    ["only blanks", "   "],
+    ["a different number (an old quotation)", "0-1234-56789-01-2"],
+    ["a different number in 13 plain digits", "0105512345678"],
+  ])("the tax id is 0125569024424 whatever the quotation's own is: %s", (_name, companyTaxId) => {
+    expect(quotePaperParts(quote({ companyTaxId })).seller.taxId).toBe("0125569024424");
+  });
+
+  it("an old quotation with no companyTaxId key at all prints it too (the type says string, a saved one may not have it)", () => {
+    const old = quote();
+    delete (old as Partial<QuoteState>).companyTaxId;
+    expect(quotePaperParts(old).seller.taxId).toBe("0125569024424");
+  });
+
+  it("the phone and e-mail still come from the quotation, trimmed; blank ones stay empty", () => {
+    const { seller } = quotePaperParts(quote({ companyTaxId: "0-1234-56789-01-2", companyPhone: " 062 ", companyEmail: "  x@y.co " }));
     expect([seller.taxId, seller.phone, seller.email]).toEqual(["0125569024424", "062", "x@y.co"]);
     const none = quotePaperParts(quote({ companyTaxId: "", companyPhone: "  ", companyEmail: "" })).seller;
-    expect([none.taxId, none.phone, none.email]).toEqual(["", "", ""]);
+    expect([none.taxId, none.phone, none.email]).toEqual(["0125569024424", "", ""]);
   });
 
   it("never the English name", () => {
@@ -247,7 +371,7 @@ describe("quotePaperParts — the figures", () => {
       expect(figures.rows).toEqual([
         { key: "subtotal", label: "รวมเป็นเงิน", amountSatang: sat(t.afterLineDiscounts) },
         { key: "discount", label: "หักส่วนลด 7.5%", amountSatang: sat(t.discountValue) },
-        { key: "vat", label: "ภาษีมูลค่าเพิ่ม", amountSatang: sat(t.vat) },
+        { key: "vat", label: "ภาษีมูลค่าเพิ่ม 7%", amountSatang: sat(t.vat) },
         { key: "grand", label: "จำนวนเงินรวมทั้งสิ้น", amountSatang: sat(t.grandTotal) },
         { key: "payable", label: "ยอดจ่าย", amountSatang: sat(t.grandTotal) },
       ]);
@@ -340,9 +464,9 @@ describe("quotePaperParts — the figures", () => {
       }
     });
 
-    it("the labels that are left: รวมเป็นเงิน · หักส่วนลด … · ภาษีมูลค่าเพิ่ม · จำนวนเงินรวมทั้งสิ้น · ยอดจ่าย", () => {
+    it("the labels that are left: รวมเป็นเงิน · หักส่วนลด … · ภาษีมูลค่าเพิ่ม 7% · จำนวนเงินรวมทั้งสิ้น · ยอดจ่าย", () => {
       const { figures } = quotePaperParts(quote({ items: NICE_ITEMS, discount: 10, discountType: "percent" }));
-      expect(figures.rows.map((r) => r.label)).toEqual(["รวมเป็นเงิน", "หักส่วนลด 10%", "ภาษีมูลค่าเพิ่ม", "จำนวนเงินรวมทั้งสิ้น", "ยอดจ่าย"]);
+      expect(figures.rows.map((r) => r.label)).toEqual(["รวมเป็นเงิน", "หักส่วนลด 10%", "ภาษีมูลค่าเพิ่ม 7%", "จำนวนเงินรวมทั้งสิ้น", "ยอดจ่าย"]);
     });
 
     it("the totals still add up without the rows: the base less the discount, plus the VAT, is the total, which is what is payable", () => {
@@ -350,6 +474,46 @@ describe("quotePaperParts — the figures", () => {
       const amount = (key: string) => figures.rows.find((r) => r.key === key)!.amountSatang;
       expect(amount("subtotal") - amount("discount") + amount("vat")).toBe(amount("grand"));
       expect(amount("payable")).toBe(amount("grand"));
+    });
+  });
+
+  // The owner (2026-12-15), pointing at the VAT row of the quotation's totals: "ตรงนี้เพิ่มคำว่า "7%" ไปด้วย". The rate comes from the
+  // same VAT_RATE the arithmetic uses (quotePaperVatLabel.test.ts proves the label follows it); with VAT off no rate is charged.
+  describe("(b3) the VAT row names the rate", () => {
+    const vatRow = (q: QuoteState) => quotePaperParts(q).figures.rows.find((r) => r.key === "vat")!;
+
+    it("VAT on: 'ภาษีมูลค่าเพิ่ม 7%' — one space, no space before the %", () => {
+      const row = vatRow(quote({ items: NICE_ITEMS, vatEnabled: true }));
+      expect(row.label).toBe("ภาษีมูลค่าเพิ่ม 7%");
+      expect(row.label).toMatch(/^ภาษีมูลค่าเพิ่ม 7%$/);
+      // …and that is the rate the row's amount was worked out with: 7 % of 2,950.00 is 206.50.
+      expect(row.amountSatang).toBe(20_650);
+    });
+
+    it("VAT off: the plain 'ภาษีมูลค่าเพิ่ม' (no rate is charged), the row still there with 0.00", () => {
+      const row = vatRow(quote({ items: NICE_ITEMS, vatEnabled: false }));
+      expect(row.label).toBe("ภาษีมูลค่าเพิ่ม");
+      expect(row.amountSatang).toBe(0);
+    });
+
+    it("the rate is on the row with and without a bill discount; the other labels do not change", () => {
+      for (const over of [{ discount: 0 }, { discount: 10, discountType: "percent" as const }, { discount: 295, discountType: "amount" as const }]) {
+        const { figures } = quotePaperParts(quote({ items: NICE_ITEMS, ...over }));
+        expect(figures.rows.find((r) => r.key === "vat")!.label).toBe("ภาษีมูลค่าเพิ่ม 7%");
+        expect(figures.rows.find((r) => r.key === "grand")!.label).toBe("จำนวนเงินรวมทั้งสิ้น");
+        expect(figures.rows.find((r) => r.key === "payable")!.label).toBe("ยอดจ่าย");
+        expect(figures.rows.find((r) => r.key === "subtotal")!.label).toBe("รวมเป็นเงิน");
+      }
+    });
+
+    it("an OLD quotation (no totalsVersion) with VAT on says the rate too; with VAT off it does not", () => {
+      const old = (vatEnabled: boolean) => {
+        const q = quote({ items: NICE_ITEMS, vatEnabled });
+        delete q.totalsVersion;
+        return q;
+      };
+      expect(vatRow(old(true)).label).toBe("ภาษีมูลค่าเพิ่ม 7%");
+      expect(vatRow(old(false)).label).toBe("ภาษีมูลค่าเพิ่ม");
     });
   });
 

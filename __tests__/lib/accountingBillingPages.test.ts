@@ -22,6 +22,7 @@ import {
   paginateBillingPaper,
   type PaperPage,
 } from "@/app/lib/accounting/billingPages";
+import { RECEIPT_PAY } from "@/app/accounting/billing-notes/billingPaperStyle";
 
 const ROW = 41.67;
 /** The sample's geometry: the table starts 319.4 px under the sheet's top. */
@@ -43,7 +44,7 @@ describe("billingBodyLimits — the room under the heading", () => {
 
   // The receipt's paper (the owner's FlowAccount receipt sample, 2026-12-10) pins a payment row ABOVE the signatures on its closing sheet.
   it("another closing top (the receipt's payment row): the closing room ends the same gap above THAT, not above the signatures; the body's room is untouched", () => {
-    const payTop = 877.6;
+    const payTop = RECEIPT_PAY.topPx; // 866.93 since the owner's 2026-12-15 request (8 pt more between the block's two lines; it was 877.6)
     const limits = billingBodyLimits(319.4, payTop);
     expect(limits.closingLimit).toBeCloseTo(payTop - BILLING_SHEET.signGapPx - 319.4, 5);
     expect(limits.closingLimit).toBeLessThan(LIMITS.closingLimit);
@@ -54,8 +55,8 @@ describe("billingBodyLimits — the room under the heading", () => {
   });
 
   it("a closing room that is not wide enough for the note: the closing unit goes to a sheet of its own, with the payment row's gap respected", () => {
-    const tight = billingBodyLimits(319.4, 877.6);
-    // Under the signatures' closing room this paper fits; under the payment row's it does not: 24 + 6 × 41.67 + 207 = 481 and a 52 px note → 533 > 510.2.
+    const tight = billingBodyLimits(319.4, RECEIPT_PAY.topPx);
+    // Under the signatures' closing room this paper fits; under the payment row's it does not: 24 + 6 × 41.67 + 207 = 481 and a 52 px note → 533 > 499.5.
     const input = { tableHead: 24, units: rows(6), totals: 207, note: 52 };
     expect(paginateBillingPaper({ ...base, ...input })).toEqual([{ from: 0, to: 6, tableHead: true, totals: true, closing: true }]);
     expect(paginateBillingPaper({ ...tight, ...input })).toEqual([

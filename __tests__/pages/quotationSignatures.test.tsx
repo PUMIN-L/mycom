@@ -442,8 +442,8 @@ describe("the ผู้อนุมัติ picker", () => {
     expect(label).toBeDefined();
     expect(label.htmlFor).toBe("quote-approver");
     expect(approver().tagName).toBe("BUTTON");
-    // After the seller's own fields (the tax id is the last of them).
-    const taxId = field("เลขผู้เสียภาษี (บริษัทเรา)");
+    // After the seller's own fields (our tax id — now fixed, shown as text, the owner 2026-12-15 — is the last of them).
+    const taxId = screen.getByTestId("quote-company-tax-id");
     expect(taxId.compareDocumentPosition(approver()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(approver().closest("#quote-section-seller")).not.toBeNull();
   });
