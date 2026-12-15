@@ -68,10 +68,34 @@ export function retentionIdsHash(documentIds: string[]): string {
  * What the owner is told a document is: its type in Thai (as printed — a tax invoice says so) and its number — a customer
  * PO has the customer's own.
  */
-function documentName(d: RetentionDoc, isTaxInvoice: boolean): string {
+export function documentName(d: RetentionDoc, isTaxInvoice: boolean): string {
   if (d.docType === "SO") return `PO ลูกค้า ${d.customerPoNo}`.trim();
   const label = docTypeLabel(d.docType, isTaxInvoice);
   return d.docNo ? `${label} ${d.docNo}` : `${label} (ร่าง)`;
+}
+
+/**
+ * The value shown in the emails (this notice and the one after the delete, retentionDelete.ts): the INVOICES' alone, not
+ * voided. A set also holds its receipts, credit and debit notes, billing note and customer PO, which are the same money
+ * again — adding every document would show a 1,000 baht sale with its receipt as 2,000.
+ */
+export function invoiceValueSatang(sets: RetentionSet[]): number {
+  return sets.reduce((sum, s) => sum + s.documents.reduce((t, d) => t + (d.docType === "INV" && d.status !== "void" ? d.totalSatang : 0), 0), 0);
+}
+
+/** The columns of the emails' document table (this notice's and the delete summary's): the last one is a number. */
+export const EMAIL_TABLE_HEAD = ["ชุดที่", "เอกสาร", "วันที่", "ลูกค้า", "ยอดรวม"];
+
+/** One table row per document, set by set (numbered 1..N in the order given), at most `EMAIL_ROWS_MAX` of them. */
+export function emailDocumentRows(sets: RetentionSet[], taxInvoiceIds?: ReadonlySet<string>): EmailCell[][] {
+  const rows: EmailCell[][] = [];
+  for (const [i, set] of sets.entries()) {
+    for (const d of set.documents) {
+      if (rows.length >= EMAIL_ROWS_MAX) return rows;
+      rows.push([String(i + 1), documentName(d, taxInvoiceIds?.has(d.id) ?? false), formatDisplayDate(d.issueDate), d.buyerName, formatSatang(d.totalSatang)]);
+    }
+  }
+  return rows;
 }
 
 export interface RetentionNoticeEmailInput {
@@ -86,21 +110,9 @@ export interface RetentionNoticeEmailInput {
 /** The notice: when, how many, how much, and the documents (the first 100; the attached Excel has them all). */
 export function retentionNoticeEmail(input: RetentionNoticeEmailInput): { subject: string; html: string; text: string } {
   const documents = input.sets.reduce((sum, s) => sum + s.documents.length, 0);
-  // The value is the INVOICES' alone: a set also holds its receipts, credit and debit notes, billing note and customer PO,
-  // which are the same money again — adding every document would show a 1,000 baht sale with its receipt as 2,000.
-  const invoiceValue = input.sets.reduce(
-    (sum, s) => sum + s.documents.reduce((t, d) => t + (d.docType === "INV" && d.status !== "void" ? d.totalSatang : 0), 0),
-    0
-  );
+  const invoiceValue = invoiceValueSatang(input.sets);
   const day = formatDisplayDate(input.deleteOn);
-
-  const rows: EmailCell[][] = [];
-  input.sets.forEach((set, i) => {
-    for (const d of set.documents) {
-      if (rows.length >= EMAIL_ROWS_MAX) return;
-      rows.push([String(i + 1), documentName(d, input.taxInvoiceIds?.has(d.id) ?? false), formatDisplayDate(d.issueDate), d.buyerName, formatSatang(d.totalSatang)]);
-    }
-  });
+  const rows = emailDocumentRows(input.sets, input.taxInvoiceIds);
 
   const blocks: EmailBlock[] = [
     {
@@ -112,7 +124,7 @@ export function retentionNoticeEmail(input: RetentionNoticeEmailInput): { subjec
         ["มูลค่าใบแจ้งหนี้รวม (ไม่นับที่ยกเลิก)", `${formatSatang(invoiceValue)} บาท`],
       ],
     },
-    { kind: "table", title: "เอกสารที่จะถูกลบ", head: ["ชุดที่", "เอกสาร", "วันที่", "ลูกค้า", "ยอดรวม"], rows, alignRight: [4] },
+    { kind: "table", title: "เอกสารที่จะถูกลบ", head: EMAIL_TABLE_HEAD, rows, alignRight: [4] },
   ];
   if (documents > rows.length) blocks.push({ kind: "note", text: `และอีก ${documents - rows.length} ใบ — ดูทั้งหมดในไฟล์ Excel ที่แนบมา` });
   blocks.push({

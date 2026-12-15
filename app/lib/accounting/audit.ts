@@ -21,6 +21,11 @@ export type AuditAction =
   | "doc.update"
   | "doc.issue"
   | "doc.delete"
+  /**
+   * A document deleted by the nightly job because it was kept 6 years (retentionDelete.ts, Q7.3) — by the system, not a
+   * person, after the owner was told 30 days before. One line per document; the line is all that is left of it.
+   */
+  | "doc.retention.delete"
   | "doc.void"
   | "payment.create"
   | "payment.update"

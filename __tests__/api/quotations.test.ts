@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { NextRequest } from 'next/server';
 import { GET as listGET, POST as savePOST } from '@/app/api/quotations/route';
 import { GET as docnosGET } from '@/app/api/quotations/docnos/route';
-import { GET as cleanupGET } from '@/app/api/quotations/cleanup/route';
+import { GET as cleanupGET, maxDuration as cleanupMaxDuration } from '@/app/api/quotations/cleanup/route';
 
 // Quotation persistence layer — fully mocked so no DB/Cloudinary is touched.
 // DocNoConflictError is a real class in the mock so the route's `instanceof`
@@ -48,6 +48,11 @@ import { purgeExpiredLoginFailures } from '@/app/lib/loginThrottle';
 // __tests__/lib/accountingRetentionNotice.test.ts; here only how the nightly route runs it.
 vi.mock('@/app/lib/accounting/retentionNotice', () => ({ sendRetentionNotices: vi.fn() }));
 import { sendRetentionNotices } from '@/app/lib/accounting/retentionNotice';
+
+// The 6-year delete itself (Q7.3). What it reads, checks and deletes is asserted in
+// __tests__/lib/accountingRetentionDelete.test.ts; here only how the nightly route runs it.
+vi.mock('@/app/lib/accounting/retentionDelete', () => ({ runRetentionDeletes: vi.fn() }));
+import { runRetentionDeletes } from '@/app/lib/accounting/retentionDelete';
 
 // Drive the REAL requireAuth/withRoute by controlling getSession (null = anon).
 vi.mock('@/app/lib/session', () => ({ getSession: vi.fn() }));
@@ -445,11 +450,16 @@ describe('Quotations API', () => {
         headers: authHeader ? { authorization: authHeader } : {},
       });
 
+    // Nothing to delete tonight: the result of a run that found no set the owner had been told about.
+    const NO_DELETES = { deletedSets: 0, deletedDocs: 0, machinesKept: 0, waiting: 0, skipped: [], failed: 0, more: false };
+
     const ORIGINAL = process.env.CRON_SECRET;
     beforeEach(() => {
       process.env.CRON_SECRET = 'cron-test-secret';
       vi.mocked(sendRetentionNotices).mockReset();
       vi.mocked(sendRetentionNotices).mockResolvedValue({ status: 'none', sets: 0, documents: 0, deleteOn: null });
+      vi.mocked(runRetentionDeletes).mockReset();
+      vi.mocked(runRetentionDeletes).mockResolvedValue(NO_DELETES);
     });
     afterEach(() => {
       if (ORIGINAL === undefined) delete process.env.CRON_SECRET;
@@ -525,7 +535,7 @@ describe('Quotations API', () => {
       }
     });
 
-    it('purges quotations but this job deletes NO accounting document (billingDeleted stays 0 — the delete itself is a later step)', async () => {
+    it('purges quotations; on a night with nothing for the 6-year delete to do, billingDeleted is 0 and the delete says ok', async () => {
       vi.mocked(purgeExpiredQuotations).mockResolvedValue(3);
       vi.mocked(purgeExpiredAlertSnoozes).mockResolvedValue(2);
       vi.mocked(purgeExpiredPurchaseOrders).mockResolvedValue(0);
@@ -535,6 +545,7 @@ describe('Quotations API', () => {
       expect(await res.json()).toEqual({
         ok: true, deleted: 3, billingDeleted: 0, docNosPurged: 0, snoozesPurged: 2, posPurged: 0,
         loginFailuresPurged: 4, retentionNotice: 'none', retentionSets: 0, retentionDocs: 0,
+        retentionDelete: 'ok', retentionDeletedSets: 0, retentionWaiting: 0, retentionMore: false,
       });
       // Retention widened 30 -> 730 days (2 years): this business's sales cycle
       // runs for months, so the old window purged quotations right when the
@@ -676,6 +687,7 @@ describe('Quotations API', () => {
         expect(await res.json()).toEqual({
           ok: true, deleted: 3, billingDeleted: 0, docNosPurged: 0, snoozesPurged: 2, posPurged: 0,
           loginFailuresPurged: 4, retentionNotice: 'failed', retentionSets: 0, retentionDocs: 0,
+          retentionDelete: 'ok', retentionDeletedSets: 0, retentionWaiting: 0, retentionMore: false,
         });
         expect(errors.mock.calls.some((c) => String(c[0]) === '[cron:quotations-cleanup] retention notice FAILED' && c[1] instanceof Error)).toBe(true);
         // The run itself did not fail, so there is no "FAILED" line for the whole run.
@@ -689,7 +701,7 @@ describe('Quotations API', () => {
       }
     });
 
-    it('does not run the notice for an unauthorised caller, or when the secret is not configured', async () => {
+    it('does not run the notice (or the delete) for an unauthorised caller, or when the secret is not configured', async () => {
       expect((await cleanupGET(cleanupReq())).status).toBe(401);
       expect((await cleanupGET(cleanupReq('Bearer wrong-secret'))).status).toBe(401);
       const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -700,9 +712,10 @@ describe('Quotations API', () => {
         spy.mockRestore();
       }
       expect(sendRetentionNotices).not.toHaveBeenCalled();
+      expect(runRetentionDeletes).not.toHaveBeenCalled();
     });
 
-    it('an earlier purge that fails still fails the run, and the notice is not tried', async () => {
+    it('an earlier purge that fails still fails the run, and neither the notice nor the delete is tried', async () => {
       vi.mocked(purgeExpiredQuotations).mockRejectedValueOnce(new Error('db down'));
       const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
       try {
@@ -711,6 +724,97 @@ describe('Quotations API', () => {
         spy.mockRestore();
       }
       expect(sendRetentionNotices).not.toHaveBeenCalled();
+      expect(runRetentionDeletes).not.toHaveBeenCalled();
+    });
+
+    // ── The 6-year delete (Q7.3) ──
+    it('exports maxDuration = 60, so the delete\'s 25-second budget fits inside the run', () => {
+      expect(cleanupMaxDuration).toBe(60);
+    });
+
+    it('runs the 6-year delete AFTER the notice, with no argument; reports it in the JSON and on the success line; billingDeleted is the documents deleted', async () => {
+      const order: string[] = [];
+      const ran = (name: string) => async () => {
+        order.push(name);
+        return 0;
+      };
+      vi.mocked(purgeExpiredQuotations).mockImplementation(ran('quotations'));
+      vi.mocked(purgeExpiredAlertSnoozes).mockImplementation(ran('snoozes'));
+      vi.mocked(purgeExpiredPurchaseOrders).mockImplementation(ran('pos'));
+      vi.mocked(purgeExpiredLoginFailures).mockImplementation(ran('logins'));
+      vi.mocked(sendRetentionNotices).mockImplementation(async () => {
+        order.push('notice');
+        return { status: 'sent', sets: 2, documents: 5, deleteOn: '2033-01-01' };
+      });
+      vi.mocked(runRetentionDeletes).mockImplementation(async () => {
+        order.push('delete');
+        return { deletedSets: 3, deletedDocs: 7, machinesKept: 1, waiting: 4, skipped: [{ key: 'a1', reason: 'changed' }], failed: 1, more: true };
+      });
+      const spy = vi.spyOn(console, 'log').mockImplementation(() => {});
+      try {
+        const res = await cleanupGET(cleanupReq('Bearer cron-test-secret'));
+        expect(res.status).toBe(200);
+        expect(order).toEqual(['quotations', 'snoozes', 'pos', 'logins', 'notice', 'delete']);
+        expect(await res.json()).toMatchObject({
+          ok: true, billingDeleted: 7, retentionNotice: 'sent', retentionSets: 2, retentionDocs: 5,
+          retentionDelete: 'ok', retentionDeletedSets: 3, retentionWaiting: 4, retentionMore: true,
+        });
+        expect(runRetentionDeletes).toHaveBeenCalledTimes(1);
+        // No argument: "today" and the limits are the delete's own (Bangkok's day, 100 sets, 25 s).
+        expect(runRetentionDeletes).toHaveBeenCalledWith();
+        const line = String(spy.mock.calls.at(-1)![0]);
+        expect(line).toContain('[cron:quotations-cleanup] ok');
+        expect(line).toContain('billingDeleted=7');
+        expect(line).toContain('retentionDelete=ok retentionDeletedSets=3 retentionWaiting=4 retentionMore=true');
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it('a delete that throws is logged and does NOT fail the run: still 200, retentionDelete "failed", nothing counted as deleted', async () => {
+      vi.mocked(purgeExpiredQuotations).mockResolvedValue(3);
+      vi.mocked(purgeExpiredAlertSnoozes).mockResolvedValue(2);
+      vi.mocked(purgeExpiredPurchaseOrders).mockResolvedValue(0);
+      vi.mocked(purgeExpiredLoginFailures).mockResolvedValue(4);
+      vi.mocked(runRetentionDeletes).mockRejectedValue(new Error('db down'));
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const logs = vi.spyOn(console, 'log').mockImplementation(() => {});
+      try {
+        const res = await cleanupGET(cleanupReq('Bearer cron-test-secret'));
+        expect(res.status).toBe(200);
+        expect(await res.json()).toEqual({
+          ok: true, deleted: 3, billingDeleted: 0, docNosPurged: 0, snoozesPurged: 2, posPurged: 0,
+          loginFailuresPurged: 4, retentionNotice: 'none', retentionSets: 0, retentionDocs: 0,
+          retentionDelete: 'failed', retentionDeletedSets: 0, retentionWaiting: 0, retentionMore: false,
+        });
+        expect(errors.mock.calls.some((c) => String(c[0]) === '[cron:quotations-cleanup] retention delete FAILED' && c[1] instanceof Error)).toBe(true);
+        expect(errors.mock.calls.some((c) => String(c[0]) === '[cron:quotations-cleanup] FAILED')).toBe(false);
+        const line = String(logs.mock.calls.at(-1)![0]);
+        expect(line).toContain('[cron:quotations-cleanup] ok');
+        expect(line).toContain('retentionDelete=failed');
+      } finally {
+        errors.mockRestore();
+        logs.mockRestore();
+      }
+    });
+
+    it('a notice that throws does not stop the delete (it only deletes sets already told about), and a delete that throws does not undo the notice', async () => {
+      vi.mocked(sendRetentionNotices).mockRejectedValue(new Error('smtp down'));
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        const res = await cleanupGET(cleanupReq('Bearer cron-test-secret'));
+        expect(res.status).toBe(200);
+        expect(await res.json()).toMatchObject({ retentionNotice: 'failed', retentionDelete: 'ok' });
+        expect(runRetentionDeletes).toHaveBeenCalledTimes(1);
+
+        vi.mocked(sendRetentionNotices).mockResolvedValue({ status: 'sent', sets: 1, documents: 2, deleteOn: '2033-01-01' });
+        vi.mocked(runRetentionDeletes).mockRejectedValue(new Error('db down'));
+        const again = await cleanupGET(cleanupReq('Bearer cron-test-secret'));
+        expect(again.status).toBe(200);
+        expect(await again.json()).toMatchObject({ retentionNotice: 'sent', retentionSets: 1, retentionDocs: 2, retentionDelete: 'failed' });
+      } finally {
+        errors.mockRestore();
+      }
     });
   });
 });

@@ -6,6 +6,7 @@ import { purgeExpiredPurchaseOrders } from "../../../lib/poStore";
 import { purgeExpiredLoginFailures } from "../../../lib/loginThrottle";
 import { QUOTATION_RETENTION_DAYS } from "../../../lib/quotationRetention";
 import { sendRetentionNotices, type RetentionNoticeResult } from "../../../lib/accounting/retentionNotice";
+import { runRetentionDeletes } from "../../../lib/accounting/retentionDelete";
 
 // GET /api/quotations/cleanup — invoked daily by Vercel Cron (see vercel.json)
 // to delete quotations past their retention window (RETENTION_DAYS below) plus
@@ -19,6 +20,9 @@ import { sendRetentionNotices, type RetentionNoticeResult } from "../../../lib/a
 // admin-only `warnings`.
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+// The 6-year delete (Q7.3) is up to 100 transactions after the purges and the notice; it starts no new set after 25 seconds
+// (DELETE_TIME_BUDGET_MS), so the run — and the e-mail after it — fits inside this.
+export const maxDuration = 60;
 
 // 2 years. This business's sales cycle runs for months to years, so the old
 // 30-day window purged the quotation right about when the customer decided to
@@ -74,11 +78,13 @@ export const GET = withRoute(
       // quotation drafts. The owner's decision of 2026-12-14 replaced "never
       // auto-deleted": they are kept 6 years and then deleted, 30 days after
       // the owner is told — this job sends that 30-day notice (Q7.2, see
-      // sendRetentionNotices below) and the deletion itself comes in Q7.3.
-      // `billingDeleted` stays 0 until then: nothing here deletes one yet.
-      // It is kept in the response shape for compatibility with anything
-      // parsing this cron's JSON output.
-      const billingDeleted = 0;
+      // sendRetentionNotices below) and then does the deletion (Q7.3, see
+      // runRetentionDeletes below).
+      // `billingDeleted` is how many accounting DOCUMENTS that delete removed
+      // tonight (0 until it has run, and when it fails). It keeps its old name
+      // in the response shape for compatibility with anything parsing this
+      // cron's JSON output.
+      let billingDeleted = 0;
       const docNosPurged = 0; // Legacy: docNos are no longer purged to preserve conversion rate analytics.
       // Expired alert snoozes. A snoozed alert whose snooze has run out is
       // already being shown again by every query in crmStore — the row is dead
@@ -120,9 +126,30 @@ export const GET = withRoute(
       } catch (err) {
         console.error("[cron:quotations-cleanup] retention notice FAILED", err);
       }
+      // The 6-year delete (Q7.3): only the sets the owner was told about (this
+      // exact set, 30 or more days ago) and that are still exactly that set and
+      // still due, each in its own transaction. Its OWN try/catch for the same
+      // reason as the notice above — and it runs even when the notice failed,
+      // because it never deletes a set without a notice already on record. A
+      // failure here can only leave documents for tomorrow; it must not turn
+      // the quotation purges (already done) into a FAILED run.
+      let retentionDelete: "ok" | "failed" = "failed";
+      let retentionDeletedSets = 0;
+      let retentionWaiting = 0;
+      let retentionMore = false;
+      try {
+        const removed = await runRetentionDeletes();
+        retentionDelete = "ok";
+        billingDeleted = removed.deletedDocs;
+        retentionDeletedSets = removed.deletedSets;
+        retentionWaiting = removed.waiting;
+        retentionMore = removed.more;
+      } catch (err) {
+        console.error("[cron:quotations-cleanup] retention delete FAILED", err);
+      }
       // Structured success line so a MISSING nightly run is detectable in logs.
       console.log(
-        `[cron:quotations-cleanup] ok deleted=${deleted} billingDeleted=${billingDeleted} docNosPurged=${docNosPurged} snoozesPurged=${snoozesPurged} posPurged=${posPurged} loginFailuresPurged=${loginFailuresPurged} retentionNotice=${retentionNotice} retentionSets=${retentionSets} retentionDocs=${retentionDocs}`
+        `[cron:quotations-cleanup] ok deleted=${deleted} billingDeleted=${billingDeleted} docNosPurged=${docNosPurged} snoozesPurged=${snoozesPurged} posPurged=${posPurged} loginFailuresPurged=${loginFailuresPurged} retentionNotice=${retentionNotice} retentionSets=${retentionSets} retentionDocs=${retentionDocs} retentionDelete=${retentionDelete} retentionDeletedSets=${retentionDeletedSets} retentionWaiting=${retentionWaiting} retentionMore=${retentionMore}`
       );
       return NextResponse.json({
         ok: true,
@@ -135,6 +162,10 @@ export const GET = withRoute(
         retentionNotice,
         retentionSets,
         retentionDocs,
+        retentionDelete,
+        retentionDeletedSets,
+        retentionWaiting,
+        retentionMore,
       });
     } catch (err) {
       // Log then rethrow so withRoute returns 500 → Vercel marks the cron run

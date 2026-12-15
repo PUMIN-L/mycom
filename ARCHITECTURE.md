@@ -1600,7 +1600,8 @@ quotations past `RETENTION_DAYS` **and expired `alert_snoozes` rows**
 (`purgeExpiredAlertSnoozes` in `crmStore.ts`, `snoozesPurged` in the log line),
 plus login lockout rows whose window has ended (`purgeExpiredLoginFailures`,
 `loginFailuresPurged` — §10), and — since Q7.2 — sends the owner the 30-day notice before
-accounting documents are deleted (`sendRetentionNotices`, its own `try/catch`; §8g Q7).
+accounting documents are deleted (`sendRetentionNotices`, its own `try/catch`), and — since Q7.3 — deletes the sets that
+notice announced 30 days earlier (`runRetentionDeletes`, its own `try/catch`; §8g Q7).
 That purge is one day conservative on purpose — it deletes with `<` against
 today's Bangkok date, a strict subset of the `snoozeUntil <= today` the alert
 queries already treat as spent, so no alert can reappear early because of it.
@@ -2384,10 +2385,11 @@ see "The old /billing is removed" below). Files:
         window alone, fetch mocked), `accountingBulkDeletePages.test.tsx` (each of the six pages, and the invoices page's whole flow).
   - **Keeping accounting documents 6 years, then deleting them (Q7, the owner 2026-12-14: "เอกสารบัญชีทั้งหมด: ใบแจ้งหนี้/ใบกำกับภาษี,
     ใบเสร็จ, ใบวางบิล, ใบลดหนี้, ใบเพิ่มหนี้ เก็บไว้แค่ 6 ปีแล้วลบอัตโนมัติ").** Four steps: **7.1 the rules (done)**,
-    **7.2 the 30-day notice — an email with an Excel list to the owner (done — "Step 7.2" below)**, 7.3 the delete itself, 7.4 a
-    settings card (next date, Excel download, a pause switch). **Steps 7.1 and 7.2 delete nothing.** Step 7.1 emailed nothing and
-    had no route, no screen and no schema change; step 7.2 emails the notice from the nightly job (schema v66) and still has no
-    screen and no pause switch.
+    **7.2 the 30-day notice — an email with an Excel list to the owner (done — "Step 7.2" below)**, **7.3 the delete itself (done —
+    "Step 7.3" below)**, 7.4 a settings card (next date, Excel download, a pause switch). **Steps 7.1 and 7.2 delete nothing; step
+    7.3 is the one that does.** Step 7.1 emailed nothing and had no route, no screen and no schema change; step 7.2 emails the
+    notice from the nightly job (schema v66); step 7.3 makes the nightly job delete (no schema change). There is still no screen and
+    no pause switch (step 7.4).
     - **The owner's three answers.** (1) The 6 years count from the END of the document's year: everything dated in 2026 is due
       on **1 January 2033**. (2) Linked documents are ONE SET and go together, and only when EVERY document in the set is past
       its 6 years. (3) The notice email is 30 days before each deletion (step 7.2).
@@ -2422,10 +2424,10 @@ see "The old /billing is removed" below). Files:
       string → number; a null or empty link, or an empty `docNo`, → null) and calls `buildRetentionSets`. No transaction, no
       lock, no write.
     - **The nightly job no longer says accounting documents are never auto-deleted** —
-      [`app/api/quotations/cleanup/route.ts`](./app/api/quotations/cleanup/route.ts): the comment on `billingDeleted = 0` now
-      records the owner's decision of 2026-12-14 (kept 6 years, then deleted, 30 days after the owner is told), says this job sends
-      the notice (step 7.2) and that the deletion itself comes in step 7.3. `billingDeleted` stays 0 — and in the JSON for
-      compatibility — until 7.3 makes the job delete.
+      [`app/api/quotations/cleanup/route.ts`](./app/api/quotations/cleanup/route.ts): the comment on `billingDeleted` records the
+      owner's decision of 2026-12-14 (kept 6 years, then deleted, 30 days after the owner is told), says this job sends the notice
+      (step 7.2) and does the deletion (step 7.3). `billingDeleted` keeps its name in the JSON for compatibility and is now the
+      number of accounting documents that night's delete removed (it was always 0 before 7.3).
     - Tests: `__tests__/lib/accountingRetentionRules.test.ts` (the rules, pure), `__tests__/lib/accountingRetention.test.ts` (the
       reading, `query` mocked).
     - **Step 7.2, the notice (the owner: "30 วันก่อนลบ ส่งอีเมลมาที่เรา พร้อมไฟล์ Excel รายการที่จะลบ") — deletes NOTHING; schema v66.**
@@ -2495,11 +2497,83 @@ see "The old /billing is removed" below). Files:
       - **The nightly job** — after the existing purges, in its OWN `try/catch`: a notice that throws is logged
         (`[cron:quotations-cleanup] retention notice FAILED`) and the run still answers 200 — it must not fail the other cleanups, and it
         can only delay a deletion. The JSON and the `ok` log line gained `retentionNotice` (`none` / `sent` / `mail-off` / `already`,
-        or `failed`), `retentionSets` and `retentionDocs`. The auth logic is untouched.
+        or `failed`), `retentionSets` and `retentionDocs`. The auth logic is untouched. Step 7.3's delete runs right after it
+        ("Step 7.3" below), and a notice that failed does not stop it.
       - Tests: `__tests__/lib/accountingRetentionSheets.test.ts` (the sheets, pure), `accountingRetentionNotice.test.ts` (the notice
         and the email — `db`, `mailer`, `xlsxServer` and `retention` mocked; the transaction really keeps or drops what was
         written), `xlsxServer.test.ts` (the REAL `xlsx`: built, read back), the `sendSystemHtmlEmail` cases in `mailer.test.ts`,
         the v66 cases in `db.test.ts`, and the retention cases of the cleanup route in `__tests__/api/quotations.test.ts`.
+    - **Step 7.3, the delete itself (the owner: "เก็บไว้แค่ 6 ปีแล้วลบอัตโนมัติ") — DELETES FINANCIAL RECORDS FOR GOOD; no schema change.**
+      Every night, right after the notice, the cleanup job calls `runRetentionDeletes(today?, opts?)`
+      ([`retentionDelete.ts`](./app/lib/accounting/retentionDelete.ts), `server-only`). Every rule below keeps when in doubt.
+      - **Which sets may go** (decided OUTSIDE any transaction). `setsDueBy(loadRetentionSets(), today)` — due ON OR BEFORE today
+        (not the notice's 30-day horizon); then the notices are read (`SELECT id, idsHash, documentIds, deleteOn, noticedAt FROM
+        acc_retention_notices WHERE idsHash IN (…) AND deletedAt IS NULL`, lists of at most 500). A set is deletable only when ALL
+        hold: a notice row has the set's hash (`retentionIdsHash`), that row's `documentIds` is EXACTLY
+        `JSON.stringify(set.documentIds)`, it is unused (`deletedAt IS NULL`), and its `deleteOn` is a real date that is `<= today`
+        (an empty or broken `deleteOn` never lets a set go — as text it would sort before every day). Every other DUE set is
+        `waiting` (it will be, or already was, told by 7.2; a set that changed since its notice has another hash, so no notice, so it
+        waits for a new one). A set that is not due yet is not looked at and not counted.
+      - **One transaction per set** (`withTransaction`, so one bad set cannot undo another), in this order. (a) **Lock the members** —
+        `SELECT <the RetentionDoc columns + isTaxInvoice> FROM acc_documents WHERE id IN (…) ORDER BY id FOR UPDATE`; a member that
+        is gone → skip `changed`, nothing written. (b) **Re-check under the lock** that the set is still EXACTLY what the owner was
+        told and still due. The neighbourhood is read in the same transaction — documents pointing at a member
+        (`relatedDocId` / `salesOrderId`), documents a member points at, documents sharing a member's `salesRecordId`,
+        `acc_payments` naming a member in any of its three columns, `acc_billing_items` of a member, `acc_commission_payouts` of a
+        member, and the documents those rows name — and 7.1's `buildRetentionSets` is run on it (the rules are not copied).
+        **These reads are LOCKING reads (`FOR UPDATE`), one indexed column per statement** (`relatedDocId`, `salesOrderId`,
+        `documentId`, `receiptId`, `billingNoteId` of payments, `billingNoteId` and `invoiceId` of billing items — each read in its
+        own query and kept once by its row `id` —, the payouts' `salesOrderId`, and the named documents by primary key). Why: on
+        TiDB (pessimistic transactions) a plain SELECT reads the snapshot of the transaction's START, so a payment, receipt or
+        credit note committed while the lock on the members was being waited for (the payment code locks the invoice first, so it
+        wins and we wait) would be invisible — the set would look unchanged and be deleted, our DELETEs reading the latest rows,
+        leaving the new receipt orphaned. A locking read returns the latest committed rows on TiDB and MySQL alike; one column per
+        statement because an OR over two columns can fall back to a full scan, which on MySQL locks every row it scans. **The one
+        PLAIN read left is the documents sharing a member's `salesRecordId`** (`acc_documents.salesRecordId` has no index, so
+        FOR UPDATE would lock the whole table): acceptable because a document that joins a member's sale is made with a
+        `relatedDocId` / `salesOrderId` link to that member (a credit or debit note gets a sale of its own, not the invoice's),
+        which the locking reads already catch. The set
+        that holds the notice's key must have the notice's `documentIds` (else skip `changed`: a credit note, a payment, a billing
+        item or a shared sale joined it, or a link moved) and must still be `isDueOn(today)` (else skip `not-due`: e.g. a payment
+        dated later appeared). A skip writes NOTHING: the transaction commits empty and the result lists `{ key, reason }`. A
+        neighbour's own neighbours are not read — one neighbour already makes the set different. (c) **Delete**, every IN list
+        chunked ≤ 500, children first: the sales of the members' non-empty `salesRecordId`s — `UPDATE customer_equipments SET
+        salesRecordId = ''` (the machines are KEPT, only unlinked; the rows changed are `machinesKept`), then `DELETE` from
+        `sales_record_items`, `sale_cost_items`, `sales_records` — then `UPDATE sales_records SET dealId = NULL WHERE dealId IN
+        (members)`, `DELETE acc_payments` (`documentId`, `receiptId` or `billingNoteId` a member — live and voided alike),
+        `acc_billing_items`, `acc_plan_items`, `acc_commission_payouts`, `acc_document_lines`, `acc_documents`; then ONE audit line per
+        document (`writeAudit`, the new action `doc.retention.delete`, `userId` "system", `username` "ระบบ (ลบอัตโนมัติ ครบ 6 ปี)", the
+        document's id and number — a customer PO's own number — cut to the column's 60, and `detail` "ลบอัตโนมัติ (เก็บครบ 6 ปี) ·
+        <type and number> · <buyer, cut to 150> · <total> บาท · แจ้งเจ้าของล่วงหน้าเมื่อ <the notice's day>"); and last `UPDATE
+        acc_retention_notices SET deletedAt = ? WHERE id = ? AND deletedAt IS NULL`, which must change exactly ONE row — otherwise it
+        throws and the whole set rolls back (another run did it). **Kept:** the machines, the audit log (nothing in it is ever
+        deleted), and the document numbers (`releaseDocNoIfLatest` is NOT called — these are years-old numbers). The body keeps
+        nothing outside itself — `withTransaction` may run it again after a transient error — so what it found goes out through its
+        return value.
+      - **The nightly limits.** At most `DELETE_SETS_PER_NIGHT` = 100 sets are STARTED a night (a skipped or failed one counts), and no
+        new set starts once `now() - start >= DELETE_TIME_BUDGET_MS` = 25 s (`opts.maxSets`, `opts.timeBudgetMs`, `opts.now` are for
+        tests): the sets left are `more: true` and go the next nights. A set whose transaction throws is logged (`[retention] delete
+        FAILED`, its key, the error), counted in `failed` and tried again tomorrow; the next set still runs. The result is `{
+        deletedSets, deletedDocs, machinesKept, waiting, skipped[], failed, more }`. It throws only when the sets or the notices
+        cannot be READ (nothing is deleted then).
+      - **The summary e-mail.** If anything was deleted and mail is set up, ONE e-mail goes to `PASSWORD_OTP_EMAIL` (no attachment) AFTER
+        the deletes are committed, in its own `try/catch` — a failure is only logged (`[retention] delete summary e-mail FAILED`) and
+        the result still reports the deletes. `retentionDeletedEmail({ sets, at, more, taxInvoiceIds? })` (the sets are those deleted,
+        from the LOCKED rows) through `renderEmail`: subject `[ลบแล้ว] เอกสารบัญชีครบ 6 ปี <docs> ใบ (<sets> ชุด)`, title "ลบเอกสารบัญชีที่เก็บครบ 6
+        ปีแล้ว", an intro (deleted automatically as announced 30 days earlier, the Excel copy is in that earlier e-mail, machines are
+        kept), the facts (ลบเมื่อ in Bangkok time, จำนวนชุด, จำนวนเอกสาร and the invoices-only value of 7.2), the table of at most
+        `EMAIL_ROWS_MAX` documents then "และอีก N ใบ", and — when `more` — "ยังมีเอกสารที่ครบกำหนดเหลืออยู่ ระบบจะลบต่อในคืนถัดไป". No warning.
+        To share the wording with 7.2, `retentionNotice.ts` now exports `documentName`, `invoiceValueSatang`, `EMAIL_TABLE_HEAD` and
+        `emailDocumentRows` (the notice e-mail uses them too; its output is unchanged).
+      - **The nightly job** — `runRetentionDeletes()` runs right after `sendRetentionNotices` in its OWN `try/catch`
+        (`[cron:quotations-cleanup] retention delete FAILED`; the run still answers 200 — it must not turn the purges already done into
+        a FAILED run — and since it only ever deletes a set that has a notice on record, it runs even when tonight's notice failed).
+        `billingDeleted` is now the documents deleted (`deletedDocs`; 0 when it failed). The JSON and the `ok` log line gained
+        `retentionDelete` (`ok` / `failed`), `retentionDeletedSets`, `retentionWaiting` and `retentionMore`. The route exports
+        `maxDuration = 60` so the 25-second budget fits inside the function's limit. The auth logic is untouched.
+      - Tests: `__tests__/lib/accountingRetentionDelete.test.ts` (a small fake world — documents, payments, billing items, payouts and
+        notices — behind the mocked `db`, with the real rules and hash; every statement of a transaction is recorded and a transaction
+        that throws is "rolled back") and the delete cases of the cleanup route in `__tests__/api/quotations.test.ts`.
   - **Printing** is the browser's: the paper ([`InvoicePaper.tsx`](./app/accounting/invoices/InvoicePaper.tsx))
     hides the rest of the page in print; "Save as PDF" makes the file. Nothing is
     stored. **The invoice paper is the owner's FlowAccount invoice sample
