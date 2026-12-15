@@ -34,6 +34,12 @@ export const LABEL = "block text-xs font-semibold text-gray-600 mb-1";
 export const REQUIRED_STAR = "after:ml-0.5 after:text-red-500 after:content-['*']";
 /** A line of small print under or beside a field. */
 export const HINT = "text-xs text-gray-500";
+/** A box (or card) that still lacks something once the admin has been sent back to it — กลับไปแก้, or a
+ *  problem picked in the summary bar's list. The red the duplicate number already wears, with `!` on the
+ *  border so it wins over a box's own grey one (INPUT, PICKER, DATE_INPUT, SUBCARD, SECTION). */
+export const PROBLEM_BOX = "!border-red-400 ring-1 ring-red-300";
+/** The short red line under such a box, saying what is wrong. */
+export const PROBLEM_TEXT = "mt-1 text-xs font-semibold text-red-600";
 
 // ── fields ──────────────────────────────────────────────────────────────────
 /** Every text box and text area: 38 px at one line, the same border and radius. */

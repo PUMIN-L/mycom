@@ -80,12 +80,19 @@ const COMPANIES = [
     id: "k1", name: "บริษัท เอ จำกัด", addressNo: "99", moo: "", soi: "", road: "สุขุมวิท",
     subDistrict: "คลองเตย", district: "คลองเตย", province: "กรุงเทพมหานคร", postalCode: "10110", phone: "02-111-2222",
   },
+  // Two contacts below: picking it makes the page ask which one (a company with exactly one has that contact filled in).
+  {
+    id: "k2", name: "บริษัท บี จำกัด", addressNo: "5", moo: "", soi: "", road: "มิตรภาพ",
+    subDistrict: "ในเมือง", district: "เมือง", province: "ขอนแก่น", postalCode: "40000", phone: "043-222-3333",
+  },
 ];
 const ADDRESS_K1 = "99 ถ.สุขุมวิท ต.คลองเตย อ.คลองเตย จ.กรุงเทพมหานคร 10110";
 const CUSTOMERS = [
   { id: "c1", name: "คุณสมชาย ใจดี", companyId: "k1", companyName: "บริษัท เอ จำกัด", phone: "081-234-5678", email: "" },
   // A person with no company at all.
   { id: "c3", name: "คุณอิสระ", companyId: "", companyName: "", phone: "090-000-0000", email: "" },
+  { id: "c4", name: "คุณสมหญิง รักงาน", companyId: "k2", companyName: "บริษัท บี จำกัด", phone: "089-999-0000", email: "" },
+  { id: "c5", name: "คุณกานดา แสนดี", companyId: "k2", companyName: "บริษัท บี จำกัด", phone: "", email: "" },
 ];
 
 /** What happened, in order — "post" for a save, "print" for window.print(). */
@@ -366,16 +373,16 @@ describe("the pop-up's buttons", () => {
     expect(document.activeElement).toBe(field("ชื่อผู้ติดต่อ"));
   });
 
-  it("ไปกรอก also works from the customer CARD (a company picked, no contact): the five fields come back and the contact's box has the cursor", async () => {
+  it("ไปกรอก also works from the customer CARD (a company with two contacts picked, none chosen yet): the five fields come back and the contact's box has the cursor", async () => {
     await openNew();
-    await pickCompany("บริษัท เอ จำกัด");
+    await pickCompany("บริษัท บี จำกัด");
     expect(card()).toBeInTheDocument();
     fireEvent.click(saveButton());
     expect(listed(screen.getByRole("alertdialog"))).toEqual([CONTACT_LINE]);
     fireEvent.click(screen.getByRole("button", { name: "ไปกรอก" }));
     expect(screen.queryByTestId("customer-card")).toBeNull();
     expect(document.activeElement).toBe(field("ชื่อผู้ติดต่อ"));
-    expect(field("บริษัทลูกค้า").value).toBe("บริษัท เอ จำกัด");
+    expect(field("บริษัทลูกค้า").value).toBe("บริษัท บี จำกัด");
   });
 
   it("a contact picked who has no company: from the card the pop-up says the company, and ไปกรอก reaches its box", async () => {

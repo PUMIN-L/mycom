@@ -57,6 +57,8 @@ import {
   NAV_BUTTON,
   PICKER,
   PRIMARY_BUTTON,
+  PROBLEM_BOX,
+  PROBLEM_TEXT,
   REQUIRED_STAR,
   SECONDARY_BUTTON,
   SECTION,
@@ -72,6 +74,7 @@ import {
   SUBHEADING,
 } from "./formStyles";
 import { partyOptions, parsePartyValue } from "./partyOptions";
+import { CONTACT_TYPED_OWN, contactFields, contactsOfCompany } from "./companyContacts";
 import { blankItemFields, isUntouchedItem } from "./untouchedItem";
 import { PRESET_CONDITIONS, presetChoices } from "./conditionPresets";
 import { useConditionHistory } from "./useConditionHistory";
@@ -450,6 +453,14 @@ function draftTimeLabel(iso: string): string {
  *  scroll, and a quotation of many bare lines would run off the screen. */
 const MAX_PROBLEMS_IN_DIALOG = 8;
 
+/** What a line's box says under itself when it is marked red: the problem without "รายการที่ N:" —
+ *  the card it is in already says which line. */
+const LINE_PROBLEM_SHORT: Record<string, string> = { name: "ยังไม่มีชื่อ", qty: "จำนวนเป็น 0", price: "ราคาเป็น 0" };
+/** The short red line for a problem, fitting the box it goes under. */
+function shortProblemText(p: QuoteProblem): string {
+  return p.target.startsWith("item:") ? (LINE_PROBLEM_SHORT[p.key.split(":")[0]] ?? p.text) : p.text;
+}
+
 /** The hint on "พิมพ์ / PDF คมชัด" — the browser's own print dialog, where
  *  "บันทึกเป็น PDF" makes a PDF whose text is real, sharp and copyable. */
 const PRINT_TITLE = "พิมพ์ หรือเลือก «บันทึกเป็น PDF» ในหน้าต่างพิมพ์ — ตัวหนังสือคมชัด คัดลอกได้";
@@ -625,6 +636,20 @@ export default function QuotationPage() {
   // restored document shows. Per document (reset when `q.id` changes) and never
   // part of `QuoteState`: it is how the form looks, not what the document says.
   const [partyUi, setPartyUi] = useState<{ docId: string; mode: "card" | "fields" }>({ docId: "", mode: "fields" });
+  // Right after a COMPANY is picked from the one search, the contact is chosen
+  // next (the owner, 2026-12-15): "pick" — the company has two or more, the
+  // customer section shows a picker of just those; "none" — it has nobody, the
+  // contact's box opens with a hint. (Exactly one is simply filled in.) Only a
+  // pick made on this page sets it — a typed, loaded or restored document is
+  // never asked — and it is answered, and goes, as soon as the contact has a
+  // name, the company changes or the document does. UI only, never saved.
+  const [contactAsk, setContactAsk] = useState<{ docId: string; companyId: string; mode: "pick" | "none" } | null>(null);
+  // The document whose problems are drawn red: set when the admin is sent to one
+  // ("กลับไปแก้", or a problem picked in the summary bar's list). Which boxes are
+  // red is always read from the CURRENT `quoteProblems`, so this only says
+  // "marking is on for this document" (and a new, reset or reopened document has
+  // another id, so it starts unmarked). UI only, never saved.
+  const [marksFor, setMarksFor] = useState("");
   // The one customer search: what is typed into the open list (the dropdown
   // reports it, and also resets it to "" each time it is opened) and the options
   // it finds — contacts, then companies, matched the way /customers matches
@@ -1272,9 +1297,6 @@ export default function QuotationPage() {
     const c = dbCustomers.find((x) => x.id === id);
     if (!c) return;
     const comp = dbCompanies.find((x) => x.id === c.companyId);
-    // Task 14.2 — keep the id of the row that was picked, not
-    // just its name.
-    const customer = selectPartyFromSystem(c);
     // The company name shown may come from the customer's own
     // free-text `companyName` rather than from `comp`, so run
     // it back through the same "typed over" rule: the company
@@ -1286,13 +1308,12 @@ export default function QuotationPage() {
     setQ((prev) => {
       const picked = {
         ...prev,
-        customerContact: customer.name,
-        customerId: customer.id,
+        // Task 14.2 — the id of the row that was picked is kept, not just its
+        // name; their phone and e-mail by the rules in contactFields.
+        ...contactFields(c, comp, prev),
         customerCompany: company.name,
         companyId: company.id,
         customerAddress: comp ? formatAddress(comp) : prev.customerAddress,
-        customerPhone: c.phone || comp?.phone || prev.customerPhone,
-        customerEmail: c.email || prev.customerEmail,
       };
       // A contact who brings a company takes the tick off; one without a
       // company leaves it as it is.
@@ -1304,41 +1325,62 @@ export default function QuotationPage() {
   const pickCompany = (id: string) => {
     const comp = dbCompanies.find((x) => x.id === id);
     if (!comp) return;
-    setPartyUi({ docId: q.id, mode: "card" });
     // Task 14.2 — the picked company keeps its id.
     const company = selectPartyFromSystem(comp);
     // Validate if current customer is a known DB customer
     const currentCust = dbCustomers.find((c) => c.name === q.customerContact);
-    if (currentCust && currentCust.companyId && currentCust.companyId !== comp.id) {
-      showToast(`ลูกค้า ${currentCust.name} ไม่ได้อยู่บริษัทนี้`, "error");
-      // Clear customer name since user explicitly chose a different company
-      setQ((prev) =>
-        withoutNoCompany({
-          ...prev,
-          // The name goes, so its id must go with it (task 14.3)
-          // — otherwise the blob would carry a customerId that
-          // no longer matches anything printed on the document.
-          customerContact: "",
-          customerId: "",
-          customerCompany: company.name,
-          companyId: company.id,
-          customerAddress: formatAddress(comp),
-          customerPhone: comp.phone || prev.customerPhone,
-        })
-      );
-      return;
-    }
-
+    const elsewhere = !!currentCust && !!currentCust.companyId && currentCust.companyId !== comp.id;
+    if (elsewhere) showToast(`ลูกค้า ${currentCust.name} ไม่ได้อยู่บริษัทนี้`, "error");
+    // The contact is still to be chosen when there is none, or the contact is cleared just now
+    // because they belong to another company. One already there (chosen from the system or
+    // typed by hand) is kept, and nothing is asked.
+    const contactToChoose = elsewhere || (q.customerContact || "").trim() === "";
+    const contacts = contactToChoose ? contactsOfCompany(dbCustomers, comp.id) : [];
+    // Exactly one: that contact is filled in at once, as picking them would — the company stays the one just picked.
+    const only = contacts.length === 1 ? contacts[0] : null;
     // A company was picked, so the customer has one: the tick comes off.
     setQ((prev) =>
       withoutNoCompany({
         ...prev,
+        // Clear customer name since user explicitly chose a different company. The name goes, so its
+        // id must go with it (task 14.3) — otherwise the blob would carry a customerId that no longer
+        // matches anything printed on the document.
+        ...(elsewhere ? { customerContact: "", customerId: "" } : {}),
         customerCompany: company.name,
         companyId: company.id,
         customerAddress: formatAddress(comp),
         customerPhone: comp.phone || prev.customerPhone,
+        ...(only ? contactFields(only, comp, prev) : {}),
       })
     );
+    if (contacts.length >= 2) {
+      // Two or more: the picker of just those, with the cursor on it.
+      setPartyUi({ docId: q.id, mode: "card" });
+      setContactAsk({ docId: q.id, companyId: company.id, mode: "pick" });
+      setFocusRequest({ id: "quote-contact-pick", section: "quote-section-customer" });
+    } else if (contactToChoose && contacts.length === 0) {
+      // Nobody in the system: the contact's box opens, with a hint, and the cursor in it.
+      setPartyUi({ docId: q.id, mode: "fields" });
+      setContactAsk({ docId: q.id, companyId: company.id, mode: "none" });
+      setFocusRequest({ id: "quote-customer-contact", section: "quote-section-customer" });
+    } else {
+      setPartyUi({ docId: q.id, mode: "card" });
+    }
+  };
+
+  /** The contact picker under the company just picked: one of that company's contacts fills
+   *  in (the company stays), or "พิมพ์ชื่อเอง" opens the contact's box to type a name that is not
+   *  in the list. */
+  const pickContactOfCompany = (value: string) => {
+    if (value === CONTACT_TYPED_OWN) {
+      setContactAsk(null);
+      jumpTo("customer", "quote-customer-contact");
+      return;
+    }
+    const c = dbCustomers.find((x) => x.id === value);
+    if (!c) return;
+    const comp = dbCompanies.find((x) => x.id === q.companyId);
+    setQ((prev) => ({ ...prev, ...contactFields(c, comp, prev) }));
   };
 
   /** The one search's choice: a `customer:<id>` or `company:<id>` value. */
@@ -1523,6 +1565,29 @@ export default function QuotationPage() {
   // next time a name goes missing.
   if (showPartyDialog && (isViewOnly || missingParty.length === 0)) setShowPartyDialog(false);
 
+  // The red marks (the owner, 2026-12-15): once the admin has been sent to a problem
+  // (กลับไปแก้, or a problem picked in the bar's list) every box that still lacks something
+  // is drawn red with a short line under it. Read from the problems RIGHT NOW, never a
+  // copy — a box goes back to normal the moment its problem is gone, and a lack that
+  // appears meanwhile shows at once. Everything fixed — or another document on screen —
+  // ends the marking, so a problem that comes back later is not red until the admin is sent
+  // to it again. key → the line.
+  const markText = new Map<string, string>();
+  if (marksFor !== "" && marksFor === q.id && !isViewOnly && !draftOffer) {
+    for (const p of problems) markText.set(p.key, shortProblemText(p));
+  }
+  if (marksFor !== "" && (marksFor !== q.id || problems.length === 0)) setMarksFor("");
+  /** A marked box's red border, and the red line under it. */
+  const redBox = (key: string) => (markText.has(key) ? PROBLEM_BOX : "");
+  const redLine = (key: string) =>
+    markText.has(key) ? (
+      <p className={PROBLEM_TEXT} data-testid={`problem-${key}`}>
+        {markText.get(key)}
+      </p>
+    ) : null;
+  const docNoMarked = markText.has("document") && !(q.docNo || "").trim();
+  const docDateMarked = markText.has("document") && !(q.docDate || "").trim();
+
   // Does ANY line actually carry a discount? The hint under the bill discount
   // says what it comes off (the paper's own figures are quotePaperParts').
   const hasLineDiscounts = lineDiscountTotal > 0;
@@ -1676,7 +1741,8 @@ export default function QuotationPage() {
     setFocusRequest({ id, section });
   }
 
-  /** The admin picked a problem in the bar's list. */
+  /** The admin picked a problem in the bar's list — or pressed กลับไปแก้ on the question that
+   *  lists them: take the admin to it, and mark every box that lacks something. */
   function jumpToProblem(p: QuoteProblem) {
     // For a line the key names the box: name / qty / price. The two customer
     // names have a box each (the contact's is the section's default).
@@ -1688,6 +1754,10 @@ export default function QuotationPage() {
           ? "quote-customer-contact"
           : undefined;
     jumpTo(p.target, lineBox);
+    // From now on every box that lacks something is red — and the customer's boxes must be
+    // in view for that, not behind the summary card.
+    if (problems.some((x) => x.target === "customer")) setPartyUi({ docId: q.id, mode: "fields" });
+    setMarksFor(q.id);
   }
 
   /** A click anywhere on the paper (edit mode): the nearest region marked
@@ -2150,6 +2220,48 @@ export default function QuotationPage() {
     partyUi.mode === "card" &&
     [q.customerContact, q.customerCompany, q.customerAddress, q.customerPhone, q.customerEmail].some((v) => (v || "").trim() !== "");
 
+  // The step after a company pick (contactAsk): still asked while it is this document's, this company's
+  // and the contact has no name; once answered — or the company, the customer or the document
+  // changes — it is forgotten, so it cannot come back by emptying the box.
+  const contactAskOn =
+    contactAsk !== null &&
+    contactAsk.docId === q.id &&
+    contactAsk.companyId !== "" &&
+    contactAsk.companyId === (q.companyId || "") &&
+    (q.customerContact || "").trim() === "" &&
+    !isViewOnly;
+  if (contactAsk && !contactAskOn) setContactAsk(null);
+  const contactPickShown = contactAskOn && contactAsk?.mode === "pick";
+  const contactNoneHint = contactAskOn && contactAsk?.mode === "none";
+  // Only that company's contacts, then the way out for a name that is not among them.
+  const contactPickOptions: SearchableDropdownOption[] = contactPickShown
+    ? [
+        ...contactsOfCompany(dbCustomers, q.companyId || "").map((c) => ({
+          value: String(c.id),
+          label: String(c.name),
+          subLabel: [c.department, c.phone].filter((v) => v && String(v).trim()).join(" · ") || undefined,
+        })),
+        { value: CONTACT_TYPED_OWN, label: "พิมพ์ชื่อเอง (ไม่อยู่ในรายชื่อ)" },
+      ]
+    : [];
+  // The picker: beside the summary card, or above the five fields. Marked red like any box with
+  // a problem; its line is said here only when the contact's own box (which says it) is hidden.
+  const contactPicker = contactPickShown ? (
+    <div data-testid="contact-ask" className="rounded-xl border border-orange-200 bg-orange-50/40 p-3">
+      <label htmlFor="quote-contact-pick" className={`${LABEL} ${REQUIRED_STAR}`}>เลือกผู้ติดต่อของบริษัทนี้</label>
+      <SearchableDropdown
+        id="quote-contact-pick"
+        className="w-full"
+        buttonClassName={`${PICKER} ${redBox("contact")}`}
+        placeholder="เลือกผู้ติดต่อ…"
+        value=""
+        options={contactPickOptions}
+        onChange={pickContactOfCompany}
+      />
+      {customerCardShown && redLine("contact")}
+    </div>
+  ) : null;
+
   return (
     <>
     <div className="min-h-screen bg-[#F8FAFC]">
@@ -2199,7 +2311,11 @@ export default function QuotationPage() {
             if (goOn === "print") handlePrint();
             else handleDownload();
           }}
-          onCancel={() => setIncompleteFor(null)}
+          onCancel={() => {
+            // กลับไปแก้: nothing saved, nothing downloaded — and straight to the first thing lacking.
+            setIncompleteFor(null);
+            if (problems[0]) jumpToProblem(problems[0]);
+          }}
         />
       )}
 
@@ -2559,10 +2675,11 @@ export default function QuotationPage() {
                 <label className={LABEL}>เลขที่ (No.)</label>
                 <input
                   id="quote-doc-no"
-                  className={`${INPUT} ${docNoDup ? "border-red-400 ring-1 ring-red-300" : ""}`}
+                  className={`${INPUT} ${docNoDup ? "border-red-400 ring-1 ring-red-300" : docNoMarked ? PROBLEM_BOX : ""}`}
                   value={q.docNo}
                   onChange={(e) => set("docNo", e.target.value)}
                 />
+                {docNoMarked && <p className={PROBLEM_TEXT} data-testid="problem-doc-no">ยังไม่มีเลขที่</p>}
               </div>
               <div>
                 <label htmlFor="quote-date" className={LABEL}>วันที่ (Date)</label>
@@ -2577,9 +2694,10 @@ export default function QuotationPage() {
                   onChange={(d) => {
                     if (d) set("docDate", toLocalDateString(d));
                   }}
-                  className={DATE_INPUT}
+                  className={`${DATE_INPUT} ${docDateMarked ? PROBLEM_BOX : ""}`}
                 />
                 <p className={`mt-1 ${HINT}`} data-testid="quote-date-thai">{thaiDate(q.docDate)}</p>
+                {docDateMarked && <p className={PROBLEM_TEXT} data-testid="problem-doc-date">ยังไม่มีวันที่</p>}
               </div>
               <div>
                 <label className={LABEL}>ยืนราคา (วัน)</label>
@@ -2642,16 +2760,19 @@ export default function QuotationPage() {
           <section id="quote-section-customer" className={SECTION}>
             <SectionHeading n={2}>ลูกค้า</SectionHeading>
             {customerCardShown ? (
-              <CustomerCard
-                contact={q.customerContact}
-                company={q.customerCompany}
-                noCompany={q.noCompany === true}
-                address={q.customerAddress}
-                phone={q.customerPhone}
-                email={q.customerEmail}
-                onEdit={() => setPartyUi({ docId: q.id, mode: "fields" })}
-                onChange={clearParty}
-              />
+              <>
+                <CustomerCard
+                  contact={q.customerContact}
+                  company={q.customerCompany}
+                  noCompany={q.noCompany === true}
+                  address={q.customerAddress}
+                  phone={q.customerPhone}
+                  email={q.customerEmail}
+                  onEdit={() => setPartyUi({ docId: q.id, mode: "fields" })}
+                  onChange={clearParty}
+                />
+                {contactPicker}
+              </>
             ) : (
               <>
                 {/* One search over contacts AND companies. It is an action, not a
@@ -2666,15 +2787,21 @@ export default function QuotationPage() {
                   onChange={pickParty}
                   buttonClassName={PICKER}
                 />
+                {contactPicker}
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label htmlFor="quote-customer-contact" className={`${LABEL} ${REQUIRED_STAR}`}>ชื่อผู้ติดต่อ</label>
-                    <input id="quote-customer-contact" className={INPUT} value={q.customerContact} onChange={(e) => setParty("customer", e.target.value)} />
+                    <input id="quote-customer-contact" className={`${INPUT} ${redBox("contact")}`} value={q.customerContact} onChange={(e) => setParty("customer", e.target.value)} />
+                    {redLine("contact")}
+                    {contactNoneHint && (
+                      <p className={`mt-1 ${HINT}`} data-testid="contact-none-hint">บริษัทนี้ยังไม่มีรายชื่อผู้ติดต่อ — พิมพ์ชื่อผู้ติดต่อ</p>
+                    )}
                   </div>
                   <div>
                     {/* The red star goes while ticked "ไม่มีบริษัท": then no company is wanted. */}
                     <label htmlFor="quote-customer-company" className={`${LABEL} ${q.noCompany === true ? "" : REQUIRED_STAR}`}>บริษัทลูกค้า</label>
-                    <input id="quote-customer-company" className={INPUT} value={q.customerCompany} onChange={(e) => setParty("company", e.target.value)} />
+                    <input id="quote-customer-company" className={`${INPUT} ${redBox("company")}`} value={q.customerCompany} onChange={(e) => setParty("company", e.target.value)} />
+                    {redLine("company")}
                     {/* A person with no company: only the contact's name is then required.
                         Ticking empties the company's box; typing or picking a company takes it off. */}
                     <label htmlFor="quote-no-company" className="mt-1.5 flex w-fit items-center gap-2 text-sm text-gray-700 font-medium">
@@ -2739,8 +2866,11 @@ export default function QuotationPage() {
               const collapsed = collapsedItems.has(it.id);
               const itemSpecs = it.productId ? dbProductSpecs.filter((s) => s.productId === it.productId) : [];
               const descriptionRows = Math.min(12, Math.max(2, (it.description || "").split("\n").length + 1));
+              // What is marked in this line, in the order of its boxes — said on the folded card's header too,
+              // which has no boxes to be red.
+              const lineMarkKeys = ["name", "qty", "price"].map((k) => `${k}:${it.id}`).filter((k) => markText.has(k));
               return (
-                <div key={it.id} id={`item-${it.id}`} className={`${SUBCARD} bg-white`} data-testid="quote-item">
+                <div key={it.id} id={`item-${it.id}`} className={`${SUBCARD} bg-white ${collapsed && lineMarkKeys.length > 0 ? PROBLEM_BOX : ""}`} data-testid="quote-item">
                   {/* Header: the line as the sheet will show it — and a click
                       folds the card to just this, for long quotations. */}
                   <div className={`flex items-center gap-2 px-3 py-2 ${collapsed ? "" : "border-b border-gray-100"}`}>
@@ -2756,6 +2886,11 @@ export default function QuotationPage() {
                       {collapsed && (
                         <span className="block truncate text-xs text-gray-500 tabular-nums">
                           {it.qty} {it.unit} × {fmt(it.unitPrice)}
+                        </span>
+                      )}
+                      {collapsed && lineMarkKeys.length > 0 && (
+                        <span className="block truncate text-xs font-semibold text-red-600">
+                          {lineMarkKeys.map((k) => markText.get(k)).join(" · ")}
                         </span>
                       )}
                     </button>
@@ -2803,8 +2938,11 @@ export default function QuotationPage() {
                           }))}
                         />
                       )}
-                      <input id={`item-${it.id}-name`} className={INPUT} placeholder="ชื่อเครื่อง / รุ่น" value={it.name}
-                        onChange={(e) => setItem(it.id, { name: e.target.value })} />
+                      <div>
+                        <input id={`item-${it.id}-name`} className={`${INPUT} ${redBox(`name:${it.id}`)}`} placeholder="ชื่อเครื่อง / รุ่น" value={it.name}
+                          onChange={(e) => setItem(it.id, { name: e.target.value })} />
+                        {redLine(`name:${it.id}`)}
+                      </div>
                       {/* Grows with the text (2–12 rows): a spec pasted in
                           used to sit in a two-line box with its own scroll. */}
                       <textarea rows={descriptionRows} className={`${INPUT} resize-y`} placeholder="รายละเอียด / สเปค (ถ้ามี)" value={it.description}
@@ -2834,8 +2972,9 @@ export default function QuotationPage() {
                       <div className="grid grid-cols-3 gap-2">
                         <div>
                           <label className={LABEL}>จำนวน</label>
-                          <input id={`item-${it.id}-qty`} type="number" min={0} className={INPUT} value={it.qty}
+                          <input id={`item-${it.id}-qty`} type="number" min={0} className={`${INPUT} ${redBox(`qty:${it.id}`)}`} value={it.qty}
                             onChange={(e) => setItem(it.id, { qty: Math.max(0, Number(e.target.value)) })} />
+                          {redLine(`qty:${it.id}`)}
                         </div>
                         <div>
                           <label className={LABEL}>หน่วย</label>
@@ -2843,9 +2982,10 @@ export default function QuotationPage() {
                         </div>
                         <div>
                           <label className={LABEL}>ราคา/หน่วย (฿)</label>
-                          <NumberInput id={`item-${it.id}-price`} className={INPUT} placeholder="0.00"
+                          <NumberInput id={`item-${it.id}-price`} className={`${INPUT} ${redBox(`price:${it.id}`)}`} placeholder="0.00"
                             value={it.unitPrice}
                             onChange={(v) => setItem(it.id, { unitPrice: v })} />
+                          {redLine(`price:${it.id}`)}
                         </div>
                       </div>
                       {/* The usual units, one tap — the box above stays typeable,
@@ -2905,7 +3045,7 @@ export default function QuotationPage() {
             {/* Under the list: a catalog product as a new line in one step (name
                 and picture filled, the cursor in its price), or a blank line to
                 type into. */}
-            <div className="flex flex-wrap items-center gap-2">
+            <div className={`flex flex-wrap items-center gap-2 ${markText.has("items") ? `rounded-xl border p-2 ${PROBLEM_BOX}` : ""}`}>
               <SearchableDropdown
                 className="flex-1 min-w-56"
                 buttonClassName={PICKER}
@@ -2918,6 +3058,7 @@ export default function QuotationPage() {
                 + รายการพิมพ์เอง
               </button>
             </div>
+            {redLine("items")}
           </section>
 
           {/* ส่วนลด / VAT / เงื่อนไข */}
@@ -3044,7 +3185,7 @@ export default function QuotationPage() {
           {/* ผู้เสนอราคา — our salesperson and company lines. Set once and
               rarely changed (the salesperson is remembered, our lines come
               from the last quotation), so folded to one line once filled. */}
-          <section id="quote-section-seller" className={SECTION}>
+          <section id="quote-section-seller" className={!sellerExpanded && markText.has("seller") ? `${SECTION} ${PROBLEM_BOX}` : SECTION}>
             <button
               type="button"
               onClick={() => setSellerUi({ docId: q.id, open: !sellerExpanded })}
@@ -3065,6 +3206,12 @@ export default function QuotationPage() {
                     {[q.sellerName, q.approverName && `ผู้อนุมัติ ${q.approverName}`, q.companyPhone && `โทร ${q.companyPhone}`, `เลขภาษี ${OUR_TAX_ID}`]
                       .filter(Boolean)
                       .join(" · ")}
+                  </span>
+                )}
+                {/* Folded with the salesperson's name missing and marked: the red goes on the heading, which is all that shows. */}
+                {!sellerExpanded && markText.has("seller") && (
+                  <span className="block mt-0.5 text-xs font-semibold text-red-600" data-testid="problem-seller-collapsed">
+                    {markText.get("seller")}
                   </span>
                 )}
               </span>
@@ -3100,7 +3247,8 @@ export default function QuotationPage() {
                 <div className="grid grid-cols-2 gap-3">
                   <div className="col-span-2">
                     <label className={LABEL}>ชื่อเซลล์</label>
-                    <input id="quote-seller-name" className={INPUT} value={q.sellerName} onChange={(e) => set("sellerName", e.target.value)} />
+                    <input id="quote-seller-name" className={`${INPUT} ${redBox("seller")}`} value={q.sellerName} onChange={(e) => set("sellerName", e.target.value)} />
+                    {redLine("seller")}
                   </div>
                   <div>
                     <label className={LABEL}>โทร (เซลล์)</label>

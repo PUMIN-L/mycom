@@ -53,6 +53,10 @@ const CUSTOMERS = [
 const C_FREE_TEXT = { id: "c4", name: "คุณอิสระ", companyId: "k1", companyName: "ชื่อที่พิมพ์เอง", phone: "", email: "" };
 /** A contact with nothing but a phone. */
 const C_NAMELESS = { id: "c9", name: "", companyId: "", companyName: "", phone: "090-000-0000", email: "" };
+/** A second contact of บริษัท บี (k2), so that company has TWO and the page has to ask which one. */
+const C_B2 = { id: "c5", name: "คุณกานดา แสนดี", companyId: "k2", companyName: "บริษัท บี จำกัด", phone: "", email: "kanda@b.co.th" };
+/** A second contact of บริษัท เอ (k1). */
+const C_A2 = { id: "c6", name: "คุณอีกคน เอ", companyId: "k1", companyName: "บริษัท เอ จำกัด", phone: "", email: "" };
 
 const SAVED = {
   id: "q1",
@@ -383,7 +387,8 @@ describe("picking a contact", () => {
 
 // ── Picking a company ───────────────────────────────────────────────────────
 describe("picking a company", () => {
-  it("fills the company, its address and phone, and its id — no contact yet", async () => {
+  it("fills the company, its address and phone, and its id — no contact yet (it has two: the page asks which)", async () => {
+    customers = [...CUSTOMERS, C_B2];
     await openNew();
     await pickCompany("บริษัท บี จำกัด");
     const c = within(card());
@@ -402,6 +407,7 @@ describe("picking a company", () => {
   });
 
   it("a company that is not the current contact's company: says so, and the contact goes with its id", async () => {
+    customers = [...CUSTOMERS, C_B2]; // two contacts there: nobody is filled in, the page asks
     await openNew();
     await pickContact("คุณสมชาย ใจดี"); // of บริษัท เอ
     fireEvent.click(within(card()).getByRole("button", { name: "แก้ไขรายละเอียด" }));
@@ -442,6 +448,275 @@ describe("picking a company", () => {
     const data = await saveAndRead();
     expect(data).toMatchObject({ customerContact: "คุณพิมพ์เอง", customerId: "", companyId: "k2" });
     expect(card().textContent).toContain("คุณพิมพ์เอง");
+  });
+});
+
+// ── After a company: the contact ────────────────────────────────────────────
+// The owner (2026-12-15): once a company is picked the contact is chosen next —
+// unless that company has only one contact, who is then filled in automatically.
+describe("after a company is picked: the contact", () => {
+  const ask = () => screen.queryByTestId("contact-ask");
+  const picker = () => document.getElementById("quote-contact-pick") as HTMLButtonElement | null;
+  const TYPED_OWN = "พิมพ์ชื่อเอง (ไม่อยู่ในรายชื่อ)";
+  const NONE_HINT = "บริษัทนี้ยังไม่มีรายชื่อผู้ติดต่อ — พิมพ์ชื่อผู้ติดต่อ";
+  const openPicker = async () => {
+    fireEvent.click(picker()!);
+    await waitFor(() => expect(rows().length).toBeGreaterThan(0));
+  };
+
+  describe("a company with exactly ONE contact", () => {
+    it("the contact is filled in at once — name, id, their phone — and the company just picked is kept", async () => {
+      await openNew(); // บริษัท บี has only คุณสมหญิง รักงาน
+      await pickCompany("บริษัท บี จำกัด");
+      expect(ask()).toBeNull();
+      expect(card().textContent).toContain("คุณสมหญิง รักงาน");
+      expect(within(card()).getByText("บริษัท บี จำกัด")).toBeInTheDocument();
+      expect(card().textContent).toContain("โทร 089-999-0000");
+      const data = await saveAndRead(); // both names are there, so it saves
+      expect(data).toMatchObject({
+        customerContact: "คุณสมหญิง รักงาน",
+        customerId: "c2",
+        customerCompany: "บริษัท บี จำกัด",
+        companyId: "k2",
+        customerAddress: ADDRESS_K2,
+        customerPhone: "089-999-0000",
+        customerEmail: "",
+      });
+    });
+
+    it("…the phone and e-mail by the same rules as picking that contact: no phone of their own → the company's; their e-mail", async () => {
+      customers = [{ ...CUSTOMERS[1], phone: "", email: "somying@b.co.th" }];
+      await openNew();
+      await pickCompany("บริษัท บี จำกัด");
+      const data = await saveAndRead();
+      expect(data).toMatchObject({ customerContact: "คุณสมหญิง รักงาน", customerId: "c2", customerPhone: "043-222-3333", customerEmail: "somying@b.co.th" });
+    });
+
+    it("…and the company stays the one just picked even when the contact's own company name was typed by hand", async () => {
+      customers = [{ ...C_FREE_TEXT, companyId: "k2" }];
+      await openNew();
+      await pickCompany("บริษัท บี จำกัด");
+      const data = await saveAndRead();
+      expect(data).toMatchObject({ customerContact: "คุณอิสระ", customerId: "c4", customerCompany: "บริษัท บี จำกัด", companyId: "k2", customerAddress: ADDRESS_K2 });
+    });
+
+    it("a contact with no name is nobody to fill in: the company has none then", async () => {
+      customers = [{ ...C_NAMELESS, companyId: "k2", companyName: "บริษัท บี จำกัด" }];
+      await openNew();
+      await pickCompany("บริษัท บี จำกัด");
+      expect(ask()).toBeNull();
+      expect(screen.getByText(NONE_HINT)).toBeInTheDocument();
+    });
+  });
+
+  describe("a company with TWO OR MORE contacts", () => {
+    beforeEach(() => {
+      customers = [...CUSTOMERS, C_B2];
+    });
+
+    it("the section asks for the contact straight away, and the cursor is on that picker", async () => {
+      await openNew();
+      await pickCompany("บริษัท บี จำกัด");
+      expect(card()).toBeInTheDocument(); // the company is picked, shown as the card
+      expect(ask()).not.toBeNull();
+      expect(within(ask()!).getByText("เลือกผู้ติดต่อของบริษัทนี้")).toBeInTheDocument();
+      expect(document.getElementById("quote-section-customer")!.contains(ask())).toBe(true);
+      expect(document.activeElement).toBe(picker());
+      // A SearchableDropdown (a button), inside the form's fieldset — never a native <select>.
+      expect(picker()!.tagName).toBe("BUTTON");
+      expect(picker()!.closest("fieldset")).not.toBeNull();
+      expect(document.querySelector(".quote-form select")).toBeNull();
+      // The contact is still missing: nobody was filled in.
+      await draftState({ customerContact: "", customerCompany: "บริษัท บี จำกัด", companyId: "k2" });
+    });
+
+    it("lists ONLY that company's contacts, in Thai order, and a way to type a name that is not there", async () => {
+      await openNew();
+      await pickCompany("บริษัท บี จำกัด");
+      await openPicker();
+      expect(rows().map((r) => r.label)).toEqual(["คุณกานดา แสนดี", "คุณสมหญิง รักงาน", TYPED_OWN]);
+    });
+
+    it("choosing one fills the contact (name and id), keeps the company, and the picker is gone", async () => {
+      await openNew();
+      await pickCompany("บริษัท บี จำกัด");
+      await openPicker();
+      fireEvent.click(rows().find((r) => r.label === "คุณสมหญิง รักงาน")!.button);
+      expect(ask()).toBeNull();
+      expect(card().textContent).toContain("คุณสมหญิง รักงาน");
+      const data = await saveAndRead();
+      expect(data).toMatchObject({
+        customerContact: "คุณสมหญิง รักงาน",
+        customerId: "c2",
+        customerCompany: "บริษัท บี จำกัด",
+        companyId: "k2",
+        customerAddress: ADDRESS_K2,
+        customerPhone: "089-999-0000",
+      });
+    });
+
+    it("the second contact: their e-mail, and the company's phone because they have none", async () => {
+      await openNew();
+      await pickCompany("บริษัท บี จำกัด");
+      await openPicker();
+      fireEvent.click(rows().find((r) => r.label === "คุณกานดา แสนดี")!.button);
+      const data = await saveAndRead();
+      expect(data).toMatchObject({ customerContact: "คุณกานดา แสนดี", customerId: "c5", customerPhone: "043-222-3333", customerEmail: "kanda@b.co.th" });
+    });
+
+    it("the typed-name choice opens the five fields with the cursor in the contact's box, and the picker goes", async () => {
+      await openNew();
+      await pickCompany("บริษัท บี จำกัด");
+      await openPicker();
+      fireEvent.click(rows().find((r) => r.label === TYPED_OWN)!.button);
+      expect(cardOrNull()).toBeNull();
+      expect(ask()).toBeNull();
+      expect(document.activeElement).toBe(field("ชื่อผู้ติดต่อ"));
+      expect(field("ชื่อผู้ติดต่อ").value).toBe("");
+      expect(field("บริษัทลูกค้า").value).toBe("บริษัท บี จำกัด");
+      // …and what is typed there is the contact, with no id (it is not a row).
+      fireEvent.change(field("ชื่อผู้ติดต่อ"), { target: { value: "คุณพิมพ์เอง" } });
+      const data = await saveAndRead();
+      expect(data).toMatchObject({ customerContact: "คุณพิมพ์เอง", customerId: "", companyId: "k2" });
+    });
+
+    it("until a contact is chosen the contact is still missing: a save is stopped, as ever", async () => {
+      await openNew();
+      await pickCompany("บริษัท บี จำกัด");
+      fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
+      expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+      await new Promise((r) => setTimeout(r, 30));
+      expect(posts).toHaveLength(0);
+    });
+
+    it("typing the contact's name in the fields takes the picker away", async () => {
+      await openNew();
+      await pickCompany("บริษัท บี จำกัด");
+      fireEvent.click(within(card()).getByRole("button", { name: "แก้ไขรายละเอียด" }));
+      expect(ask()).not.toBeNull(); // the picker stays beside the fields while the contact is empty
+      fireEvent.change(field("ชื่อผู้ติดต่อ"), { target: { value: "คุณ" } });
+      expect(ask()).toBeNull();
+      // Emptied again: it does not spring back — it was answered.
+      fireEvent.change(field("ชื่อผู้ติดต่อ"), { target: { value: "" } });
+      expect(ask()).toBeNull();
+    });
+
+    it("เปลี่ยนลูกค้า takes the picker away with the customer", async () => {
+      await openNew();
+      await pickCompany("บริษัท บี จำกัด");
+      fireEvent.click(within(card()).getByRole("button", { name: "เปลี่ยนลูกค้า" }));
+      expect(ask()).toBeNull();
+      expect(searchTrigger()).toBeInTheDocument();
+    });
+
+    it("a contact of this company chosen BEFORE: it stays, nothing is asked", async () => {
+      customers = [...CUSTOMERS, C_A2]; // บริษัท เอ has two contacts now
+      await openNew();
+      await pickContact("คุณสมชาย ใจดี");
+      fireEvent.click(within(card()).getByRole("button", { name: "แก้ไขรายละเอียด" }));
+      await pickCompany("บริษัท เอ จำกัด");
+      expect(ask()).toBeNull();
+      expect(screen.queryByText(/ไม่ได้อยู่บริษัทนี้/)).toBeNull();
+      const data = await saveAndRead();
+      expect(data).toMatchObject({ customerContact: "คุณสมชาย ใจดี", customerId: "c1", companyId: "k1" });
+    });
+
+    it("a contact typed by hand before: kept, nothing is asked", async () => {
+      await openNew();
+      fireEvent.change(field("ชื่อผู้ติดต่อ"), { target: { value: "คุณพิมพ์เอง" } });
+      await pickCompany("บริษัท บี จำกัด");
+      expect(ask()).toBeNull();
+      const data = await saveAndRead();
+      expect(data).toMatchObject({ customerContact: "คุณพิมพ์เอง", customerId: "", companyId: "k2" });
+    });
+
+    it("a contact of ANOTHER company: told so and cleared, as before — and then the page asks for this company's", async () => {
+      await openNew();
+      await pickContact("คุณสมชาย ใจดี"); // of บริษัท เอ
+      fireEvent.click(within(card()).getByRole("button", { name: "แก้ไขรายละเอียด" }));
+      await pickCompany("บริษัท บี จำกัด");
+      expect(await screen.findByText(/ลูกค้า คุณสมชาย ใจดี ไม่ได้อยู่บริษัทนี้/)).toBeInTheDocument();
+      expect(ask()).not.toBeNull();
+      expect(document.activeElement).toBe(picker());
+      await draftState({ customerContact: "", customerId: "", companyId: "k2" });
+    });
+
+    it("the summary bar's contact problem leads to the boxes: both red, the line said once", async () => {
+      await openNew();
+      await pickCompany("บริษัท บี จำกัด");
+      fireEvent.click(screen.getByRole("button", { name: /ยังขาด \d+ อย่าง/ }));
+      fireEvent.click(screen.getByRole("button", { name: "ยังไม่ได้ใส่ชื่อลูกค้า (ผู้ติดต่อ)" }));
+      expect(document.activeElement).toBe(field("ชื่อผู้ติดต่อ"));
+      expect(field("ชื่อผู้ติดต่อ").className).toContain("border-red-400");
+      expect(picker()!.className).toContain("border-red-400");
+      expect(screen.getAllByText("ยังไม่ได้ใส่ชื่อลูกค้า (ผู้ติดต่อ)", { selector: "p" })).toHaveLength(1);
+    });
+  });
+
+  describe("a company with NO contact", () => {
+    beforeEach(() => {
+      customers = [CUSTOMERS[0]]; // only บริษัท เอ has anybody
+    });
+
+    it("opens the contact's box, with the cursor in it, and says why", async () => {
+      await openNew();
+      await pickCompany("บริษัท บี จำกัด");
+      expect(cardOrNull()).toBeNull();
+      expect(ask()).toBeNull();
+      expect(fieldsShown()).toBe(true);
+      expect(document.activeElement).toBe(field("ชื่อผู้ติดต่อ"));
+      expect(screen.getByText(NONE_HINT)).toBeInTheDocument();
+      // The rest of the company is filled in as ever.
+      expect(field("บริษัทลูกค้า").value).toBe("บริษัท บี จำกัด");
+      expect(field("ที่อยู่บริษัทลูกค้า").value).toBe(ADDRESS_K2);
+      expect(field("โทร").value).toBe("043-222-3333");
+      await draftState({ customerContact: "", customerCompany: "บริษัท บี จำกัด", companyId: "k2" });
+    });
+
+    it("the hint goes once a name is typed — and what is typed is the contact, with no id", async () => {
+      await openNew();
+      await pickCompany("บริษัท บี จำกัด");
+      fireEvent.change(field("ชื่อผู้ติดต่อ"), { target: { value: "คุณคนใหม่" } });
+      expect(screen.queryByText(NONE_HINT)).toBeNull();
+      const data = await saveAndRead();
+      expect(data).toMatchObject({ customerContact: "คุณคนใหม่", customerId: "", companyId: "k2" });
+    });
+
+    it("the hint is not on a quotation that merely has a company and no contact (typed, loaded) — only straight after the pick", async () => {
+      await openNew();
+      fireEvent.change(field("บริษัทลูกค้า"), { target: { value: "บริษัท พิมพ์เอง" } });
+      expect(screen.queryByText(NONE_HINT)).toBeNull();
+      expect(ask()).toBeNull();
+    });
+
+    it("a contact of ANOTHER company: told so and cleared — then the contact's box is open for a name", async () => {
+      await openNew();
+      await pickContact("คุณสมชาย ใจดี");
+      fireEvent.click(within(card()).getByRole("button", { name: "แก้ไขรายละเอียด" }));
+      await pickCompany("บริษัท บี จำกัด");
+      expect(await screen.findByText(/ลูกค้า คุณสมชาย ใจดี ไม่ได้อยู่บริษัทนี้/)).toBeInTheDocument();
+      expect(screen.getByText(NONE_HINT)).toBeInTheDocument();
+      expect(document.activeElement).toBe(field("ชื่อผู้ติดต่อ"));
+    });
+  });
+
+  it("another contact of the company, picked in the one search: the contact is replaced, as ever (nothing is asked)", async () => {
+    customers = [...CUSTOMERS, C_B2];
+    await openNew();
+    await pickCompany("บริษัท บี จำกัด");
+    fireEvent.click(within(card()).getByRole("button", { name: "แก้ไขรายละเอียด" }));
+    await pickContact("คุณสมหญิง รักงาน");
+    expect(ask()).toBeNull();
+    expect(card().textContent).toContain("คุณสมหญิง รักงาน");
+  });
+
+  it("a saved quotation that is opened is not asked anything", async () => {
+    customers = [...CUSTOMERS, C_B2];
+    window.history.replaceState(null, "", "/quotation?id=q1");
+    render(<QuotationPage />);
+    await waitFor(() => expect(document.body.textContent).toContain("QT031126-30"));
+    expect(ask()).toBeNull();
+    expect(screen.queryByText(NONE_HINT)).toBeNull();
   });
 });
 

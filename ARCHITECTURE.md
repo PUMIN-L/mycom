@@ -1066,6 +1066,24 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
     never held back — except by those two names (step H); "บันทึก + ดาวน์โหลด
     PDF" with something else lacking asks first (กลับไปแก้ = nothing saved). "เก็บร่างอัตโนมัติ HH:MM" beside the status
     while there are unsaved edits — only once the browser really kept the draft.
+    **กลับไปแก้ takes the admin to what is missing and marks it red (the owner, 2026-12-15).**
+    The "ยังขาดข้อมูลบางอย่าง" question's กลับไปแก้ closes it AND runs `jumpToProblem(problems[0])` —
+    the same function the bar's list calls, so it is one behaviour: it jumps to the first problem and sets
+    `marksFor` = `q.id` (UI state, never in `QuoteState`). While `marksFor` is this document's, every
+    problem of the CURRENT `quoteProblems(q)` is drawn on its box (`markText`: key → a short line, from
+    `shortProblemText` — a line's box says "ราคาเป็น 0", not "รายการที่ 1: ราคาเป็น 0"), read afresh on
+    every render, so a box goes back to normal the moment its problem is gone and a lack that appears
+    meanwhile shows at once. A marked box wears `PROBLEM_BOX` (`!border-red-400 ring-1 ring-red-300`, the
+    duplicate number's red, in [`formStyles.ts`](./app/quotation/formStyles.ts)) and a red line under it
+    (`PROBLEM_TEXT`, `data-testid="problem-<key>"`): the contact and the company, a line's name / qty / price
+    (`item-<id>-name|qty|price`), the add-line row when there are no lines, the salesperson's name, the number
+    and the date (whichever is blank). The marking ends when nothing is lacking any more, or another document
+    (another `q.id`) is on screen — a problem that comes back later is not red until the admin is sent to it
+    again; nothing is red before that (ดาวน์โหลดต่อ / พิมพ์ต่อ never mark). **A folded line card or the folded
+    salesperson section is not opened to show it** (the jump opens only the one it goes to): its header turns
+    red and says the problem. A customer problem also opens the five fields — the card has no boxes to
+    redden. `missingPartyNames` still blocks and the dialog's texts are unchanged. Tests:
+    `__tests__/pages/quotationProblemMarks.test.tsx`.
   - **B — one customer search + a summary card**
     ([`partyOptions.ts`](./app/quotation/partyOptions.ts),
     [`CustomerCard.tsx`](./app/quotation/CustomerCard.tsx)). One
@@ -1085,6 +1103,26 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
     is UI state (`partyUi`, per `q.id`, never in `QuoteState`): a typed, loaded or
     restored document shows the fields as ever, and the bar's "customer" jump
     opens the fields before focusing `quote-customer-contact`.
+    **After a company is picked, the contact is chosen next (the owner, 2026-12-15).**
+    The rules are pure, in [`companyContacts.ts`](./app/quotation/companyContacts.ts); `pickCompany` asks only when
+    the contact's box is empty, or its contact was just cleared for belonging to another company (the toast
+    "ไม่ได้อยู่บริษัทนี้" as before); a contact already there, picked or typed by hand, stays and nothing is
+    asked. It reads `contactsOfCompany(dbCustomers, comp.id)` — that company's contacts that have an id and a
+    name, in Thai order. **Exactly one** is filled in at once through `contactFields` (the contact's name and id;
+    phone = the contact's, else the company's, else the document's; e-mail = the contact's, else the document's —
+    the rule `pickCustomer` now uses too), and the company just picked is kept, even when the contact's own
+    `companyName` was typed by hand.
+    **Two or more:** the card stays and a picker (`data-testid="contact-ask"`, a `SearchableDropdown`
+    `#quote-contact-pick`, label "เลือกผู้ติดต่อของบริษัทนี้") lists just them and "พิมพ์ชื่อเอง
+    (ไม่อยู่ในรายชื่อ)" (`CONTACT_TYPED_OWN`: opens the five fields with the cursor in the contact's box); its
+    trigger has the cursor (`focusRequest`) but the list is not opened automatically. **None:** the five fields
+    open with the cursor in the contact's box and the hint "บริษัทนี้ยังไม่มีรายชื่อผู้ติดต่อ — พิมพ์ชื่อผู้ติดต่อ".
+    The ask is UI state (`contactAsk`: document, company, "pick" | "none"; never in `QuoteState`) set only
+    by a pick made on this page — a typed, loaded or restored document is never asked — and forgotten as soon
+    as the contact has a name or the company or the document changes, so emptying the box later does not
+    bring it back. Until a contact is chosen the contact is still missing, so `missingPartyNames` blocks a save as ever.
+    Picking a contact first is unchanged. Tests: the "after a company is picked: the contact" block of
+    `quotationCustomerSearch.test.tsx` and `__tests__/lib/companyContacts.test.ts`.
   - **C — a catalog product in one step, and the usual units.** Under the line
     cards: a `SearchableDropdown` "+ เพิ่มสินค้าจากระบบ (ค้นหาชื่อรุ่น)…" and
     "+ รายการพิมพ์เอง" (the old addItem). The header button, formerly
