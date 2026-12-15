@@ -27,6 +27,22 @@ const SETTINGS = {
   bankAccounts: [] as unknown[],
 };
 
+// What GET /api/accounting/retention answers (the 6-year-delete card at the foot of the page).
+const RETENTION = {
+  paused: false,
+  pausedAt: null,
+  pausedBy: null,
+  today: "2026-12-15",
+  totalSets: 0,
+  totalDocs: 0,
+  nextDueDate: null,
+  roundSets: 0,
+  roundDocs: 0,
+  notifiedSets: 0,
+  earliestDeleteOn: null,
+  neverDueSets: 0,
+};
+
 const json = (body: unknown, status = 200) => ({ ok: status < 400, status, json: async () => body });
 let statusBody: { status: number; body: unknown };
 let override: ((path: string, init?: RequestInit) => unknown) | null;
@@ -43,6 +59,7 @@ beforeEach(() => {
     if (url.pathname === "/api/accounting/settings") return json(SETTINGS);
     if (url.pathname === "/api/accounting/audit") return json([]);
     if (url.pathname === "/api/accounting/bank-accounts") return json([]);
+    if (url.pathname === "/api/accounting/retention") return json(RETENTION);
     return json({});
   });
   vi.stubGlobal("fetch", fetchMock);

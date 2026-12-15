@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import AccountingFrame from "../AccountingFrame";
 import PasswordConfirmDialog from "../PasswordConfirmDialog";
+import RetentionCard from "./RetentionCard";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import SearchableDropdown from "../../components/SearchableDropdown";
 import Spinner from "../../components/Spinner";
@@ -319,6 +320,8 @@ function SettingsBody() {
       </div>
 
       <BankAccounts accounts={settings.bankAccounts} onChanged={(bankAccounts) => setSettings((s) => (s ? { ...s, bankAccounts } : s))} />
+
+      <RetentionCard />
 
       {askPassword && (
         <PasswordConfirmDialog

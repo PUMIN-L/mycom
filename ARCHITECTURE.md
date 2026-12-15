@@ -2386,12 +2386,12 @@ see "The old /billing is removed" below). Files:
   - **Keeping accounting documents 6 years, then deleting them (Q7, the owner 2026-12-14: "เอกสารบัญชีทั้งหมด: ใบแจ้งหนี้/ใบกำกับภาษี,
     ใบเสร็จ, ใบวางบิล, ใบลดหนี้, ใบเพิ่มหนี้ เก็บไว้แค่ 6 ปีแล้วลบอัตโนมัติ").** Four steps: **7.1 the rules (done)**,
     **7.2 the 30-day notice — an email with an Excel list to the owner (done — "Step 7.2" below)**, **7.3 the delete itself (done —
-    "Step 7.3" below)**, **7.4a the pause switch, the status and the Excel download — the server (done — "Step 7.4a" below)**, 7.4b
-    the settings card on `/accounting/settings` (next date, Excel download, the pause switch; next). **Steps 7.1 and 7.2 delete
+    "Step 7.3" below)**, **7.4a the pause switch, the status and the Excel download — the server (done — "Step 7.4a" below)**, **7.4b
+    the settings card on `/accounting/settings` (next date, Excel download, the pause switch — done, "Step 7.4b" below)**. **Steps 7.1 and 7.2 delete
     nothing; step 7.3 is the one that does; step 7.4a is what can stop it.** Step 7.1 emailed nothing and had no route, no screen and
     no schema change; step 7.2 emails the notice from the nightly job (schema v66); step 7.3 makes the nightly job delete (no schema
-    change); step 7.4a adds the pause switch (one `settings` row, no schema change) and the status and export routes. There is
-    still no screen (step 7.4b).
+    change); step 7.4a adds the pause switch (one `settings` row, no schema change) and the status and export routes; step 7.4b is the
+    screen for all of it (a card on `/accounting/settings`, no schema change).
     - **The owner's three answers.** (1) The 6 years count from the END of the document's year: everything dated in 2026 is due
       on **1 January 2033**. (2) Linked documents are ONE SET and go together, and only when EVERY document in the set is past
       its 6 years. (3) The notice email is 30 days before each deletion (step 7.2).
@@ -2577,7 +2577,7 @@ see "The old /billing is removed" below). Files:
         notices — behind the mocked `db`, with the real rules and hash; every statement of a transaction is recorded and a transaction
         that throws is "rolled back") and the delete cases of the cleanup route in `__tests__/api/quotations.test.ts`.
     - **Step 7.4a, the pause and the status (the owner: "หยุดลบอัตโนมัติ", behind the password like every other settings change) — the
-      server only: no schema change, no screen yet (step 7.4b is the card).** **While it is paused NOTHING is deleted and no notice is
+      server only: no schema change, no screen (the card is step 7.4b, below).** **While it is paused NOTHING is deleted and no notice is
       sent.**
       - **The switch** — [`retentionSettings.ts`](./app/lib/accounting/retentionSettings.ts) (`server-only`): one `settings` row,
         `acc_retention_paused` (`RETENTION_PAUSE_KEY`). `getRetentionPause()` → `{ paused, at, by }`. No row, or an empty value, is
@@ -2635,6 +2635,36 @@ see "The old /billing is removed" below). Files:
         `accountingRetentionStatus.test.ts` (the status and the export), the pause cases added to `accountingRetentionNotice.test.ts` and
         `accountingRetentionDelete.test.ts`, `__tests__/api/accountingRetention.test.ts` (the three routes) and the pause cases of the
         cleanup route in `__tests__/api/quotations.test.ts`.
+    - **Step 7.4b, the card — the screen for 7.4a (no schema change, no new route).**
+      [`RetentionCard.tsx`](./app/accounting/settings/RetentionCard.tsx) (`"use client"`) sits at the foot of `/accounting/settings`,
+      right after the bank accounts, inside `SettingsBody` — so it only shows once the page is past its two-factor gate and its
+      settings loaded. It loads its own status (`GET /api/accounting/retention`, `no-store`); a failed or damaged load (a shape check
+      on the JSON: `paused` a boolean, the counts numbers, `today` a text, the dates text or null) is a `role="alert"` line with the
+      server's reason (or "โหลดสถานะการลบเอกสารอัตโนมัติไม่สำเร็จ") and "ลองใหม่" **inside the card only** — the rest of the page never
+      depends on it. It imports only the TYPE `RetentionStatus` (`import type` — `retentionStatus.ts` is `server-only`) and the pure
+      `NOTICE_DAYS` from `retentionRules.ts`.
+      - **Running**: a green "เปิดอยู่ — ระบบลบเอกสารที่ครบ 6 ปีให้อัตโนมัติ"; no sets at all → "ยังไม่มีเอกสารบัญชีในระบบ" and nothing
+        else; otherwise the totals, "ชุดแรกครบ 6 ปีวันที่ …" (with "(เลยกำหนดแล้ว)" when `nextDueDate <= today`; "ยังไม่มีชุดใดที่จะครบ 6 ปี"
+        when there is none), and — when there is a round — "รอบถัดไป N ใบ (M ชุด) · แจ้งทางอีเมลแล้ว K จาก M ชุด" and "ลบได้เร็วที่สุดวันที่ …"
+        (`earliestDeleteOn`); an amber note for `neverDueSets > 0`.
+      - **Paused**: an amber box "หยุดอยู่" (+ " ตั้งแต่ <Bangkok time>" and " โดย <username>" only when known — a damaged setting has
+        neither) and "ระหว่างนี้ระบบไม่ส่งอีเมลแจ้งและไม่ลบเอกสารใดเลย…". **The stored `earliestDeleteOn` is NOT shown as if it were live**:
+        while paused it can be long past (the notice day came and nothing was deleted), and turning the switch on moves every told set
+        to `today + 30` (7.4a), so the date line reads "ถ้าเปิดอีกครั้งวันนี้ จะลบได้ไม่ก่อนวันที่ **max(earliestDeleteOn, today + 30)**"
+        (`today` is the status's own Bangkok day; a string compare of "YYYY-MM-DD" is the max).
+      - **Two buttons.** (1) "ดาวน์โหลดรายการที่จะลบ (Excel)" — off when `roundSets === 0`; busy ("กำลังเตรียมไฟล์…", off) while it runs
+        `GET /api/accounting/retention/export` then `downloadExcel(filename, sheets)`; a refusal (the 404 "ยังไม่มีเอกสารที่ครบกำหนดลบ"), an
+        answer that is not a file, or a thrown error is a `role="alert"` line in the card and nothing is downloaded. (2) The switch —
+        "หยุดลบอัตโนมัติ" (amber) / "เปิดลบอัตโนมัติอีกครั้ง" (sky) — opens `PasswordConfirmDialog` (the pause one says nothing is sent or
+        deleted meanwhile; the resume one names `today + 30` and says untold sets are told first as before) which sends ONE
+        `PUT /api/accounting/retention` `{ paused: <the new state>, password }`; a refusal (wrong password 403, 429, 500) stays in the dialog
+        and leaves the card as it was; the answer (the fresh status, shape-checked) replaces the card's status — no second GET — and a
+        `role="status"` line says "หยุดลบอัตโนมัติแล้ว" / "เปิดลบอัตโนมัติแล้ว". The dialog sits in a wrapper `<div>` of its own, because
+        the page spaces its direct children with `space-y-*` and a margin on the `fixed` overlay would push it off the corner. No `<select>`.
+      - Tests: `__tests__/pages/accountingRetentionCard.test.tsx` (through the real page, `fetch` stubbed by path, `downloadExcel`
+        mocked: running, overdue / future / none, no sets, never-due note, paused with and without who / when and both sides of the
+        `max`, the pause / wrong password / damaged answer / resume flows, the download and each way it fails, a failed and a damaged load
+        with ลองใหม่, no `<select>`); the default fetch mock of `accountingSettings.test.tsx` answers a valid status for the new route.
   - **Printing** is the browser's: the paper ([`InvoicePaper.tsx`](./app/accounting/invoices/InvoicePaper.tsx))
     hides the rest of the page in print; "Save as PDF" makes the file. Nothing is
     stored. **The invoice paper is the owner's FlowAccount invoice sample
