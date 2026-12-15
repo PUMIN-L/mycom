@@ -522,6 +522,50 @@ describe("editing a billing note that has an invoice made from it — only ผ�
     expect(bodyOf(NOTE_PATH, "PUT")).toMatchObject({ buyerTaxId: "0107537000114", buyerNoTaxId: false });
   });
 
+  // v67, step 2: the tick "ลูกค้าไม่มีเลขผู้เสียภาษี" is part of the customer, so it closes with it — and asks nothing of a locked note.
+  it("the 'no tax id' tick is closed with the rest of the customer — disabled", async () => {
+    await opened();
+    expect(screen.getByRole("checkbox", { name: "ลูกค้าไม่มีเลขผู้เสียภาษี" })).toBeDisabled();
+    expect(document.getElementById("inv-buyerTaxId-error")).toBeNull();
+  });
+
+  it("a locked OLD note with neither: the tick is off and shut, the box shut, nothing is said about it — and it still saves", async () => {
+    await opened({ ...withMade(MADE, "open"), note: { ...NOTE, buyerTaxId: "", buyerNoTaxId: false } });
+    expect(screen.getByRole("checkbox", { name: "ลูกค้าไม่มีเลขผู้เสียภาษี" })).toBeDisabled();
+    expect(screen.getByRole("checkbox", { name: "ลูกค้าไม่มีเลขผู้เสียภาษี" })).not.toBeChecked();
+    expect(screen.queryByText(/ยังไม่มีเลขผู้เสียภาษีของลูกค้า/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "บันทึกการแก้ไข" }));
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/accounting/billing-notes/bn1"));
+    expect(document.getElementById("inv-buyerTaxId-error")).toBeNull();
+  });
+
+  it("a locked note made with the tick shows it ticked, the tax id box empty and shut — and the PUT sends the tick as it was", async () => {
+    await opened({ ...withMade(MADE, "open"), note: { ...NOTE, buyerTaxId: "", buyerNoTaxId: true } });
+    expect(screen.getByRole("checkbox", { name: "ลูกค้าไม่มีเลขผู้เสียภาษี" })).toBeChecked();
+    expect(screen.getByLabelText("เลขประจำตัวผู้เสียภาษี")).toBeDisabled();
+    expect(screen.getByLabelText("เลขประจำตัวผู้เสียภาษี")).toHaveValue("");
+    fireEvent.click(screen.getByRole("button", { name: "บันทึกการแก้ไข" }));
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/accounting/billing-notes/bn1"));
+    expect(bodyOf(NOTE_PATH, "PUT")).toMatchObject({ buyerTaxId: "", buyerNoTaxId: true });
+  });
+
+  it("the same old note with NO invoice made from it: the tick is open, and the red problem sits under the box; ticking lets the note be saved", async () => {
+    override = (path, init) => (path === NOTE_PATH && (init?.method ?? "GET") === "GET" ? json({ ...DETAIL, note: { ...NOTE, buyerTaxId: "", buyerNoTaxId: false } }) : undefined);
+    render(<EditBillingNotePage />);
+    await screen.findByTestId("billing-banner");
+    await waitFor(() => expect(screen.getByLabelText("ผู้ขาย")).toHaveTextContent("สมหญิง ขายเก่ง"));
+    expect(screen.getByRole("checkbox", { name: "ลูกค้าไม่มีเลขผู้เสียภาษี" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "บันทึกการแก้ไข" }));
+    const problem = await screen.findByText(/กรุณาใส่เลขประจำตัวผู้เสียภาษีของลูกค้า/, { selector: "[data-field-error]" });
+    expect(problem.id).toBe("inv-buyerTaxId-error");
+    expect(screen.getByLabelText("เลขประจำตัวผู้เสียภาษี")).toHaveAttribute("aria-invalid", "true");
+    expect(calls(NOTE_PATH, "PUT")).toHaveLength(0);
+    fireEvent.click(screen.getByRole("checkbox", { name: "ลูกค้าไม่มีเลขผู้เสียภาษี" }));
+    fireEvent.click(screen.getByRole("button", { name: "บันทึกการแก้ไข" }));
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/accounting/billing-notes/bn1"));
+    expect(bodyOf(NOTE_PATH, "PUT")).toMatchObject({ buyerTaxId: "", buyerNoTaxId: true });
+  });
+
   it("a note with NO invoice made from it edits everything, as before — no banner, nothing disabled", async () => {
     override = (path, init) => (path === NOTE_PATH && (init?.method ?? "GET") === "GET" ? json(DETAIL) : undefined);
     render(<EditBillingNotePage />);

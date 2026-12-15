@@ -250,6 +250,13 @@ export function invoiceProblems(input: InvoiceInput, vatRate: number, opts: { ma
 /** The customer's tax id, or the tick that says they have none — needed to issue (the owner, 2026-12-15). */
 export const BUYER_TAX_ID_NEEDED = "กรุณาใส่เลขประจำตัวผู้เสียภาษีของลูกค้า หรือติ๊ก \"ลูกค้าไม่มีเลขผู้เสียภาษี\"";
 
+/**
+ * A customer PO is saved with or without the customer's tax id (it is never printed), but the RECEIPT of its deposit is a printed
+ * tax invoice — so a deposit is refused for a PO with neither the tax id nor the tick (the owner, 2026-12-15). One source of the
+ * words, for the server's 400 and the PO page's warning.
+ */
+export const DEPOSIT_TAX_ID_NEEDED = "PO ลูกค้านี้ยังไม่มีเลขผู้เสียภาษีของลูกค้า — แก้ที่ PO ก่อน: ใส่เลข หรือติ๊ก \"ลูกค้าไม่มีเลขผู้เสียภาษี\"";
+
 /** True when the document has neither the customer's tax id nor the tick — shared by the editor and the API. */
 export function missingBuyerTaxId(input: { buyerTaxId: string; buyerNoTaxId: boolean }): boolean {
   return input.buyerTaxId.trim() === "" && !input.buyerNoTaxId;

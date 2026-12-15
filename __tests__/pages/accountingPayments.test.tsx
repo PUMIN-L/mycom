@@ -458,6 +458,62 @@ describe("the receipt's page", () => {
     expect(screen.getByRole("link", { name: /ใบวางบิล BN2026110001/ })).toHaveAttribute("href", "/accounting/billing-notes/bn1");
   });
 
+  // v67, step 2 (the owner, 2026-12-15): a receipt made before the rule has neither the customer's tax id nor the tick.
+  describe("the customer's tax id — a warning near the print button when there is none", () => {
+    const WARNING = "เอกสารนี้ไม่มีเลขประจำตัวผู้เสียภาษีของลูกค้า — ยังพิมพ์ได้ แต่ควรตรวจก่อนส่งให้ลูกค้า";
+    let printSpy: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => {
+      printSpy = vi.spyOn(window, "print").mockImplementation(() => {});
+    });
+    afterEach(() => {
+      printSpy.mockRestore();
+    });
+    const printButton = () => screen.findByRole("button", { name: "พิมพ์ / บันทึก PDF" });
+    const aside = () => screen.getByRole("complementary", { name: "รายละเอียดใบเสร็จ" });
+
+    it("neither: an amber box right above the print button — and printing still works", async () => {
+      answer = { ...answer, document: { ...RECEIPT, buyerTaxId: "" } };
+      render(<ReceiptDocumentPage />);
+      const button = await printButton();
+      const warning = screen.getByTestId("no-buyer-tax-id-warning");
+      expect(warning).toHaveTextContent(WARNING);
+      expect(warning.className).toContain("border-amber-200");
+      expect(warning.className).toContain("bg-amber-50");
+      expect(warning.nextElementSibling).toBe(button);
+      expect(aside().contains(warning)).toBe(true);
+      expect(screen.queryByTestId("buyer-no-tax-id-note")).toBeNull();
+      fireEvent.click(button);
+      expect(printSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it("a tax id: none of it", async () => {
+      render(<ReceiptDocumentPage />);
+      await printButton();
+      expect(screen.queryByTestId("no-buyer-tax-id-warning")).toBeNull();
+      expect(screen.queryByTestId("buyer-no-tax-id-note")).toBeNull();
+    });
+
+    it("the tick: no warning — a small grey line says it was ticked; printing works", async () => {
+      answer = { ...answer, document: { ...RECEIPT, buyerTaxId: "", buyerNoTaxId: true } };
+      render(<ReceiptDocumentPage />);
+      const button = await printButton();
+      expect(screen.queryByTestId("no-buyer-tax-id-warning")).toBeNull();
+      const note = screen.getByTestId("buyer-no-tax-id-note");
+      expect(note).toHaveTextContent("ลูกค้าไม่มีเลขผู้เสียภาษี (ติ๊กไว้ตอนออกเอกสาร)");
+      expect(note.className).toContain("text-gray-500");
+      expect(aside().contains(note)).toBe(true);
+      fireEvent.click(button);
+      expect(printSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it("a voided receipt can be printed — so it has the warning too (an older answer without the tick counts as no tick)", async () => {
+      answer = { ...answer, document: { ...RECEIPT, buyerTaxId: " ", status: "void", voidReason: "บันทึกยอดผิด" } };
+      render(<ReceiptDocumentPage />);
+      await printButton();
+      expect(screen.getByTestId("no-buyer-tax-id-warning")).toBeInTheDocument();
+    });
+  });
+
   // Printing: ONE button, both copies in one file, named {us}_{RE no.}_{customer}_{ชื่องาน}; and a switch that blanks the payment row.
   describe("printing", () => {
     const PAGE_TITLE = "หน้าใบเสร็จ";

@@ -177,18 +177,92 @@ describe("recordDeposit", () => {
     expect(result.receipt).toMatchObject({ docNo: "RE2026110007", title: "ใบเสร็จรับเงิน/ใบกำกับภาษี" });
   });
 
-  // v67 (the owner, 2026-12-15): the deposit's receipt copies the customer from the PO — the "no tax id" tick too — and
-  // is never refused for lacking a tax id (a customer PO is internal, never printed, so it is not blocked either).
-  it("its receipt copies the PO's customer, the 'no tax id' tick (v67) with it — and is not refused without a tax id", async () => {
+  // v67 (the owner, 2026-12-15): the deposit's receipt is a printed tax invoice, so it carries the customer's tax id — or the tick
+  // "ลูกค้าไม่มีเลขผู้เสียภาษี" — copied from the PO. A PO with neither takes no deposit (the PO itself is saved without, it is never printed)
+  // — but only while the PO can still be EDITED (no invoice, a draft too, delivers from it): after that the PO's customer cannot be
+  // put right there, and the invoices delivering from it need the tax id themselves when they are issued.
+  const COUNT_SQL = /SELECT COUNT\(\*\) AS n FROM acc_documents WHERE salesOrderId = \?/;
+  const invoicesFromOrder = (n: number) => router([[COUNT_SQL, () => [{ n }]], ...ledgerDb([])]);
+  const countReads = () => vi.mocked(query).mock.calls.filter(([sql]) => COUNT_SQL.test(String(sql)));
+  const DEPOSIT_NEEDS_TAX_ID = 'PO ลูกค้านี้ยังไม่มีเลขผู้เสียภาษีของลูกค้า — แก้ที่ PO ก่อน: ใส่เลข หรือติ๊ก "ลูกค้าไม่มีเลขผู้เสียภาษี"';
+
+  it("its receipt copies the PO's customer — the tax id, or the 'no tax id' tick (v67)", async () => {
     lockedDb();
     vi.mocked(getAccDocument).mockResolvedValue({ ...ORDER, buyerTaxId: "", buyerNoTaxId: true } as never);
     await recordDeposit("so1", INPUT, actor);
     expect([insertOf("acc_documents")("buyerTaxId"), insertOf("acc_documents")("buyerNoTaxId")]).toEqual(["", 1]);
     conn.query.mockClear();
     lockedDb();
-    vi.mocked(getAccDocument).mockResolvedValue({ ...ORDER, buyerTaxId: "", buyerNoTaxId: false } as never);
+    vi.mocked(getAccDocument).mockResolvedValue({ ...ORDER, buyerTaxId: "0107537000114", buyerNoTaxId: false } as never);
     await recordDeposit("so1", INPUT, actor);
-    expect([insertOf("acc_documents")("buyerTaxId"), insertOf("acc_documents")("buyerNoTaxId")]).toEqual(["", 0]);
+    expect([insertOf("acc_documents")("buyerTaxId"), insertOf("acc_documents")("buyerNoTaxId")]).toEqual(["0107537000114", 0]);
+  });
+
+  it("is REFUSED (400) when the PO has neither a tax id nor the tick — said in Thai, before any write: no transaction, no number, no audit", async () => {
+    for (const buyerTaxId of ["", "   "]) {
+      vi.mocked(getAccDocument).mockResolvedValue({ ...ORDER, buyerTaxId, buyerNoTaxId: false } as never);
+      await expect(recordDeposit("so1", INPUT, actor)).rejects.toMatchObject({ status: 400, message: DEPOSIT_NEEDS_TAX_ID });
+    }
+    // An older PO row with no tick at all counts as no tick.
+    const { buyerNoTaxId: _tick, ...older } = { ...ORDER, buyerTaxId: "", buyerNoTaxId: false };
+    void _tick;
+    vi.mocked(getAccDocument).mockResolvedValue(older as never);
+    await expect(recordDeposit("so1", INPUT, actor)).rejects.toMatchObject({ status: 400, message: DEPOSIT_NEEDS_TAX_ID });
+    expect(withTransaction).not.toHaveBeenCalled();
+    expect(conn.query).not.toHaveBeenCalled();
+    expect(allocateDocNo).not.toHaveBeenCalled();
+    expect(writeAudit).not.toHaveBeenCalled();
+  });
+
+  it("is refused only while no invoice delivers from the PO — it asks the one question updateSalesOrder asks, as a plain read before any write", async () => {
+    vi.mocked(query).mockImplementation(invoicesFromOrder(0) as never);
+    vi.mocked(getAccDocument).mockResolvedValue({ ...ORDER, buyerTaxId: "", buyerNoTaxId: false } as never);
+    await expect(recordDeposit("so1", INPUT, actor)).rejects.toMatchObject({ status: 400, message: DEPOSIT_NEEDS_TAX_ID });
+    expect(countReads()).toHaveLength(1);
+    expect(countReads()[0][1]).toEqual(["so1"]);
+    expect(String(countReads()[0][0])).not.toContain("FOR UPDATE");
+    expect(withTransaction).not.toHaveBeenCalled();
+  });
+
+  it("a PO with neither takes the deposit once an invoice delivers from it — issued or still a draft (the count has no status in it); that invoice asks for the tax id itself", async () => {
+    vi.mocked(getAccDocument).mockResolvedValue({ ...ORDER, buyerTaxId: "", buyerNoTaxId: false } as never);
+    for (const n of [1, 3]) {
+      conn.query.mockClear();
+      lockedDb();
+      vi.mocked(query).mockImplementation(invoicesFromOrder(n) as never);
+      await expect(recordDeposit("so1", INPUT, actor)).resolves.toMatchObject({ receipt: { docNo: "RE2026110007" } });
+      // The receipt copies the PO as it is: no tax id, no tick.
+      expect([insertOf("acc_documents")("buyerTaxId"), insertOf("acc_documents")("buyerNoTaxId")]).toEqual(["", 0]);
+    }
+    expect(countReads()).toHaveLength(2);
+  });
+
+  it("asks about the invoices only when the PO has neither — a PO with a tax id or the tick costs no extra read", async () => {
+    lockedDb();
+    vi.mocked(query).mockImplementation(invoicesFromOrder(0) as never);
+    await recordDeposit("so1", INPUT, actor);
+    conn.query.mockClear();
+    lockedDb();
+    vi.mocked(getAccDocument).mockResolvedValue({ ...ORDER, buyerTaxId: "", buyerNoTaxId: true } as never);
+    await recordDeposit("so1", INPUT, actor);
+    expect(countReads()).toHaveLength(0);
+  });
+
+  it("is allowed with a tax id, or with the tick instead — and a tax id of the PO needs no tick", async () => {
+    lockedDb();
+    vi.mocked(getAccDocument).mockResolvedValue({ ...ORDER, buyerTaxId: "", buyerNoTaxId: true } as never);
+    await expect(recordDeposit("so1", INPUT, actor)).resolves.toMatchObject({ receipt: { docNo: "RE2026110007" } });
+    conn.query.mockClear();
+    lockedDb();
+    vi.mocked(getAccDocument).mockResolvedValue({ ...ORDER, buyerTaxId: "0107537000114" } as never);
+    await expect(recordDeposit("so1", INPUT, actor)).resolves.toMatchObject({ receipt: { docNo: "RE2026110007" } });
+  });
+
+  it("asks only after the PO itself is checked — a cancelled PO, or one delivered in full, is said first", async () => {
+    vi.mocked(getAccDocument).mockResolvedValueOnce({ ...ORDER, buyerTaxId: "", status: "void" } as never);
+    await expect(recordDeposit("so1", INPUT, actor)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("ยกเลิกแล้ว") });
+    vi.mocked(getAccDocument).mockResolvedValueOnce({ ...ORDER, buyerTaxId: "", lines: [{ ...ORDER.lines[0], deliveredQty: 10 }] } as never);
+    await expect(recordDeposit("so1", INPUT, actor)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("ส่งของครบแล้ว") });
   });
 
   it("refuses more than the PO still holds — said in Thai before anything is written", async () => {

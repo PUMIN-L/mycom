@@ -1513,11 +1513,41 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
       left:-10000px`, 210 mm wide, carrying the paper's own `className` so its
       stylesheet and the `bn-…` classes reach the clone; the clone leaves the
       `FitToWidth` wrapper, so the screen scale is not in the picture), shadow
-      off, drawn by `html2canvas-pro` (scale 2, `useCORS`, white) and put on the
+      off, drawn by `html2canvas-pro` (scale 3, `useCORS`, white,
+      `imageSmoothingQuality: "high"`) and put on the
       page as a JPEG at 210 × 296 mm (`BILLING_SHEET.heightMm`); one clone at a
       time, and the container is always removed (`finally`). `html2canvas-pro` and
       `jspdf` are imported only when the button is pressed. A paper with no
       sheet throws, and the page shows its toast "สร้าง PDF ไม่สำเร็จ กรุณาลองใหม่".
+      **The signature pictures are resampled first** (the owner, 2026-12-15: in
+      the PDF their strokes were jagged, on screen smooth): html2canvas draws an
+      `<img>` with ONE `drawImage` at a canvas's default smoothing quality
+      ("low"), and a one-step shrink of thin pen strokes aliases. So before a
+      sheet's clone is drawn, each `img[data-bn-signature]` OF THE CLONE (never
+      the paper's own) goes through `resampleImgForCanvas`
+      ([`resampleImage.ts`](./app/quotation/resampleImage.ts)): once it is
+      loaded and laid out in the container, its box (`getBoundingClientRect`,
+      `object-fit: contain` applied to its natural shape) × the scale, rounded,
+      is the size it will occupy on the canvas; it is fetched again with CORS
+      (`crossOrigin = "anonymous"` before the src, as `useCORS` does), drawn in
+      halving steps (each at most ×0.5, then one last step to the exact size)
+      onto canvases with smoothing on at `"high"`, and the last canvas, as a
+      PNG data URL, becomes its `src`, with its CSS size set to those pixels
+      over the scale (no max-width/height, `object-fit: fill`) so html2canvas
+      draws it 1 : 1. The picture fetched is a WIDER copy first
+      (`widerCloudinarySrc`: the page's 480 px `cloudinaryResized` picture would
+      be enlarged on a 540 px canvas, so the PDF asks Cloudinary for twice the
+      canvas width, at most 2000, as `f_auto,q_auto:best,c_limit,w_…`, only for
+      a first segment of exactly the shape `cloudinaryResized` writes), and the
+      contained size and target are worked out again from what came back; when
+      there is no such URL, or the wider fetch fails or times out, the picture
+      the clone shows is fetched as before. Any failure (not loaded, no box,
+      both CORS fetches fail, no 2d
+      context, tainted canvas) leaves that picture exactly as it was — it never
+      throws, the PDF still comes out. `imageSmoothingQuality: "high"` also
+      helps the item pictures html2canvas shrinks itself. Scale 3 is 2381 px
+      for the 210 mm sheet (about 8 million pixels a sheet; the page JPEG stays
+      at 0.95). Tests: `quotationPaperPdf.test.tsx` and `resampleImage.test.ts`.
     - **What left the page:** the `FitToWidth` wrapper (it is inside the
       paper), the hand-built pagination, and the imports `bahtText`, `COMPANY`
       and `formatPhone` — the page's form still has its own labels. The golden
@@ -3889,15 +3919,17 @@ see "The old /billing is removed" below). Files:
   it, or above when there is no room; kept on screen), following the page
   while it scrolls, marked `data-dropdown-panel`. Anything new that pops out of
   a list row must do the same.
-- **Customer tax id — or the tick (v67, step 1 of 2: the server; the owner, 2026-12-15).** Every accounting document carries
-  the CUSTOMER's tax id; our own is already required. Step 1 is the server and the rules; step 2 (the form: the tick box and
-  the message under the tax-id field) is still to do. Papers and Excel exports are unchanged.
+- **Customer tax id — or the tick (v67, in 2 steps: the server, then the screens; the owner, 2026-12-15).** Every accounting document carries
+  the CUSTOMER's tax id; our own is already required. Step 1 was the server and the rules; step 2 (the form: the tick box and
+  the message under the tax-id field, and the warning on the five issued pages) is done — see the last bullet. Papers and
+  Excel exports are unchanged.
   - **Issuing needs one of two things.** Issuing an invoice (`issueInvoice`, rule `issueProblems`) and making a typed billing
     note (`typedBillingProblems`) is refused without the customer's tax id, unless the document carries the tick `buyerNoTaxId`
     ("ลูกค้าไม่มีเลขผู้เสียภาษี"). The message is `BUYER_TAX_ID_NEEDED`; the rule is `missingBuyerTaxId`, both in
     [`invoiceRules.ts`](./app/lib/accounting/invoiceRules.ts), and it is the LAST problem in `issueProblems`.
   - **What is never refused.** A DRAFT invoice may still be saved without it (`invoiceProblems` never asks), so an outside
-    invoice (`recordExternalInvoice`) and a customer PO are never refused either. A document made FROM an invoice is never
+    invoice (`recordExternalInvoice`) is never refused, and a customer PO is always SAVED without it (it is never printed — but its
+    deposit is refused, see the last bullet). A document made FROM an invoice is never
     refused: it COPIES the tick from the document it comes from. That covers the billing note from invoices (the latest
     invoice decides; the company record's tax id still wins), the credit note, the debit note, every receipt
     (`insertReceiptTx` — deposit and billing-note receipts too), and the invoice made from a billing note or from a customer PO
@@ -3913,6 +3945,39 @@ see "The old /billing is removed" below). Files:
   - **The audit log shows the tick.** ` · ลูกค้าไม่มีเลขผู้เสียภาษี` ends the `doc.issue` line of an invoice and of a typed
     billing note; a typed-note update says `ติ๊ก "ลูกค้าไม่มีเลขผู้เสียภาษี"` or `เอาติ๊ก "ลูกค้าไม่มีเลขผู้เสียภาษี" ออก`.
   - **Old documents** issued without a tax id stay as they are and may still be printed.
+  - **Step 2 — the screens (done).** In [`InvoiceEditor.tsx`](./app/accounting/invoices/InvoiceEditor.tsx), on an INVOICE draft and
+    on a TYPED billing note and on a customer PO (not on an outside invoice — `asksTaxId = !external`), a checkbox "ลูกค้าไม่มีเลขผู้เสียภาษี"
+    (`#inv-buyerNoTaxId`, with the grey hint "(บุคคลธรรมดา / บริษัทต่างประเทศ)") sits right under the tax id box. Ticking EMPTIES the
+    box and switches it off (grey); unticking opens it again; picking a company clears the tick; it counts as a change (the draft
+    snapshot holds it); inside the locked fieldset of a note an invoice was made from it is disabled with the rest. With neither a
+    number nor the tick: an INVOICE draft shows a YELLOW line under the box at once (it still saves); pressing ออกเอกสาร with that
+    as the first issue puts the cursor in `#inv-buyerTaxId` and turns the line RED (`taxIdRefused`, cleared by the next save or
+    issue attempt) — the toast is unchanged; a TYPED note shows the red field problem `shown.fields.buyerTaxId` after an attempt,
+    like `buyerName`. On the pages of issued documents (invoice, billing note, credit note, debit note, receipt)
+    [`BuyerTaxIdNotice`](./app/accounting/BuyerTaxIdNotice.tsx), just above the print button, shows a small amber warning
+    (`data-testid="no-buyer-tax-id-warning"`) when `missingBuyerTaxId` is true — also for a voided document, never for an outside
+    invoice, never blocking the print — or one grey line (`buyer-no-tax-id-note`) when the tick is on. An older answer without
+    the tick counts as no tick. The papers print nothing for either. The warning reads `NO_BUYER_TAX_ID_WARNING` (no claim about
+    when the document was made — it is also true of one whose tick was taken off).
+  - **The customer PO and its deposit (the owner, 2026-12-15).** A PO is never printed, so saving one is never blocked
+    (`orderProblems` does not ask) — but a deposit's RECEIPT is a printed tax invoice that copies the PO's customer, and that was a
+    gap: a deposit could be issued for a PO with neither. Now (1) the PO form shows the tick and a yellow line of its own
+    (`ORDER_TAX_ID_LINE`: "บันทึก PO ได้ แต่รับมัดจำไม่ได้จนกว่าจะใส่เลข หรือติ๊ก …"; never red — a PO has no issue button), and the
+    PO's UPDATE and INSERT already store `buyerNoTaxId` through `columnsOf`; (2) `recordDeposit`
+    ([`deposits.ts`](./app/lib/accounting/deposits.ts)) refuses with HTTP 400 `DEPOSIT_TAX_ID_NEEDED` (in `invoiceRules.ts`, the one
+    source of the words) when `missingBuyerTaxId(order)` AND the PO can still be edited (below), right after the "no outside receipt" check and before any read or write of
+    the ledger — no transaction, number or audit row; refunding or voiding a deposit already taken is NOT blocked; (3) on
+    [`sales-orders/[id]/page.tsx`](./app/accounting/sales-orders/[id]/page.tsx) an amber box (`deposit-no-tax-id-warning`) with the
+    same words sits above the "รับเงินมัดจำ" button whenever a deposit could be taken (`canTakeDeposit`), the PO has neither and can still be edited (`canEditLines`); the
+    button stays usable, so the server's 400 shows in the dialog like any other refusal. **Only while the PO can still be edited:** the deposit asks for the tax id or the tick only while no invoice (a draft
+    too) delivers from the PO — the one predicate `orderCanBeEdited` in [`salesOrders.ts`](./app/lib/accounting/salesOrders.ts), the
+    same one behind `updateSalesOrder`'s 409 (a plain read outside a transaction, `FOR UPDATE` inside one). Once an invoice delivers
+    from it the PO cannot be put right there, and those invoices need the tax id themselves when issued, so the deposit is taken and
+    the page shows no warning. The check sits with the other pre-checks, before the transaction, and only when the PO has neither
+    (no extra read otherwise); a refusal is safe to retry, and the one race (a draft invoice deleted just after the read) lets
+    through a single receipt the rule already allows.
+    Tests: `accountingDeposits.test.ts` (refused with no delivery, taken with one — issued or draft), `accountingSalesOrders.test.ts`
+    (`orderCanBeEdited`) and `accountingSalesOrders.test.tsx` (the PO form, the page warning).
 
 ### 8h. Commission — ฟอร์ด and พี่ต่อ (ค่าคอมมิชชั่น, the owner 2026-11-25)
 Part of the accounting module (same gate: admin + two-factor, no-store). The

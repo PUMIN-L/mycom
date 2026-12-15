@@ -30,6 +30,7 @@ import {
   createSalesOrder,
   listSalesOrders,
   orderBacklog,
+  orderCanBeEdited,
   saveSalesOrderPlan,
   salesOrderDetail,
   updateSalesOrder,
@@ -172,6 +173,41 @@ describe("updateSalesOrder", () => {
     expect(update[1]).toContain("2026-12-05");
     expect(statements()).toContain("DELETE FROM acc_document_lines WHERE documentId = ?");
     expect(writeAudit).toHaveBeenCalledWith(conn, expect.objectContaining({ action: "doc.update", documentId: "so1" }));
+  });
+
+  // The ONE rule for "can this PO still be edited": no invoice, a draft too, delivers from it. updateSalesOrder refuses with it, and a
+  // deposit asks for the customer's tax id (or the tick) only while it holds (v67).
+  it("orderCanBeEdited: true with no invoice from the PO, false with one (a draft too); locked only inside a transaction", async () => {
+    const COUNT = /SELECT COUNT\(\*\) AS n FROM acc_documents WHERE salesOrderId = \?/;
+    for (const [n, expected] of [[0, true], [1, false], [4, false]] as const) {
+      vi.mocked(query).mockImplementation((async () => [[{ n }], []]) as never);
+      expect(await orderCanBeEdited(null, "so1")).toBe(expected);
+      conn.query.mockImplementation((async () => [[{ n }], []]) as never);
+      expect(await orderCanBeEdited(conn as never, "so1")).toBe(expected);
+    }
+    const plain = vi.mocked(query).mock.calls.find(([sql]) => COUNT.test(String(sql)))!;
+    expect(String(plain[0])).not.toContain("FOR UPDATE");
+    expect(plain[1]).toEqual(["so1"]);
+    const locked = conn.query.mock.calls.find(([sql]) => COUNT.test(String(sql)))!;
+    expect(String(locked[0])).toMatch(/FOR UPDATE$/);
+    expect(locked[1]).toEqual(["so1"]);
+  });
+
+  // v67: the form's tick box is on a customer PO too (a deposit's receipt needs the tax id or the tick) — an edit writes it.
+  it("writes the tax id and the 'no tax id' tick over the PO — a PO saved without either is still saved (it is never printed)", async () => {
+    lockedDb();
+    vi.mocked(query).mockImplementation(router(stored()) as never);
+    const written = () => {
+      const update = conn.query.mock.calls.find(([sql]) => String(sql).startsWith("UPDATE acc_documents SET"))!;
+      const cols = [...String(update[0]).matchAll(/(\w+) = \?/g)].map((m) => m[1]);
+      return (c: string) => (update[1] as unknown[])[cols.indexOf(c)];
+    };
+    await updateSalesOrder("so1", { ...INPUT, buyerTaxId: "", buyerNoTaxId: true }, actor, LOCKED.updatedAt);
+    expect([written()("buyerTaxId"), written()("buyerNoTaxId")]).toEqual(["", 1]);
+    conn.query.mockClear();
+    lockedDb();
+    await updateSalesOrder("so1", { ...INPUT, buyerTaxId: "", buyerNoTaxId: false }, actor, LOCKED.updatedAt);
+    expect([written()("buyerTaxId"), written()("buyerNoTaxId")]).toEqual(["", 0]);
   });
 
   it("refuses once an invoice delivers from it — a draft too: its lines point at the PO's", async () => {

@@ -12,7 +12,7 @@
  *  • the dashboard's ยอดรอส่งของ: hidden when the module is off, never taking
  *    the dashboard down with a bad answer.
  */
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within, cleanup } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const router = { push: vi.fn(), replace: vi.fn(), prefetch: vi.fn(), back: vi.fn() };
@@ -230,6 +230,50 @@ describe("a new customer PO", () => {
     for (const line of bodyOf("/api/accounting/sales-orders", "POST").lines) expect(line).not.toHaveProperty("whtPercent");
   });
 
+  // v67: a PO is saved with or without the customer's tax id (it is never printed) — the form just carries the tick,
+  // because a deposit's receipt is printed and needs one or the other.
+  describe("the customer's tax id — or the tick", () => {
+    const PO_TICK = "ลูกค้าไม่มีเลขผู้เสียภาษี";
+    const PO_YELLOW = 'ยังไม่มีเลขผู้เสียภาษีของลูกค้า — บันทึก PO ได้ แต่รับมัดจำไม่ได้จนกว่าจะใส่เลข หรือติ๊ก "ลูกค้าไม่มีเลขผู้เสียภาษี"';
+    const taxBox = () => screen.getByLabelText("เลขประจำตัวผู้เสียภาษี") as HTMLInputElement;
+    async function fillAndSave() {
+      fireEvent.change(screen.getByLabelText(/เลขที่ PO ลูกค้า/), { target: { value: "PO-6611" } });
+      fireEvent.change(screen.getByLabelText(/เก็บ PO ตัวจริงไว้ที่/), { target: { value: "อีเมลลูกค้า 18 พ.ย." } });
+      fireEvent.click(screen.getByRole("button", { name: "บันทึก PO ลูกค้า" }));
+      await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/accounting/sales-orders/so9"));
+    }
+
+    it("a quotation's company brings its tax id in — no yellow line; with the number cleared the line shows, and the PO still saves (never blocked)", async () => {
+      await fromQuotation();
+      expect(taxBox().value).toBe("0107537000114");
+      expect(screen.queryByText(PO_YELLOW)).toBeNull();
+      fireEvent.change(taxBox(), { target: { value: "" } });
+      expect(screen.getByText(PO_YELLOW)).toBeInTheDocument();
+      await fillAndSave();
+      expect(screen.queryByText(/ยังบันทึกไม่ได้/)).toBeNull();
+      expect(calls("/api/accounting/sales-orders", "POST")).toHaveLength(1);
+      const sent = bodyOf("/api/accounting/sales-orders", "POST");
+      expect([sent.buyerTaxId, sent.buyerNoTaxId]).toEqual(["", false]);
+    });
+
+    it("with the tick the PO is sent with buyerNoTaxId: true and an empty tax id", async () => {
+      await fromQuotation();
+      fireEvent.click(screen.getByRole("checkbox", { name: PO_TICK }));
+      expect(taxBox().value).toBe("");
+      expect(taxBox()).toBeDisabled();
+      await fillAndSave();
+      const sent = bodyOf("/api/accounting/sales-orders", "POST");
+      expect([sent.buyerTaxId, sent.buyerNoTaxId]).toEqual(["", true]);
+    });
+
+    it("with a number the PO is sent with it and buyerNoTaxId: false", async () => {
+      await fromQuotation();
+      await fillAndSave();
+      const sent = bodyOf("/api/accounting/sales-orders", "POST");
+      expect([sent.buyerTaxId, sent.buyerNoTaxId]).toEqual(["0107537000114", false]);
+    });
+  });
+
   it("asks for the customer's PO number before sending anything, then records it and opens it", async () => {
     await fromQuotation();
     fireEvent.click(screen.getByRole("button", { name: "บันทึก PO ลูกค้า" }));
@@ -348,6 +392,24 @@ describe("one customer PO", () => {
     const sent = bodyOf("/api/accounting/sales-orders/so1", "PUT");
     expect(sent).toMatchObject({ expectedUpdatedAt: "t1", customerPoNo: "PO-6611", expectedDeliveryDate: "2026-11-30", storageNote: "อีเมลลูกค้า 10 พ.ย." });
     expect(sent.lines[0].name).toBe("ปั๊มน้ำ 2 นิ้ว");
+  });
+
+  it("editing a PO that carries the tick opens it ticked (box empty and shut) — and saves it with the tick still on", async () => {
+    const ticked = { ...UNTOUCHED, order: { ...UNTOUCHED.order, buyerTaxId: "", buyerNoTaxId: true } };
+    override = (path, init) => {
+      if (path === "/api/accounting/sales-orders/so1" && !init?.method) return json(ticked);
+      if (path === "/api/accounting/sales-orders/so1" && init?.method === "PUT") return json(ticked.order);
+      return undefined;
+    };
+    await loaded();
+    fireEvent.click(screen.getByRole("button", { name: "แก้ไข PO" }));
+    expect(await screen.findByRole("checkbox", { name: "ลูกค้าไม่มีเลขผู้เสียภาษี" })).toBeChecked();
+    expect(screen.getByLabelText("เลขประจำตัวผู้เสียภาษี")).toBeDisabled();
+    expect(screen.queryByText(/ยังไม่มีเลขผู้เสียภาษีของลูกค้า/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "บันทึก PO ลูกค้า" }));
+    await waitFor(() => expect(calls("/api/accounting/sales-orders/so1", "PUT")).toHaveLength(1));
+    const sent = bodyOf("/api/accounting/sales-orders/so1", "PUT");
+    expect([sent.buyerTaxId, sent.buyerNoTaxId]).toEqual(["", true]);
   });
 
   it("delivered in full: nothing left to cancel or to deliver", async () => {
@@ -614,6 +676,96 @@ describe("deposits on a customer PO", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "บันทึกรับมัดจำ" }));
     expect(await screen.findByRole("link", { name: "ใบเสร็จรับเงิน/ใบกำกับภาษี RE2026110007" })).toHaveAttribute("href", "/accounting/receipts/re7");
     expect(bodyOf("/api/accounting/sales-orders/so1/deposits", "POST")).toMatchObject({ amountSatang: 50000, externalReceiptNo: "" });
+  });
+
+  // v67: a deposit's receipt is a printed tax invoice, so a PO with neither the customer's tax id nor the tick takes no deposit.
+  // The screen says so beside the button; the button still works, so the server's refusal is shown like any other.
+  describe("a PO with neither a tax id nor the tick (v67)", () => {
+    const MESSAGE = 'PO ลูกค้านี้ยังไม่มีเลขผู้เสียภาษีของลูกค้า — แก้ที่ PO ก่อน: ใส่เลข หรือติ๊ก "ลูกค้าไม่มีเลขผู้เสียภาษี"';
+    // Nothing delivered from it unless a test says so (DEPOSITED carries one invoice) — the rule asks only while the PO can be edited.
+    const poWith = (patch: Record<string, unknown>, detailPatch: Record<string, unknown> = {}) => {
+      const base = override!;
+      override = (path, init) =>
+        path === "/api/accounting/sales-orders/so1" && !init?.method ? json({ ...DEPOSITED, deliveries: [], ...detailPatch, order: { ...ORDER, ...patch } }) : base(path, init);
+    };
+
+    it("shows an amber warning with the message above the deposit button — the button stays usable", async () => {
+      poWith({ buyerTaxId: "", buyerNoTaxId: false });
+      await loaded();
+      const warning = screen.getByTestId("deposit-no-tax-id-warning");
+      expect(warning).toHaveTextContent(MESSAGE);
+      expect(warning.className).toContain("bg-amber-50");
+      expect(warning.className).toContain("text-amber-900");
+      const button = screen.getByRole("button", { name: "รับเงินมัดจำ" });
+      expect(button).toBeEnabled();
+      // Beside the button, in the same box, above it.
+      expect(warning.parentElement).toBe(button.parentElement);
+      expect(warning.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it("a box of spaces is no number — the warning shows; an older PO with no tick at all counts as unticked", async () => {
+      poWith({ buyerTaxId: "   ", buyerNoTaxId: undefined });
+      await loaded();
+      expect(screen.getByTestId("deposit-no-tax-id-warning")).toHaveTextContent(MESSAGE);
+    });
+
+    it("no warning with a tax id, nor with the tick instead", async () => {
+      poWith({ buyerTaxId: "0107537000114", buyerNoTaxId: false });
+      await loaded();
+      expect(screen.queryByTestId("deposit-no-tax-id-warning")).toBeNull();
+      expect(screen.getByRole("button", { name: "รับเงินมัดจำ" })).toBeEnabled();
+      cleanup();
+      poWith({ buyerTaxId: "", buyerNoTaxId: true });
+      await loaded();
+      expect(screen.queryByTestId("deposit-no-tax-id-warning")).toBeNull();
+      expect(screen.getByRole("button", { name: "รับเงินมัดจำ" })).toBeEnabled();
+    });
+
+    it("no warning once an invoice delivers from the PO — issued or a draft: the PO cannot be edited any more, and the deposit is not refused for this", async () => {
+      for (const deliveries of [DETAIL.deliveries, [{ ...DETAIL.deliveries[0], status: "draft", docNo: null }]]) {
+        poWith({ buyerTaxId: "", buyerNoTaxId: false }, { deliveries });
+        await loaded();
+        expect(screen.queryByRole("button", { name: "แก้ไข PO" })).toBeNull();
+        expect(screen.queryByTestId("deposit-no-tax-id-warning")).toBeNull();
+        expect(screen.getByRole("button", { name: "รับเงินมัดจำ" })).toBeEnabled();
+        cleanup();
+      }
+    });
+
+    it("…and the deposit then goes through — the server takes it, the receipt is linked", async () => {
+      poWith({ buyerTaxId: "", buyerNoTaxId: false }, { deliveries: DETAIL.deliveries });
+      await loaded();
+      fireEvent.click(screen.getByRole("button", { name: "รับเงินมัดจำ" }));
+      const dialog = screen.getByRole("dialog", { name: "รับเงินมัดจำ" });
+      fireEvent.change(within(dialog).getByLabelText("ยอดที่ลูกค้าชำระ (บาท)"), { target: { value: "500" } });
+      fireEvent.click(within(dialog).getByRole("button", { name: "บันทึกรับมัดจำ" }));
+      expect(await screen.findByRole("link", { name: "ใบเสร็จรับเงิน/ใบกำกับภาษี RE2026110007" })).toHaveAttribute("href", "/accounting/receipts/re7");
+    });
+
+    it("no warning where no deposit can be taken — a cancelled PO, or one delivered in full", async () => {
+      poWith({ buyerTaxId: "", buyerNoTaxId: false, status: "void" });
+      await loaded();
+      expect(screen.queryByTestId("deposit-no-tax-id-warning")).toBeNull();
+      cleanup();
+      poWith({ buyerTaxId: "", buyerNoTaxId: false }, { orderStatus: "complete" });
+      await loaded();
+      expect(screen.queryByTestId("deposit-no-tax-id-warning")).toBeNull();
+    });
+
+    it("the button still opens the dialog, and the server's 400 is shown in it — nothing is recorded", async () => {
+      poWith({ buyerTaxId: "", buyerNoTaxId: false });
+      const base = override!;
+      override = (path, init) =>
+        path === "/api/accounting/sales-orders/so1/deposits" && init?.method === "POST" ? json({ error: MESSAGE }, 400) : base(path, init);
+      await loaded();
+      fireEvent.click(screen.getByRole("button", { name: "รับเงินมัดจำ" }));
+      const dialog = screen.getByRole("dialog", { name: "รับเงินมัดจำ" });
+      fireEvent.change(within(dialog).getByLabelText("ยอดที่ลูกค้าชำระ (บาท)"), { target: { value: "500" } });
+      fireEvent.click(within(dialog).getByRole("button", { name: "บันทึกรับมัดจำ" }));
+      expect(await within(dialog).findByText(MESSAGE)).toBeInTheDocument();
+      expect(calls("/api/accounting/sales-orders/so1/deposits", "POST")).toHaveLength(1);
+      expect(screen.queryByRole("link", { name: /RE2026110007/ })).toBeNull();
+    });
   });
 
   it("shows the plan, each item where the money puts it, with what to do next", async () => {

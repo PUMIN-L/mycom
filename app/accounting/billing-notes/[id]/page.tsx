@@ -9,6 +9,7 @@ import DocumentDeleteDialog, { type DeletionImpactView } from "../../DocumentDel
 import PaymentDialog from "../../payments/PaymentDialog";
 import { Cert50Dialog, VoidPaymentDialog, type PaymentView } from "../../payments/PaymentsPanel";
 import Spinner from "../../../components/Spinner";
+import BuyerTaxIdNotice from "../../BuyerTaxIdNotice";
 import { useModalEscape } from "../../../components/useModalEscape";
 import { errorMessageOf } from "../../../lib/apiErrorMessage";
 import { formatDisplayDate } from "../../../lib/dateFormat";
@@ -67,6 +68,8 @@ interface Loaded {
     buyerName: string;
     buyerAddress: string;
     buyerTaxId: string;
+    /** The "no tax id" tick (v67) — absent from an older answer. */
+    buyerNoTaxId?: boolean;
     buyerBranch: string;
     totalSatang: number;
     note: string;
@@ -367,6 +370,7 @@ function BillingNote({ id, onTitle }: { id: string; onTitle: (title: string) => 
               รับชำระตามใบวางบิล
             </button>
           )}
+          <BuyerTaxIdNotice buyerTaxId={n.buyerTaxId} buyerNoTaxId={n.buyerNoTaxId} />
           <button type="button" onClick={print} title="ต้นฉบับ + สำเนา ในไฟล์เดียว" className="w-full px-3 py-2.5 rounded-xl bg-sky-600 text-white font-semibold hover:bg-sky-700">
             พิมพ์ / บันทึก PDF
           </button>

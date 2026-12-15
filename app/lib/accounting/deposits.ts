@@ -11,6 +11,8 @@ import { recomputePaidSatang } from "./paymentLedger";
 import { depositLedgerOf } from "./depositLedger";
 import { depositLeftSatang, depositRoomSatang, vatInsideSatang } from "./depositRules";
 import { backlogSatang, orderStatusOf } from "./orderRules";
+import { DEPOSIT_TAX_ID_NEEDED, missingBuyerTaxId } from "./invoiceRules";
+import { orderCanBeEdited } from "./salesOrders";
 import { firstPaymentProblem, methodLabel, paymentProblems, receiptTitle, serviceBaseSatang, type PaymentInput } from "./paymentRules";
 import { assertBankAccountUsable, getPayment, insertPaymentTx, insertReceiptTx, listPayments, type AccPayment, type RecordedPayment } from "./payments";
 
@@ -87,6 +89,12 @@ export async function recordDeposit(salesOrderId: string, input: PaymentInput, a
   if (order.status === "void") throw new ApiError(409, "PO นี้ถูกยกเลิกแล้ว — รับมัดจำไม่ได้");
   if (orderStatusOf(order) === "complete") throw new ApiError(409, "PO นี้ส่งของครบแล้ว — รับเงินที่ใบแจ้งหนี้แทน");
   if (input.externalReceiptNo) throw new ApiError(400, "มัดจำต้องออกใบเสร็จรับเงิน/ใบกำกับภาษีจากระบบ");
+  // The receipt is a printed tax invoice and carries the PO's customer — so it needs the customer's tax id, or the tick
+  // "ลูกค้าไม่มีเลขผู้เสียภาษี" (v67) — but only while the PO can still be put right: once an invoice (a draft too) delivers from it
+  // the PO cannot be edited, and those invoices need the tax id themselves when issued. Asked here with the other checks, before any
+  // write, and only when the PO has neither (no extra read otherwise). A refusal is always safe to retry; the one race (a draft
+  // invoice deleted just after this read) lets through a single receipt the rule already allows. Refunds and voids are not asked.
+  if (missingBuyerTaxId(order) && (await orderCanBeEdited(null, salesOrderId))) throw new ApiError(400, DEPOSIT_TAX_ID_NEEDED);
   const before = await depositLedgerOf(null, salesOrderId, order.vatRate);
   const room = depositRoomSatang({ ...before, backlogSatang: backlogSatang(order), vatRate: order.vatRate });
   const problem = firstPaymentProblem(paymentProblems(input, { outstandingSatang: room, today: bangkokDateString(new Date()), deposit: true }));

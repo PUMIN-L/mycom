@@ -425,7 +425,7 @@ describe("a new invoice", () => {
     await loaded();
     fireEvent.change(screen.getByLabelText(/ชื่อลูกค้าที่พิมพ์ในเอกสาร/), { target: { value: "บริษัท เอ จำกัด" } });
     fireEvent.change(screen.getByLabelText(/ที่อยู่ลูกค้าที่พิมพ์ในเอกสาร/), { target: { value: "1 ถนนงามวงศ์วาน" } });
-    // Issuing needs the customer's tax id now (v67) — or the tick, which the form gets in the next step.
+    // Issuing needs the customer's tax id now (v67) — or the tick "ลูกค้าไม่มีเลขผู้เสียภาษี".
     fireEvent.change(screen.getByLabelText("เลขประจำตัวผู้เสียภาษี"), { target: { value: "0107537000114" } });
     fireEvent.change(screen.getByLabelText("ชื่อรายการที่ 1"), { target: { value: "อะไหล่ Grip" } });
     fireEvent.change(screen.getByLabelText("ราคา/หน่วย (บาท)"), { target: { value: "19000" } });
@@ -440,6 +440,233 @@ describe("a new invoice", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "ยืนยันออกเอกสาร" }));
     await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/accounting/invoices/new-1"));
     expect(JSON.parse(String((calls("/api/accounting/documents/new-1/issue", "POST")[0][1] as RequestInit).body))).toEqual({ expectedUpdatedAt: "t0" });
+  });
+});
+
+// v67, step 2 (the owner, 2026-12-15): every document carries the CUSTOMER's tax id — or the tick "ลูกค้าไม่มีเลขผู้เสียภาษี".
+// A draft invoice saves without either (a YELLOW line says what is still needed); issuing is refused until one is there — the
+// toast says it, the cursor goes to the box and the line turns red. A customer PO and an outside invoice are never asked.
+describe("the customer's tax id — or the tick (the invoice form)", () => {
+  const TICK = "ลูกค้าไม่มีเลขผู้เสียภาษี";
+  const YELLOW = 'ยังไม่มีเลขผู้เสียภาษีของลูกค้า — บันทึกร่างได้ แต่ออกใบแจ้งหนี้ไม่ได้จนกว่าจะใส่เลข หรือติ๊ก "ลูกค้าไม่มีเลขผู้เสียภาษี"';
+  const NEEDED = 'กรุณาใส่เลขประจำตัวผู้เสียภาษีของลูกค้า หรือติ๊ก "ลูกค้าไม่มีเลขผู้เสียภาษี"';
+  const PO_YELLOW = 'ยังไม่มีเลขผู้เสียภาษีของลูกค้า — บันทึก PO ได้ แต่รับมัดจำไม่ได้จนกว่าจะใส่เลข หรือติ๊ก "ลูกค้าไม่มีเลขผู้เสียภาษี"';
+  async function loaded() {
+    render(<NewInvoicePage />);
+    await screen.findByLabelText(/ชื่อลูกค้าที่พิมพ์ในเอกสาร/);
+  }
+  const taxBox = () => screen.getByLabelText("เลขประจำตัวผู้เสียภาษี") as HTMLInputElement;
+  const tick = () => screen.getByRole("checkbox", { name: TICK }) as HTMLInputElement;
+  /** A customer, an address and one item — everything an invoice needs to issue but the tax id. */
+  const fillIn = () => {
+    fireEvent.change(screen.getByLabelText(/ชื่อลูกค้าที่พิมพ์ในเอกสาร/), { target: { value: "บริษัท เอ จำกัด" } });
+    fireEvent.change(screen.getByLabelText(/ที่อยู่ลูกค้าที่พิมพ์ในเอกสาร/), { target: { value: "1 ถนนงามวงศ์วาน" } });
+    fireEvent.change(screen.getByLabelText("ชื่อรายการที่ 1"), { target: { value: "อะไหล่ Grip" } });
+    fireEvent.change(screen.getByLabelText("ราคา/หน่วย (บาท)"), { target: { value: "19000" } });
+  };
+  const draftPosted = () => JSON.parse(String((calls("/api/accounting/documents", "POST")[0][1] as RequestInit).body));
+  const answerDraft = () => {
+    override = (path, init) => {
+      if (path === "/api/accounting/documents" && init?.method === "POST") return json({ ...ISSUED_DOC, id: "new-1", status: "draft", docNo: null, updatedAt: "t0" }, 201);
+      if (path === "/api/accounting/documents/next-number") return json({ docNo: "INV2026110034" });
+      if (path === "/api/accounting/documents/new-1/issue") return json({ ...ISSUED_DOC, id: "new-1" });
+      return undefined;
+    };
+  };
+
+  it("a checkbox 'ลูกค้าไม่มีเลขผู้เสียภาษี' sits right under the tax id box, unticked, with a small grey hint after it", async () => {
+    await loaded();
+    const box = tick();
+    expect(box.checked).toBe(false);
+    expect(box.id).toBe("inv-buyerNoTaxId");
+    // Under the tax id box, in the same field's block — after the box in the page.
+    expect(taxBox().parentElement!.contains(box)).toBe(true);
+    expect(taxBox().compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The label keeps just its words; the hint is beside it, small and grey, in the same row.
+    expect(document.querySelector('label[for="inv-buyerNoTaxId"]')!.textContent).toBe(TICK);
+    const hint = screen.getByText("(บุคคลธรรมดา / บริษัทต่างประเทศ)");
+    expect(hint.className).toContain("text-xs");
+    expect(hint.className).toContain("text-gray-500");
+    expect(hint.parentElement).toBe(box.closest("div"));
+    // The tax id box itself is still the one input labelled so.
+    expect(screen.getAllByLabelText(/เลขประจำตัวผู้เสียภาษี/)).toHaveLength(1);
+  });
+
+  it("ticking EMPTIES the tax id box and disables it (the disabled look); unticking enables it again — still empty", async () => {
+    await loaded();
+    fireEvent.change(taxBox(), { target: { value: "0107537000114" } });
+    expect(taxBox()).toBeEnabled();
+    fireEvent.click(tick());
+    expect(tick().checked).toBe(true);
+    expect(taxBox().value).toBe("");
+    expect(taxBox()).toBeDisabled();
+    // Grey, as a disabled box is elsewhere — not the white of an open one.
+    expect(taxBox().className).toContain("bg-gray-100");
+    expect(taxBox().className).not.toContain("bg-white");
+    fireEvent.click(tick());
+    expect(tick().checked).toBe(false);
+    expect(taxBox()).toBeEnabled();
+    expect(taxBox().className).toContain("bg-white");
+    expect(taxBox().value).toBe("");
+    fireEvent.change(taxBox(), { target: { value: "0105555000001" } });
+    expect(taxBox().value).toBe("0105555000001");
+  });
+
+  it("the YELLOW line shows at once with neither a number nor the tick — and goes with a number, or with the tick, and comes back", async () => {
+    await loaded();
+    const line = screen.getByText(YELLOW);
+    expect(line.tagName).toBe("P");
+    expect(line.className).toContain("text-amber-700");
+    expect(line.hasAttribute("data-field-error")).toBe(false);
+    // Under the box, in the same block as the tick.
+    expect(taxBox().parentElement!.contains(line)).toBe(true);
+    fireEvent.change(taxBox(), { target: { value: "0107537000114" } });
+    expect(screen.queryByText(YELLOW)).toBeNull();
+    fireEvent.change(taxBox(), { target: { value: "" } });
+    expect(screen.getByText(YELLOW)).toBeInTheDocument();
+    fireEvent.click(tick());
+    expect(screen.queryByText(YELLOW)).toBeNull();
+    fireEvent.click(tick());
+    expect(screen.getByText(YELLOW)).toBeInTheDocument();
+    // A box of spaces is no number.
+    fireEvent.change(taxBox(), { target: { value: "   " } });
+    expect(screen.getByText(YELLOW)).toBeInTheDocument();
+  });
+
+  it("the draft SAVES with neither — the body has an empty tax id and buyerNoTaxId: false; the yellow line stays and no problem is raised", async () => {
+    answerDraft();
+    await loaded();
+    fillIn();
+    fireEvent.click(screen.getByRole("button", { name: "บันทึกร่าง" }));
+    await waitFor(() => expect(calls("/api/accounting/documents", "POST")).toHaveLength(1));
+    expect([draftPosted().buyerTaxId, draftPosted().buyerNoTaxId]).toEqual(["", false]);
+    expect(screen.queryByText(/ยังบันทึกไม่ได้/)).toBeNull();
+    expect(document.getElementById("inv-buyerTaxId-error")).toBeNull();
+    expect(taxBox()).not.toHaveAttribute("aria-invalid");
+  });
+
+  it("the draft saved with the tick sends buyerNoTaxId: true and an empty tax id", async () => {
+    answerDraft();
+    await loaded();
+    fillIn();
+    fireEvent.click(tick());
+    fireEvent.click(screen.getByRole("button", { name: "บันทึกร่าง" }));
+    await waitFor(() => expect(calls("/api/accounting/documents", "POST")).toHaveLength(1));
+    expect([draftPosted().buyerTaxId, draftPosted().buyerNoTaxId]).toEqual(["", true]);
+  });
+
+  it("picking a company clears the tick — the company's own number comes in and the box opens again", async () => {
+    await loaded();
+    await waitFor(() => expect(calls("/api/companies")).toHaveLength(1));
+    fireEvent.click(tick());
+    expect(taxBox()).toBeDisabled();
+    fireEvent.click(screen.getByLabelText(/บริษัทลูกค้า/));
+    fireEvent.click(await screen.findByRole("button", { name: /บริษัท เอ จำกัด/ }));
+    expect(tick().checked).toBe(false);
+    expect(taxBox()).toBeEnabled();
+    expect(taxBox().value).toBe("0107537000114");
+  });
+
+  it("ออกเอกสาร ▸ with neither: the toast says so, the cursor goes to the tax id box, the line turns red — and nothing is sent, not even the draft", async () => {
+    answerDraft();
+    await loaded();
+    fillIn();
+    fireEvent.click(screen.getByRole("button", { name: "ออกเอกสาร ▸" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(NEEDED);
+    await waitFor(() => expect(taxBox()).toHaveFocus());
+    expect(taxBox()).toHaveAttribute("aria-invalid", "true");
+    const red = document.getElementById("inv-buyerTaxId-error")!;
+    expect(red).toHaveTextContent(YELLOW);
+    expect(red.hasAttribute("data-field-error")).toBe(true);
+    expect(red.className).toContain("text-red-600");
+    // Where there was a yellow line there is now only the red one.
+    expect(screen.getAllByText(YELLOW)).toHaveLength(1);
+    expect(calls("/api/accounting/documents", "POST")).toHaveLength(0);
+    expect(calls("/api/accounting/documents/new-1/issue", "POST")).toHaveLength(0);
+    // A number puts it right: the line goes, and issuing goes on to the confirmation.
+    fireEvent.change(taxBox(), { target: { value: "0107537000114" } });
+    expect(screen.queryByText(YELLOW)).toBeNull();
+    expect(taxBox()).not.toHaveAttribute("aria-invalid");
+    fireEvent.click(screen.getByRole("button", { name: "ออกเอกสาร ▸" }));
+    expect(await screen.findByRole("dialog", { name: "ออกเอกสารนี้?" })).toBeInTheDocument();
+  });
+
+  it("with the tick it issues: the draft goes out with it, the confirmation shows, and the issue is called on confirming", async () => {
+    answerDraft();
+    await loaded();
+    fillIn();
+    fireEvent.click(tick());
+    fireEvent.click(screen.getByRole("button", { name: "ออกเอกสาร ▸" }));
+    const dialog = await screen.findByRole("dialog", { name: "ออกเอกสารนี้?" });
+    expect([draftPosted().buyerTaxId, draftPosted().buyerNoTaxId]).toEqual(["", true]);
+    fireEvent.click(within(dialog).getByRole("button", { name: "ยืนยันออกเอกสาร" }));
+    await waitFor(() => expect(calls("/api/accounting/documents/new-1/issue", "POST")).toHaveLength(1));
+  });
+
+  it("ticking counts as a change: the form is unsaved (the leave-page warning sees it), and unticking puts it back", async () => {
+    await loaded();
+    const untouched = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(untouched);
+    expect(untouched.defaultPrevented).toBe(false);
+    fireEvent.click(tick());
+    const ticked = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(ticked);
+    expect(ticked.defaultPrevented).toBe(true);
+    fireEvent.click(tick());
+    const back = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(back);
+    expect(back.defaultPrevented).toBe(false);
+  });
+
+  it("a saved draft that has the tick opens ticked, with its tax id box empty and disabled — and no yellow line", async () => {
+    params = { id: "d4" };
+    const ticked = { ...ISSUED_DOC, id: "d4", docNo: null, status: "draft", salesRecordId: null, issuedAt: null, issuedBy: null, buyerTaxId: "", buyerNoTaxId: true };
+    override = (path, init) =>
+      path === "/api/accounting/documents/d4" && !init?.method ? json({ document: ticked, seller: SELLER, impact: { ...IMPACT, status: "draft", docNo: null } }) : undefined;
+    render(<InvoiceDocumentPage />);
+    expect(await screen.findByRole("checkbox", { name: TICK })).toBeChecked();
+    expect(taxBox().value).toBe("");
+    expect(taxBox()).toBeDisabled();
+    expect(screen.queryByText(YELLOW)).toBeNull();
+  });
+
+  // A PO is never printed, so saving one is never blocked — but its deposit's receipt IS printed, and a deposit is refused for a PO
+  // with neither. So the PO form has the tick too, and a yellow line (its own words) that says what the deposit will need.
+  it("the customer PO form has the tick too, with a yellow line of its own — about the deposit, not about issuing", async () => {
+    render(<NewSalesOrderPage />);
+    await screen.findByLabelText(/เลขที่ PO ลูกค้า/);
+    expect(screen.getByLabelText("เลขประจำตัวผู้เสียภาษี")).toBeInTheDocument();
+    const box = tick();
+    expect(box.checked).toBe(false);
+    expect(box.id).toBe("inv-buyerNoTaxId");
+    expect(taxBox().parentElement!.contains(box)).toBe(true);
+    const line = screen.getByText(PO_YELLOW);
+    expect(line.tagName).toBe("P");
+    expect(line.className).toContain("text-amber-700");
+    expect(taxBox().parentElement!.contains(line)).toBe(true);
+    // The invoice's words (about issuing) are not on a PO.
+    expect(screen.queryByText(YELLOW)).toBeNull();
+    // A number, or the tick, takes the line away; clearing both brings it back.
+    fireEvent.change(taxBox(), { target: { value: "0107537000114" } });
+    expect(screen.queryByText(PO_YELLOW)).toBeNull();
+    fireEvent.change(taxBox(), { target: { value: "" } });
+    expect(screen.getByText(PO_YELLOW)).toBeInTheDocument();
+    fireEvent.click(tick());
+    expect(screen.queryByText(PO_YELLOW)).toBeNull();
+    expect(taxBox()).toBeDisabled();
+    expect(taxBox().value).toBe("");
+    fireEvent.click(tick());
+    expect(taxBox()).toBeEnabled();
+    expect(screen.getByText(PO_YELLOW)).toBeInTheDocument();
+  });
+
+  it("the form that records an invoice issued elsewhere has no tick and no yellow line either", async () => {
+    render(<RecordExternalInvoicePage />);
+    await screen.findByLabelText(/เลขที่ตามเอกสารจริง/);
+    expect(screen.getByLabelText("เลขประจำตัวผู้เสียภาษี")).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: TICK })).toBeNull();
+    expect(document.getElementById("inv-buyerNoTaxId")).toBeNull();
+    expect(screen.queryByText(/ยังไม่มีเลขผู้เสียภาษีของลูกค้า/)).toBeNull();
   });
 });
 
@@ -627,7 +854,7 @@ describe("a saved draft — a line's รายละเอียด (v62)", () =
   });
 
   // v67 (the owner, 2026-12-15): the tick "ลูกค้าไม่มีเลขผู้เสียภาษี" lives on the draft — saving over it must not lose it
-  // (the box itself is the next step's; here the stored value only has to go round and come back).
+  // (the box for it is on the form — step 2; here the stored value only has to go round and come back).
   it("a draft with the 'no tax id' tick sends it again when saved over — a save never drops it by accident", async () => {
     override = (path, init) => {
       if (path !== "/api/accounting/documents/d4") return undefined;
@@ -812,6 +1039,95 @@ describe("an issued invoice — the customer's PO number (screen only)", () => {
     expect(link).toHaveAttribute("href", "/accounting/sales-orders/so1");
     expect(panelRow()).not.toBeNull();
     expect(screen.getByTestId("invoice-paper").textContent).not.toContain("PO-6611");
+  });
+});
+
+// v67, step 2 (the owner, 2026-12-15): an invoice issued BEFORE the rule has neither the customer's tax id nor the tick. It may
+// still be printed — a small amber warning above the print button says to look before it goes to the customer.
+describe("an issued invoice — the customer's tax id (v67): a warning near the print button when it has neither", () => {
+  const WARNING = "เอกสารนี้ไม่มีเลขประจำตัวผู้เสียภาษีของลูกค้า — ยังพิมพ์ได้ แต่ควรตรวจก่อนส่งให้ลูกค้า";
+  const NOTE = "ลูกค้าไม่มีเลขผู้เสียภาษี (ติ๊กไว้ตอนออกเอกสาร)";
+  let doc: Record<string, unknown>;
+  let printSpy: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    params = { id: "d3" };
+    doc = { ...ISSUED_DOC, buyerTaxId: "" };
+    override = (path, init) => (path === "/api/accounting/documents/d3" && !init?.method ? json({ document: doc, seller: SELLER, impact: IMPACT }) : undefined);
+    printSpy = vi.spyOn(window, "print").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    printSpy.mockRestore();
+  });
+  const open = async () => {
+    render(<InvoiceDocumentPage />);
+    await screen.findByTestId("invoice-paper");
+  };
+  const printButton = () => screen.getByRole("button", { name: "พิมพ์ / บันทึก PDF" });
+
+  it("neither a tax id nor the tick: an amber box with the words, in the panel, right above the print button — and printing still works", async () => {
+    await open();
+    const warning = screen.getByTestId("no-buyer-tax-id-warning");
+    expect(warning).toHaveTextContent(WARNING);
+    expect(warning.className).toContain("border-amber-200");
+    expect(warning.className).toContain("bg-amber-50");
+    expect(warning.className).toContain("text-xs");
+    expect(warning.nextElementSibling).toBe(printButton());
+    expect(screen.getByRole("complementary", { name: "รายละเอียดเอกสาร" }).contains(warning)).toBe(true);
+    expect(screen.queryByTestId("buyer-no-tax-id-note")).toBeNull();
+    fireEvent.click(printButton());
+    expect(printSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("a tax id: no warning, no note", async () => {
+    doc = { ...ISSUED_DOC, buyerTaxId: "0107537000114" };
+    await open();
+    expect(screen.queryByTestId("no-buyer-tax-id-warning")).toBeNull();
+    expect(screen.queryByTestId("buyer-no-tax-id-note")).toBeNull();
+  });
+
+  it("the tick: no warning — one small grey line says it was ticked when the document was issued; printing works", async () => {
+    doc = { ...ISSUED_DOC, buyerTaxId: "", buyerNoTaxId: true };
+    await open();
+    expect(screen.queryByTestId("no-buyer-tax-id-warning")).toBeNull();
+    const note = screen.getByTestId("buyer-no-tax-id-note");
+    expect(note).toHaveTextContent(NOTE);
+    expect(note.className).toContain("text-xs");
+    expect(note.className).toContain("text-gray-500");
+    expect(screen.getByRole("complementary", { name: "รายละเอียดเอกสาร" }).contains(note)).toBe(true);
+    fireEvent.click(printButton());
+    expect(printSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("an older answer with no buyerNoTaxId at all counts as false — the warning; a tax id of only spaces is no tax id", async () => {
+    doc = { ...ISSUED_DOC, buyerTaxId: "  " };
+    expect("buyerNoTaxId" in doc).toBe(false);
+    await open();
+    expect(screen.getByTestId("no-buyer-tax-id-warning")).toBeInTheDocument();
+  });
+
+  it("a voided invoice can be printed too — so it has the warning too", async () => {
+    doc = { ...ISSUED_DOC, buyerTaxId: "", status: "void", voidReason: "ออกผิด" };
+    await open();
+    expect(screen.getByTestId("no-buyer-tax-id-warning")).toHaveTextContent(WARNING);
+    expect(printButton()).toBeInTheDocument();
+  });
+
+  it("an invoice issued elsewhere has no print button — and neither the warning nor the note", async () => {
+    for (const buyerNoTaxId of [false, true]) {
+      doc = { ...ISSUED_DOC, buyerTaxId: "", buyerNoTaxId, source: "external", externalNote: "แฟ้มใบกำกับ 2569 ตู้ 2" };
+      const { unmount } = render(<InvoiceDocumentPage />);
+      await screen.findByTestId("external-banner");
+      expect(screen.queryByRole("button", { name: "พิมพ์ / บันทึก PDF" })).toBeNull();
+      expect(screen.queryByTestId("no-buyer-tax-id-warning")).toBeNull();
+      expect(screen.queryByTestId("buyer-no-tax-id-note")).toBeNull();
+      unmount();
+    }
+  });
+
+  it("the paper does not print the warning or the note — they are for the screen", async () => {
+    await open();
+    expect(screen.getByTestId("invoice-paper").textContent).not.toContain("ยังพิมพ์ได้");
+    expect(screen.getByTestId("invoice-paper").textContent).not.toContain("ไม่มีเลขผู้เสียภาษี");
   });
 });
 

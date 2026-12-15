@@ -25,6 +25,7 @@ import { usePrintFileTitle } from "../../usePrintFileTitle";
 import PaymentDialog, { type RecordedPaymentView } from "../../payments/PaymentDialog";
 import PaymentsPanel, { useInvoicePayments } from "../../payments/PaymentsPanel";
 import VoidDocumentDialog from "../../VoidDocumentDialog";
+import BuyerTaxIdNotice from "../../BuyerTaxIdNotice";
 import RefundDialog from "../../payments/RefundDialog";
 import { owedSatang } from "../../../lib/accounting/creditRules";
 
@@ -560,6 +561,7 @@ function IssuedView({
             </button>
           ) : (
             <>
+              <BuyerTaxIdNotice buyerTaxId={doc.buyerTaxId} buyerNoTaxId={doc.buyerNoTaxId} />
               <button type="button" onClick={print} title="ต้นฉบับ + สำเนา ในไฟล์เดียว" className="w-full px-3 py-2.5 rounded-xl bg-sky-600 text-white font-semibold hover:bg-sky-700">
                 พิมพ์ / บันทึก PDF
               </button>

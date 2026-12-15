@@ -512,6 +512,65 @@ describe("one credit note", () => {
     expect(within(dialog).getByText(/ให้กด ยกเลิกใบลดหนี้ แทน/)).toBeInTheDocument();
   });
 
+  // v67, step 2 (the owner, 2026-12-15): a credit note made before the rule has neither the customer's tax id nor the tick.
+  describe("the customer's tax id — a warning near the print button when there is none", () => {
+    const WARNING = "เอกสารนี้ไม่มีเลขประจำตัวผู้เสียภาษีของลูกค้า — ยังพิมพ์ได้ แต่ควรตรวจก่อนส่งให้ลูกค้า";
+    let printSpy: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => {
+      printSpy = vi.spyOn(window, "print").mockImplementation(() => {});
+    });
+    afterEach(() => {
+      printSpy.mockRestore();
+    });
+    const serve = (change: Record<string, unknown>) => {
+      override = (path) => (path === "/api/accounting/documents/cn1" ? json({ document: { ...CN, ...change }, seller: SELLER, impact: CN_IMPACT, paper: PAPER, creditOf: CREDIT_OF }) : undefined);
+    };
+    const printButton = () => screen.findByRole("button", { name: "พิมพ์ / บันทึก PDF" });
+    const aside = () => screen.getByRole("complementary", { name: "รายละเอียดใบลดหนี้" });
+
+    it("neither: an amber box right above the print button — and printing still works", async () => {
+      serve({ buyerTaxId: "" });
+      render(<CreditNotePage />);
+      const button = await printButton();
+      const warning = screen.getByTestId("no-buyer-tax-id-warning");
+      expect(warning).toHaveTextContent(WARNING);
+      expect(warning.className).toContain("border-amber-200");
+      expect(warning.className).toContain("bg-amber-50");
+      expect(warning.nextElementSibling).toBe(button);
+      expect(aside().contains(warning)).toBe(true);
+      expect(screen.queryByTestId("buyer-no-tax-id-note")).toBeNull();
+      fireEvent.click(button);
+      expect(printSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it("a tax id: none of it", async () => {
+      render(<CreditNotePage />);
+      await printButton();
+      expect(screen.queryByTestId("no-buyer-tax-id-warning")).toBeNull();
+      expect(screen.queryByTestId("buyer-no-tax-id-note")).toBeNull();
+    });
+
+    it("the tick: no warning — a small grey line says it was ticked; printing works", async () => {
+      serve({ buyerTaxId: "", buyerNoTaxId: true });
+      render(<CreditNotePage />);
+      const button = await printButton();
+      expect(screen.queryByTestId("no-buyer-tax-id-warning")).toBeNull();
+      const note = screen.getByTestId("buyer-no-tax-id-note");
+      expect(note).toHaveTextContent("ลูกค้าไม่มีเลขผู้เสียภาษี (ติ๊กไว้ตอนออกเอกสาร)");
+      expect(note.className).toContain("text-gray-500");
+      expect(aside().contains(note)).toBe(true);
+      fireEvent.click(button);
+      expect(printSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it("a voided credit note can be printed — so it has the warning too (an older answer without the tick counts as no tick)", async () => {
+      serve({ buyerTaxId: " ", status: "void", voidReason: "ออกผิดใบ", voidedAt: "2026-11-19T05:00:00.000Z" });
+      render(<CreditNotePage />);
+      await printButton();
+      expect(screen.getByTestId("no-buyer-tax-id-warning")).toBeInTheDocument();
+    });
+  });
+
   it("says so, instead of breaking, on a document that is not a credit note", async () => {
     override = (path) => (path === "/api/accounting/documents/cn1" ? json({ document: { ...CN, docType: "RE" }, seller: SELLER, impact: CN_IMPACT }) : undefined);
     render(<CreditNotePage />);

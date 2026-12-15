@@ -7,6 +7,7 @@ import AccountingFrame from "../../AccountingFrame";
 import DebitNotePaper, { type DebitNotePaperHandle, type DebitPaperDocument } from "../DebitNotePaper";
 import DocumentDeleteDialog, { type DeletionImpactView } from "../../DocumentDeleteDialog";
 import VoidDocumentDialog from "../../VoidDocumentDialog";
+import BuyerTaxIdNotice from "../../BuyerTaxIdNotice";
 import { usePrintFileTitle } from "../../usePrintFileTitle";
 import Spinner from "../../../components/Spinner";
 import { errorMessageOf } from "../../../lib/apiErrorMessage";
@@ -31,6 +32,8 @@ interface Loaded {
     docType: string;
     voidReason: string | null;
     voidedAt: string | null;
+    /** The "no tax id" tick (v67) — absent from an older answer. */
+    buyerNoTaxId?: boolean;
   };
   seller: SellerProfile | null;
   impact: DeletionImpactView;
@@ -154,6 +157,7 @@ function DebitNote({ id, onTitle }: { id: string; onTitle: (title: string) => vo
               {doc.voidReason && <p>เหตุผล: {doc.voidReason}</p>}
             </div>
           )}
+          <BuyerTaxIdNotice buyerTaxId={doc.buyerTaxId} buyerNoTaxId={doc.buyerNoTaxId} />
           <button type="button" onClick={print} title="ต้นฉบับ + สำเนา ในไฟล์เดียว" className="w-full px-3 py-2.5 rounded-xl bg-sky-600 text-white font-semibold hover:bg-sky-700">
             พิมพ์ / บันทึก PDF
           </button>

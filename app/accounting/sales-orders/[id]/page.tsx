@@ -18,6 +18,7 @@ import { errorMessageOf } from "../../../lib/apiErrorMessage";
 import { bangkokDateString, formatDisplayDate, formatDisplayDateTime, toLocalDateString } from "../../../lib/dateFormat";
 import { formatSatang, parseBahtToSatang } from "../../../lib/accounting/money";
 import { ORDER_LIMITS, isOrderLate, remainingQty } from "../../../lib/accounting/orderRules";
+import { DEPOSIT_TAX_ID_NEEDED, missingBuyerTaxId } from "../../../lib/accounting/invoiceRules";
 import { PLAN_LIMITS, PLAN_STAGES, PLAN_STATUS_LABELS, planProblems, type PlanStage } from "../../../lib/accounting/depositRules";
 import { COMMISSION_KIND_LABELS } from "../../../lib/accounting/commission";
 import type { AuditEntry } from "../../../lib/accounting/types";
@@ -106,6 +107,9 @@ function SalesOrder({ id, onTitle }: { id: string; onTitle: (title: string) => v
   const canEditLines = !cancelled && detail.deliveries.length === 0;
   const depositCtx = deposits.state.status === "ok" ? deposits.state.context : null;
   const canTakeDeposit = !cancelled && detail.orderStatus !== "complete" && !!depositCtx && depositCtx.outstandingSatang > 0;
+  // The deposit's receipt is a printed tax invoice: the server refuses a deposit for a PO with neither the customer's tax id nor the
+  // tick — while the PO can still be edited (`canEditLines`: nothing delivers from it; after that its invoices ask for the tax id).
+  const depositNeedsTaxId = canTakeDeposit && canEditLines && missingBuyerTaxId({ buyerTaxId: o.buyerTaxId ?? "", buyerNoTaxId: o.buyerNoTaxId === true });
 
   if (editing) {
     return (
@@ -314,6 +318,11 @@ function SalesOrder({ id, onTitle }: { id: string; onTitle: (title: string) => v
             <dt className="text-gray-500">รอส่ง (ก่อน VAT)</dt>
             <dd className="text-right font-semibold" data-testid="order-backlog">{formatSatang(detail.backlogSatang)}</dd>
           </dl>
+          {depositNeedsTaxId && (
+            <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900" data-testid="deposit-no-tax-id-warning">
+              {DEPOSIT_TAX_ID_NEEDED}
+            </p>
+          )}
           {canTakeDeposit && (
             <button type="button" onClick={() => setDepositFor({ amountSatang: null })}
               className="w-full px-3 py-2.5 rounded-xl border border-green-300 text-green-800 font-semibold hover:bg-green-50">

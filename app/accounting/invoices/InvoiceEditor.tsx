@@ -12,6 +12,7 @@ import { companyAddressText } from "../../customers/companyAddress";
 import { branchDraftOf } from "../../customers/formHelpers";
 import { computeTotals, formatSatang, lineGrossSatang, parseBahtToSatang, withVatOverride, type PriceMode } from "../../lib/accounting/money";
 import {
+  BUYER_TAX_ID_NEEDED,
   EXTERNAL_LIMITS,
   INVOICE_LIMITS,
   defaultIsTaxInvoice,
@@ -20,6 +21,7 @@ import {
   invoiceProblems,
   invoiceTitle,
   issueProblems,
+  missingBuyerTaxId,
   type DocLineInput,
   type ExternalFields,
   type InvoiceInput,
@@ -381,9 +383,14 @@ const forTotals = (lines: DocLineInput[]) =>
   }));
 
 const LABEL = "block text-sm font-semibold text-gray-700 mb-1";
-function inputClass(invalid?: boolean) {
+/** An invoice draft with neither the customer's tax id nor the tick: it still saves, but cannot be issued (v67; the owner, 2026-12-15). */
+const DRAFT_TAX_ID_LINE = 'ยังไม่มีเลขผู้เสียภาษีของลูกค้า — บันทึกร่างได้ แต่ออกใบแจ้งหนี้ไม่ได้จนกว่าจะใส่เลข หรือติ๊ก "ลูกค้าไม่มีเลขผู้เสียภาษี"';
+// A customer PO is saved with neither (it is never printed) — but the receipt of its deposit is, so a deposit waits for one of them.
+const ORDER_TAX_ID_LINE = 'ยังไม่มีเลขผู้เสียภาษีของลูกค้า — บันทึก PO ได้ แต่รับมัดจำไม่ได้จนกว่าจะใส่เลข หรือติ๊ก "ลูกค้าไม่มีเลขผู้เสียภาษี"';
+/** `off`: a box switched off by a tick beside it (the tax id box, under "ลูกค้าไม่มีเลขผู้เสียภาษี") — grey, as a disabled box is elsewhere. */
+function inputClass(invalid?: boolean, off?: boolean) {
   return `w-full border rounded-xl px-3 py-2 outline-none transition-all focus:ring-2 ${
-    invalid ? "bg-red-50 border-red-500 focus:ring-red-500" : "bg-white border-gray-200 focus:ring-sky-500"
+    invalid ? "bg-red-50 border-red-500 focus:ring-red-500" : off ? "bg-gray-100 text-gray-500 border-gray-200" : "bg-white border-gray-200 focus:ring-sky-500"
   }`;
 }
 function Problem({ id, children }: { id: string; children: string | undefined }) {
@@ -459,6 +466,8 @@ export default function InvoiceEditor({
   const [savedSnapshot, setSavedSnapshot] = useState(() => (seed ? blankSnapshot : JSON.stringify(opened)));
   const [current, setCurrent] = useState<EditorDocument | null>(initial);
   const [attempted, setAttempted] = useState(false);
+  // Issuing was refused for want of the customer's tax id (an invoice draft): its yellow line turns red until it is put right.
+  const [taxIdRefused, setTaxIdRefused] = useState(false);
   const [busy, setBusy] = useState<"save" | "issue" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<{ docNo: string | null; doc: EditorDocument } | null>(null);
@@ -540,6 +549,16 @@ export default function InvoiceEditor({
   const firstExternal = Object.values(externalIssues).find(Boolean) ?? null;
   const shown = attempted ? problems : { fields: {}, lines: {}, first: null };
   const shownExternal = attempted ? externalIssues : {};
+  // The tick "ลูกค้าไม่มีเลขผู้เสียภาษี" is on an invoice, on a note of typed items and on a customer PO (its deposit's receipt needs
+  // one of the two); only the form for an invoice issued elsewhere is never asked.
+  const asksTaxId = !external;
+  // Ticked: the tax id box is emptied and switched off.
+  const taxIdOff = asksTaxId && draft.buyerNoTaxId;
+  // An invoice draft or a PO with neither: said at once in yellow (it saves — a PO is never blocked); red, for an invoice, once
+  // issuing was refused. A note of typed items has no draft — its problem comes with the others, after an attempt
+  // (`shown.fields.buyerTaxId`).
+  const draftTaxIdLine = asksTaxId && !billing && missingBuyerTaxId(input);
+  const taxIdProblem = billing ? shown.fields.buyerTaxId : draftTaxIdLine && !ordering && taxIdRefused ? DRAFT_TAX_ID_LINE : undefined;
   const dueDate = dueDateOf(input.issueDate, Math.max(0, input.creditDays));
 
   const orderLines = useMemo(() => new Map((order?.lines ?? []).map((l) => [l.id, l])), [order]);
@@ -626,6 +645,7 @@ export default function InvoiceEditor({
   /** Saves the draft (new or over itself) — or, in order mode, the customer PO; the saved document, or null when it did not land. */
   const save = async (): Promise<EditorDocument | null> => {
     setAttempted(true);
+    setTaxIdRefused(false);
     if (problems.first) {
       setTimeout(() => document.querySelector<HTMLElement>("[aria-invalid='true']")?.focus(), 0);
       return null;
@@ -703,12 +723,20 @@ export default function InvoiceEditor({
   const onIssueClick = async () => {
     if (busy) return;
     setAttempted(true);
+    setTaxIdRefused(false);
     if (problems.first) {
       setTimeout(() => document.querySelector<HTMLElement>("[aria-invalid='true']")?.focus(), 0);
       return;
     }
     if (!seller) return showError("ยังไม่ได้ตั้งข้อมูลบริษัทสำหรับพิมพ์บนเอกสาร — ไปที่ ตั้งค่าบัญชี ก่อน");
-    if (issueIssues.length > 0) return showError(issueIssues[0]);
+    if (issueIssues.length > 0) {
+      // No tax id and no tick: the cursor goes to the box, and its yellow line turns red.
+      if (issueIssues[0] === BUYER_TAX_ID_NEEDED) {
+        setTaxIdRefused(true);
+        setTimeout(() => document.getElementById("inv-buyerTaxId")?.focus(), 0);
+      }
+      return showError(issueIssues[0]);
+    }
     setBusy("issue");
     try {
       const doc = dirty || !current ? await save() : current;
@@ -888,9 +916,20 @@ export default function InvoiceEditor({
           <div className="grid grid-cols-[1fr_auto] gap-3">
             <div>
               <label htmlFor="inv-buyerTaxId" className={LABEL}>เลขประจำตัวผู้เสียภาษี</label>
-              <input id="inv-buyerTaxId" inputMode="numeric" className={inputClass()} maxLength={INVOICE_LIMITS.buyerTaxId}
+              <input id="inv-buyerTaxId" inputMode="numeric" className={inputClass(!!taxIdProblem, taxIdOff)} maxLength={INVOICE_LIMITS.buyerTaxId}
+                disabled={taxIdOff} aria-invalid={!!taxIdProblem || undefined} aria-describedby={taxIdProblem ? "inv-buyerTaxId-error" : undefined}
                 value={draft.buyerTaxId} onChange={(e) => set({ buyerTaxId: e.target.value })} />
               {taxIdWarning(draft.buyerTaxId) && <p className="mt-1 text-sm text-amber-700">{taxIdWarning(draft.buyerTaxId)}</p>}
+              {asksTaxId && (
+                <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <input id="inv-buyerNoTaxId" type="checkbox" className="h-4 w-4 accent-sky-600" checked={draft.buyerNoTaxId}
+                    onChange={(e) => set({ buyerNoTaxId: e.target.checked, ...(e.target.checked ? { buyerTaxId: "" } : {}) })} />
+                  <label htmlFor="inv-buyerNoTaxId" className="text-sm font-medium text-gray-800">ลูกค้าไม่มีเลขผู้เสียภาษี</label>
+                  <span className="text-xs text-gray-500">(บุคคลธรรมดา / บริษัทต่างประเทศ)</span>
+                </div>
+              )}
+              {draftTaxIdLine && !taxIdProblem && <p className="mt-1 text-sm text-amber-700">{ordering ? ORDER_TAX_ID_LINE : DRAFT_TAX_ID_LINE}</p>}
+              <Problem id="inv-buyerTaxId-error">{taxIdProblem}</Problem>
             </div>
             <div>
               <label htmlFor="inv-buyerBranch" className={LABEL}>สาขา</label>

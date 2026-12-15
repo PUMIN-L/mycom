@@ -496,6 +496,62 @@ describe("one billing note", () => {
     });
   });
 
+  // ── v67, step 2 (the owner, 2026-12-15): a note made before the rule has neither the customer's tax id nor the tick ──
+  describe("the customer's tax id — a warning near the print button when there is none", () => {
+    const WARNING = "เอกสารนี้ไม่มีเลขประจำตัวผู้เสียภาษีของลูกค้า — ยังพิมพ์ได้ แต่ควรตรวจก่อนส่งให้ลูกค้า";
+    const NOTE_OF_TAX_ID = "ลูกค้าไม่มีเลขผู้เสียภาษี (ติ๊กไว้ตอนออกเอกสาร)";
+    let printSpy: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => {
+      printSpy = vi.spyOn(window, "print").mockImplementation(() => {});
+    });
+    afterEach(() => {
+      printSpy.mockRestore();
+    });
+    const serve = (note: Record<string, unknown>) => {
+      override = (path) => (path === "/api/accounting/billing-notes/bn1" ? json({ ...NOTE, note: { ...NOTE.note, ...note } }) : undefined);
+    };
+    const printButton = () => screen.getByRole("button", { name: "พิมพ์ / บันทึก PDF" });
+
+    it("neither: an amber box right above the print button, in the panel — and printing still works", async () => {
+      serve({ buyerTaxId: "" });
+      await loaded();
+      const warning = screen.getByTestId("no-buyer-tax-id-warning");
+      expect(warning).toHaveTextContent(WARNING);
+      expect(warning.className).toContain("border-amber-200");
+      expect(warning.className).toContain("bg-amber-50");
+      expect(warning.nextElementSibling).toBe(printButton());
+      expect(screen.getByRole("complementary", { name: "การทำรายการกับใบวางบิล" }).contains(warning)).toBe(true);
+      expect(screen.queryByTestId("buyer-no-tax-id-note")).toBeNull();
+      fireEvent.click(printButton());
+      expect(printSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it("a tax id: none of it", async () => {
+      await loaded();
+      expect(screen.queryByTestId("no-buyer-tax-id-warning")).toBeNull();
+      expect(screen.queryByTestId("buyer-no-tax-id-note")).toBeNull();
+    });
+
+    it("the tick: no warning — a small grey line says it was ticked; printing works", async () => {
+      serve({ buyerTaxId: "", buyerNoTaxId: true });
+      await loaded();
+      expect(screen.queryByTestId("no-buyer-tax-id-warning")).toBeNull();
+      const note = screen.getByTestId("buyer-no-tax-id-note");
+      expect(note).toHaveTextContent(NOTE_OF_TAX_ID);
+      expect(note.className).toContain("text-gray-500");
+      expect(screen.getByRole("complementary", { name: "การทำรายการกับใบวางบิล" }).contains(note)).toBe(true);
+      fireEvent.click(printButton());
+      expect(printSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it("an older answer without buyerNoTaxId counts as false; a cancelled note can be printed too — so it has the warning", async () => {
+      serve({ buyerTaxId: "  ", status: "void", voidReason: "ผิด" });
+      await loaded();
+      expect(screen.getByTestId("no-buyer-tax-id-warning")).toBeInTheDocument();
+      expect(printButton()).toBeInTheDocument();
+    });
+  });
+
   // ── The whole note can be edited until money is received (owner, 2026-12-08) ──
   describe("แก้ไขใบวางบิล", () => {
     it("a link to the edit page — beside แก้หมายเหตุ, which stays", async () => {

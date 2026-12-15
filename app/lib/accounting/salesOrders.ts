@@ -131,10 +131,19 @@ async function lockOrder(conn: PoolConnection, id: string): Promise<RowDataPacke
   return row;
 }
 
-/** How many invoices (drafts too) deliver from a PO — read with a lock, inside a transaction. */
-async function invoicesFrom(conn: PoolConnection, id: string): Promise<number> {
-  const [row] = await run(conn, "SELECT COUNT(*) AS n FROM acc_documents WHERE salesOrderId = ? FOR UPDATE", [id]);
+/** How many invoices (drafts too) deliver from a PO — read with a lock inside a transaction, a plain read outside one. */
+async function invoicesFrom(conn: Exec, id: string): Promise<number> {
+  const [row] = await run(conn, `SELECT COUNT(*) AS n FROM acc_documents WHERE salesOrderId = ?${conn ? " FOR UPDATE" : ""}`, [id]);
   return num(row?.n);
+}
+
+/**
+ * True while a PO's lines and customer can still be edited: no invoice (a draft too) delivers from it, because a delivery's lines
+ * point at the PO's. The ONE rule behind `updateSalesOrder`'s 409 — and behind the deposit's ask for the customer's tax id (or the
+ * tick), which only holds while the PO can still be put right (`recordDeposit`, v67).
+ */
+export async function orderCanBeEdited(conn: Exec, id: string): Promise<boolean> {
+  return (await invoicesFrom(conn, id)) === 0;
 }
 
 /**
@@ -149,7 +158,7 @@ export async function updateSalesOrder(id: string, input: OrderInput, actor: Act
     if (expectedUpdatedAt && String(row.updatedAt) !== expectedUpdatedAt) {
       throw new ApiError(409, "PO นี้ถูกแก้จากที่อื่นหลังจากเปิดหน้านี้ — กรุณาเปิดใหม่ก่อนบันทึก");
     }
-    if ((await invoicesFrom(conn, id)) > 0) {
+    if (!(await orderCanBeEdited(conn, id))) {
       throw new ApiError(409, "PO นี้มีใบแจ้งหนี้แล้ว — แก้รายการไม่ได้ แก้ได้เฉพาะกำหนดส่งและหมายเหตุ");
     }
     if (await duplicateOf(conn, input, id)) throw new ApiError(409, `PO เลขที่ ${input.customerPoNo} ของลูกค้านี้บันทึกไว้แล้ว`);

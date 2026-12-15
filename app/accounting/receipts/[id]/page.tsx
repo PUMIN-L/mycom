@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import AccountingFrame from "../../AccountingFrame";
 import StatusBadge from "../../StatusBadge";
 import DocumentDeleteDialog, { type DeletionImpactView } from "../../DocumentDeleteDialog";
+import BuyerTaxIdNotice from "../../BuyerTaxIdNotice";
 import ReceiptPaper, { type ReceiptPaperBilling, type ReceiptPaperDocument, type ReceiptPaperHandle } from "../ReceiptPaper";
 import { usePrintFileTitle } from "../../usePrintFileTitle";
 import { VoidPaymentDialog, type PaymentView } from "../../payments/PaymentsPanel";
@@ -19,7 +20,14 @@ import type { ReceiptPaysRef } from "../../../lib/accounting/receiptPaperTotals"
 import type { AuditEntry, SellerProfile } from "../../../lib/accounting/types";
 
 interface LoadedReceipt {
-  document: ReceiptPaperDocument & { id: string; docType: string; relatedDocId: string | null; voidReason: string | null };
+  document: ReceiptPaperDocument & {
+    id: string;
+    docType: string;
+    relatedDocId: string | null;
+    voidReason: string | null;
+    /** The "no tax id" tick (v67) — absent from an older answer. */
+    buyerNoTaxId?: boolean;
+  };
   seller: SellerProfile | null;
   impact: DeletionImpactView;
   receipt?: {
@@ -188,6 +196,7 @@ function ReceiptDocument({ id, onTitle }: { id: string; onTitle: (title: string)
             </Link>
           ) : null}
           <div className="space-y-2 pt-1">
+            <BuyerTaxIdNotice buyerTaxId={doc.buyerTaxId} buyerNoTaxId={doc.buyerNoTaxId} />
             <button type="button" onClick={print} title="ต้นฉบับ + สำเนา ในไฟล์เดียว" className="w-full px-3 py-2.5 rounded-xl bg-sky-600 text-white font-semibold hover:bg-sky-700">
               พิมพ์ / บันทึก PDF
             </button>
