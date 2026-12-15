@@ -55,13 +55,16 @@ let seen: Seen[] = [];
 
 const PAPER_CLASS = "billing-paper relative mx-auto w-full bn-single";
 
-/** A paper built by hand: `original` sheets in `.bn-copy`, `measuring` in `.bn-measure` (which is not in a `.bn-copy`). */
-function buildPaper({ original = 2, duplicate = 0, measuring = 1 } = {}) {
+/**
+ * A paper built by hand: `original` sheets in `.bn-copy`, `measuring` in `.bn-measure` (which is not in a `.bn-copy`).
+ * `extra` is markup put in every sheet after its label (the signature pictures' tests put their `<img>`s there).
+ */
+function buildPaper({ original = 2, duplicate = 0, measuring = 1, extra = "" } = {}) {
   const root = document.createElement("div");
   root.className = PAPER_CLASS;
   root.setAttribute("data-testid", "quotation-paper");
   const sheet = (label: string) =>
-    `<section class="bn-sheet" style="box-shadow: 0 0 3px #000" data-label="${label}"><p>${label}</p></section>`;
+    `<section class="bn-sheet" style="box-shadow: 0 0 3px #000" data-label="${label}"><p>${label}</p>${extra}</section>`;
   root.innerHTML =
     `<section class="bn-copy">${Array.from({ length: original }, (_, i) => sheet(`original-${i + 1}`)).join("")}</section>` +
     (duplicate > 0 ? `<section class="bn-copy bn-copy-2">${Array.from({ length: duplicate }, (_, i) => sheet(`copy-${i + 1}`)).join("")}</section>` : "") +
@@ -135,10 +138,12 @@ describe("paperToPdf — which sheets, and from what", () => {
     }
   });
 
-  it("html2canvas is asked for scale 2, CORS images and a white background", async () => {
+  it("html2canvas is asked for scale 3, CORS images, high-quality image smoothing and a white background", async () => {
+    // Scale 3 (2381 px wide for the 210 mm sheet): thin strokes keep more pixels. Smoothing "high": a canvas's own default is "low",
+    // which shrinks a picture in one aliased step.
     const root = buildPaper({ original: 1 });
     await paperToPdf(root);
-    expect(seen[0].options).toEqual({ scale: 2, useCORS: true, backgroundColor: "#ffffff" });
+    expect(seen[0].options).toEqual({ scale: 3, useCORS: true, backgroundColor: "#ffffff", imageSmoothingQuality: "high" });
   });
 
   it("the container never gets the paper's data-print-root or test id — only its classes", async () => {
@@ -272,6 +277,264 @@ describe("paperToPdf — a paper with no sheet", () => {
     document.body.appendChild(root);
     await expect(paperToPdf(root)).rejects.toBeInstanceOf(Error);
     expect(mocks.html2canvas).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * The signature pictures (`img[data-bn-signature]`, the quotation's foot) are drawn by html2canvas with ONE `drawImage` at a canvas's
+ * default smoothing quality ("low"), so a 480 px picture shrunk into its 180 px box comes out with jagged strokes (the owner,
+ * 2026-12-15). Before a sheet's CLONE is drawn, each signature picture of the clone is replaced by a copy already resampled — in
+ * halving steps, at high quality — to the pixels it will occupy on the canvas. jsdom has no layout, no image loading and no canvas:
+ * the pieces are stood in for, so what is pinned is WHAT is replaced, by WHAT, and that a failure leaves the picture alone.
+ */
+describe("paperToPdf — the signature pictures are resampled before their sheet is drawn", () => {
+  const SIGNATURE_URL = "https://res.cloudinary.com/demo/image/upload/f_auto,q_auto,c_limit,w_480/samples/mycom/signatures/sig.png";
+  const ITEM_URL = "https://res.cloudinary.com/demo/image/upload/f_auto,q_auto,c_limit,w_480/samples/mycom/items/a.jpg";
+  const SIGNATURE = `<img data-bn-signature="" class="bn-sig-img" alt="ลายเซ็น" src="${SIGNATURE_URL}">`;
+  const ITEM_PICTURE = `<img data-bn-picture="" alt="" src="${ITEM_URL}">`;
+
+  /** `new Image()` as the helper uses it: it notes the crossOrigin it had WHEN src was set, then loads (or fails) on a microtask. */
+  class FakeImage {
+    static instances: FakeImage[] = [];
+    static mode: "load" | "error" = "load";
+    /** Per src: true makes that src fail to load (the wider picture and the original are different srcs). */
+    static failWhen: ((src: string) => boolean) | null = null;
+    crossOrigin: string | null = null;
+    crossOriginWhenSrcWasSet: string | null | undefined;
+    onload: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    naturalWidth = 480;
+    naturalHeight = 160;
+    private current = "";
+    constructor() {
+      FakeImage.instances.push(this);
+    }
+    get src() {
+      return this.current;
+    }
+    set src(value: string) {
+      this.current = value;
+      this.crossOriginWhenSrcWasSet = this.crossOrigin;
+      const fails = FakeImage.mode === "error" || (FakeImage.failWhen?.(value) ?? false);
+      queueMicrotask(() => (fails ? this.onerror?.() : this.onload?.()));
+    }
+  }
+  /** The signature's src as the paper writes it, and the wider one the PDF fetches first (twice the 540 px canvas width). */
+  const WIDER_URL = "https://res.cloudinary.com/demo/image/upload/f_auto,q_auto:best,c_limit,w_1080/samples/mycom/signatures/sig.png";
+
+  /** What the clone's pictures looked like at the moment html2canvas was handed the sheet. */
+  interface AtDraw {
+    label: string | null;
+    signatureSrcs: Array<string | null>;
+    signatureWidths: string[];
+    signatureHeights: string[];
+    itemSrc: string | null;
+    itemStyle: string | null;
+  }
+  let atDraw: AtDraw[] = [];
+  let measured: Array<{ el: Element; connected: boolean }> = [];
+  let canvases: HTMLCanvasElement[] = [];
+
+  const rect = (width: number, height: number) => ({ width, height, x: 0, y: 0, top: 0, left: 0, right: width, bottom: height, toJSON() {} }) as DOMRect;
+
+  /** `loaded`: the clone's picture is loaded (480 × 160) when read. `context`: a canvas gives a 2d context. */
+  function stubBrowser({ loaded = true, imageMode = "load", context = true }: { loaded?: boolean; imageMode?: "load" | "error"; context?: boolean } = {}) {
+    FakeImage.instances = [];
+    FakeImage.mode = imageMode;
+    FakeImage.failWhen = null;
+    vi.stubGlobal("Image", FakeImage);
+    if (loaded) {
+      vi.spyOn(HTMLImageElement.prototype, "complete", "get").mockReturnValue(true);
+      vi.spyOn(HTMLImageElement.prototype, "naturalWidth", "get").mockReturnValue(480);
+      vi.spyOn(HTMLImageElement.prototype, "naturalHeight", "get").mockReturnValue(160);
+    }
+    // The signature's box on the clone: 180 × 60 CSS px (a 3 : 1 picture in the widest sign box).
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      measured.push({ el: this, connected: this.isConnected });
+      return this.hasAttribute("data-bn-signature") ? rect(180, 60) : rect(0, 0);
+    });
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement) {
+      if (!context) return null;
+      canvases.push(this);
+      return { imageSmoothingEnabled: false, imageSmoothingQuality: "low", drawImage() {} };
+    } as unknown as HTMLCanvasElement["getContext"]);
+    vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockImplementation(function (this: HTMLCanvasElement, type?: string) {
+      return `data:${type};size=${this.width}x${this.height}`;
+    });
+  }
+
+  beforeEach(() => {
+    atDraw = [];
+    measured = [];
+    canvases = [];
+    mocks.html2canvas.mockImplementation(async (el: HTMLElement) => {
+      const signatures = [...el.querySelectorAll<HTMLImageElement>("img[data-bn-signature]")];
+      const item = el.querySelector<HTMLImageElement>("img[data-bn-picture]");
+      atDraw.push({
+        label: labelOf(el),
+        signatureSrcs: signatures.map((s) => s.getAttribute("src")),
+        signatureWidths: signatures.map((s) => s.style.width),
+        signatureHeights: signatures.map((s) => s.style.height),
+        itemSrc: item?.getAttribute("src") ?? null,
+        itemStyle: item?.getAttribute("style") ?? null,
+      });
+      return { toDataURL: (type: string, quality: number) => `data:${type};q=${quality}` };
+    });
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("the clone handed to html2canvas holds a PNG of exactly the pixels it will occupy: 180 × 60 CSS px at scale 3 is 540 × 180", async () => {
+    stubBrowser();
+    await paperToPdf(buildPaper({ original: 1, extra: SIGNATURE }));
+    expect(atDraw).toHaveLength(1);
+    expect(atDraw[0].signatureSrcs).toEqual(["data:image/png;size=540x180"]);
+    expect(canvases.map((c) => [c.width, c.height])).toEqual([[540, 180]]);
+    // Its CSS size is the canvas size over the scale — html2canvas draws it 1 : 1, with no resampling of its own.
+    expect(atDraw[0].signatureWidths).toEqual(["180px"]);
+    expect(atDraw[0].signatureHeights).toEqual(["60px"]);
+  });
+
+  it("a WIDER picture is fetched with CORS (crossOrigin anonymous): twice the 540 px canvas width, w_1080, best quality", async () => {
+    stubBrowser();
+    await paperToPdf(buildPaper({ original: 1, extra: SIGNATURE }));
+    expect(FakeImage.instances).toHaveLength(1);
+    expect(FakeImage.instances[0].src).toBe(WIDER_URL);
+    expect(FakeImage.instances[0].crossOriginWhenSrcWasSet).toBe("anonymous");
+  });
+
+  it("when the wider picture cannot be fetched, the picture the clone shows is resampled instead — it is still the CSS size ÷ scale", async () => {
+    stubBrowser();
+    FakeImage.failWhen = (src) => src === WIDER_URL;
+    await paperToPdf(buildPaper({ original: 1, extra: SIGNATURE }));
+    expect(FakeImage.instances.map((i) => i.src)).toEqual([WIDER_URL, SIGNATURE_URL]);
+    expect(atDraw[0].signatureSrcs).toEqual(["data:image/png;size=540x180"]);
+    expect(atDraw[0].signatureWidths).toEqual(["180px"]);
+    expect(atDraw[0].signatureHeights).toEqual(["60px"]);
+  });
+
+  it("a picture whose wider AND original fetches both fail is left exactly as it was, and the PDF is still made", async () => {
+    stubBrowser();
+    FakeImage.failWhen = () => true;
+    await paperToPdf(buildPaper({ original: 1, extra: SIGNATURE }));
+    expect(FakeImage.instances).toHaveLength(2);
+    expect(atDraw[0].signatureSrcs).toEqual([SIGNATURE_URL]);
+    expect(atDraw[0].signatureWidths).toEqual([""]);
+    expect(mocks.addImage).toHaveBeenCalledTimes(1);
+  });
+
+  it("its box is read on the CLONE while it sits in the document (laid out) — never on the paper's own picture", async () => {
+    stubBrowser();
+    const root = buildPaper({ original: 1, extra: SIGNATURE });
+    const original = root.querySelector("img[data-bn-signature]");
+    await paperToPdf(root);
+    const reads = measured.filter((m) => m.el.hasAttribute("data-bn-signature"));
+    expect(reads).toHaveLength(1);
+    expect(reads[0].el).not.toBe(original);
+    expect(reads[0].connected).toBe(true);
+  });
+
+  it("the paper's own picture is never touched (the page keeps showing its 480 px picture)", async () => {
+    stubBrowser();
+    const root = buildPaper({ original: 2, extra: SIGNATURE });
+    const html = root.innerHTML;
+    await paperToPdf(root);
+    expect(root.innerHTML).toBe(html);
+    for (const img of root.querySelectorAll("img[data-bn-signature]")) {
+      expect(img.getAttribute("src")).toBe(SIGNATURE_URL);
+      expect(img.hasAttribute("style")).toBe(false);
+    }
+  });
+
+  it("only the signature pictures: an item's picture goes to html2canvas exactly as it was", async () => {
+    stubBrowser();
+    await paperToPdf(buildPaper({ original: 1, extra: SIGNATURE + ITEM_PICTURE }));
+    expect(atDraw[0].signatureSrcs).toEqual(["data:image/png;size=540x180"]);
+    expect(atDraw[0].itemSrc).toBe(ITEM_URL);
+    expect(atDraw[0].itemStyle).toBeNull();
+    expect(FakeImage.instances).toHaveLength(1);
+  });
+
+  it("every sheet has its own signature pictures resampled, each before that sheet is drawn", async () => {
+    stubBrowser();
+    await paperToPdf(buildPaper({ original: 2, extra: SIGNATURE }));
+    expect(atDraw.map((a) => a.label)).toEqual(["original-1", "original-2"]);
+    for (const drawn of atDraw) expect(drawn.signatureSrcs).toEqual(["data:image/png;size=540x180"]);
+    expect(FakeImage.instances).toHaveLength(2);
+  });
+
+  it("several signature pictures on one sheet are all resampled", async () => {
+    stubBrowser();
+    await paperToPdf(buildPaper({ original: 1, extra: SIGNATURE + SIGNATURE }));
+    expect(atDraw[0].signatureSrcs).toEqual(["data:image/png;size=540x180", "data:image/png;size=540x180"]);
+    expect(canvases).toHaveLength(2);
+  });
+
+  it("a sheet with no signature picture starts no fetch and draws no canvas", async () => {
+    stubBrowser();
+    await paperToPdf(buildPaper({ original: 2, extra: ITEM_PICTURE }));
+    expect(FakeImage.instances).toHaveLength(0);
+    expect(canvases).toHaveLength(0);
+    expect(mocks.html2canvas).toHaveBeenCalledTimes(2);
+  });
+
+  it("a picture that cannot be fetched is left exactly as it was, and the PDF is still made", async () => {
+    stubBrowser({ imageMode: "error" });
+    const pdf = await paperToPdf(buildPaper({ original: 2, extra: SIGNATURE }));
+    for (const drawn of atDraw) {
+      expect(drawn.signatureSrcs).toEqual([SIGNATURE_URL]);
+      expect(drawn.signatureWidths).toEqual([""]);
+    }
+    expect(mocks.addImage).toHaveBeenCalledTimes(2);
+    expect(typeof pdf.addImage).toBe("function");
+  });
+
+  it("a canvas that gives no 2d context leaves the picture as it was, and the PDF is still made", async () => {
+    stubBrowser({ context: false });
+    await paperToPdf(buildPaper({ original: 1, extra: SIGNATURE }));
+    expect(atDraw[0].signatureSrcs).toEqual([SIGNATURE_URL]);
+    expect(atDraw[0].signatureWidths).toEqual([""]);
+    expect(mocks.addImage).toHaveBeenCalledTimes(1);
+  });
+
+  it("a clone picture that is not loaded when it is read (nor can be waited for) is left as it was — at once, with no fetch", async () => {
+    stubBrowser({ loaded: false });
+    await paperToPdf(buildPaper({ original: 1, extra: SIGNATURE }));
+    expect(atDraw[0].signatureSrcs).toEqual([SIGNATURE_URL]);
+    expect(FakeImage.instances).toHaveLength(0);
+    expect(mocks.addImage).toHaveBeenCalledTimes(1);
+  });
+
+  it("one picture failing does not stop the next: the second of two is still resampled", async () => {
+    stubBrowser();
+    let calls = 0;
+    vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockImplementation(function (this: HTMLCanvasElement, type?: string) {
+      calls++;
+      if (calls === 1) throw new DOMException("tainted", "SecurityError");
+      return `data:${type};size=${this.width}x${this.height}`;
+    });
+    await paperToPdf(buildPaper({ original: 1, extra: SIGNATURE + SIGNATURE }));
+    expect(atDraw[0].signatureSrcs).toEqual([SIGNATURE_URL, "data:image/png;size=540x180"]);
+    expect(mocks.addImage).toHaveBeenCalledTimes(1);
+  });
+
+  it("the off-screen container is still removed afterwards", async () => {
+    stubBrowser();
+    const root = buildPaper({ original: 1, extra: SIGNATURE });
+    const before = document.body.children.length;
+    await paperToPdf(root);
+    expect(document.body.children.length).toBe(before);
+  });
+
+  it("html2canvas is asked for the same scale as the pictures were resampled for (3)", async () => {
+    stubBrowser();
+    await paperToPdf(buildPaper({ original: 1, extra: SIGNATURE }));
+    expect(mocks.html2canvas).toHaveBeenCalledTimes(1);
+    expect((mocks.html2canvas.mock.calls[0][1] as { scale: number }).scale).toBe(3);
+    // 180 CSS px × 3 = 540: the canvas the picture was resampled onto.
+    expect(canvases[0].width).toBe(540);
   });
 });
 
