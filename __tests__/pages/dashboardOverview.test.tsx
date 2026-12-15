@@ -406,6 +406,17 @@ describe("dashboard — the header", () => {
   });
 });
 
+// 2026-12-15 — "back to top" at the foot of every page longer than one screen is
+// ONE button in the root layout (app/layout.tsx), not one per page: the
+// dashboard page itself draws no copy (two would stack at its foot).
+describe("dashboard — back to top", () => {
+  it("draws no กลับขึ้นด้านบน button of its own — the layout's serves it", async () => {
+    await renderLoaded();
+    expect(screen.queryByRole("button", { name: "กลับขึ้นด้านบน" })).toBeNull();
+    expect(document.getElementById("page-top")).toBeNull(); // the target is the layout's, not the page's
+  });
+});
+
 // Item 11 — one colour per meaning; headings without emoji.
 describe("dashboard — colours and headings", () => {
   it("heads the Top 10 lists in words alone, and gives the jump-to-now button the page's interactive colour", async () => {

@@ -14,6 +14,7 @@ import GlobalAdminBell from "./components/GlobalAdminBell";
 import MaintenanceOverlay from "./components/MaintenanceOverlay";
 import { isMaintenanceMode } from "./lib/settingsStore";
 import MaintenanceBanner from "./components/MaintenanceBanner";
+import BackToTopButton from "./components/BackToTopButton";
 
 const cormorant = Cormorant_Garamond({
   variable: "--font-serif",
@@ -117,9 +118,16 @@ export default async function RootLayout({
       className={`${cormorant.variable} ${inter.variable} ${ibmPlexThai.variable} antialiased`}
     >
       <body className="min-h-screen flex flex-col font-sans">
+        {/* Where the "back to top" button leaves keyboard focus (it scrolls with
+            preventScroll, so focusing this does not move the page a second time). */}
+        <div id="page-top" tabIndex={-1} className="outline-none" />
         <LanguageProvider>
           <AuthProvider>
             <NavProvider>{children}</NavProvider>
+            {/* One button at the foot of every page longer than one screen. The
+                public pages' footer draws its own, above its dark area (a button
+                after the page would sit below it), and this one gives way. */}
+            <BackToTopButton yieldToSiteFooter />
             <GlobalAdminBell />
             <MaintenanceOverlay initialEnabled={maintenanceOn} />
             <MaintenanceBanner />

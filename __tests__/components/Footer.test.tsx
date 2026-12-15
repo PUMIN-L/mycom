@@ -13,6 +13,7 @@
 import { render, screen, cleanup, waitFor, fireEvent } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import Footer from "@/app/components/Footer";
+import BackToTopButton from "@/app/components/BackToTopButton";
 import { LINE_APP_URL } from "@/app/lib/contact";
 
 let mockPathname = "/";
@@ -172,5 +173,63 @@ describe("Footer — quick links", () => {
     PROPS = { ...BASE_PROPS, maintenanceOn: false };
     render(<Footer {...PROPS} />);
     expect(screen.getByRole("link", { name: "สินค้า" }).getAttribute("href")).toBe("/products");
+  });
+});
+
+// "Back to top" (owner, 2026-12-15: every page longer than one screen gets a button at its foot).
+// A page with this footer would put the layout's button BELOW the dark area, so the footer carries
+// its own, above the dark area on the page background, and marks itself so the layout's gives way.
+describe("Footer — back to top", () => {
+  const size = { scrollHeight: 3000, innerHeight: 800 };
+  const realInnerHeight = Object.getOwnPropertyDescriptor(window, "innerHeight")!;
+  const NAME = "กลับขึ้นด้านบน";
+
+  beforeEach(() => {
+    size.scrollHeight = 3000;
+    size.innerHeight = 800;
+    Object.defineProperty(document.documentElement, "scrollHeight", { configurable: true, get: () => size.scrollHeight });
+    Object.defineProperty(window, "innerHeight", { configurable: true, get: () => size.innerHeight });
+  });
+
+  afterEach(() => {
+    delete (document.documentElement as unknown as { scrollHeight?: number }).scrollHeight;
+    Object.defineProperty(window, "innerHeight", realInnerHeight);
+  });
+
+  it("marks its <footer> data-site-footer — what the layout's own button looks for", () => {
+    const { container } = render(<Footer {...PROPS} />);
+    expect(container.querySelector("footer")).toHaveAttribute("data-site-footer");
+  });
+
+  it("shows the button when the page is taller than the window — above the dark area, not inside it", () => {
+    const { container } = render(<Footer {...PROPS} />);
+    const button = screen.getByRole("button", { name: NAME });
+    const footer = container.querySelector("footer")!;
+    expect(footer.contains(button)).toBe(false);
+    expect(footer.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+    // Dark area unchanged.
+    expect(footer.className).toContain("bg-[#2d2e38]");
+  });
+
+  it("shows no button when the page fits in one screen", () => {
+    size.scrollHeight = 700;
+    render(<Footer {...PROPS} />);
+    expect(screen.queryByRole("button", { name: NAME })).not.toBeInTheDocument();
+  });
+
+  it("is the only button on the page: the layout's copy stands down beside it", () => {
+    render(
+      <>
+        <Footer {...PROPS} />
+        <BackToTopButton yieldToSiteFooter />
+      </>
+    );
+    expect(screen.getAllByRole("button", { name: NAME })).toHaveLength(1);
+  });
+
+  it("shows the button during maintenance mode too (it is not contact information)", () => {
+    PROPS = { ...BASE_PROPS, maintenanceOn: true };
+    render(<Footer {...PROPS} />);
+    expect(screen.getByRole("button", { name: NAME })).toBeInTheDocument();
   });
 });

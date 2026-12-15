@@ -7,6 +7,7 @@ import { translations } from "../i18n/translations";
 import { useAuth } from "../context/AuthContext";
 import { useLineContact } from "../hooks/useLineContact";
 import LineQrModal from "./LineQrModal";
+import BackToTopButton from "./BackToTopButton";
 
 interface FooterProps {
   /** Live values from Settings (app/lib/companyInfo.ts) — this is a client
@@ -60,7 +61,12 @@ export default function Footer({ email, phone, address, maintenanceOn }: FooterP
   ];
 
   return (
-    <footer className="bg-[#2d2e38] text-white pt-24 pb-12">
+    <>
+    {/* "Back to top" for a page longer than one screen — here, above the dark
+        area on the page's own background (the layout's copy would land below
+        the footer). data-site-footer tells the layout's copy to stand down. */}
+    <BackToTopButton />
+    <footer data-site-footer className="bg-[#2d2e38] text-white pt-24 pb-12">
       <div className="section-wrapper">
         <div className="grid grid-cols-1 md:grid-cols-4 gap-16 mb-20">
           {/* Brand Column */}
@@ -207,5 +213,6 @@ export default function Footer({ email, phone, address, maintenanceOn }: FooterP
           while maintenance mode is on — so this cannot become a way around that. */}
       <LineQrModal isOpen={isLineModalOpen} onClose={closeLineModal} />
     </footer>
+    </>
   );
 }
