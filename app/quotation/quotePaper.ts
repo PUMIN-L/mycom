@@ -71,11 +71,17 @@ export function quotePaperParts(q: QuoteState): QuotePaperParts {
   const sellerEmail = text(q.sellerEmail);
   if (sellerEmail) details.push({ label: "อีเมล", value: sellerEmail });
 
-  // ── Our block. The sheet breaks the address before the district itself, as on the accounting papers — so the stored line
-  // break (and any run of blanks) becomes ONE space here. Never the English name.
+  // ── Our block. The address keeps the line break it is stored with (the owner, 2026-12-15: the quotation breaks BEFORE
+  // ตำบล, so "ตำบล บางเขน" opens the second line). The sheet leaves an address that has a break of its own above the
+  // district as it is, so this paper no longer breaks before อำเภอ — the accounting papers still do. Only the white space
+  // inside each line is tidied (runs of blanks → one space, each line trimmed, empty lines dropped). Never the English name.
   const seller: SellerProfile = {
     name: COMPANY.name,
-    address: COMPANY.address.replace(/\s+/g, " ").trim(),
+    address: COMPANY.address
+      .split(/\r\n|\r|\n/)
+      .map((line) => line.replace(/[ \t\u00a0]+/g, " ").trim())
+      .filter(Boolean)
+      .join("\n"),
     taxId: text(q.companyTaxId),
     branchCode: HEAD_OFFICE,
     phone: text(q.companyPhone),

@@ -123,11 +123,12 @@ describe("quotePaperParts — the details box", () => {
 });
 
 describe("quotePaperParts — our block", () => {
-  it("our name, the address on ONE line, head office, tax id, phone and e-mail", () => {
+  it("our name, the address on TWO lines broken before ตำบล (as stored), head office, tax id, phone and e-mail", () => {
     const { seller } = quotePaperParts(quote());
     expect(seller.name).toBe(COMPANY.name);
-    expect(seller.address).toBe("93 ซอยงามวงศ์วาน 6 แยก 19 ถนนงามวงศ์วาน ตำบลบางเขน อำเภอเมืองนนทบุรี จ.นนทบุรี 11000");
-    expect(seller.address).not.toMatch(/[\r\n]/);
+    expect(seller.address).toBe("93 ซอยงามวงศ์วาน 6 แยก 19 ถนนงามวงศ์วาน\nตำบลบางเขน อำเภอเมืองนนทบุรี จ.นนทบุรี 11000");
+    expect(seller.address.split("\n")).toHaveLength(2);
+    expect(seller.address).not.toMatch(/\r/);
     expect(seller.branchCode).toBe("00000");
     expect(seller.taxId).toBe("0-1255-69024-42-4");
     expect(seller.phone).toBe("062-012-9895");

@@ -1357,8 +1357,11 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
       `copyWords={null}` and `single`). Details box: เลขที่,
       วันที่ (dd/mm/yyyy), เครดิต, ยืนราคา (each "{n} วัน", — when it is not a
       number from 0 up), ผู้ขาย, then โทร. and อีเมล of the salesperson only when
-      filled. Our block: `COMPANY.name` and its address on ONE line (the sheet
-      breaks it at the district itself), head office "00000", tax id, phone and
+      filled. Our block: `COMPANY.name` and its address with the line break it is
+      stored with, so it prints on TWO lines, broken before ตำบล (the owner,
+      2026-12-15; the sheet leaves an address with a break of its own above the
+      district as it is — the accounting papers still break at อำเภอ), head
+      office "00000", tax id, phone and
       e-mail from the quotation — never the English name. The customer: the
       COMPANY, or the contact when there is none (nothing typed, or the
       "ไม่มีบริษัท" tick even with a company still typed behind it); "ผู้ติดต่อ …"

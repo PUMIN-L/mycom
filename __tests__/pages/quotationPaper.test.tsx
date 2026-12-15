@@ -171,13 +171,14 @@ describe("no English on the paper", () => {
 });
 
 describe("our block and the customer's", () => {
-  it("our name with its branch, the address on two lines (broken at the district), tax id without dashes, phone · e-mail", () => {
+  it("our name with its branch, the address on two lines (broken before ตำบล — the owner, 2026-12-15), tax id without dashes, phone · e-mail", () => {
     render(paper());
     expect(original().getByTestId("quotation-seller-name")).toHaveTextContent("บริษัท โปรฟิน แล็บสเกล จำกัด (สำนักงานใหญ่)");
     const address = original().getByTestId("quotation-seller-address").textContent!;
-    expect(address.split("\n")).toHaveLength(2);
-    expect(address.split("\n")[1]).toMatch(/^อำเภอ/);
-    expect(address).toContain("11000");
+    expect(address.split("\n")).toEqual([
+      "93 ซอย งามวงศ์วาน 6 แยก 19 ถนน งามวงศ์วาน",
+      "ตำบล บางเขน อำเภอ เมืองนนทบุรี จ. นนทบุรี 11000",
+    ]);
     const block = original().getByTestId("quotation-seller-name").parentElement!;
     expect(block.textContent).toContain("เลขประจำตัวผู้เสียภาษี 0125569024424");
     expect(block.textContent).toContain("โทร. 062-012-9895 · sales@profinlab.co.th");
