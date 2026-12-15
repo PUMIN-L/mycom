@@ -206,13 +206,17 @@ const SINGLE_DETAILS_GAP_PX = 2.73;
  * Sizes, in px of the 697.7 px content width (A4 210 mm less two 12.7 mm margins). The customer's block (ผู้สั่งซื้อสินค้า) is 220 px:
  * its sign box 128 px, 8 px, its date box 84 px. The salesperson's and the approver's blocks (`.bn-sig-solo`, no date box — the owner
  * took the date off them, 2026-12-13) are ONE sign box of 180 px each, the picture centred over it. The row's space-between spreads
- * what is left, 697.7 − (220 + 180 + 180) = 117.7 px, as two gaps of about 58.85 px. Above each line there is a room of 75.3 px (what
- * the old pair's margin was, so the lines stay where the sample has them): the signature picture stands on the sign line (at most
- * 64 px tall, in its own proportions); the date box's room is empty. Under the sign line: the name in parentheses, then the role. The
+ * what is left, 697.7 − (220 + 180 + 180) = 117.7 px, as two gaps of about 58.85 px. Above each line there is a room of 64.7 px (it was
+ * the sample's 75.3 px; the owner's more room under the line, below, took 10.6 px of it, 2026-12-15): the signature picture stands on the
+ * sign line (at most 64 px tall, in its own proportions); the date box's room is empty. Under the sign line: the name as it is — no
+ * brackets, and a blank row is a row of plain dots to write over (SheetPaper's BLANK_NAME) — then the role. The owner (2026-12-15)
+ * asked for more room to write: the name row sits 12 px under the line (the two-block foot's `p` margin is 4.7 px and stays), the role
+ * 8 px under the name, and the customer's วันที่ label 12 px under its line so it stays level with the dots beside it. The
  * customer's "ในนาม …" may run on over the salesperson's empty party line (up to 440 px, within block 1 + gap + block 2); every other
  * party line ("ในนาม บริษัท โปรฟิน แล็บสเกล จำกัด" is about 169 px, inside the 180 px) and name stays on one line and is cut with "…" at
- * its width. The tallest block ends at 944.5 + 17.5 + 75.3 + 1 + 2 × (4.7 + 17.5) ≈ 1082.6 px — clear of the page number (1089.8 px)
- * and of the sheet's foot (1118.7 px).
+ * its width. The tallest block ends at 944.5 + 17.475 + 64.7 + 1 + (12 + 17.475) + (8 + 17.475) = 1082.6 px — the very place it ended
+ * with the 75.3 px room and the 4.7 + 4.7 px margins (75.3 + 4.7 + 4.7 = 64.7 + 12 + 8 = 84.7 px) — so the 7.2 px it leaves above the
+ * page number (1089.8 px) is what it was, and the sheet's foot (1118.7 px) is far below.
  */
 export const BILLING_PAPER_CSS = `
 @font-face { font-family: "CS ChatThai"; src: url("/fonts/cs-chatthai/CSChatThai.ttf") format("truetype"); font-weight: 400; font-style: normal; font-display: swap; }
@@ -275,9 +279,11 @@ export const BILLING_PAPER_CSS = `
 .billing-paper.bn-single .bn-sign-3 .bn-sig-box:last-child { width: 84px; }
 .billing-paper.bn-single .bn-sign-3 .bn-sig-solo { width: 180px; }
 .billing-paper.bn-single .bn-sign-3 .bn-sig-solo .bn-sig-box:only-child { width: 180px; }
-.billing-paper.bn-single .bn-sign-3 .bn-sig-room { height: 75.3px; display: flex; align-items: flex-end; justify-content: center; }
+.billing-paper.bn-single .bn-sign-3 .bn-sig-room { height: 64.7px; display: flex; align-items: flex-end; justify-content: center; }
 .billing-paper.bn-single .bn-sign-3 .bn-sig-img { display: block; width: auto; height: auto; max-width: 100%; max-height: 64px; object-fit: contain; }
-.billing-paper.bn-single .bn-sign-3 .bn-sig-box p.bn-sig-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.billing-paper.bn-single .bn-sign-3 .bn-sig-box p.bn-sig-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 12px; }
+.billing-paper.bn-single .bn-sign-3 .bn-sig-box p.bn-sig-name + p { margin-top: 8px; }
+.billing-paper.bn-single .bn-sign-3 .bn-sig-3:not(.bn-sig-solo) .bn-sig-box:last-child p { margin-top: 12px; }
 .billing-paper .bn-docs { width: 100%; table-layout: fixed; border-collapse: collapse; }
 .billing-paper .bn-docs th { font-weight: 400; white-space: nowrap; padding: 3.7px 5.33px 1.9px; }
 .billing-paper .bn-docs th:first-child, .billing-paper .bn-docs td:first-child { padding-left: 0; padding-right: 0; }

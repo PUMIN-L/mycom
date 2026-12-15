@@ -48,7 +48,7 @@ export interface SheetPaperSignature {
   role: string;
   /** The signer's picture, drawn over the sign line (a Cloudinary address; the page has already checked its shape). */
   imageUrl?: string;
-  /** The signer's name, printed as "(name)" under the line, before the role. */
+  /** The signer's name, printed as it is (no brackets) under the line, before the role. */
   name?: string;
   /**
    * Whether the block has a date box (a second line, "วันที่", beside the sign box). Left out = true. false: the block is ONE sign box
@@ -197,6 +197,14 @@ export interface SheetPaperProps {
    */
   single?: boolean;
   /**
+   * true (the default): the items' table has the sample's nine columns, ภาษี and หัก ณ ที่จ่าย among them — every accounting paper.
+   * false: those two columns are left out of the heading, the `<colgroup>`, every row's cells and every colSpan, and their width goes
+   * to รายละเอียด, so the columns still add up to the same total — the quotation's paper (the owner, 2026-12-15: VAT only at the
+   * end). It applies to the real sheets and to the measuring copy alike (the row heights are measured on the same table). The
+   * documents' table (`table`) has its own columns and ignores it.
+   */
+  taxColumns?: boolean;
+  /**
    * Click-to-jump regions (the quotation's editor): which parts of the paper carry a `data-jump` and what it says — see
    * `SheetPaperJump`. Only the sheets carry it, never the measuring copy, and it changes no size, so it is not part of what is
    * measured. Absent (the default, every accounting paper): no part carries one and the markup is what it always was.
@@ -213,6 +221,31 @@ const COLUMN_WIDTHS = [6.31, 18.4, 9.75, 8.22, 12.99, 11.08, 9.17, 11.08, 12.99]
 const HEAD_ALIGN = ["text-center", "text-center", "text-right", "text-left", "text-right", "text-right", "text-right", "text-right", "text-right"];
 /** …and its cells: the description and the unit left. */
 const CELL_ALIGN = ["text-center", "text-left", "text-right", "text-left", "text-right", "text-right", "text-right", "text-right", "text-right"];
+
+/** The columns of the items' table, left to right: the heading, the width in %, and how the heading and its cells are aligned. */
+interface ItemColumns {
+  labels: string[];
+  widths: number[];
+  headAlign: string[];
+  cellAlign: string[];
+}
+/** Where ภาษี and หัก ณ ที่จ่าย sit among the nine — the two columns the quotation leaves out (`taxColumns` false). */
+const TAX_COLUMN_AT: ReadonlySet<number> = new Set([6, 7]);
+const ALL_COLUMNS: ItemColumns = { labels: COLUMNS, widths: COLUMN_WIDTHS, headAlign: HEAD_ALIGN, cellAlign: CELL_ALIGN };
+/**
+ * The seven that are left: the two tax columns go, and their width (9.17 + 11.08 = 20.25 %) is given to รายละเอียด (the second),
+ * so the table adds up to the same total as the nine do (99.99 %), rounded to the hundredth as every width is written.
+ */
+const NO_TAX_COLUMNS: ItemColumns = (() => {
+  const keep = <T,>(xs: T[]) => xs.filter((_, i) => !TAX_COLUMN_AT.has(i));
+  const freed = COLUMN_WIDTHS.filter((_, i) => TAX_COLUMN_AT.has(i)).reduce((sum, w) => sum + w, 0);
+  return {
+    labels: keep(COLUMNS),
+    widths: keep(COLUMN_WIDTHS).map((w, i) => (i === 1 ? Math.round((w + freed) * 100) / 100 : w)),
+    headAlign: keep(HEAD_ALIGN),
+    cellAlign: keep(CELL_ALIGN),
+  };
+})();
 /** Which totals rows belong to which group of the sample (the second group sits looser, between the two gaps). */
 const TAX_GROUP = new Set(["exempt", "taxable", "vat", "grand"]);
 /**
@@ -305,6 +338,8 @@ interface PaperContext {
   draft: boolean;
   /** One paper, no copy: `bn-single` on the root, no duplicate section, `bn-sheet-last` on the original's last sheet. */
   single: boolean;
+  /** The items' table has ภาษี and หัก ณ ที่จ่าย (every accounting paper) — or not (the quotation's). The measuring copy has the same. */
+  taxColumns: boolean;
   /** The click-to-jump regions, when the paper has any (the sheets only — see `SheetPaperJump`). */
   jump: SheetPaperJump | undefined;
 }
@@ -437,6 +472,7 @@ export default function SheetPaper({
   draft = false,
   printable = true,
   single = false,
+  taxColumns = true,
   jump,
   ref,
 }: SheetPaperProps) {
@@ -470,6 +506,7 @@ export default function SheetPaper({
     voided,
     draft,
     single,
+    taxColumns,
     jump,
   };
 
@@ -518,8 +555,8 @@ export default function SheetPaper({
   // the same note does not measure again. (The figures come from the invoices and the rate, so they change
   // exactly when those do.)
   const dataKey = useMemo(
-    () => JSON.stringify([title, titleSize, copyWords, details, after, seller, buyer, figures, note, signatures, table, single]),
-    [title, titleSize, copyWords, details, after, seller, buyer, figures, note, signatures, table, single],
+    () => JSON.stringify([title, titleSize, copyWords, details, after, seller, buyer, figures, note, signatures, table, single, taxColumns]),
+    [title, titleSize, copyWords, details, after, seller, buyer, figures, note, signatures, table, single, taxColumns],
   );
   useLayoutEffect(() => {
     measureNow();
@@ -667,7 +704,7 @@ function Sheet({
   /** The measuring copy: no test ids, no stamp, no signatures. */
   measuring?: boolean;
 }) {
-  const { idPrefix, accent, accentStyle, figures, units, table, closingBlock, note, signatures, voided, draft, single, jump } = ctx;
+  const { idPrefix, accent, accentStyle, figures, units, table, closingBlock, note, signatures, voided, draft, single, taxColumns, jump } = ctx;
   const ids = !measuring;
   // The click-to-jump regions are drawn on the real sheets only; the measuring copy never carries one.
   const jumpTo = ids ? jump : undefined;
@@ -712,7 +749,15 @@ function Sheet({
           (table ? (
             <DocsTable table={table} rows={table.rows.slice(page.from, page.to)} idPrefix={idPrefix} ids={ids} measuring={measuring} />
           ) : (
-            <ItemsTable units={units.slice(page.from, page.to)} pieces={piecesOf(page, tall)} idPrefix={idPrefix} ids={ids} measuring={measuring} jump={jumpTo} />
+            <ItemsTable
+              units={units.slice(page.from, page.to)}
+              pieces={piecesOf(page, tall)}
+              idPrefix={idPrefix}
+              ids={ids}
+              measuring={measuring}
+              taxColumns={taxColumns}
+              jump={jumpTo}
+            />
           ))}
         {page.totals && (
           <Totals figures={figures} accentStyle={accentStyle} idPrefix={idPrefix} measuring={measuring} ids={ids} withTable={!!table} jump={jumpTo?.totals} />
@@ -848,6 +893,7 @@ function ItemsTable({
   idPrefix,
   ids,
   measuring,
+  taxColumns,
   jump,
 }: {
   units: TableUnit[];
@@ -855,21 +901,25 @@ function ItemsTable({
   idPrefix: string;
   ids: boolean;
   measuring: boolean;
+  /** With ภาษี and หัก ณ ที่จ่าย (nine columns) or without (seven) — see `SheetPaperProps.taxColumns`. */
+  taxColumns: boolean;
   /** The click-to-jump regions of the real sheets (undefined on the measuring copy and on every accounting paper). */
   jump?: SheetPaperJump;
 }) {
   const unitMark: Record<string, string> = measuring ? { "data-bn-unit": "" } : {};
+  const columns = taxColumns ? ALL_COLUMNS : NO_TAX_COLUMNS;
+  const span = columns.labels.length;
   return (
     <table className="bn-items tabular-nums" data-testid={ids ? `${idPrefix}-paper-items` : undefined} {...(measuring ? { "data-bn-table": "" } : {})}>
       <colgroup>
-        {COLUMN_WIDTHS.map((w, i) => (
+        {columns.widths.map((w, i) => (
           <col key={i} style={{ width: `${w}%` }} />
         ))}
       </colgroup>
       <thead data-jump={jump?.items}>
         <tr>
-          {COLUMNS.map((c, i) => (
-            <th key={i} className={HEAD_ALIGN[i]}>
+          {columns.labels.map((c, i) => (
+            <th key={i} className={columns.headAlign[i]}>
               {c}
             </th>
           ))}
@@ -881,7 +931,7 @@ function ItemsTable({
             {/* A row that goes on from the sheet before has its invoice's sub-heading there, not again here. */}
             {u.subhead && !pieces?.[k]?.continued && (
               <tr className="bn-subhead" {...unitMark}>
-                <td colSpan={COLUMNS.length}>
+                <td colSpan={span}>
                   ใบแจ้งหนี้ {u.subhead.docNo} · {formatSlashDate(u.subhead.issueDate)}
                   {u.subhead.inclusive && " · ราคารวมภาษี"}
                 </td>
@@ -895,14 +945,15 @@ function ItemsTable({
                 unitMark={u.subhead ? {} : unitMark}
                 piece={pieces?.[k]}
                 withPicture={units[k + 1]?.picture?.number === u.row.number}
+                columns={columns}
                 jump={jump?.rows?.[u.row.number]}
               />
             )}
             {u.picture && (
-              // An item's picture, in a row of its own: an empty first cell, then ONE cell over the other eight.
+              // An item's picture, in a row of its own: an empty first cell, then ONE cell over the other columns (eight, or six with no tax columns).
               <tr className="bn-pic" data-jump={jump?.rows?.[u.picture.number]} {...unitMark}>
                 <td />
-                <td colSpan={COLUMNS.length - 1}>
+                <td colSpan={span - 1}>
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={u.picture.imageUrl} alt="" data-bn-picture="" className="bn-pic-img" />
                 </td>
@@ -974,12 +1025,15 @@ function ItemRow({
   unitMark,
   piece,
   withPicture = false,
+  columns,
   jump,
 }: {
   row: PaperRow;
   unitMark: Record<string, string>;
   piece?: Piece;
   withPicture?: boolean;
+  /** The table's columns: a row has one cell for each, in the same order. */
+  columns: ItemColumns;
   /** Where a click on the row leads (the quotation's editor): the same on every piece of a row split over sheets. */
   jump?: string;
 }) {
@@ -1009,10 +1063,12 @@ function ItemRow({
     if (piece.continued) cells.fill("");
     cells[1] = piece.lines.map(pieceLine);
   }
+  // A table without ภาษี and หัก ณ ที่จ่าย (`taxColumns` false): their two cells are not drawn.
+  const shown = columns === ALL_COLUMNS ? cells : cells.filter((_, i) => !TAX_COLUMN_AT.has(i));
   return (
     <tr className={withPicture ? "bn-row bn-row-pic" : "bn-row"} data-jump={jump} {...unitMark}>
-      {cells.map((c, i) => (
-        <td key={i} className={CELL_ALIGN[i]}>{c}</td>
+      {shown.map((c, i) => (
+        <td key={i} className={columns.cellAlign[i]}>{c}</td>
       ))}
     </tr>
   );
@@ -1043,6 +1099,9 @@ function Totals({
   /** Where a click on the totals box leads (the quotation's editor). */
   jump?: string;
 }) {
+  // The tax group begins with the first of its rows that is there: "exempt" on every accounting paper (so nothing moves for them),
+  // "vat" on the quotation's, which prints neither exempt nor taxable (the owner, 2026-12-15) — it gets the same gap above it.
+  const firstTaxKey = figures.rows.find((r) => TAX_GROUP.has(r.key))?.key;
   return (
     <div {...(measuring ? { "data-bn-totals": "" } : {})}>
       <div data-testid={ids ? `${idPrefix}-paper-totals` : undefined} data-jump={jump} className={`bn-totals tabular-nums${withTable ? " bn-docs-totals" : ""}`}>
@@ -1058,7 +1117,7 @@ function Totals({
                   ? " bn-trow-text"
                   : r.ruleBefore
                     ? ""
-                    : r.key === "exempt"
+                    : r.key === firstTaxKey
                       ? " bn-trow-b1"
                       : TAX_GROUP.has(r.key) || ADJUSTMENT_GAPPED.has(r.key) || (r.key === "subtotal" && figures.rows[i - 1]?.key === "gap")
                         ? " bn-trow-b"
@@ -1096,14 +1155,19 @@ function Totals({
   );
 }
 
-/** The name row of a block with no name to print: a row of dots to write it in by hand. */
-const BLANK_NAME = `(${"\u2026".repeat(6)})`;
+/**
+ * The name row of a block with no name to print: a row of plain dots to write the name over by hand — no brackets (the owner,
+ * 2026-12-15). More dots than the widest sign box (180 px) holds: CS ChatThai's "." is 0.192 em = 2.88 px at the paper's 15 px, so
+ * 180 px is 62 of them; this is 64. The name row never wraps and clips what does not fit (`white-space: nowrap; overflow: hidden`
+ * in the stylesheet), so each box — the customer's 128 px, a solo one's 180 px — is filled right across, whatever its width.
+ */
+const BLANK_NAME = ".".repeat(64);
 
 /**
  * One of the three blocks of the quotation's foot: "ในนาม …" (empty, but holding its line's height, for the salesperson's block) over
  * a pair of boxes, [sign | date] — or the sign box alone when `dateBox` is false. Each box has a ROOM above its line (the sign box's
- * holds the signature picture; the date box's is empty — the date is written by hand). Under the sign line: the name in
- * parentheses (or a row of dots to write it in), then the role.
+ * holds the signature picture; the date box's is empty — the date is written by hand). Under the sign line: the name as it is, no brackets
+ * (or a row of dots to write it in), then the role.
  */
 function SignatureBlock({ signature, jump }: { signature: SheetPaperSignature; jump: string | undefined }) {
   const { party, role, imageUrl, name, nameRow, dateBox = true } = signature;
@@ -1119,7 +1183,7 @@ function SignatureBlock({ signature, jump }: { signature: SheetPaperSignature; j
             )}
           </div>
           <div className="bn-sig-line" />
-          {(name || nameRow) && <p className="bn-sig-name">{name ? `(${name})` : BLANK_NAME}</p>}
+          {(name || nameRow) && <p className="bn-sig-name">{name || BLANK_NAME}</p>}
           <p>{role}</p>
         </div>
         {dateBox && (

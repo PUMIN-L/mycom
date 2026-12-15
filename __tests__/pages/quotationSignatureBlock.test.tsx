@@ -88,7 +88,7 @@ describe('quotation printout — signature block', () => {
     render(<QuotationPage />);
     await waitFor(() => expect(document.querySelector('#quote-paper [data-testid="quotation-signatures"]')).not.toBeNull());
     const customer = signatureBlockFor('ผู้สั่งซื้อสินค้า');
-    expect(customer.querySelector('.bn-sig-name')?.textContent).toBe('(………………)');
+    expect(customer.querySelector('.bn-sig-name')?.textContent).toMatch(/^\.{20,}$/);
     expect(customer.querySelector('img')).toBeNull();
     expect(customer.querySelector('.bn-sig-date')).toBeNull();
   });

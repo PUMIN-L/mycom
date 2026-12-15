@@ -5,8 +5,9 @@
 // What the owner decided: the paper prints both เครดิต and ยืนราคา; our salesperson's phone and e-mail and the customer's phone
 // and e-mail stay on it; the conditions and the note go under หมายเหตุ only when filled; nothing is in English (the owner
 // dropped "QUOTATION" and the company's English name); "ในนาม …" names the customer's COMPANY — the contact when there is none
-// (the "ไม่มีบริษัท" tick); the withholding is "ไม่หัก" on every row, 0.00 in total. The quotation's own arithmetic
-// (`computeQuoteTotals`, with its `totalsVersion`) prints unchanged. The foot carries THREE signature blocks in one row (step
+// (the "ไม่มีบริษัท" tick). The items' table has NO ภาษี and NO หัก ณ ที่จ่าย column and the totals NO มูลค่าที่ไม่มี/ยกเว้นภาษี,
+// มูลค่าที่คำนวณภาษี or หักภาษี ณ ที่จ่ายทั้งสิ้น row (the owner, 2026-12-15): VAT is worked out only at the end, in ภาษีมูลค่าเพิ่ม and
+// the total. The quotation's own arithmetic (`computeQuoteTotals`, with its `totalsVersion`) prints unchanged. The foot carries THREE signature blocks in one row (step
 // 5.2): ผู้สั่งซื้อสินค้า (the customer signs by hand), ผู้เสนอราคา (the quotation's salesperson) and ผู้อนุมัติ (our approver) —
 // the last two ONE sign box each — their picture over the line, then their name and the role; no date (the owner took it off).
 import type { SheetPaperJump, SheetPaperProps, SheetPaperRow, SheetPaperSignature } from "../accounting/SheetPaper";
@@ -123,6 +124,7 @@ export function quotePaperParts(q: QuoteState): QuotePaperParts {
       unit: text(item.unit),
       unitPriceSatang: satang(Number(item.unitPrice) || 0),
       discountSatang: satang(line.discountValue),
+      // The sheet draws no ภาษี / หัก ณ ที่จ่าย column for this paper (`taxColumns={false}`); the texts only fill what the row type asks for.
       vatText: q.vatEnabled ? "7 %" : "-",
       whtText: "ไม่หัก",
       valueSatang: satang(line.netAmount),
@@ -137,7 +139,8 @@ export function quotePaperParts(q: QuoteState): QuotePaperParts {
   const baseSatang = satang(totals.afterDiscount);
   const vatSatang = satang(totals.vat);
   const grandTotalSatang = satang(totals.grandTotal);
-  // With VAT the base is "มูลค่าที่คำนวณภาษี"; without it, "มูลค่าที่ไม่มี/ยกเว้นภาษี" — the other row says 0.00.
+  // The base is worked out as ever (with VAT the taxable value, without it the exempt one) — `figures` still carries both — but the
+  // paper prints neither as a row (the owner, 2026-12-15): only รวมเป็นเงิน, the discount, the VAT, the total and the amount to pay.
   const exemptSatang = q.vatEnabled ? 0 : baseSatang;
   const taxableSatang = q.vatEnabled ? baseSatang : 0;
 
@@ -147,12 +150,9 @@ export function quotePaperParts(q: QuoteState): QuotePaperParts {
     totalRows.push({ key: "discount", label: q.discountType === "percent" ? `หักส่วนลด ${q.discount}%` : "หักส่วนลด", amountSatang: discountSatang });
   }
   totalRows.push(
-    { key: "exempt", label: "มูลค่าที่ไม่มี/ยกเว้นภาษี", amountSatang: exemptSatang },
-    { key: "taxable", label: "มูลค่าที่คำนวณภาษี", amountSatang: taxableSatang },
     { key: "vat", label: "ภาษีมูลค่าเพิ่ม", amountSatang: vatSatang },
     { key: "grand", label: "จำนวนเงินรวมทั้งสิ้น", amountSatang: grandTotalSatang },
-    // Nothing is withheld on a quotation: 0.00, and the amount to pay is the total.
-    { key: "wht", label: "หักภาษี ณ ที่จ่ายทั้งสิ้น", amountSatang: 0 },
+    // Nothing is withheld on a quotation: the amount to pay is the total.
     { key: "payable", label: "ยอดจ่าย", amountSatang: grandTotalSatang },
   );
 

@@ -247,11 +247,8 @@ describe("quotePaperParts — the figures", () => {
       expect(figures.rows).toEqual([
         { key: "subtotal", label: "รวมเป็นเงิน", amountSatang: sat(t.afterLineDiscounts) },
         { key: "discount", label: "หักส่วนลด 7.5%", amountSatang: sat(t.discountValue) },
-        { key: "exempt", label: "มูลค่าที่ไม่มี/ยกเว้นภาษี", amountSatang: 0 },
-        { key: "taxable", label: "มูลค่าที่คำนวณภาษี", amountSatang: sat(t.afterDiscount) },
         { key: "vat", label: "ภาษีมูลค่าเพิ่ม", amountSatang: sat(t.vat) },
         { key: "grand", label: "จำนวนเงินรวมทั้งสิ้น", amountSatang: sat(t.grandTotal) },
-        { key: "wht", label: "หักภาษี ณ ที่จ่ายทั้งสิ้น", amountSatang: 0 },
         { key: "payable", label: "ยอดจ่าย", amountSatang: sat(t.grandTotal) },
       ]);
     });
@@ -292,11 +289,8 @@ describe("quotePaperParts — the figures", () => {
       expect(figures.rows.map((r) => [r.key, r.amountSatang])).toEqual([
         ["subtotal", 295_000],
         ["discount", 29_500],
-        ["exempt", 0],
-        ["taxable", 265_500],
         ["vat", 18_585],
         ["grand", 284_085],
-        ["wht", 0],
         ["payable", 284_085],
       ]);
       expect(figures.rows.find((r) => r.key === "discount")!.label).toBe("หักส่วนลด 10%");
@@ -310,20 +304,52 @@ describe("quotePaperParts — the figures", () => {
   });
 
   describe("(b) VAT off", () => {
-    it("มูลค่าที่ไม่มี/ยกเว้นภาษี carries the base, the taxable value and the VAT are 0, and the rows say '-'", () => {
+    it("the VAT row says 0.00 and nothing else changes: the total is the base, and the rows still say '-' underneath", () => {
       const { figures } = quotePaperParts(quote({ items: NICE_ITEMS, discount: 10, discountType: "percent", vatEnabled: false }));
       expect(figures.rows.map((r) => [r.key, r.amountSatang])).toEqual([
         ["subtotal", 295_000],
         ["discount", 29_500],
-        ["exempt", 265_500],
-        ["taxable", 0],
         ["vat", 0],
         ["grand", 265_500],
-        ["wht", 0],
         ["payable", 265_500],
       ]);
+      // The numbers behind the paper are still worked out as ever (they are only no longer printed as rows).
       expect(figures).toMatchObject({ exemptSatang: 265_500, taxableSatang: 0, vatSatang: 0, grandTotalSatang: 265_500, payableSatang: 265_500 });
       expect(figures.groups[0].rows.map((r) => r.vatText)).toEqual(["-", "-"]);
+    });
+  });
+
+  // The owner (2026-12-15): the quotation prints VAT only at the end — no มูลค่าที่ไม่มี/ยกเว้นภาษี, no มูลค่าที่คำนวณภาษี, no
+  // หักภาษี ณ ที่จ่ายทั้งสิ้น row, with VAT on or off, with or without a discount.
+  describe("(b2) no exempt, taxable or withholding row — VAT only in the totals at the end", () => {
+    const REMOVED_KEYS = ["exempt", "taxable", "wht"];
+    const REMOVED_LABELS = ["มูลค่าที่ไม่มี/ยกเว้นภาษี", "มูลค่าที่คำนวณภาษี", "หักภาษี ณ ที่จ่ายทั้งสิ้น"];
+
+    it.each([
+      ["VAT on, a % bill discount", { vatEnabled: true, discount: 10, discountType: "percent" as const }, ["subtotal", "discount", "vat", "grand", "payable"]],
+      ["VAT on, a baht bill discount", { vatEnabled: true, discount: 295, discountType: "amount" as const }, ["subtotal", "discount", "vat", "grand", "payable"]],
+      ["VAT on, no discount", { vatEnabled: true, discount: 0 }, ["subtotal", "vat", "grand", "payable"]],
+      ["VAT off, a discount", { vatEnabled: false, discount: 10, discountType: "percent" as const }, ["subtotal", "discount", "vat", "grand", "payable"]],
+      ["VAT off, no discount", { vatEnabled: false, discount: 0 }, ["subtotal", "vat", "grand", "payable"]],
+    ])("%s: the rows are exactly the five (or four) that are left", (_name, over, keys) => {
+      const { figures } = quotePaperParts(quote({ items: NICE_ITEMS, ...over }));
+      expect(figures.rows.map((r) => r.key)).toEqual(keys);
+      for (const row of figures.rows) {
+        expect(REMOVED_KEYS).not.toContain(row.key);
+        expect(REMOVED_LABELS).not.toContain(row.label);
+      }
+    });
+
+    it("the labels that are left: รวมเป็นเงิน · หักส่วนลด … · ภาษีมูลค่าเพิ่ม · จำนวนเงินรวมทั้งสิ้น · ยอดจ่าย", () => {
+      const { figures } = quotePaperParts(quote({ items: NICE_ITEMS, discount: 10, discountType: "percent" }));
+      expect(figures.rows.map((r) => r.label)).toEqual(["รวมเป็นเงิน", "หักส่วนลด 10%", "ภาษีมูลค่าเพิ่ม", "จำนวนเงินรวมทั้งสิ้น", "ยอดจ่าย"]);
+    });
+
+    it("the totals still add up without the rows: the base less the discount, plus the VAT, is the total, which is what is payable", () => {
+      const { figures } = quotePaperParts(quote({ items: NICE_ITEMS, discount: 10, discountType: "percent" }));
+      const amount = (key: string) => figures.rows.find((r) => r.key === key)!.amountSatang;
+      expect(amount("subtotal") - amount("discount") + amount("vat")).toBe(amount("grand"));
+      expect(amount("payable")).toBe(amount("grand"));
     });
   });
 
@@ -371,7 +397,7 @@ describe("quotePaperParts — the figures", () => {
   describe("(d) no bill discount", () => {
     it("there is no หักส่วนลด row at all", () => {
       const { figures } = quotePaperParts(quote({ items: NICE_ITEMS, discount: 0 }));
-      expect(figures.rows.map((r) => r.key)).toEqual(["subtotal", "exempt", "taxable", "vat", "grand", "wht", "payable"]);
+      expect(figures.rows.map((r) => r.key)).toEqual(["subtotal", "vat", "grand", "payable"]);
       expect(figures.discountSatang).toBe(0);
     });
 

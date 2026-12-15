@@ -12,7 +12,7 @@ export type QuotationPaperHandle = SheetPaperHandle;
 /**
  * The quotation (ใบเสนอราคา) on A4, laid out as the owner's orange FlowAccount quotation sample has it (2026-12-11): the title in the
  * large size and, like every label, in the owner's purple (#462279 — 2026-12-13, in place of the sample's orange), the details (เลขที่, วันที่, เครดิต, ยืนราคา, ผู้ขาย, and the salesperson's โทร. and อีเมล
- * when filled), the nine columns with each item's description and picture under it, the totals, หมายเหตุ (the conditions, then
+ * when filled), the seven columns (no ภาษี and no หัก ณ ที่จ่าย, the owner 2026-12-15) with each item's description and picture under it, the totals (VAT only at the end), หมายเหตุ (the conditions, then
  * the note) and the three signature blocks (ผู้สั่งซื้อสินค้า, ผู้เสนอราคา, ผู้อนุมัติ) — all in Thai. The sample's triangle at the
  * top right is NOT drawn: the owner took it off (2026-12-13).
  *
@@ -50,6 +50,7 @@ export default function QuotationPaper({
       titleSize="large"
       copyWords={null}
       single
+      taxColumns={false}
       details={parts.details}
       seller={parts.seller}
       buyer={parts.buyer}

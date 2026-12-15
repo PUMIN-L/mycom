@@ -1373,13 +1373,26 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
       `Math.round(round2(x) * 100)`, the rounding the stored totals use, so an
       old quotation prints the satang its stored total has. One group (no
       sub-heading); each item: name ("-" when blank), quantity, unit, price, its
-      own line discount, VAT "7 %" / "-", withholding "ไม่หัก" on every row, value
-      = the line's net amount, the description as a detail line and the picture
-      as the picture row when not blank. Totals: รวมเป็นเงิน, หักส่วนลด (only when
-      the bill discount takes something off; "… 10%" when a percent), the base
-      under มูลค่าที่คำนวณภาษี with VAT or มูลค่าที่ไม่มี/ยกเว้นภาษี without (the
-      other row 0.00), ภาษีมูลค่าเพิ่ม, จำนวนเงินรวมทั้งสิ้น, หักภาษี ณ ที่จ่ายทั้งสิ้น
-      0.00, ยอดจ่าย = the total. หมายเหตุ: the conditions that have text, one
+      own line discount, value = the line's net amount, the description as a
+      detail line and the picture as the picture row when not blank.
+      **Since 2026-12-15 (the owner) the table has SEVEN columns — no ภาษี and no
+      หัก ณ ที่จ่าย** (#, รายละเอียด, จำนวน, the unit, ราคาต่อหน่วย, ส่วนลด,
+      มูลค่า): the paper passes `taxColumns={false}` to `SheetPaper` (§8g), which
+      leaves those two columns out of the heading, the `<colgroup>`, every row and
+      every colSpan — on the real sheets and on the measuring copy — and gives
+      their width (9.17 + 11.08 = 20.25 %) to รายละเอียด (18.4 → 38.65 %, the
+      seven still add up to the nine's 99.99 %). The rows keep their `vatText` /
+      `whtText` (the row type asks for them) but nothing draws them. Totals:
+      รวมเป็นเงิน, หักส่วนลด (only when the bill discount takes something off;
+      "… 10%" when a percent), ภาษีมูลค่าเพิ่ม (0.00 without VAT), จำนวนเงินรวมทั้งสิ้น,
+      ยอดจ่าย = the total — nothing else ("เหลือแค่คิดราคารวมภาษีตอนท้าย"): **no
+      มูลค่าที่ไม่มี/ยกเว้นภาษี, no มูลค่าที่คำนวณภาษี and no หักภาษี ณ ที่จ่ายทั้งสิ้น
+      row** (keys `exempt`, `taxable`, `wht`), with VAT on or off. `figures` still
+      carries the numbers behind them (`exemptSatang`, `taxableSatang`, `whtSatang`),
+      only no row prints them. The totals' tax group begins with the first of its
+      rows that is there (`bn-trow-b1`, the 15.2 px gap) — "exempt" on every
+      accounting paper, so they do not move, "vat" on the quotation's.
+      หมายเหตุ: the conditions that have text, one
       "• label: value" each, then — after an EMPTY line — the note; each only when
       filled, and no หมายเหตุ at all when neither is. Signatures: "ในนาม {customer}"
       ผู้สั่งซื้อสินค้า and "ในนาม {us}" ผู้อนุมัติ (three blocks since step K, below).
@@ -1467,16 +1480,31 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
       row lower than the sample's. Check again whenever the print CSS changes.
   - **K — the signatures (the owner, 2026-12-13; step 5.2).** The paper's foot
     carries THREE blocks in ONE row, left to right: **ผู้สั่งซื้อสินค้า** ("ในนาม
-    {customer company or contact}"; the customer signs by hand — a row of dots
-    "(……)" under the line), **ผู้เสนอราคา** (no "ในนาม" line; the quotation's
+    {customer company or contact}"; the customer signs by hand — a row of plain
+    dots, no brackets, under the line), **ผู้เสนอราคา** (no "ในนาม" line; the quotation's
     salesperson) and **ผู้อนุมัติ** ("ในนาม {us}"). The first has a sign box AND
     a date box (a blank "วันที่" line for the customer to date). The last two
     are ONE sign box each, with **no date box, no "วันที่" and no date text** (the
     owner, 2026-12-13, after seeing the paper in Chrome: "เอาวันที่ข้างๆ ผู้เสนอราคากับ
-    ผู้อนุมัติออก"): the person's picture over the line, their name in parentheses
-    under it, then the role. A person with no picture still gets the name, the
+    ผู้อนุมัติออก"): the person's picture over the line, their name under it, then
+    the role. A person with no picture still gets the name, the
     line above left empty; no approver picked = a blank block (the dots). The
     quotation's date is in the วันที่ row of the ruled box, as ever.
+    **The name rows (the owner, 2026-12-15: "เอาวงเล็บออก เพิ่มจุดไข่ปลา แล้วเพิ่มระยะห่างระหว่างบรรทัด")**:
+    no row has brackets any more — a name prints as it is ("ภูมินทร์ ล้อมวงศ์", for
+    the salesperson AND the approver, so the three blocks look alike), and a blank
+    row (the customer's always; the salesperson's / approver's when they have no
+    name) is a row of 64 plain dots (`BLANK_NAME` in `SheetPaper.tsx` — CS ChatThai's
+    "." is 2.88 px at 15 px, so 62 fill the 180 px sign box; the row is
+    `nowrap` + `overflow: hidden`, so the customer's 128 px box is filled right
+    across too, and nothing wraps). The spacing is the 3-block foot's alone
+    (`.billing-paper.bn-single .bn-sign-3 …`; the two-block foot keeps its 4.7 px
+    `p` margin): the name row sits 12 px under the sign line, the role 8 px under
+    the name, and the customer's วันที่ label 12 px under its line so it stays level
+    with the dots beside it. To keep the foot where it was, the room above the
+    line went from 75.3 to 64.7 px (75.3 + 4.7 + 4.7 = 64.7 + 12 + 8 = 84.7): the
+    role line still ends at 1082.6 px, 7.2 px above the page number (1089.8 px) —
+    and a signature picture (at most 64 px tall) still fits its room.
     - **The document** ([`quoteTypes.ts`](./app/quotation/quoteTypes.ts)): five
       optional keys — `sellerSignatureUrl`, `hideSellerSignature` (`true` or
       absent, NEVER `false`), `approverId`, `approverName`,
@@ -1540,14 +1568,17 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
       8 px, date box 84 px; the salesperson's and the approver's (`.bn-sig-solo`)
       are ONE sign box of 180 px each, the picture centred over it. The row is
       `space-between` across the 697.7 px content width, so the two gaps are
-      (697.7 − 220 − 180 − 180) / 2 ≈ 58.85 px; above each line a room of 75.3 px
-      (the old pair's margin: the lines stay where the sample has them) holds the
-      picture (at most 64 px tall, own proportions; the date box's room is empty);
+      (697.7 − 220 − 180 − 180) / 2 ≈ 58.85 px; above each line a room of 64.7 px
+      (it was the sample's 75.3 px, the old pair's margin; the owner's 12 px under the
+      line and 8 px under the name, 2026-12-15, took 10.6 px of it — see "The name
+      rows" above) holds the picture (at most 64 px tall, own proportions; the date
+      box's room is empty);
       the customer's "ในนาม …" may run on over the salesperson's empty party line
       (up to 440 px, within block 1 + gap + block 2), every other party line
       ("ในนาม บริษัท โปรฟิน แล็บสเกล จำกัด" is ≈ 169 px, inside the 180 px) and name
       is one line, cut with "…". The tallest
-      block ends ≈ 1082.6 px, clear of the page number (1089.8 px) and the sheet
+      block ends ≈ 1082.6 px (944.5 + 17.475 + 64.7 + 1 + (12 + 17.475) + (8 + 17.475)),
+      7.2 px clear of the page number (1089.8 px) and far above the sheet's foot
       (1118.7 px). vitest lays nothing out: the layout was looked at in Chrome
       on 2026-12-13 (the date still on it, then taken off); check it again with
       real names and pictures, printed and as the image PDF, whenever this CSS
@@ -3173,10 +3204,14 @@ see "The old /billing is removed" below). Files:
     each a "ในนาม …" line over a [sign box | date box] pair, each box a `.bn-sig-room` above its line — or over the sign box
     ALONE when the block's `dateBox` is false (default true; such a block also wears `.bn-sig-solo`, the stylesheet's hook
     for its 180 px; the date box's room is always empty, the date is written by hand); the optional
-    `imageUrl` / `name` / `nameRow` / `dateBox` of a `SheetPaperSignature` are read only by three blocks and ignored by two. The
+    `imageUrl` / `name` / `nameRow` / `dateBox` of a `SheetPaperSignature` are read only by three blocks and ignored by two (a `name` prints as it is, no brackets; `nameRow` without a name is a row of dots — see step K). The
     picture is `<img data-bn-signature alt="ลายเซ็น {name}">` through `cloudinaryResized(url, 480)`, on the real sheets only —
     never the measuring copy, so it feeds no measure; the empty party line is a non-breaking space so it keeps its height).
-    The quotation's page also passes `jump` (a `SheetPaperJump`:
+    The quotation's paper also passes `taxColumns={false}` (default `true` — every accounting paper): the items' table without its
+    ภาษี and หัก ณ ที่จ่าย columns (seven instead of nine; their width goes to รายละเอียด; every colSpan follows — see step I) and part of
+    `dataKey`, so a switch is measured again; the documents' `table` ignores it. `Totals` gives `bn-trow-b1` to the FIRST row of the tax
+    group (`exempt`, `taxable`, `vat`, `grand`) that is present — `exempt` on every accounting paper, `vat` on the quotation's, which has
+    neither exempt nor taxable. The quotation's page also passes `jump` (a `SheetPaperJump`:
     `buyer`, `details[]`, `items`, `rows` by row number, `totals`, `note`, and `signatures[]` by block (three blocks only) — each a target string or
     undefined): it becomes a `data-jump` attribute on the customer block, each details row's `dt` and `dd`,
     the table's `thead`, each item row and its picture row (every piece of a split row), the totals and the note

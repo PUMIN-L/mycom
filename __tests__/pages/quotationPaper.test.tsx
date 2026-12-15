@@ -2,7 +2,8 @@
  * The quotation's paper (app/quotation/QuotationPaper.tsx) — laid out like the owner's orange FlowAccount quotation sample (2026-12-11),
  * but in the owner's own purple #462279 (2026-12-13, in place of the sample's #f49739), on the shared A4 SheetPaper: ONE paper (`single`, no ต้นฉบับ / สำเนา), no corner triangle (the owner took it off, 2026-12-13),
  * the title in the large size, everything in Thai (no "QUOTATION", no English company name), each item with its description and
- * its picture, the quotation's own arithmetic in the totals, "ไม่หัก" in every withholding cell, หมายเหตุ and the two signatures.
+ * its picture, the quotation's own arithmetic in the totals (VAT only at the end — no ภาษี / หัก ณ ที่จ่าย columns and no
+ * มูลค่าที่ไม่มี/ยกเว้นภาษี, มูลค่าที่คำนวณภาษี or หักภาษี ณ ที่จ่ายทั้งสิ้น rows, the owner 2026-12-15), หมายเหตุ and the signatures.
  *
  * Built in step 4.2 and not yet on the page (step 4.3 puts it there), so it is rendered here directly. The sheet machinery itself
  * (measuring, pagination, the options) is guarded in accountingSheetPaper.test.tsx; the parts the paper is made of in quotePaper.test.ts.
@@ -147,7 +148,7 @@ describe("one paper in the owner's purple", () => {
     }
     expect(original().getByText("ลูกค้า")).toHaveStyle({ color: PURPLE_RGB });
     expect(original().getByText("หมายเหตุ")).toHaveStyle({ color: PURPLE_RGB });
-    for (const label of ["รวมเป็นเงิน", "หักส่วนลด 10%", "มูลค่าที่ไม่มี/ยกเว้นภาษี", "มูลค่าที่คำนวณภาษี", "ภาษีมูลค่าเพิ่ม", "จำนวนเงินรวมทั้งสิ้น", "หักภาษี ณ ที่จ่ายทั้งสิ้น", "ยอดจ่าย"]) {
+    for (const label of ["รวมเป็นเงิน", "หักส่วนลด 10%", "ภาษีมูลค่าเพิ่ม", "จำนวนเงินรวมทั้งสิ้น", "ยอดจ่าย"]) {
       expect(original().getByText(label), label).toHaveStyle({ color: PURPLE_RGB });
     }
     expect(container.innerHTML).not.toMatch(/#754595|rgb\(117, 69, 149\)|#2c97ce|rgb\(44, 151, 206\)|#0b4792|rgb\(11, 71, 146\)|#56af31|rgb\(86, 175, 49\)/i);
@@ -235,24 +236,69 @@ describe("the details box", () => {
 });
 
 describe("the items", () => {
-  it("the nine columns of the accounting papers", () => {
+  const SEVEN = ["#", "รายละเอียด", "จำนวน", "", "ราคาต่อหน่วย", "ส่วนลด", "มูลค่า"];
+  const widthsOf = (table: Element) => [...table.querySelectorAll<HTMLElement>("colgroup > col")].map((col) => parseFloat(col.style.width));
+  const sum = (xs: number[]) => Math.round(xs.reduce((a, b) => a + b, 0) * 100) / 100;
+
+  it("seven columns: no ภาษี and no หัก ณ ที่จ่าย (the owner, 2026-12-15) — the accounting papers keep their nine", () => {
     render(paper());
     const heads = [...original().getByTestId("quotation-paper-items").querySelectorAll("thead th")].map((th) => th.textContent);
-    expect(heads).toEqual(["#", "รายละเอียด", "จำนวน", "", "ราคาต่อหน่วย", "ส่วนลด", "ภาษี", "หัก ณ ที่จ่าย", "มูลค่า"]);
+    expect(heads).toEqual(SEVEN);
   });
 
-  it("an item: its name, its description on a line of its own under it, then quantity, unit, price, VAT and value", () => {
+  it("an item: its name, its description on a line of its own under it, then quantity, unit, price and value — no VAT cell, no withholding cell", () => {
     render(paper());
     const rows = [...original().getByTestId("quotation-paper-items").querySelectorAll<HTMLElement>("tbody tr.bn-row")];
     expect(rows).toHaveLength(2);
     const cells = (tr: HTMLElement) => [...tr.children].map((td) => td.textContent);
-    expect(cells(rows[0])).toEqual(["1", "เครื่อง Thicknessความละเอียด 0.001\nแบตเตอรี่ในตัว", "1", "เครื่อง", "2,000.00", "", "7 %", "ไม่หัก", "2,000.00"]);
+    expect(cells(rows[0])).toEqual(["1", "เครื่อง Thicknessความละเอียด 0.001\nแบตเตอรี่ในตัว", "1", "เครื่อง", "2,000.00", "", "2,000.00"]);
     const lines = [...rows[0].children[1].querySelectorAll("span")];
     expect(lines.map((s) => s.textContent)).toEqual(["ความละเอียด 0.001\nแบตเตอรี่ในตัว"]);
     expect(lines[0].className).toContain("whitespace-pre-line");
     // The second item: a line discount, no description, no picture.
-    expect(cells(rows[1])).toEqual(["2", "ชุดอุปกรณ์", "2", "เครื่อง", "500.00", "50.00", "7 %", "ไม่หัก", "950.00"]);
+    expect(cells(rows[1])).toEqual(["2", "ชุดอุปกรณ์", "2", "เครื่อง", "500.00", "50.00", "950.00"]);
     expect(rows[1].children[1].querySelector("span")).toBeNull();
+    for (const tr of rows) {
+      expect(tr.children).toHaveLength(7);
+      expect(tr.textContent).not.toContain("7 %");
+      expect(tr.textContent).not.toContain("ไม่หัก");
+    }
+  });
+
+  it("the table says neither ภาษี, หัก ณ ที่จ่าย, '7 %' nor ไม่หัก anywhere — with VAT on or off", () => {
+    for (const vatEnabled of [true, false]) {
+      cleanup();
+      render(paper({ vatEnabled }));
+      const table = original().getByTestId("quotation-paper-items");
+      for (const word of ["ภาษี", "หัก ณ ที่จ่าย", "7 %", "ไม่หัก"]) expect(table.textContent, `${word} (VAT ${vatEnabled})`).not.toContain(word);
+      expect([...table.querySelectorAll("tbody tr.bn-row")].map((tr) => tr.children.length)).toEqual([7, 7]);
+    }
+  });
+
+  it("the <colgroup> has 7 columns that add up to what the nine did; the two tax columns' width (9.17 + 11.08 = 20.25 %) went to รายละเอียด", () => {
+    render(paper());
+    const widths = widthsOf(original().getByTestId("quotation-paper-items"));
+    expect(widths).toHaveLength(7);
+    // The sample's nine: 6.31 | 18.4 | 9.75 | 8.22 | 12.99 | 11.08 | 9.17 | 11.08 | 12.99 = 99.99.
+    expect(sum(widths)).toBe(99.99);
+    expect(widths).toEqual([6.31, 38.65, 9.75, 8.22, 12.99, 11.08, 12.99]);
+    expect(widths[1]).toBeCloseTo(18.4 + 20.25, 2);
+  });
+
+  it("the measuring copy — the one the paginator reads the row heights from — has the same seven columns, heading, cells and widths", () => {
+    const { container } = render(paper());
+    const measurer = container.querySelector('[data-testid="quotation-measurer"]') as HTMLElement;
+    const table = measurer.querySelector("table.bn-items") as HTMLElement;
+    expect([...table.querySelectorAll("thead th")].map((th) => th.textContent)).toEqual(SEVEN);
+    expect([...table.querySelectorAll("tbody tr.bn-row")].map((tr) => tr.children.length)).toEqual([7, 7]);
+    expect(widthsOf(table)).toEqual(widthsOf(original().getByTestId("quotation-paper-items")));
+    expect(widthsOf(table)).toHaveLength(7);
+  });
+
+  it("the picture's cell spans the six columns after the number (it was eight with nine columns)", () => {
+    render(paper());
+    const pic = original().getByTestId("quotation-paper-items").querySelector("tbody tr.bn-pic") as HTMLElement;
+    expect([...pic.children].map((c) => c.getAttribute("colspan"))).toEqual([null, "6"]);
   });
 
   it("an item's picture is a row of its own right under it — and only that item has one", () => {
@@ -267,35 +313,65 @@ describe("the items", () => {
     expect(img.hasAttribute("data-bn-picture")).toBe(true);
   });
 
-  it("the withholding cell says ไม่หัก in EVERY row — never a rate", () => {
+  it("the value is the LAST cell of a row (the seventh), the description the second — nothing sits between the discount and the value", () => {
     render(paper());
     const rows = [...original().getByTestId("quotation-paper-items").querySelectorAll<HTMLElement>("tbody tr.bn-row")];
-    expect(rows.map((tr) => tr.children[7].textContent)).toEqual(["ไม่หัก", "ไม่หัก"]);
-  });
-
-  it("with VAT off the ภาษี column says -", () => {
-    render(paper({ vatEnabled: false }));
-    const rows = [...original().getByTestId("quotation-paper-items").querySelectorAll<HTMLElement>("tbody tr.bn-row")];
-    expect(rows.map((tr) => tr.children[6].textContent)).toEqual(["-", "-"]);
+    expect(rows.map((tr) => tr.children[6].textContent)).toEqual(["2,000.00", "950.00"]);
+    expect(rows.map((tr) => tr.children[5].textContent)).toEqual(["", "50.00"]);
   });
 });
 
 describe("the totals", () => {
-  it("the rows, in the sample's order, with the quotation's own arithmetic: 2,950.00 − 295.00 = 2,655.00, VAT 185.85, 2,840.85", () => {
+  it("the rows: รวมเป็นเงิน, หักส่วนลด, VAT, the total, ยอดจ่าย — 2,950.00 − 295.00 = 2,655.00, VAT 185.85, 2,840.85 (VAT is worked out only here, at the end)", () => {
     render(paper());
-    expect(totalRows().map((r) => r.getAttribute("data-row"))).toEqual(["subtotal", "discount", "exempt", "taxable", "vat", "grand", "wht", "payable"]);
-    expect(["subtotal", "discount", "exempt", "taxable", "vat", "grand", "wht", "payable"].map(amountOf)).toEqual([
-      "2,950.00",
-      "295.00",
-      "0.00",
-      "2,655.00",
-      "185.85",
-      "2,840.85",
-      "0.00",
-      "2,840.85",
-    ]);
+    expect(totalRows().map((r) => r.getAttribute("data-row"))).toEqual(["subtotal", "discount", "vat", "grand", "payable"]);
+    expect(["subtotal", "discount", "vat", "grand", "payable"].map(amountOf)).toEqual(["2,950.00", "295.00", "185.85", "2,840.85", "2,840.85"]);
     // Every amount is followed by บาท.
     for (const r of totalRows()) expect(r.textContent!.endsWith("บาท")).toBe(true);
+  });
+
+  it("no มูลค่าที่ไม่มี/ยกเว้นภาษี, no มูลค่าที่คำนวณภาษี and no หักภาษี ณ ที่จ่ายทั้งสิ้น — as a row, a label or a word anywhere in the totals — with VAT on or off", () => {
+    for (const vatEnabled of [true, false]) {
+      cleanup();
+      render(paper({ vatEnabled }));
+      const box = original().getByTestId("quotation-paper-totals");
+      for (const label of ["มูลค่าที่ไม่มี/ยกเว้นภาษี", "มูลค่าที่คำนวณภาษี", "หักภาษี ณ ที่จ่ายทั้งสิ้น"]) {
+        expect(box.textContent, `${label} (VAT ${vatEnabled})`).not.toContain(label);
+      }
+      for (const key of ["exempt", "taxable", "wht"]) expect(box.querySelector(`[data-row="${key}"]`), key).toBeNull();
+    }
+  });
+
+  it("the first row of the tax group that is there — the VAT row — has the gap the tax group always began with (bn-trow-b1); the rows after it are bn-trow-b", () => {
+    render(paper());
+    const rowOf = (key: string) => totalRows().find((r) => r.getAttribute("data-row") === key)!;
+    expect(rowOf("subtotal").className).toBe("bn-trow");
+    expect(rowOf("discount").className).toBe("bn-trow");
+    expect(rowOf("vat").className).toBe("bn-trow bn-trow-b1");
+    expect(rowOf("grand").className).toBe("bn-trow bn-trow-b");
+    expect(rowOf("payable").className).toBe("bn-trow");
+    // Exactly one row begins the group.
+    expect(totalRows().filter((r) => r.classList.contains("bn-trow-b1"))).toHaveLength(1);
+  });
+
+  it("…the same with no bill discount: the VAT row still begins the group, right under รวมเป็นเงิน", () => {
+    render(paper({ discount: 0 }));
+    expect(totalRows().map((r) => r.getAttribute("data-row"))).toEqual(["subtotal", "vat", "grand", "payable"]);
+    expect(totalRows().find((r) => r.getAttribute("data-row") === "vat")!.className).toBe("bn-trow bn-trow-b1");
+  });
+
+  it("the heavy rule after the total is still there, once, right before ยอดจ่าย", () => {
+    render(paper());
+    const grand = totalRows().find((r) => r.getAttribute("data-row") === "grand")!;
+    expect(grand.nextElementSibling!.getAttribute("data-testid")).toBe("quotation-totals-rule");
+    expect(grand.nextElementSibling!.nextElementSibling).toBe(totalRows().find((r) => r.getAttribute("data-row") === "payable"));
+  });
+
+  it("the measuring copy's totals are the same rows (the measure must see the same height)", () => {
+    const { container } = render(paper());
+    const measurer = container.querySelector('[data-testid="quotation-measurer"]') as HTMLElement;
+    expect([...measurer.querySelectorAll("[data-row]")].map((r) => r.getAttribute("data-row"))).toEqual(["subtotal", "discount", "vat", "grand", "payable"]);
+    expect([...measurer.querySelectorAll(".bn-trow-b1")]).toHaveLength(1);
   });
 
   it("the amount in words sits on the grand total's row", () => {
@@ -312,12 +388,10 @@ describe("the totals", () => {
     expect(totalRows().some((r) => r.getAttribute("data-row") === "discount")).toBe(false);
   });
 
-  it("VAT off: the base is in มูลค่าที่ไม่มี/ยกเว้นภาษี, and the VAT and the taxable value are 0.00", () => {
+  it("VAT off: the VAT row says 0.00 and the total is the base — the rows are the same ones", () => {
     render(paper({ vatEnabled: false }));
-    expect(amountOf("exempt")).toBe("2,655.00");
-    expect(amountOf("taxable")).toBe("0.00");
-    expect(amountOf("vat")).toBe("0.00");
-    expect(amountOf("grand")).toBe("2,655.00");
+    expect(totalRows().map((r) => r.getAttribute("data-row"))).toEqual(["subtotal", "discount", "vat", "grand", "payable"]);
+    expect(["subtotal", "discount", "vat", "grand", "payable"].map(amountOf)).toEqual(["2,950.00", "295.00", "0.00", "2,655.00", "2,655.00"]);
   });
 });
 
@@ -369,11 +443,86 @@ describe("the signatures — pictures and names", () => {
   /** How many boxes each block has: the customer's two (sign, date), the others' one. */
   const boxCounts = () => blocks().map((b) => b.querySelectorAll(".bn-sig-box").length);
   const pictures = () => blocks().map((b) => b.querySelector("img")?.getAttribute("alt") ?? null);
+  /** A blank name row (the owner, 2026-12-15): dots to write the name over, no brackets — at least 20 of them. */
+  const DOTS = /^\.{20,}$/;
+  const BRACKETS = /[()（）]/;
 
-  it("the picture over the line, the name in parentheses under it — for both signers", () => {
+  it("the picture over the line, the name under it WITHOUT brackets — for both signers; the customer's row is dots to write in", () => {
     render(paper(SIGNED));
     expect(pictures()).toEqual([null, "ลายเซ็น คุณวิชัย ยอดขาย", "ลายเซ็น คุณสมศรี อนุมัติ"]);
-    expect(nameRows()).toEqual(["(………………)", "(คุณวิชัย ยอดขาย)", "(คุณสมศรี อนุมัติ)"]);
+    const names = nameRows();
+    expect(names[0]).toMatch(DOTS);
+    expect(names.slice(1)).toEqual(["คุณวิชัย ยอดขาย", "คุณสมศรี อนุมัติ"]);
+    for (const name of names) expect(name).not.toMatch(BRACKETS);
+  });
+
+  it("block 1 (ผู้สั่งซื้อสินค้า): the blank name row has no ( or ), is made of dots only, and has at least 20 of them", () => {
+    render(paper());
+    const row = nameRows()[0]!;
+    expect(row).not.toContain("(");
+    expect(row).not.toContain(")");
+    expect(row).toMatch(DOTS);
+    expect(row.length).toBeGreaterThanOrEqual(20);
+    // …and it cannot wrap: the one paragraph is nowrap in the stylesheet (see the spacing test below).
+    expect(blocks()[0].querySelectorAll(".bn-sig-name")).toHaveLength(1);
+  });
+
+  it("a named salesperson prints the bare name — 'ภูมินทร์ ล้อมวงศ์', not '(ภูมินทร์ ล้อมวงศ์)' — and so does a named approver", () => {
+    render(paper({ sellerName: "ภูมินทร์ ล้อมวงศ์", approverName: "คุณสมศรี อนุมัติ" }));
+    expect(nameRows()[1]).toBe("ภูมินทร์ ล้อมวงศ์");
+    expect(nameRows()[2]).toBe("คุณสมศรี อนุมัติ");
+    // Nothing on the whole foot is in brackets (the picture's alt aside, which has none either).
+    expect(original().getByTestId("quotation-signatures").textContent).not.toMatch(BRACKETS);
+    expect(blocks().map((b) => b.querySelector("img")?.getAttribute("alt") ?? "")).not.toContainEqual(expect.stringMatching(BRACKETS));
+  });
+
+  it("the three name rows look alike: the same element, the same class, one paragraph each, right under the line and before the role", () => {
+    render(paper(SIGNED));
+    for (const block of blocks()) {
+      const box = block.querySelector(".bn-sig-box")!;
+      expect([...box.children].map((c) => c.className)).toEqual(["bn-sig-room", "bn-sig-line", "bn-sig-name", ""]);
+    }
+    expect(blocks().map((b) => b.querySelector(".bn-sig-name")!.tagName)).toEqual(["P", "P", "P"]);
+  });
+
+  describe("the 3-block foot's spacing — more room to write the name (the owner, 2026-12-15)", () => {
+    const css = () => [...document.querySelectorAll("style")].map((s) => s.textContent ?? "").find((t) => t.includes(".bn-sign-3"))!;
+    const rules = () => css().split("\n");
+    const nameRule = () => rules().find((l) => l.startsWith(".billing-paper.bn-single .bn-sign-3 ") && l.includes("p.bn-sig-name {"))!;
+    const roleRule = () => rules().find((l) => l.startsWith(".billing-paper.bn-single .bn-sign-3 ") && l.includes("p.bn-sig-name + p"))!;
+
+    it("the paper injects the stylesheet that has them", () => {
+      render(paper());
+      expect(css()).toBe(BILLING_PAPER_CSS);
+    });
+
+    it("the name row — blank or named, it is the same paragraph — sits 12 px under the sign line (it was 4.7 px)", () => {
+      render(paper());
+      expect(nameRule()).toBeDefined();
+      expect(nameRule()).toContain("margin-top: 12px");
+      expect(nameRule()).toContain("white-space: nowrap");
+    });
+
+    it("the role under it sits 8 px below (it was 4.7 px)", () => {
+      render(paper());
+      expect(roleRule()).toBeDefined();
+      expect(roleRule()).toContain("margin-top: 8px");
+    });
+
+    it("both rules are the 3-block foot's alone: scoped to a single paper's .bn-sign-3, and weightier than the base `p` margin they override", () => {
+      render(paper());
+      for (const rule of [nameRule(), roleRule()]) expect(rule).toMatch(/^\.billing-paper\.bn-single \.bn-sign-3 /);
+      // The base rule (the accounting papers' two-block foot) keeps its 4.7 px.
+      expect(rules()).toContain(".billing-paper .bn-sig-box p { margin-top: 4.7px; text-align: center; }");
+    });
+
+    it("the customer's date label is on the same row as the dots beside it (12 px as well), and no other paragraph is moved", () => {
+      render(paper());
+      const dateRule = rules().find((l) => l.startsWith(".billing-paper.bn-single .bn-sign-3 ") && l.includes("margin-top: 12px") && !l.includes("p.bn-sig-name {"));
+      expect(dateRule).toBeDefined();
+      expect(dateRule).toContain(":last-child p");
+      expect(dateRule).toContain(":not(.bn-sig-solo)");
+    });
   });
 
   it("the salesperson's and the approver's blocks are ONE sign box each — no date box, no วันที่, no date text; the customer's keeps its date box", () => {
@@ -411,27 +560,39 @@ describe("the signatures — pictures and names", () => {
   it("the tick: the salesperson's picture is left off, the name stays", () => {
     render(paper({ ...SIGNED, hideSellerSignature: true }));
     expect(pictures()).toEqual([null, null, "ลายเซ็น คุณสมศรี อนุมัติ"]);
-    expect(nameRows()[1]).toBe("(คุณวิชัย ยอดขาย)");
+    expect(nameRows()[1]).toBe("คุณวิชัย ยอดขาย");
   });
 
   it("no picture on the salesperson: the name, an empty line above to sign by hand — one line, no date line", () => {
     render(paper({ ...SIGNED, sellerSignatureUrl: undefined }));
     expect(pictures()).toEqual([null, null, "ลายเซ็น คุณสมศรี อนุมัติ"]);
-    expect(nameRows()[1]).toBe("(คุณวิชัย ยอดขาย)");
+    expect(nameRows()[1]).toBe("คุณวิชัย ยอดขาย");
     expect(blocks()[1].querySelectorAll(".bn-sig-line")).toHaveLength(1);
   });
 
-  it("no approver: the block is blank — the row of dots and the line to sign by hand", () => {
+  it("no approver: the block is blank — the row of dots (no brackets) and the line to sign by hand", () => {
     render(paper({ sellerSignatureUrl: SIG_SELLER }));
-    expect(nameRows()).toEqual(["(………………)", "(คุณวิชัย ยอดขาย)", "(………………)"]);
+    const names = nameRows();
+    expect(names[0]).toMatch(DOTS);
+    expect(names[1]).toBe("คุณวิชัย ยอดขาย");
+    expect(names[2]).toMatch(DOTS);
     expect(blocks()[2].querySelector("img")).toBeNull();
     expect(boxCounts()).toEqual([2, 1, 1]);
+  });
+
+  it("no salesperson name: the block holds the same row of dots (no brackets), so the three blocks stay alike", () => {
+    render(paper({ sellerName: "" }));
+    expect(nameRows()[1]).toMatch(DOTS);
+    expect(nameRows()[1]).toBe(nameRows()[0]);
   });
 
   it("an OLD quotation (none of the new keys): the salesperson's name, no pictures, the approver blank", () => {
     render(paper());
     expect(pictures()).toEqual([null, null, null]);
-    expect(nameRows()).toEqual(["(………………)", "(คุณวิชัย ยอดขาย)", "(………………)"]);
+    const names = nameRows();
+    expect(names[0]).toMatch(DOTS);
+    expect(names[1]).toBe("คุณวิชัย ยอดขาย");
+    expect(names[2]).toMatch(DOTS);
     expect(boxCounts()).toEqual([2, 1, 1]);
   });
 

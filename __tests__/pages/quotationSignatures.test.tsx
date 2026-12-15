@@ -147,6 +147,8 @@ const drafts = () => JSON.parse(window.localStorage.getItem(DRAFTS_STORAGE_KEY) 
 /** The quotation paper's ORIGINAL — one copy of everything. */
 const original = () => document.querySelector<HTMLElement>('#quote-paper [data-testid="quotation-copy-original"]')!;
 const signatureBlocks = () => [...original().querySelectorAll<HTMLElement>('[data-testid="quotation-signatures"] > .bn-sig-3')];
+/** A blank name row (the owner, 2026-12-15): a row of dots to write over, no brackets. */
+const DOTS = /^\.{20,}$/;
 /** What the paper prints in each of the three blocks: the picture's alt (or null), its address, the name row. */
 const printed = () =>
   signatureBlocks().map((b) => ({
@@ -249,7 +251,7 @@ describe("a NEW quotation", () => {
     const [, , right] = printed();
     expect(right.picture).toBe("ลายเซ็น คุณสมศรี อนุมัติ");
     expect(right.pictureSrc).toContain("signatures/somsri1.png");
-    expect(right.name).toBe("(คุณสมศรี อนุมัติ)");
+    expect(right.name).toBe("คุณสมศรี อนุมัติ");
     expect(signatureBlocks()[2].textContent).not.toContain("วันที่");
     expect(signatureBlocks()[2].textContent).not.toMatch(/\d{2}\/\d{2}\/\d{4}/);
   });
@@ -268,7 +270,7 @@ describe("a NEW quotation", () => {
     await openNew();
     await waitFor(() => expect(printed()[1].picture).toBe("ลายเซ็น คุณวิชัย ยอดขาย"));
     expect(printed()[1].pictureSrc).toContain("signatures/wichai1.png");
-    expect(printed()[1].name).toBe("(คุณวิชัย ยอดขาย)");
+    expect(printed()[1].name).toBe("คุณวิชัย ยอดขาย");
     await settle();
     expect(status()).toBe("ใบใหม่");
     expect(drafts()).toEqual({});
@@ -292,7 +294,7 @@ describe("a NEW quotation", () => {
     openSeller();
     await waitFor(() => expect(approver().textContent).toContain("คุณสมศรี อนุมัติ"));
     expect(printed()[1].picture).toBeNull();
-    expect(printed()[1].name).toBe("(คุณที่ลาออก)");
+    expect(printed()[1].name).toBe("คุณที่ลาออก");
   });
 
   it("a default approver with no picture: their name, the line above left empty", async () => {
@@ -301,7 +303,7 @@ describe("a NEW quotation", () => {
     openSeller();
     await waitFor(() => expect(approver().textContent).toContain("คุณมานะ ไม่มีลายเซ็น"));
     expect(printed()[2].picture).toBeNull();
-    expect(printed()[2].name).toBe("(คุณมานะ ไม่มีลายเซ็น)");
+    expect(printed()[2].name).toBe("คุณมานะ ไม่มีลายเซ็น");
   });
 
   it("no default approver: the block stays blank — ไม่ใส่ลายเซ็น (เซ็นมือ) — and nothing is saved for it", async () => {
@@ -311,7 +313,7 @@ describe("a NEW quotation", () => {
     await waitFor(() => expect(seller()).not.toBeNull());
     await settle();
     expect(approver().textContent).toContain("ไม่ใส่ลายเซ็น (เซ็นมือ)");
-    expect(printed()[2]).toEqual({ picture: null, pictureSrc: null, name: "(………………)" });
+    expect(printed()[2]).toEqual({ picture: null, pictureSrc: null, name: expect.stringMatching(DOTS) });
     nameTheCustomer();
     expect(signatureKeys((await saveNow()).data)).toEqual([]);
   });
@@ -325,7 +327,7 @@ describe("a NEW quotation", () => {
     openSeller();
     await settle();
     expect(approver().textContent).toContain("ไม่ใส่ลายเซ็น (เซ็นมือ)");
-    expect(printed()[2].name).toBe("(………………)");
+    expect(printed()[2].name).toMatch(DOTS);
     expect(screen.queryByText(/ไม่สำเร็จ|ผิดพลาด|error/i)).toBeNull();
     expect(status()).toBe("ใบใหม่");
   });
@@ -357,7 +359,7 @@ describe("a NEW quotation", () => {
     await act(async () => { release(); });
     await settle();
     expect(approver().textContent).toContain("คุณมานะ ไม่มีลายเซ็น");
-    expect(printed()[2].name).toBe("(คุณมานะ ไม่มีลายเซ็น)");
+    expect(printed()[2].name).toBe("คุณมานะ ไม่มีลายเซ็น");
   });
 
   it("…nor after the admin chose ไม่ใส่ลายเซ็น (เซ็นมือ) — blank stays blank", async () => {
@@ -369,7 +371,7 @@ describe("a NEW quotation", () => {
     await act(async () => { release(); });
     await settle();
     expect(approver().textContent).toContain("ไม่ใส่ลายเซ็น (เซ็นมือ)");
-    expect(printed()[2].name).toBe("(………………)");
+    expect(printed()[2].name).toMatch(DOTS);
   });
 
   it("the collapsed section's summary names the approver", async () => {
@@ -388,7 +390,7 @@ describe("a NEW quotation", () => {
     openSeller();
     await settle();
     expect(approver().textContent).toContain("ไม่ใส่ลายเซ็น (เซ็นมือ)");
-    expect(printed()[2].name).toBe("(………………)");
+    expect(printed()[2].name).toMatch(DOTS);
   });
 });
 
@@ -411,7 +413,7 @@ describe("picking the salesperson", () => {
     await pick(seller, "คุณวิชัย ยอดขาย");
     await pick(seller, "คุณมานะ ไม่มีลายเซ็น");
     expect(printed()[1].picture).toBeNull();
-    expect(printed()[1].name).toBe("(คุณมานะ ไม่มีลายเซ็น)");
+    expect(printed()[1].name).toBe("คุณมานะ ไม่มีลายเซ็น");
     nameTheCustomer();
     const sent = await saveNow();
     expect("sellerSignatureUrl" in sent.data).toBe(false);
@@ -475,7 +477,7 @@ describe("the ผู้อนุมัติ picker", () => {
     await waitFor(() => expect(approver().textContent).toContain("คุณสมศรี อนุมัติ"));
     await pick(approver, "คุณมานะ ไม่มีลายเซ็น");
     expect(printed()[2].picture).toBeNull();
-    expect(printed()[2].name).toBe("(คุณมานะ ไม่มีลายเซ็น)");
+    expect(printed()[2].name).toBe("คุณมานะ ไม่มีลายเซ็น");
     nameTheCustomer();
     const { data } = await saveNow();
     expect([data.approverId, data.approverName]).toEqual(["s3", "คุณมานะ ไม่มีลายเซ็น"]);
@@ -488,7 +490,7 @@ describe("the ผู้อนุมัติ picker", () => {
     await waitFor(() => expect(approver().textContent).toContain("คุณสมศรี อนุมัติ"));
     await pick(approver, "ไม่ใส่ลายเซ็น (เซ็นมือ)");
     expect(approver().textContent).toContain("ไม่ใส่ลายเซ็น (เซ็นมือ)");
-    expect(printed()[2]).toEqual({ picture: null, pictureSrc: null, name: "(………………)" });
+    expect(printed()[2]).toEqual({ picture: null, pictureSrc: null, name: expect.stringMatching(DOTS) });
     nameTheCustomer();
     const { data } = await saveNow();
     expect(signatureKeys(data)).toEqual([]);
@@ -499,7 +501,7 @@ describe("the ผู้อนุมัติ picker", () => {
     await openSaved("q-signed");
     openSeller();
     expect(approver().textContent).toContain("คุณที่ลาออกไปแล้ว");
-    expect(printed()[2].name).toBe("(คุณที่ลาออกไปแล้ว)");
+    expect(printed()[2].name).toBe("คุณที่ลาออกไปแล้ว");
     expect(printed()[2].pictureSrc).toContain("signatures/oldapprover9.png");
     // The stored one is also a row of the open list, so it can be seen and kept.
     expect(openRows(approver).map(([label]) => label)).toContain("คุณที่ลาออกไปแล้ว");
@@ -533,7 +535,7 @@ describe("the tick ไม่แสดงลายเซ็นผู้เสน�
     fireEvent.click(hideTick());
     expect(hideTick().checked).toBe(true);
     expect(printed()[1].picture).toBeNull();
-    expect(printed()[1].name).toBe("(คุณวิชัย ยอดขาย)");
+    expect(printed()[1].name).toBe("คุณวิชัย ยอดขาย");
     nameTheCustomer();
     expect((await saveNow()).data.hideSellerSignature).toBe(true);
 
@@ -702,9 +704,9 @@ describe("a SAVED quotation", () => {
     openSeller();
     expect(approver().textContent).toContain("ไม่ใส่ลายเซ็น (เซ็นมือ)");
     expect(printed()[1].picture).toBeNull();
-    expect(printed()[2].name).toBe("(………………)");
+    expect(printed()[2].name).toMatch(DOTS);
     // The paper still prints the salesperson's name, as it always could — and, since the owner's change, no date under it.
-    expect(printed()[1].name).toBe("(คุณสมศรี เดิม)");
+    expect(printed()[1].name).toBe("คุณสมศรี เดิม");
     expect(signatureBlocks()[1].textContent).not.toContain("03/11/2026");
     expect(signatureBlocks()[1].querySelectorAll(".bn-sig-box")).toHaveLength(1);
     expect(status()).toBe("บันทึกแล้ว");
@@ -740,14 +742,14 @@ describe("a SAVED quotation", () => {
     await waitFor(() => expect(document.body.textContent).toContain("QT031126-31v1"));
     expect(printed()[1].pictureSrc).toContain("signatures/oldseller9.png");
     expect(printed()[2].pictureSrc).toContain("signatures/oldapprover9.png");
-    expect(printed()[2].name).toBe("(คุณที่ลาออกไปแล้ว)");
+    expect(printed()[2].name).toBe("คุณที่ลาออกไปแล้ว");
   });
 
   it("a new version of an OLD one is not given the default approver either", async () => {
     await openSaved("q-old", "&action=clone");
     await waitFor(() => expect(document.body.textContent).toContain("QT031126-30v1"));
     await settle();
-    expect(printed()[2].name).toBe("(………………)");
+    expect(printed()[2].name).toMatch(DOTS);
   });
 });
 
