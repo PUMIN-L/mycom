@@ -132,11 +132,14 @@ export const GET = withRoute(
       // reason as the notice above — and it runs even when the notice failed,
       // because it never deletes a set without a notice already on record. A
       // failure here can only leave documents for tomorrow; it must not turn
-      // the quotation purges (already done) into a FAILED run.
+      // the quotation purges (already done) into a FAILED run. When the owner
+      // has paused the automatic delete (Q7.4a) both this and the notice above
+      // do nothing: `retentionNotice` is "paused" and `retentionPaused` is true.
       let retentionDelete: "ok" | "failed" = "failed";
       let retentionDeletedSets = 0;
       let retentionWaiting = 0;
       let retentionMore = false;
+      let retentionPaused = false;
       try {
         const removed = await runRetentionDeletes();
         retentionDelete = "ok";
@@ -144,12 +147,13 @@ export const GET = withRoute(
         retentionDeletedSets = removed.deletedSets;
         retentionWaiting = removed.waiting;
         retentionMore = removed.more;
+        retentionPaused = removed.paused;
       } catch (err) {
         console.error("[cron:quotations-cleanup] retention delete FAILED", err);
       }
       // Structured success line so a MISSING nightly run is detectable in logs.
       console.log(
-        `[cron:quotations-cleanup] ok deleted=${deleted} billingDeleted=${billingDeleted} docNosPurged=${docNosPurged} snoozesPurged=${snoozesPurged} posPurged=${posPurged} loginFailuresPurged=${loginFailuresPurged} retentionNotice=${retentionNotice} retentionSets=${retentionSets} retentionDocs=${retentionDocs} retentionDelete=${retentionDelete} retentionDeletedSets=${retentionDeletedSets} retentionWaiting=${retentionWaiting} retentionMore=${retentionMore}`
+        `[cron:quotations-cleanup] ok deleted=${deleted} billingDeleted=${billingDeleted} docNosPurged=${docNosPurged} snoozesPurged=${snoozesPurged} posPurged=${posPurged} loginFailuresPurged=${loginFailuresPurged} retentionNotice=${retentionNotice} retentionSets=${retentionSets} retentionDocs=${retentionDocs} retentionDelete=${retentionDelete} retentionDeletedSets=${retentionDeletedSets} retentionWaiting=${retentionWaiting} retentionMore=${retentionMore} retentionPaused=${retentionPaused}`
       );
       return NextResponse.json({
         ok: true,
@@ -166,6 +170,7 @@ export const GET = withRoute(
         retentionDeletedSets,
         retentionWaiting,
         retentionMore,
+        retentionPaused,
       });
     } catch (err) {
       // Log then rethrow so withRoute returns 500 → Vercel marks the cron run

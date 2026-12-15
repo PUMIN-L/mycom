@@ -17,6 +17,9 @@ vi.mock("@/app/lib/xlsxServer", () => ({ excelFileBuffer: vi.fn(async () => Buff
 import { excelFileBuffer } from "@/app/lib/xlsxServer";
 vi.mock("@/app/lib/accounting/retention", () => ({ loadRetentionSets: vi.fn() }));
 import { loadRetentionSets } from "@/app/lib/accounting/retention";
+// The pause switch (Q7.4a) is asserted in accountingRetentionSettings.test.ts; here only that the notice honours it.
+vi.mock("@/app/lib/accounting/retentionSettings", () => ({ getRetentionPause: vi.fn() }));
+import { getRetentionPause } from "@/app/lib/accounting/retentionSettings";
 
 import { PASSWORD_OTP_EMAIL } from "@/app/lib/passwordReset";
 import type { RetentionDoc, RetentionSet } from "@/app/lib/accounting/retentionRules";
@@ -126,6 +129,8 @@ beforeEach(() => {
   events = [];
   failInsertWith = null;
   vi.mocked(loadRetentionSets).mockResolvedValue([]);
+  vi.mocked(getRetentionPause).mockReset();
+  vi.mocked(getRetentionPause).mockResolvedValue({ paused: false, at: null, by: null });
   install();
 });
 
@@ -633,5 +638,48 @@ describe("retentionNoticeEmail", () => {
       expect(body).not.toContain("ไม่ได้เป็นผู้ดำเนินการ");
       expect(body).not.toContain("ความปลอดภัย");
     }
+  });
+});
+
+// ── The pause switch (Q7.4a) ─────────────────────────────────────────────────
+
+describe("sendRetentionNotices: the pause switch", () => {
+  it("paused: the first thing it does is read the switch, and it answers 'paused' having read, written and sent NOTHING", async () => {
+    vi.mocked(getRetentionPause).mockResolvedValue({ paused: true, at: "2032-11-20T03:00:00.000Z", by: "admin" });
+    world([mkSet([ruleDoc("a1")])]); // a due set the owner has not been told about
+    const result = await sendRetentionNotices(TODAY);
+    expect(result).toEqual({ status: "paused", sets: 0, documents: 0, deleteOn: null });
+    expect(getRetentionPause).toHaveBeenCalledTimes(1);
+    expect(loadRetentionSets).not.toHaveBeenCalled();
+    expect(query).not.toHaveBeenCalled();
+    expect(isMailConfigured).not.toHaveBeenCalled();
+    expect(excelFileBuffer).not.toHaveBeenCalled();
+    expect(withTransaction).not.toHaveBeenCalled();
+    expect(sendSystemHtmlEmail).not.toHaveBeenCalled();
+    expect(committed).toEqual([]);
+  });
+
+  it("a damaged setting is paused too: the pause read says so, and nothing is sent", async () => {
+    vi.mocked(getRetentionPause).mockResolvedValue({ paused: true, at: null, by: null });
+    world([mkSet([ruleDoc("a1")])]);
+    expect((await sendRetentionNotices(TODAY)).status).toBe("paused");
+    expect(sendSystemHtmlEmail).not.toHaveBeenCalled();
+  });
+
+  it("not paused: it works as before (the switch is read once, first)", async () => {
+    world([mkSet([ruleDoc("a1")])]);
+    const result = await sendRetentionNotices(TODAY);
+    expect(result).toMatchObject({ status: "sent", sets: 1, documents: 1 });
+    expect(getRetentionPause).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(getRetentionPause).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(loadRetentionSets).mock.invocationCallOrder[0]);
+  });
+
+  it("a switch that cannot be read throws out of the notice: nothing is sent", async () => {
+    vi.mocked(getRetentionPause).mockRejectedValue(new Error("db down"));
+    world([mkSet([ruleDoc("a1")])]);
+    await expect(sendRetentionNotices(TODAY)).rejects.toThrow("db down");
+    expect(loadRetentionSets).not.toHaveBeenCalled();
+    expect(sendSystemHtmlEmail).not.toHaveBeenCalled();
+    expect(committed).toEqual([]);
   });
 });

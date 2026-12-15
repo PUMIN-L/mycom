@@ -16,6 +16,12 @@ import { isValidDateString } from "../dateFormat";
 
 export const RETENTION_YEARS = 6;
 
+/**
+ * How many days before a delete the owner is told (the notice, retentionNotice.ts, re-exports this). Kept here, in the pure rules,
+ * so the pause switch (retentionSettings.ts) can use it without importing the notice — which itself reads the switch.
+ */
+export const NOTICE_DAYS = 30;
+
 // The company's system began in 2026, so a year like 0026 or 1026 can only be a typing mistake — and reading it would
 // delete a set almost at once. Such a date is unreadable, like "2026-02-30" is.
 const FIRST_READABLE_YEAR = 2000;

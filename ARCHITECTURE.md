@@ -2386,10 +2386,12 @@ see "The old /billing is removed" below). Files:
   - **Keeping accounting documents 6 years, then deleting them (Q7, the owner 2026-12-14: "เอกสารบัญชีทั้งหมด: ใบแจ้งหนี้/ใบกำกับภาษี,
     ใบเสร็จ, ใบวางบิล, ใบลดหนี้, ใบเพิ่มหนี้ เก็บไว้แค่ 6 ปีแล้วลบอัตโนมัติ").** Four steps: **7.1 the rules (done)**,
     **7.2 the 30-day notice — an email with an Excel list to the owner (done — "Step 7.2" below)**, **7.3 the delete itself (done —
-    "Step 7.3" below)**, 7.4 a settings card (next date, Excel download, a pause switch). **Steps 7.1 and 7.2 delete nothing; step
-    7.3 is the one that does.** Step 7.1 emailed nothing and had no route, no screen and no schema change; step 7.2 emails the
-    notice from the nightly job (schema v66); step 7.3 makes the nightly job delete (no schema change). There is still no screen and
-    no pause switch (step 7.4).
+    "Step 7.3" below)**, **7.4a the pause switch, the status and the Excel download — the server (done — "Step 7.4a" below)**, 7.4b
+    the settings card on `/accounting/settings` (next date, Excel download, the pause switch; next). **Steps 7.1 and 7.2 delete
+    nothing; step 7.3 is the one that does; step 7.4a is what can stop it.** Step 7.1 emailed nothing and had no route, no screen and
+    no schema change; step 7.2 emails the notice from the nightly job (schema v66); step 7.3 makes the nightly job delete (no schema
+    change); step 7.4a adds the pause switch (one `settings` row, no schema change) and the status and export routes. There is
+    still no screen (step 7.4b).
     - **The owner's three answers.** (1) The 6 years count from the END of the document's year: everything dated in 2026 is due
       on **1 January 2033**. (2) Linked documents are ONE SET and go together, and only when EVERY document in the set is past
       its 6 years. (3) The notice email is 30 days before each deletion (step 7.2).
@@ -2496,7 +2498,7 @@ see "The old /billing is removed" below). Files:
         to nodemailer only when given, so every other caller is unchanged.
       - **The nightly job** — after the existing purges, in its OWN `try/catch`: a notice that throws is logged
         (`[cron:quotations-cleanup] retention notice FAILED`) and the run still answers 200 — it must not fail the other cleanups, and it
-        can only delay a deletion. The JSON and the `ok` log line gained `retentionNotice` (`none` / `sent` / `mail-off` / `already`,
+        can only delay a deletion. The JSON and the `ok` log line gained `retentionNotice` (`none` / `sent` / `mail-off` / `already` / `paused`,
         or `failed`), `retentionSets` and `retentionDocs`. The auth logic is untouched. Step 7.3's delete runs right after it
         ("Step 7.3" below), and a notice that failed does not stop it.
       - Tests: `__tests__/lib/accountingRetentionSheets.test.ts` (the sheets, pure), `accountingRetentionNotice.test.ts` (the notice
@@ -2554,7 +2556,7 @@ see "The old /billing is removed" below). Files:
         new set starts once `now() - start >= DELETE_TIME_BUDGET_MS` = 25 s (`opts.maxSets`, `opts.timeBudgetMs`, `opts.now` are for
         tests): the sets left are `more: true` and go the next nights. A set whose transaction throws is logged (`[retention] delete
         FAILED`, its key, the error), counted in `failed` and tried again tomorrow; the next set still runs. The result is `{
-        deletedSets, deletedDocs, machinesKept, waiting, skipped[], failed, more }`. It throws only when the sets or the notices
+        deletedSets, deletedDocs, machinesKept, waiting, skipped[], failed, more, paused }`. It throws only when the sets or the notices
         cannot be READ (nothing is deleted then).
       - **The summary e-mail.** If anything was deleted and mail is set up, ONE e-mail goes to `PASSWORD_OTP_EMAIL` (no attachment) AFTER
         the deletes are committed, in its own `try/catch` — a failure is only logged (`[retention] delete summary e-mail FAILED`) and
@@ -2574,6 +2576,65 @@ see "The old /billing is removed" below). Files:
       - Tests: `__tests__/lib/accountingRetentionDelete.test.ts` (a small fake world — documents, payments, billing items, payouts and
         notices — behind the mocked `db`, with the real rules and hash; every statement of a transaction is recorded and a transaction
         that throws is "rolled back") and the delete cases of the cleanup route in `__tests__/api/quotations.test.ts`.
+    - **Step 7.4a, the pause and the status (the owner: "หยุดลบอัตโนมัติ", behind the password like every other settings change) — the
+      server only: no schema change, no screen yet (step 7.4b is the card).** **While it is paused NOTHING is deleted and no notice is
+      sent.**
+      - **The switch** — [`retentionSettings.ts`](./app/lib/accounting/retentionSettings.ts) (`server-only`): one `settings` row,
+        `acc_retention_paused` (`RETENTION_PAUSE_KEY`). `getRetentionPause()` → `{ paused, at, by }`. No row, or an empty value, is
+        not paused; a JSON `{ "at": "<ISO>", "by": "<username>" }` is paused, with those values; **any other non-empty value is paused
+        too**, with `at` and `by` null (and a field that is not a text is null) — fail safe: a damaged setting keeps documents, it
+        never deletes them. A database error is not caught: the nightly job must not carry on blind.
+      - **Pausing** — `setRetentionPause(true, actor)`: already paused (a damaged value counts) → nothing changes, no audit line, the
+        current state comes back. Otherwise it writes `{ at: now, by: the username }` and ONE audit line.
+      - **Resuming** — `setRetentionPause(false, actor, today?)`: not paused → nothing changes. Otherwise, in this order: (1) **push
+        every unused notice forward** — `UPDATE acc_retention_notices SET deleteOn = ? WHERE deletedAt IS NULL AND deleteOn < ?`, both
+        values `today + NOTICE_DAYS` (30 days; `today` defaults to Bangkok's day; a `today` that is not a real date throws before
+        anything is written) — so nothing the owner was told about goes the moment the switch is turned on, they get 30 days again;
+        (2) **then** clear the flag (`setSetting(key, "")`) — in this order a nightly run in between still sees "paused", and if the
+        UPDATE fails the switch stays on; (3) the audit line. `NOTICE_DAYS` now lives in the pure
+        [`retentionRules.ts`](./app/lib/accounting/retentionRules.ts) and `retentionNotice.ts` re-exports it (so every old import still
+        works): the notice reads the switch and the switch needs the 30, and keeping the constant in the rules avoids the two importing
+        each other.
+      - **Where the nightly job looks.** `sendRetentionNotices`: its FIRST action is `getRetentionPause()`; paused → `{ status:
+        "paused", sets: 0, documents: 0, deleteOn: null }` having read, written and emailed nothing. `runRetentionDeletes`: the same
+        first action → the empty result with `paused: true` (nothing else read — no sets, no notices, no mail check); **and again
+        before EACH set** (after the cap and the time budget, which cost nothing to check), because the owner may press the switch while
+        the night's run is going: paused midway → the run stops, `paused: true` and `more: true` (the sets not started are neither
+        `waiting`, `skipped` nor `failed`), and the summary e-mail still covers what was already deleted. The result gained `paused`
+        (false normally). A switch that cannot be read at the START throws (the route logs it; nothing was deleted); one that cannot be
+        read MIDWAY stops the run with `more: true`, logs `[retention] could not read the pause switch midway` and still sends the
+        summary (throwing there would have lost the e-mail for sets already deleted). **The nightly route** reports `retentionNotice:
+        "paused"` and a new `retentionPaused` (the delete's `paused`; false when the delete failed) in its JSON and on the `ok` log
+        line.
+      - **The status** — [`retentionStatus.ts`](./app/lib/accounting/retentionStatus.ts) (`server-only`): `retentionStatus(today?)` →
+        `{ paused, pausedAt, pausedBy, today, totalSets, totalDocs, nextDueDate, roundSets, roundDocs, notifiedSets, earliestDeleteOn,
+        neverDueSets }`. `nextDueDate` is the earliest non-null `dueDate` of any set (it may be in the past: overdue). **The round**
+        is `setsDueBy(sets, max(today + 30, nextDueDate))`: within 30 days of the next due date, everything due by then (what the
+        nightly notice tells); further off, the sets of the next due date alone. A **notified** set is one with an unused notice
+        (`deletedAt IS NULL`) whose hash is `retentionIdsHash(ids)` and whose stored `documentIds` are exactly the set's ids and whose
+        `deleteOn` is a real day — the delete's own test, now the exported `noticeCovers` of
+        [`retentionDelete.ts`](./app/lib/accounting/retentionDelete.ts) (with `readNotices` and `NoticeRow` exported; the delete uses
+        them too). `earliestDeleteOn` is the smallest, over the round, of a told set's notice `deleteOn` and an untold set's
+        `max(dueDate, today + 30)` (it still has to be told); null when the round is empty. `neverDueSets` are the sets with no due
+        date (an unreadable date): counted, in no round, never deleted.
+      - **The export** — `retentionExport(today?)` → `{ filename, sheets, sets, documents }` or null when the round is empty: the
+        round's details through the notice's own `readDetails` (now exported) and `retentionSheets` (the same three sheets the notice
+        attaches), `deleteOn` = `earliestDeleteOn`, `filename` = `retentionFileName(earliestDeleteOn)`. **Both functions only READ**:
+        nothing is written, nothing is emailed.
+      - **The routes** (`withRoute`, `requireAccountingUser()`, `noStoreJson`, Thai messages, `maxDuration = 60` on both):
+        `GET /api/accounting/retention` → the status. `PUT /api/accounting/retention` `{ paused, password }` → `paused` must be a boolean
+        (else 400 "กรุณาเลือกว่าจะหยุดหรือเปิดการลบอัตโนมัติ", checked BEFORE the password so a slip spends no try; a missing or unreadable
+        body is the same 400), then `requirePassword` (a wrong one is its own 403 and nothing changes), then `setRetentionPause`, then the
+        FRESH status. `GET /api/accounting/retention/export` → `{ filename, sheets }` for the browser to write as .xlsx, or 404
+        "ยังไม่มีเอกสารที่ครบกำหนดลบ" when the round is empty; it asks no password (the page is behind the module's gate, and the file is a
+        copy of what the owner was emailed) but leaves an audit line.
+      - **The audit lines** (`acc_audit_log`, written by the person's own username): pausing → `settings.update` "หยุดลบเอกสารบัญชีอัตโนมัติ
+        (เก็บ 6 ปี)"; resuming → `settings.update` "เปิดลบเอกสารบัญชีอัตโนมัติอีกครั้ง — ชุดที่แจ้งไว้แล้วจะลบได้ไม่ก่อนวันที่ <today + 30>"; the
+        download → `data.export` "ดาวน์โหลดรายการเอกสารที่จะถูกลบ (เก็บครบ 6 ปี) · <n> ชุด <m> ใบ".
+      - Tests: `__tests__/lib/accountingRetentionSettings.test.ts` (the switch, the resume's UPDATE and its order),
+        `accountingRetentionStatus.test.ts` (the status and the export), the pause cases added to `accountingRetentionNotice.test.ts` and
+        `accountingRetentionDelete.test.ts`, `__tests__/api/accountingRetention.test.ts` (the three routes) and the pause cases of the
+        cleanup route in `__tests__/api/quotations.test.ts`.
   - **Printing** is the browser's: the paper ([`InvoicePaper.tsx`](./app/accounting/invoices/InvoicePaper.tsx))
     hides the rest of the page in print; "Save as PDF" makes the file. Nothing is
     stored. **The invoice paper is the owner's FlowAccount invoice sample

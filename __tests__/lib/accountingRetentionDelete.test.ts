@@ -17,6 +17,9 @@ vi.mock("@/app/lib/mailer", () => ({ isMailConfigured: vi.fn(() => true), sendSy
 import { isMailConfigured, sendSystemHtmlEmail } from "@/app/lib/mailer";
 vi.mock("@/app/lib/accounting/retention", () => ({ loadRetentionSets: vi.fn() }));
 import { loadRetentionSets } from "@/app/lib/accounting/retention";
+// The pause switch (Q7.4a) is asserted in accountingRetentionSettings.test.ts; here only that the delete honours it.
+vi.mock("@/app/lib/accounting/retentionSettings", () => ({ getRetentionPause: vi.fn() }));
+import { getRetentionPause } from "@/app/lib/accounting/retentionSettings";
 
 import { PASSWORD_OTP_EMAIL } from "@/app/lib/passwordReset";
 import { AUDIT_DETAIL_MAX } from "@/app/lib/accounting/audit";
@@ -210,6 +213,8 @@ beforeEach(() => {
   vi.mocked(withTransaction).mockReset();
   vi.mocked(sendSystemHtmlEmail).mockReset();
   vi.mocked(loadRetentionSets).mockReset();
+  vi.mocked(getRetentionPause).mockReset();
+  vi.mocked(getRetentionPause).mockResolvedValue({ paused: false, at: null, by: null });
   vi.mocked(isMailConfigured).mockReturnValue(true);
   docs = new Map();
   payments = [];
@@ -235,7 +240,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const NOTHING = { deletedSets: 0, deletedDocs: 0, machinesKept: 0, waiting: 0, skipped: [], failed: 0, more: false };
+const NOTHING = { deletedSets: 0, deletedDocs: 0, machinesKept: 0, waiting: 0, skipped: [], failed: 0, more: false, paused: false };
 
 /** Take the sets as they are, tell the owner about them, THEN change the world and run on the stale sets. */
 async function runStale(mutate: () => void, opts: Parameters<typeof runRetentionDeletes>[1] = {}) {
@@ -395,7 +400,7 @@ describe("runRetentionDeletes: deleting a set", () => {
     tellAll();
     machinesAffected = 2;
     const result = await runRetentionDeletes(TODAY);
-    expect(result).toEqual({ deletedSets: 1, deletedDocs: 5, machinesKept: 2, waiting: 0, skipped: [], failed: 0, more: false });
+    expect(result).toEqual({ deletedSets: 1, deletedDocs: 5, machinesKept: 2, waiting: 0, skipped: [], failed: 0, more: false, paused: false });
 
     expect(txs).toHaveLength(1);
     const tx = txs[0];
@@ -548,7 +553,7 @@ describe("runRetentionDeletes: deleting a set", () => {
     machinesAffected = 2;
     runBodyTwice = true;
     const result = await runRetentionDeletes(TODAY);
-    expect(result).toEqual({ deletedSets: 1, deletedDocs: 5, machinesKept: 2, waiting: 0, skipped: [], failed: 0, more: false });
+    expect(result).toEqual({ deletedSets: 1, deletedDocs: 5, machinesKept: 2, waiting: 0, skipped: [], failed: 0, more: false, paused: false });
   });
 
   it("every value is a placeholder, every list holds at most 500 ids — a set of 1200 documents is deleted whole", async () => {
@@ -795,7 +800,7 @@ describe("runRetentionDeletes: a set that fails", () => {
     tellAll();
     noticeAffected = (params) => (params[1] === "n-a1" ? 0 : 1);
     const result = await runRetentionDeletes(TODAY);
-    expect(result).toEqual({ deletedSets: 1, deletedDocs: 1, machinesKept: 0, waiting: 0, skipped: [], failed: 1, more: false });
+    expect(result).toEqual({ deletedSets: 1, deletedDocs: 1, machinesKept: 0, waiting: 0, skipped: [], failed: 1, more: false, paused: false });
     expect(txs.map((tx) => tx.committed)).toEqual([false, true]);
     expect(events).toEqual(["rollback", "commit", "email"]);
     const logged = errorSpy.mock.calls.find((c) => c[0] === "[retention] delete FAILED");
@@ -965,7 +970,7 @@ describe("runRetentionDeletes: the summary e-mail", () => {
     tellAll();
     vi.mocked(sendSystemHtmlEmail).mockRejectedValue(new Error("smtp down"));
     const result = await runRetentionDeletes(TODAY);
-    expect(result).toEqual({ deletedSets: 2, deletedDocs: 2, machinesKept: 0, waiting: 0, skipped: [], failed: 0, more: false });
+    expect(result).toEqual({ deletedSets: 2, deletedDocs: 2, machinesKept: 0, waiting: 0, skipped: [], failed: 0, more: false, paused: false });
     expect(txs.every((tx) => tx.committed)).toBe(true);
     expect(errorSpy.mock.calls.some((c) => String(c[0]).includes("summary") && c[1] instanceof Error)).toBe(true);
   });
@@ -1093,5 +1098,116 @@ describe("the audit line stays short", () => {
       // The audit table's docNo column holds 60 characters: a longer one would make the insert fail and keep the set.
       expect(String(l.params[6]).length).toBeLessThanOrEqual(60);
     }
+  });
+});
+
+// ── The pause switch (Q7.4a) ─────────────────────────────────────────────────
+
+describe("runRetentionDeletes: the pause switch", () => {
+  const setPaused = (isPaused: () => boolean) =>
+    vi.mocked(getRetentionPause).mockImplementation(async () => ({ paused: isPaused(), at: null, by: null }));
+
+  it("not paused: the result says paused false, and the switch was read first, before any set", async () => {
+    single("a1");
+    tellAll();
+    const result = await runRetentionDeletes(TODAY);
+    expect(result.paused).toBe(false);
+    expect(vi.mocked(getRetentionPause).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(loadRetentionSets).mock.invocationCallOrder[0]);
+  });
+
+  it("paused at the start: nothing is read, nothing is deleted, nothing is sent — even for a due set the owner was told about", async () => {
+    pair();
+    single("b1");
+    tellAll();
+    vi.mocked(getRetentionPause).mockResolvedValue({ paused: true, at: "2032-12-20T03:00:00.000Z", by: "admin" });
+    const result = await runRetentionDeletes(TODAY);
+    expect(result).toEqual({ ...NOTHING, paused: true });
+    expect(loadRetentionSets).not.toHaveBeenCalled();
+    expect(outside).toEqual([]);
+    expect(query).not.toHaveBeenCalled();
+    expect(withTransaction).not.toHaveBeenCalled();
+    expect(txs).toEqual([]);
+    expect(sendSystemHtmlEmail).not.toHaveBeenCalled();
+    expect(isMailConfigured).not.toHaveBeenCalled();
+  });
+
+  it("a damaged setting counts as paused (the pause read says so): nothing goes", async () => {
+    single("a1");
+    tellAll();
+    vi.mocked(getRetentionPause).mockResolvedValue({ paused: true, at: null, by: null });
+    expect(await runRetentionDeletes(TODAY)).toEqual({ ...NOTHING, paused: true });
+    expect(withTransaction).not.toHaveBeenCalled();
+  });
+
+  it("a switch that cannot be read throws out of the delete — nothing was read or deleted", async () => {
+    single("a1");
+    tellAll();
+    vi.mocked(getRetentionPause).mockRejectedValue(new Error("db down"));
+    await expect(runRetentionDeletes(TODAY)).rejects.toThrow("db down");
+    expect(loadRetentionSets).not.toHaveBeenCalled();
+    expect(withTransaction).not.toHaveBeenCalled();
+    expect(sendSystemHtmlEmail).not.toHaveBeenCalled();
+  });
+
+  it("the switch is read again before EACH set: three sets, four reads (once at the start, once before each)", async () => {
+    for (const id of ["a1", "b1", "c1"]) single(id);
+    tellAll();
+    const result = await runRetentionDeletes(TODAY);
+    expect(result).toMatchObject({ deletedSets: 3, paused: false, more: false });
+    expect(getRetentionPause).toHaveBeenCalledTimes(4);
+  });
+
+  it("paused while the night's run is going: the sets not started are left, it is paused AND more, and the summary covers what was already deleted", async () => {
+    for (const id of ["a1", "b1", "c1"]) single(id);
+    tellAll();
+    // The owner presses the switch after the first set has been deleted.
+    setPaused(() => txs.length >= 1);
+    const result = await runRetentionDeletes(TODAY);
+    expect(result).toEqual({ ...NOTHING, deletedSets: 1, deletedDocs: 1, paused: true, more: true });
+    expect(txs).toHaveLength(1);
+    expect(stmtOf(txs[0], "DELETE acc_documents")[0].params).toEqual(["a1"]); // a1 went; b1 and c1 were never started
+    // Not counted as waiting, skipped or failed: they simply were not started.
+    expect(result.waiting).toBe(0);
+    expect(result.failed).toBe(0);
+    expect(sendSystemHtmlEmail).toHaveBeenCalledTimes(1);
+    const [to, subject, , text] = vi.mocked(sendSystemHtmlEmail).mock.calls[0];
+    expect(to).toBe(PASSWORD_OTP_EMAIL);
+    expect(subject).toBe("[ลบแล้ว] เอกสารบัญชีครบ 6 ปี 1 ใบ (1 ชุด)");
+    expect(text).toContain("ยังมีเอกสารที่ครบกำหนดเหลืออยู่");
+    expect(events).toEqual(["commit", "email"]);
+  });
+
+  it("paused after the start but before the first set: no set is started, it is paused and more, and no e-mail goes (nothing was deleted)", async () => {
+    single("a1");
+    tellAll();
+    let reads = 0;
+    setPaused(() => ++reads > 1);
+    const result = await runRetentionDeletes(TODAY);
+    expect(result).toEqual({ ...NOTHING, paused: true, more: true });
+    expect(withTransaction).not.toHaveBeenCalled();
+    expect(sendSystemHtmlEmail).not.toHaveBeenCalled();
+  });
+
+  it("a switch that cannot be read in the middle of the run stops the run (nothing more is deleted), still sends the summary and logs it", async () => {
+    for (const id of ["a1", "b1", "c1"]) single(id);
+    tellAll();
+    vi.mocked(getRetentionPause).mockImplementation(async () => {
+      if (txs.length >= 1) throw new Error("db down mid-run");
+      return { paused: false, at: null, by: null };
+    });
+    const result = await runRetentionDeletes(TODAY);
+    expect(result).toMatchObject({ deletedSets: 1, deletedDocs: 1, more: true, paused: false, failed: 0 });
+    expect(txs).toHaveLength(1);
+    expect(sendSystemHtmlEmail).toHaveBeenCalledTimes(1);
+    expect(errorSpy.mock.calls.some((c) => String(c[0]).includes("pause") && c[1] instanceof Error)).toBe(true);
+  });
+
+  it("the cap is checked before the switch: a run that has reached it does not read the switch again", async () => {
+    for (const id of ["a1", "b1"]) single(id);
+    tellAll();
+    const result = await runRetentionDeletes(TODAY, { maxSets: 1 });
+    expect(result).toMatchObject({ deletedSets: 1, more: true, paused: false });
+    // The start, and before the first set — not before the second, which the cap refused.
+    expect(getRetentionPause).toHaveBeenCalledTimes(2);
   });
 });

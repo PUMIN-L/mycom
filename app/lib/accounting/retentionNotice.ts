@@ -10,7 +10,8 @@ import { excelFileBuffer } from "../xlsxServer";
 import { docTypeLabel } from "./exportRules";
 import { formatSatang } from "./money";
 import { loadRetentionSets } from "./retention";
-import { setsDueBy, type RetentionDoc, type RetentionSet } from "./retentionRules";
+import { getRetentionPause } from "./retentionSettings";
+import { NOTICE_DAYS, setsDueBy, type RetentionDoc, type RetentionSet } from "./retentionRules";
 import {
   retentionFileName,
   retentionSheets,
@@ -33,8 +34,8 @@ import {
 //   • `deleteOn` is the later of today + 30 days and the set's own due date — an overdue set is never deleted sooner than 30
 //     days after the owner was told.
 
-/** How many days before a delete the owner is told. */
-export const NOTICE_DAYS = 30;
+/** How many days before a delete the owner is told (defined with the rules, retentionRules.ts, so the pause switch can use it too). */
+export { NOTICE_DAYS };
 /** At most this many documents are listed in the email itself; the Excel file has them all. */
 export const EMAIL_ROWS_MAX = 100;
 
@@ -47,9 +48,10 @@ const XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.s
 export interface RetentionNoticeResult {
   /**
    * none: nothing new to tell · sent: one email went and the rows are written · mail-off: there is something to tell but
-   * mail is not set up, so nothing was written · already: another run told the owner while this one was working.
+   * mail is not set up, so nothing was written · already: another run told the owner while this one was working ·
+   * paused: the owner switched the automatic delete off (retentionSettings.ts), so nothing was read, written or sent.
    */
-  status: "none" | "sent" | "mail-off" | "already";
+  status: "none" | "sent" | "mail-off" | "already" | "paused";
   /** The sets (and their documents) this notice is, or would have been, about. */
   sets: number;
   documents: number;
@@ -165,8 +167,8 @@ async function toldHashes(hashes: string[]): Promise<Set<string>> {
   return told;
 }
 
-/** The documents in full, their lines and the money received against them — for the Excel list. */
-async function readDetails(ids: string[]): Promise<{ documents: RetentionSheetDoc[]; lines: RetentionSheetLine[]; payments: RetentionSheetPayment[] }> {
+/** The documents in full, their lines and the money received against them — for the Excel list (this notice's, and the settings card's download). */
+export async function readDetails(ids: string[]): Promise<{ documents: RetentionSheetDoc[]; lines: RetentionSheetLine[]; payments: RetentionSheetPayment[] }> {
   const documents: RetentionSheetDoc[] = [];
   const lines: RetentionSheetLine[] = [];
   // A payment that names documents in two different lists comes back from both: it is listed once.
@@ -257,8 +259,10 @@ const isDuplicateKey = (error: unknown) => (error as { code?: string } | null | 
  * Tells the owner, once, about every set that is due within the next 30 days (or already overdue) and has not been told
  * about yet — in ONE email with ONE Excel file — and records that it did. `today` is a Bangkok calendar day ("YYYY-MM-DD").
  * Deletes nothing. Throws when the email or a database call fails; nothing is kept then, so the next night tries again.
+ * While the owner has paused the automatic delete it does NOTHING — the switch is read first, before anything else — and says "paused".
  */
 export async function sendRetentionNotices(today: string = bangkokDateString(new Date())): Promise<RetentionNoticeResult> {
+  if ((await getRetentionPause()).paused) return { status: "paused", sets: 0, documents: 0, deleteOn: null };
   const horizon = addDaysToDateString(today, NOTICE_DAYS);
   const due = setsDueBy(await loadRetentionSets(), horizon).map((set) => ({ set, hash: retentionIdsHash(set.documentIds) }));
   const told = await toldHashes(due.map((d) => d.hash));

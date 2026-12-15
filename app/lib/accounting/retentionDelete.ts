@@ -10,6 +10,7 @@ import { AUDIT_DETAIL_MAX, writeAudit } from "./audit";
 import { formatSatang } from "./money";
 import { loadRetentionSets } from "./retention";
 import { documentName, EMAIL_TABLE_HEAD, emailDocumentRows, invoiceValueSatang, retentionIdsHash } from "./retentionNotice";
+import { getRetentionPause } from "./retentionSettings";
 import {
   buildRetentionSets,
   isDueOn,
@@ -38,6 +39,9 @@ import {
 // Each set is its OWN transaction, so one bad set cannot undo another. At most DELETE_SETS_PER_NIGHT sets are started a
 // night, and none after DELETE_TIME_BUDGET_MS — the rest go on the next nights.
 //
+// The owner's pause switch (retentionSettings.ts, Q7.4a) is read FIRST, before anything else, and again before EACH set (the
+// owner may press it while the night's run is going): paused means nothing is read and nothing more is deleted.
+//
 // What is KEPT: the machines registered from a deleted sale (only unlinked from it), the audit log (one line per deleted
 // document is added to it, never removed), and the document numbers (they are not released — these are years-old numbers).
 
@@ -57,8 +61,10 @@ export interface RetentionDeleteResult {
   skipped: { key: string; reason: "changed" | "not-due" }[];
   /** Sets whose transaction threw (logged; tried again next night). */
   failed: number;
-  /** Sets that may go were left for the next night (the cap or the time budget). */
+  /** Sets that may go were left for the next night (the cap, the time budget, or the pause switch). */
   more: boolean;
+  /** The owner's pause switch was on — at the start (nothing was read) or midway (the sets not yet started were left, so `more` too). */
+  paused: boolean;
 }
 
 export interface RetentionDeleteOptions {
@@ -91,15 +97,15 @@ const num = (v: unknown) => Number(v) || 0;
 
 // ── Reading ──────────────────────────────────────────────────────────────────
 
-interface NoticeRow {
+export interface NoticeRow {
   id: string;
   documentIds: string;
   deleteOn: string;
   noticedAt: string;
 }
 
-/** The notices still unused for these hashes (outside any transaction). */
-async function readNotices(hashes: string[]): Promise<Map<string, NoticeRow>> {
+/** The notices still unused for these hashes (outside any transaction) — also what the settings card's status reads (retentionStatus.ts). */
+export async function readNotices(hashes: string[]): Promise<Map<string, NoticeRow>> {
   const found = new Map<string, NoticeRow>();
   for (const part of chunked(hashes, IN_LIST_MAX)) {
     const [rows] = await query<RowDataPacket[]>(
@@ -109,6 +115,15 @@ async function readNotices(hashes: string[]): Promise<Map<string, NoticeRow>> {
     for (const r of rows) found.set(str(r.idsHash), { id: str(r.id), documentIds: str(r.documentIds), deleteOn: str(r.deleteOn), noticedAt: str(r.noticedAt) });
   }
   return found;
+}
+
+/**
+ * Was the owner told about EXACTLY this set, in a notice that can still be used? The notice has the set's hash (the caller looked it
+ * up by it), stores the very same list of ids, and its `deleteOn` is a real day — an empty or broken one would sort before every
+ * day as text and let the set go at once, so it counts for nothing. (Whether that day has come is the caller's question.)
+ */
+export function noticeCovers(notice: NoticeRow, set: RetentionSet): boolean {
+  return notice.documentIds === JSON.stringify(set.documentIds) && isValidDateString(notice.deleteOn);
 }
 
 // The columns of a RetentionDoc (retentionRules.ts) — and isTaxInvoice, to name a document as it is printed.
@@ -386,13 +401,19 @@ export function retentionDeletedEmail(input: RetentionDeletedEmailInput): { subj
  * a Bangkok calendar day ("YYYY-MM-DD"). Throws only when the sets or the notices cannot be READ (nothing is deleted then);
  * a set whose transaction fails is counted, logged and left for tomorrow. After the deletes ONE summary e-mail goes to the
  * owner's fixed address — a failure of that is only logged, because the deletes are already committed.
+ * While the owner's pause switch is on it does nothing at all (`paused: true`, nothing read): see the top of the file. A switch that
+ * cannot be read at the START throws; one that cannot be read midway stops the run (more: true), logs it and still sends the summary.
  */
 export async function runRetentionDeletes(today: string = bangkokDateString(new Date()), opts: RetentionDeleteOptions = {}): Promise<RetentionDeleteResult> {
   const maxSets = opts.maxSets ?? DELETE_SETS_PER_NIGHT;
   const timeBudgetMs = opts.timeBudgetMs ?? DELETE_TIME_BUDGET_MS;
   const now = opts.now ?? Date.now;
   const startedAt = now();
-  const result: RetentionDeleteResult = { deletedSets: 0, deletedDocs: 0, machinesKept: 0, waiting: 0, skipped: [], failed: 0, more: false };
+  const result: RetentionDeleteResult = { deletedSets: 0, deletedDocs: 0, machinesKept: 0, waiting: 0, skipped: [], failed: 0, more: false, paused: false };
+
+  // The owner's pause switch comes first: paused, and not a thing is read or deleted. (If it cannot be read the error comes out
+  // — the route logs it — and nothing was deleted.)
+  if ((await getRetentionPause()).paused) return { ...result, paused: true };
 
   // Due ON OR BEFORE today — not the notice's 30-day horizon.
   const due = setsDueBy(await loadRetentionSets(), today).map((set) => ({ set, hash: retentionIdsHash(set.documentIds) }));
@@ -403,7 +424,7 @@ export async function runRetentionDeletes(today: string = bangkokDateString(new 
   for (const { set, hash } of due) {
     const notice = notices.get(hash);
     // A deleteOn that is not a real day never lets a set go: as text, "" sorts before every day.
-    if (notice && notice.documentIds === JSON.stringify(set.documentIds) && isValidDateString(notice.deleteOn) && notice.deleteOn <= today) {
+    if (notice && noticeCovers(notice, set) && notice.deleteOn <= today) {
       deletable.push({ set, notice });
     } else {
       result.waiting += 1;
@@ -415,6 +436,19 @@ export async function runRetentionDeletes(today: string = bangkokDateString(new 
   let started = 0;
   for (const { set, notice } of deletable) {
     if (started >= maxSets || now() - startedAt >= timeBudgetMs) {
+      result.more = true;
+      break;
+    }
+    // The owner may have pressed the pause switch while this run was going: no set is started after that.
+    try {
+      if ((await getRetentionPause()).paused) {
+        result.paused = true;
+        result.more = true;
+        break;
+      }
+    } catch (error) {
+      // Nothing more is deleted (we do not know the switch); what was already deleted is still reported below.
+      console.error("[retention] could not read the pause switch midway — stopping the delete for tonight", error);
       result.more = true;
       break;
     }
