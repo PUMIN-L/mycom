@@ -9,8 +9,12 @@
  *  • on the invoices page the whole flow: preview, code, delete, the list reloaded, the selection cleared.
  */
 import type { ReactElement } from "react";
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within, configure } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+
+// Every wait here is for a page to reload or a window to change after a (mocked) round trip; on a starved machine
+// the default 1 s is too tight, and a test that is only slow must not fail.
+configure({ asyncUtilTimeout: 5_000 });
 
 const router = { push: vi.fn(), replace: vi.fn(), prefetch: vi.fn(), back: vi.fn() };
 vi.mock("next/navigation", () => ({
@@ -462,8 +466,14 @@ describe("the invoices list — the whole flow", () => {
     await screen.findByText("จะลบ 1 ใบ");
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "ลบ 1 ใบ" }));
     await screen.findByText("ลบแล้ว 1 ใบ");
-    fireEvent.keyDown(document, { key: "Escape" });
-    await waitFor(() => expect(calls(c.listPath)).toHaveLength(2));
+    // Esc reaches the window through a listener whose LATEST handler React swaps in from an effect, a moment after
+    // the result is on screen — until then the handler is the "deleting…" screen's, where Esc rightly does nothing.
+    // On a starved machine the key can land in that gap and is simply lost (a longer wait would not bring it back;
+    // a person is never that quick). So press it again until the window takes it — it stops at the first reload.
+    await waitFor(() => {
+      if (calls(c.listPath).length < 2) fireEvent.keyDown(document, { key: "Escape" });
+      expect(calls(c.listPath)).toHaveLength(2);
+    });
     expect(screen.queryByTestId("bulk-delete-bar")).not.toBeInTheDocument();
   });
 

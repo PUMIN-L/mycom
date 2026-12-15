@@ -149,10 +149,22 @@ async function saveAndRead() {
 
 /** What the page holds, read from its autosaved draft — for a document that cannot be SAVED
  *  yet because a name is still missing (a quotation needs both the contact's name and the
- *  company's; the draft keeps unfinished work as it is). */
-async function draftState() {
-  await waitFor(() => expect(drafts().new).toBeDefined(), { timeout: 2000 });
-  return drafts().new.state as Record<string, unknown>;
+ *  company's; the draft keeps unfinished work as it is).
+ *
+ *  The page writes the draft half a second after the LAST change, so an earlier change may
+ *  already have been written by the time the test reads (a slow machine: the steps of one test
+ *  are more than 500 ms apart) — a draft that exists is therefore not yet THE draft. This waits
+ *  until the draft holds what the test expects, then returns it. */
+async function draftState(expected: Record<string, unknown>) {
+  let state: Record<string, unknown> = {};
+  await waitFor(
+    () => {
+      state = drafts().new?.state as Record<string, unknown>;
+      expect(state).toMatchObject(expected);
+    },
+    { timeout: 3000 },
+  );
+  return state;
 }
 
 beforeEach(() => {
@@ -379,8 +391,7 @@ describe("picking a company", () => {
     expect(c.getByText(ADDRESS_K2)).toBeInTheDocument();
     expect(card().textContent).toContain("โทร 043-222-3333");
 
-    const data = await draftState();
-    expect(data).toMatchObject({
+    const data = await draftState({
       customerContact: "",
       customerCompany: "บริษัท บี จำกัด",
       companyId: "k2",
@@ -397,8 +408,7 @@ describe("picking a company", () => {
     await pickCompany("บริษัท บี จำกัด");
 
     expect(await screen.findByText(/ลูกค้า คุณสมชาย ใจดี ไม่ได้อยู่บริษัทนี้/)).toBeInTheDocument();
-    const data = await draftState();
-    expect(data).toMatchObject({
+    await draftState({
       customerContact: "",
       customerId: "",
       customerCompany: "บริษัท บี จำกัด",
@@ -471,8 +481,7 @@ describe("the card's buttons", () => {
     // The sheet no longer carries the old customer.
     expect(sheet().textContent).not.toContain("คุณสมชาย ใจดี");
 
-    const data = await draftState();
-    expect(data).toMatchObject({
+    await draftState({
       customerContact: "", customerId: "",
       customerCompany: "", companyId: "",
       customerAddress: "", customerPhone: "", customerEmail: "",

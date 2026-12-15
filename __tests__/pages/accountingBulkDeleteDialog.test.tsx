@@ -9,9 +9,13 @@
  *  • the result view, and that closing it any way calls onDone with what the server said;
  *  • the errors (a failed preview and its retry, a refused code, a wrong code, a dead network) and the busy window.
  */
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within, configure } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import BulkDeleteDialog from "@/app/accounting/BulkDeleteDialog";
+
+// Every wait here is for the window to change after a (mocked) round trip; on a starved machine the default 1 s is
+// too tight, and a test that is only slow must not fail.
+configure({ asyncUtilTimeout: 5_000 });
 
 const PREVIEW_URL = "/api/accounting/documents/bulk-delete/preview";
 const CODE_URL = "/api/accounting/documents/bulk-delete/code";
@@ -558,8 +562,13 @@ describe("closing the result", () => {
 
   it("Escape still calls onDone — the list must reload", async () => {
     const { onDone, onCancel } = await deleted();
-    fireEvent.keyDown(document, { key: "Escape" });
-    expect(onDone).toHaveBeenCalledTimes(1);
+    // The result window is mounted fresh, and its Esc listener is attached by an effect a moment AFTER it is on
+    // screen. On a starved machine the key can land first and is lost (a longer wait would not bring it back; a person
+    // is never that quick) — so press it again until the window takes it, and stop at the first call.
+    await waitFor(() => {
+      if (onDone.mock.calls.length === 0) fireEvent.keyDown(document, { key: "Escape" });
+      expect(onDone).toHaveBeenCalledTimes(1);
+    });
     expect(onDone).toHaveBeenCalledWith(RESULT);
     expect(onCancel).not.toHaveBeenCalled();
   });

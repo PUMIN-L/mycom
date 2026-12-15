@@ -422,6 +422,11 @@ describe('InventoryLabelsPage', () => {
     render(<InventoryLabelsPage kind="stock" />);
     const waiting = await screen.findByRole('button', { name: 'กำลังสร้าง QR…' });
     expect(waiting).toBeDisabled();
+    // The button already says "waiting" as soon as the stickers are loaded; the QR is only
+    // asked for a moment later (the library is imported on demand). `finish` is assigned
+    // when that call is made, so wait for it before using it.
+    await waitFor(() => expect(QRCode.toDataURL).toHaveBeenCalledTimes(1), { timeout: 3000 });
+    expect(screen.getByRole('button', { name: 'กำลังสร้าง QR…' })).toBeDisabled();
     finish('data:image/png;base64,QR');
     expect(await screen.findByRole('button', { name: 'พิมพ์' })).toBeEnabled();
 
