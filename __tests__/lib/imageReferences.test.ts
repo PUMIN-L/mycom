@@ -16,7 +16,7 @@ import { getAllUsedImageUrls } from "@/app/lib/imageUsageHelper";
 const CLD = "https://res.cloudinary.com/demo/image/upload/v1/";
 
 type Rows = Record<string, unknown>[];
-let tables: { contents: Rows; products: Rows; documents: Rows; quotations: Rows; salespeople: Rows };
+let tables: { contents: Rows; products: Rows; documents: Rows; quotations: Rows; salespeople: Rows; accDocuments: Rows };
 
 /** Answers each query from `tables`, paging quotations like the store asks. Any
  *  other table — the old billing_documents among them — is an error. */
@@ -36,13 +36,15 @@ function fakeDb() {
     // A salesperson's signature picture (v65): getAllUsedImageUrls protects it,
     // and since step 5.2 a quotation PRINTS it — so listImageReferences lists it.
     if (/FROM salespeople/.test(sql)) return [tables.salespeople, []];
+    // The signature picture an accounting document prints over our sign line (v68): its own copy of the address.
+    if (/FROM acc_documents/.test(sql)) return [tables.accDocuments, []];
     throw new Error(`unexpected SQL: ${sql}`);
   }) as never);
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
-  tables = { contents: [], products: [], documents: [], quotations: [], salespeople: [] };
+  tables = { contents: [], products: [], documents: [], quotations: [], salespeople: [], accDocuments: [] };
   fakeDb();
 });
 
@@ -154,6 +156,76 @@ describe("listImageReferences", () => {
     expect(asked[0]).toMatch(/signatureUrl != ''/);
   });
 
+  // Schema v68: an accounting paper PRINTS the signature picture picked on its page — its own copy of the address, which
+  // outlives the salesperson's picture — so a missing one must be found like the salesperson's own, and be fixable from
+  // the document's page (pick again).
+  describe("accounting documents: the signature picture printed over our sign line", () => {
+    const SIG = `${CLD}samples/mycom/signatures/`;
+
+    it("is its own kind, titled by the name picked and the number, opened on the document's page", async () => {
+      tables.accDocuments = [
+        { id: "i1", docType: "INV", docNo: "INV2026120001", signerName: "คุณวิชัย", signatureUrl: `${SIG}wichai.png` },
+        { id: "b1", docType: "BN", docNo: "BN2026120002", signerName: "คุณสมศรี & ลูกน้อง", signatureUrl: `${SIG}somsri.jpg` },
+      ];
+      expect(await listImageReferences()).toEqual([
+        { kind: "accountingDocument", sourceId: "i1", title: "ลายเซ็น คุณวิชัย · INV2026120001", where: "รูปลายเซ็น", href: "/accounting/invoices/i1", hidden: false, url: `${SIG}wichai.png` },
+        { kind: "accountingDocument", sourceId: "b1", title: "ลายเซ็น คุณสมศรี & ลูกน้อง · BN2026120002", where: "รูปลายเซ็น", href: "/accounting/billing-notes/b1", hidden: false, url: `${SIG}somsri.jpg` },
+      ]);
+    });
+
+    it("opens each type of paper on its own page: invoice, billing note, receipt, credit note, debit note", async () => {
+      tables.accDocuments = ["INV", "BN", "RE", "CN", "DN"].map((docType) => ({
+        id: `x-${docType}`, docType, docNo: `${docType}1`, signerName: "ก", signatureUrl: `${SIG}${docType}.png`,
+      }));
+      const refs = await listImageReferences();
+      expect(refs.map((r) => r.href)).toEqual([
+        "/accounting/invoices/x-INV",
+        "/accounting/billing-notes/x-BN",
+        "/accounting/receipts/x-RE",
+        "/accounting/credit-notes/x-CN",
+        "/accounting/debit-notes/x-DN",
+      ]);
+    });
+
+    it("an id with a character that needs escaping is escaped in the link", async () => {
+      tables.accDocuments = [{ id: "a/b c", docType: "RE", docNo: "RE1", signerName: "ก", signatureUrl: `${SIG}x.png` }];
+      expect((await listImageReferences())[0].href).toBe("/accounting/receipts/a%2Fb%20c");
+    });
+
+    it("skips a document with none (NULL or empty) and a picture that is not on Cloudinary", async () => {
+      tables.accDocuments = [
+        { id: "n1", docType: "INV", docNo: "INV1", signerName: "ก", signatureUrl: null },
+        { id: "n2", docType: "INV", docNo: "INV2", signerName: "ก", signatureUrl: "" },
+        { id: "n3", docType: "INV", docNo: "INV3", signerName: "ก", signatureUrl: "https://example.com/not-cloudinary.png" },
+      ];
+      expect(await listImageReferences()).toEqual([]);
+    });
+
+    it("a draft has no number and a name may be missing: the title keeps what there is, else the id", async () => {
+      tables.accDocuments = [
+        { id: "d1", docType: "INV", docNo: null, signerName: "คุณวิชัย", signatureUrl: `${SIG}a.png` },
+        { id: "d2", docType: "INV", docNo: "INV2", signerName: null, signatureUrl: `${SIG}b.png` },
+        { id: "d3", docType: "INV", docNo: null, signerName: "", signatureUrl: `${SIG}c.png` },
+      ];
+      expect((await listImageReferences()).map((r) => r.title)).toEqual(["ลายเซ็น คุณวิชัย", "ลายเซ็น INV2", "ลายเซ็น d3"]);
+    });
+
+    it("comes after the salespeople and before the quotations, and the same picture on a salesperson and a document is two places", async () => {
+      tables.salespeople = [{ id: "s1", name: "คุณวิชัย", signatureUrl: `${SIG}wichai.png` }];
+      tables.accDocuments = [{ id: "i1", docType: "INV", docNo: "INV1", signerName: "คุณวิชัย", signatureUrl: `${SIG}wichai.png` }];
+      tables.quotations = [{ id: "q1", docNo: "QT1", data: { logo: `${CLD}logo.png` } }];
+      expect((await listImageReferences()).map((r) => r.kind)).toEqual(["salesperson", "accountingDocument", "quotation"]);
+    });
+
+    it("is ONE read of the documents, only of those that have a picture, with what the title and link need", async () => {
+      await listImageReferences();
+      const asked = vi.mocked(query).mock.calls.map(([sql]) => String(sql).replace(/\s+/g, " ")).filter((sql) => /FROM acc_documents/.test(sql));
+      expect(asked).toEqual([
+        "SELECT id, docType, docNo, signerName, signatureUrl FROM acc_documents WHERE signatureUrl IS NOT NULL AND signatureUrl != ''",
+      ]);
+    });
+  });
+
   it("a signature picture kept inside a saved quotation is a place of the quotation (the picture it was saved with)", async () => {
     tables.quotations = [
       {
@@ -201,6 +273,8 @@ describe("the scan covers what deletion protects", () => {
     tables.products = [{ id: "p", image: `${CLD}p.jpg`, title_th: "P", title_en: "", isPublished: 1 }];
     tables.documents = [{ id: "d", title: "D", coverUrl: `${CLD}d.jpg`, pdfUrl: `${CLD}d.pdf`, isPublished: 1 }];
     tables.salespeople = [{ id: "s", name: "S", signatureUrl: `${CLD}samples/mycom/signatures/s.png` }];
+    // A picture only an accounting document keeps (its person has since replaced theirs) is protected — and scanned.
+    tables.accDocuments = [{ id: "a", docType: "INV", docNo: "INV1", signerName: "S", signatureUrl: `${CLD}samples/mycom/signatures/s-old.png` }];
     tables.quotations = [
       {
         id: "q",
@@ -213,6 +287,7 @@ describe("the scan covers what deletion protects", () => {
     const protectedUrls = await getAllUsedImageUrls();
     const scanned = new Set((await listImageReferences()).map((r) => r.url));
     const notScanned = [...protectedUrls].filter((u) => !scanned.has(u));
+    expect(protectedUrls.has(`${CLD}samples/mycom/signatures/s-old.png`)).toBe(true); // a document's own copy is protected…
     expect(protectedUrls.has(`${CLD}samples/mycom/signatures/s.png`)).toBe(true); // the signature is protected…
     expect(notScanned).toEqual([`${CLD}q-dropped.jpg`]); // …and, now that a quotation prints it, scanned
   });

@@ -10,8 +10,9 @@ export type ExcludeSource = {
 
 /**
  * Checks if a given Cloudinary image URL is still referenced by any product,
- * document, content block, quotation (uploaded images or line items) or
- * salesperson (their signature picture) in the database.
+ * document, content block, quotation (uploaded images or line items),
+ * salesperson (their signature picture) or accounting document (the signature
+ * picture it prints) in the database.
  * @param imageUrl The URL to check
  * @param excludeSource The entity currently being deleted (to ignore it in the check)
  */
@@ -81,6 +82,17 @@ export async function isCloudinaryImageInUse(
     [imageUrl]
   );
   if (salespersonRows.length > 0) return true;
+
+  // 6. Check acc_documents — the signature picture an accounting document
+  // PRINTS over our sign line (v68). A document keeps its own copy of the
+  // address taken when a salesperson was picked, so the picture stays in use
+  // after that person's picture is changed or the person is deleted — and every
+  // reprint of the document needs it. No exclusion, like the salespeople check.
+  const [documentRows] = await query<RowDataPacket[]>(
+    "SELECT id FROM acc_documents WHERE signatureUrl = ? LIMIT 1",
+    [imageUrl]
+  );
+  if (documentRows.length > 0) return true;
 
   return false;
 }
@@ -189,7 +201,8 @@ function readJson(value: unknown, place: string): unknown {
 /**
  * Collect every Cloudinary URL currently referenced anywhere in the database
  * (products, documents, contents, quotations, salespeople's signature
- * pictures). Returns a Set for O(1) lookup.
+ * pictures, the signature pictures accounting documents print). Returns a Set
+ * for O(1) lookup.
  *
  * Throws {@link UnreadableImageDataError} when a content's blocks or a
  * quotation's data cannot be read — see there.
@@ -251,6 +264,17 @@ export async function getAllUsedImageUrls(): Promise<Set<string>> {
     "SELECT signatureUrl FROM salespeople WHERE signatureUrl IS NOT NULL AND signatureUrl != ''"
   );
   for (const row of signatureRows) {
+    if (row.signatureUrl && row.signatureUrl.includes("cloudinary.com")) urls.add(row.signatureUrl);
+  }
+
+  // 6. The signature pictures accounting documents print over our sign line
+  // (v68) — each document keeps its OWN copy of the address, which can outlive
+  // the salesperson's picture (replaced, or the person deleted). DISTINCT: the
+  // same picture sits on many documents.
+  const [documentSignatureRows] = await query<RowDataPacket[]>(
+    "SELECT DISTINCT signatureUrl FROM acc_documents WHERE signatureUrl IS NOT NULL AND signatureUrl != ''"
+  );
+  for (const row of documentSignatureRows) {
     if (row.signatureUrl && row.signatureUrl.includes("cloudinary.com")) urls.add(row.signatureUrl);
   }
 

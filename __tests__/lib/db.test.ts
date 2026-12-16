@@ -40,14 +40,14 @@ process.env.DB_USER = 'tester';
 process.env.DB_PASSWORD = 'pw';
 process.env.DB_NAME = 'testdb';
 
-// A version SELECT result that MATCHES SCHEMA_VERSION (67) → bootstrap fast-path,
+// A version SELECT result that MATCHES SCHEMA_VERSION (68) → bootstrap fast-path,
 // skipping DDL. Value is a string because settings stores VARCHAR values.
 //
 // ⚠️ This constant only ever goes UP, in step with db.ts. The bootstrap's fast
 // path is `stored >= SCHEMA_VERSION`, so a number the live database has already
 // recorded can never trigger a migration again — reusing one silently skips the
 // entire migration in production (that is how v33 was burned).
-const SCHEMA_VERSION = '67';
+const SCHEMA_VERSION = '68';
 const SCHEMA_MATCH: [Array<{ value: string }>, unknown[]] = [[{ value: SCHEMA_VERSION }], []];
 // An empty result → no schema_version row / no admin row → full bootstrap.
 const EMPTY: [unknown[], unknown[]] = [[], []];
@@ -2095,7 +2095,8 @@ describe("v65 — a salesperson's signature picture", () => {
     mockConnection.query.mockResolvedValue(EMPTY);
     await db.getDbConnection();
     const sql = bootstrapSql().map((s) => s.replace(/\s+/g, ' ').trim());
-    const touching = sql.filter((s) => /\bsignatureUrl\b/.test(s));
+    // (acc_documents has a signatureUrl of its own since v68 — a document's copy of the picture; see the v68 tests.)
+    const touching = sql.filter((s) => /\bsignatureUrl\b/.test(s) && !/\bacc_documents\b/.test(s));
     expect(touching).toEqual([ALTER]);
     expect(sql.some((s) => /^UPDATE salespeople/.test(s))).toBe(false);
     expect(sql.some((s) => /^ALTER TABLE salespeople DROP/.test(s))).toBe(false);
@@ -2273,6 +2274,106 @@ describe('v67 — the customer has no tax id', () => {
     );
     await db66.getDbConnection();
     expect(indexOfSql('ALTER TABLE acc_documents ADD COLUMN IF NOT EXISTS buyerNoTaxId')).toBeGreaterThanOrEqual(0);
+
+    // At the current version the fast path is taken: nothing is altered.
+    mockConnection.query.mockClear();
+    const dbNow = await freshImport();
+    mockConnection.query.mockResolvedValue(SCHEMA_MATCH);
+    await dbNow.getDbConnection();
+    expect(indexOfSql('ALTER TABLE acc_documents')).toBe(-1);
+  });
+});
+
+// ── v68: our side's signature picture + date on every accounting paper ───────
+// The owner (2026-12-16): on the document's own page someone picks, from the salespeople, whose signature picture
+// prints over OUR sign line, and optionally a date beside it. Four nullable columns on acc_documents — NULL until
+// someone picks — added after the table exists (ALTERs, so an existing database gets them) and in its CREATE (so a
+// fresh one has them at once). `signatureUrl` is a SNAPSHOT of the picture's address when picked.
+describe('v68 — our side signature picture and date on the accounting papers', () => {
+  const COLUMNS = [
+    'signerId VARCHAR(255) DEFAULT NULL',
+    'signerName VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL',
+    'signatureUrl VARCHAR(1000) DEFAULT NULL',
+    'signDate VARCHAR(10) DEFAULT NULL',
+  ];
+  const ALTERS = COLUMNS.map((c) => `ALTER TABLE acc_documents ADD COLUMN IF NOT EXISTS ${c}`);
+  const normalised = () => bootstrapSql().map((s) => s.replace(/\s+/g, ' ').trim());
+
+  it('adds the four columns — all nullable, NULL by default — after the documents table and after the v67 ALTER; the fresh CREATE has them too', async () => {
+    const db = await freshImport();
+    mockConnection.query.mockResolvedValue(EMPTY);
+    await db.getDbConnection();
+    const sql = normalised();
+    const create = sql.findIndex((s) => /CREATE TABLE IF NOT EXISTS acc_documents \(/.test(s));
+    const v67 = sql.indexOf('ALTER TABLE acc_documents ADD COLUMN IF NOT EXISTS buyerNoTaxId TINYINT(1) NOT NULL DEFAULT 0');
+    expect(create).toBeGreaterThanOrEqual(0);
+    expect(v67).toBeGreaterThan(create);
+    for (const alter of ALTERS) expect(sql.indexOf(alter), alter).toBeGreaterThan(v67);
+    // The name is Thai text — the same character set and collation as the table's other Thai columns (buyerName …).
+    expect(sql[create]).toContain('buyerName VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL');
+    for (const column of COLUMNS) expect(sql[create], column).toContain(column);
+  });
+
+  it('is purely additive: the only statements touching them are the four ADD COLUMNs — no UPDATE of existing documents, no DROP, no index', async () => {
+    const db = await freshImport();
+    mockConnection.query.mockResolvedValue(EMPTY);
+    await db.getDbConnection();
+    const sql = normalised();
+    const touching = sql.filter((s) => /ALTER TABLE acc_documents ADD COLUMN IF NOT EXISTS (signerId|signerName|signatureUrl|signDate)\b/.test(s));
+    expect(touching).toEqual(ALTERS);
+    // Nothing else of acc_documents mentions them besides its CREATE TABLE.
+    const others = sql.filter((s) => /\b(signerId|signerName|signDate)\b/.test(s) && !/^CREATE TABLE/.test(s) && !ALTERS.includes(s));
+    expect(others).toEqual([]);
+    expect(sql.some((s) => /^UPDATE acc_documents SET (signerId|signerName|signatureUrl|signDate)/.test(s))).toBe(false);
+    expect(sql.some((s) => /^ALTER TABLE acc_documents DROP/.test(s))).toBe(false);
+    expect(sql.some((s) => /^CREATE (UNIQUE )?INDEX .* ON acc_documents \([^)]*(signerId|signatureUrl|signDate)/.test(s))).toBe(false);
+  });
+
+  it('a database that already has a column (a benign duplicate-column error) goes on to the version stamp', async () => {
+    const dupColumn = { code: 'ER_DUP_FIELDNAME', message: 'Duplicate column name' };
+    const db = await freshImport();
+    mockConnection.query.mockImplementation((sql: string) =>
+      /ALTER TABLE acc_documents ADD COLUMN IF NOT EXISTS (signerId|signerName|signatureUrl|signDate)/.test(String(sql))
+        ? Promise.reject(dupColumn)
+        : Promise.resolve(EMPTY),
+    );
+    await db.getDbConnection();
+    expect(mockConnection.query).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO settings'), [SCHEMA_VERSION]);
+  });
+
+  it('any other error from one of the ALTERs is not swallowed — and the version is not stamped', async () => {
+    const fatal = { code: 'ER_ACCESS_DENIED_ERROR', message: 'denied' };
+    for (const column of ['signerId', 'signerName', 'signatureUrl', 'signDate']) {
+      mockConnection.query.mockReset();
+      const db = await freshImport();
+      mockConnection.query.mockImplementation((sql: string) =>
+        new RegExp(`ALTER TABLE acc_documents ADD COLUMN IF NOT EXISTS ${column}\\b`).test(String(sql)) ? Promise.reject(fatal) : Promise.resolve(EMPTY),
+      );
+      await expect(db.getDbConnection(), column).rejects.toBe(fatal);
+      expect(mockConnection.query).not.toHaveBeenCalledWith(expect.stringContaining('INSERT INTO settings'), [SCHEMA_VERSION]);
+    }
+  });
+
+  it('is stamped after the ALTERs — and a database already at 67 runs the migration (the fast path is only for >= the current version)', async () => {
+    expect(Number(SCHEMA_VERSION)).toBeGreaterThanOrEqual(68);
+    const db = await freshImport();
+    mockConnection.query.mockResolvedValue(EMPTY);
+    await db.getDbConnection();
+    const stampAt = mockConnection.query.mock.calls.findIndex((c) => Array.isArray(c[1]) && c[1][0] === SCHEMA_VERSION);
+    for (const alter of ALTERS) {
+      const at = indexOfSql(alter);
+      expect(at, alter).toBeGreaterThanOrEqual(0);
+      expect(stampAt).toBeGreaterThan(at);
+    }
+
+    // At 67 the version SELECT answers 67 — below 68, so the whole DDL (these ALTERs included) runs.
+    mockConnection.query.mockClear();
+    const db67 = await freshImport();
+    mockConnection.query.mockImplementation((sql: string) =>
+      /FROM settings WHERE name = 'schema_version'/.test(String(sql)) ? Promise.resolve([[{ value: '67' }], []]) : Promise.resolve(EMPTY),
+    );
+    await db67.getDbConnection();
+    for (const alter of ALTERS) expect(indexOfSql(alter), alter).toBeGreaterThanOrEqual(0);
 
     // At the current version the fast path is taken: nothing is altered.
     mockConnection.query.mockClear();

@@ -127,9 +127,24 @@ describe("pagesWithMissingImages", () => {
     expect(pages[3]).toMatchObject({ title: "ลายเซ็น ข", href: "/customers?tab=salespeople", missing: [{ where: "รูปลายเซ็น" }] });
   });
 
-  it("every kind has a Thai label for the scanner, the signature one too, in the order the pages are listed", () => {
-    expect(Object.keys(IMAGE_KIND_LABEL)).toEqual(["content", "product", "document", "salesperson", "quotation"]);
+  // Schema v68: the signature picture an accounting paper prints over our sign line is scanned too — right after the
+  // salespeople's own pictures, before the quotations.
+  it("an accounting document's signature is a kind of its own: right after the salespeople's, before the quotations", () => {
+    const mixed = indexImageReferences([
+      ref({ url: `${CLD}y.jpg`, kind: "quotation", sourceId: "q", title: "ก" }),
+      ref({ url: `${CLD}y.jpg`, kind: "accountingDocument", sourceId: "a", title: "ลายเซ็น ข · INV1", where: "รูปลายเซ็น", href: "/accounting/invoices/a" }),
+      ref({ url: `${CLD}y.jpg`, kind: "salesperson", sourceId: "s", title: "ลายเซ็น ค", where: "รูปลายเซ็น", href: "/customers?tab=salespeople" }),
+      ref({ url: `${CLD}y.jpg`, kind: "document", sourceId: "d", title: "ง" }),
+    ]);
+    const pages = pagesWithMissingImages(mixed, new Map([result(`${CLD}y.jpg`, "missing")]));
+    expect(pages.map((p) => p.kind)).toEqual(["document", "salesperson", "accountingDocument", "quotation"]);
+    expect(pages[2]).toMatchObject({ title: "ลายเซ็น ข · INV1", href: "/accounting/invoices/a", missing: [{ where: "รูปลายเซ็น" }] });
+  });
+
+  it("every kind has a Thai label for the scanner, the signature ones too, in the order the pages are listed", () => {
+    expect(Object.keys(IMAGE_KIND_LABEL)).toEqual(["content", "product", "document", "salesperson", "accountingDocument", "quotation"]);
     expect(IMAGE_KIND_LABEL.salesperson).toBe("ลายเซ็นพนักงานขาย");
+    expect(IMAGE_KIND_LABEL.accountingDocument).toBe("ลายเซ็นในเอกสารบัญชี");
     for (const label of Object.values(IMAGE_KIND_LABEL)) expect(label.trim()).not.toBe("");
   });
 

@@ -3,6 +3,7 @@ import type { RowDataPacket } from "mysql2";
 import type { PoolConnection } from "mysql2/promise";
 import { query, withTransaction } from "../db";
 import { ApiError } from "../apiHelpers";
+import { isOurSignatureUrl } from "../salesStore";
 import { addDaysToDateString, addMonthsToDateString, formatDisplayDate, isValidDateString } from "../dateFormat";
 import { insertPreparedSaleTx, prepareSaleWithLineItems } from "../salesDashboardStore";
 import type { EquipmentRowInput } from "../crmStore";
@@ -112,6 +113,18 @@ export interface AccDocument {
   billingDate: string | null;
   /** A customer PO: whose commission it is — ลูกค้าฟอร์ด / ลูกค้าพี่ต่อ, chosen by hand (v58, §8h); null until chosen. */
   commissionOf: CommissionKind | null;
+  /**
+   * OUR side's signature on the paper (v68, the owner 2026-12-16) — the salesperson picked on the document's own page,
+   * from the salespeople who have a picture; null until someone picks. Only the picture prints, never a name.
+   * Never copied to another document.
+   */
+  signerId: string | null;
+  /** Their name WHEN PICKED — for the history and for the page's picker if they are deleted later; never printed. */
+  signerName: string | null;
+  /** A SNAPSHOT of their picture's address when picked (like a quotation's approverSignatureUrl): changing or deleting their picture later changes no document. */
+  signatureUrl: string | null;
+  /** The day printed on our "วันที่" line, "YYYY-MM-DD" — any day; null = blank. It may be set without a signer. */
+  signDate: string | null;
   issuedAt: string | null;
   issuedBy: string | null;
   voidedAt: string | null;
@@ -228,6 +241,10 @@ function rowToDoc(r: RowDataPacket, lines: AccDocumentLine[]): AccDocument {
     expectedDeliveryDate: strOrNull(r.expectedDeliveryDate),
     billingDate: strOrNull(r.billingDate),
     commissionOf: commissionKindOf(r.commissionOf),
+    signerId: strOrNull(r.signerId),
+    signerName: strOrNull(r.signerName),
+    signatureUrl: strOrNull(r.signatureUrl),
+    signDate: strOrNull(r.signDate),
     issuedAt: strOrNull(r.issuedAt),
     issuedBy: strOrNull(r.issuedBy),
     voidedAt: strOrNull(r.voidedAt),
@@ -278,6 +295,78 @@ export async function setInvoiceBillingDate(id: string, billingDate: string | nu
       docNo: strOrNull(row.docNo),
       detail: `วันวางบิล ${was ? formatDisplayDate(was) : "—"} → ${billingDate ? formatDisplayDate(billingDate) : "—"}`,
     });
+  });
+  return (await getAccDocument(id))!;
+}
+
+/** The papers that have a sign line of ours: INV, BN, RE, CN, DN. A customer PO (SO) is never printed as one. */
+const SIGNABLE_TYPES: readonly string[] = ["INV", "BN", "RE", "CN", "DN"];
+
+/**
+ * OUR side's signature picture and date on a paper (schema v68, the owner 2026-12-16): on the document's own page
+ * someone picks, from the SALESPEOPLE, whose signature picture prints over our sign line — only the picture, never a
+ * name — and, optionally, the date beside it (any day). Changeable at any time, also after the document is issued, and
+ * saved with the document (every reprint is the same), like วันวางบิล. `wanted` is the WHOLE wanted state: a null
+ * `signerId` takes the signature off, a null `signDate` leaves the date blank. A document starts with neither.
+ *
+ * Only a salesperson with a picture of OURS (`isOurSignatureUrl` — the same check the quotation save makes) can be
+ * picked. The document keeps a SNAPSHOT of the picture's address and of the name when picked, so changing or deleting
+ * the salesperson later changes no document. Picking the same person again whose picture (or name) has changed since
+ * takes the new one; the document's OWN signer who can no longer be picked (deleted, or no picture now) keeps the copy
+ * the document holds, so the day beside it can still be changed. Not for a customer PO, not for an invoice recorded
+ * from elsewhere (it has no paper here), not for a cancelled document. Nothing is written — and no history line — when
+ * nothing would change; otherwise one UPDATE and one history line saying what changed. It is not the document's
+ * content, so its `updatedAt` — what a draft's save checks — is left alone.
+ */
+export async function setDocumentSignature(
+  id: string,
+  wanted: { signerId: string | null; signDate: string | null },
+  actor: Actor
+): Promise<AccDocument> {
+  const { signerId, signDate } = wanted;
+  if (signDate !== null && !isValidDateString(signDate)) throw new ApiError(400, "วันที่ข้างลายเซ็นไม่ถูกต้อง");
+  await withTransaction(async (conn) => {
+    const [rows] = await conn.query<RowDataPacket[]>(
+      "SELECT id, docType, status, source, docNo, signerId, signerName, signatureUrl, signDate FROM acc_documents WHERE id = ? LIMIT 1 FOR UPDATE",
+      [id]
+    );
+    const row = rows[0];
+    if (!row || !SIGNABLE_TYPES.includes(String(row.docType))) throw new ApiError(404, "ไม่พบเอกสาร");
+    if (row.source === "external") throw new ApiError(409, "เอกสารที่ออกจากที่อื่นไม่มีใบให้พิมพ์ในระบบ");
+    if (row.status === "void") throw new ApiError(409, "เอกสารนี้ยกเลิกแล้ว");
+
+    const was = { signerId: strOrNull(row.signerId), signerName: strOrNull(row.signerName), signatureUrl: strOrNull(row.signatureUrl), signDate: strOrNull(row.signDate) };
+    let signerName: string | null = null;
+    let signatureUrl: string | null = null;
+    if (signerId !== null) {
+      const [people] = await conn.query<RowDataPacket[]>("SELECT id, name, signatureUrl FROM salespeople WHERE id = ? LIMIT 1", [signerId]);
+      const person = people[0];
+      if (person && isOurSignatureUrl(person.signatureUrl)) {
+        signerName = str(person.name).trim() || null;
+        signatureUrl = person.signatureUrl;
+      } else if (signerId === was.signerId && was.signatureUrl !== null) {
+        // The document's own signer, who can no longer be picked (deleted, or without a picture now): the document keeps
+        // the copy it took when they were picked — it is what every reprint prints — so changing only the DATE still works.
+        signerName = was.signerName;
+        signatureUrl = was.signatureUrl;
+      } else if (!person) {
+        throw new ApiError(400, "ไม่พบพนักงานขายคนนี้");
+      } else {
+        throw new ApiError(400, "พนักงานขายคนนี้ยังไม่มีรูปลายเซ็น");
+      }
+    }
+
+    if (was.signerId === signerId && was.signerName === signerName && was.signatureUrl === signatureUrl && was.signDate === signDate) return;
+    await conn.query("UPDATE acc_documents SET signerId = ?, signerName = ?, signatureUrl = ?, signDate = ? WHERE id = ?", [signerId, signerName, signatureUrl, signDate, id]);
+
+    // The history names only what changed: who (or "(รูปใหม่)" when it is the same person with a new picture), and the day.
+    const changes: string[] = [];
+    if (was.signerId !== signerId || was.signerName !== signerName) changes.push(`ลายเซ็น ${was.signerName ?? "—"} → ${signerName ?? "—"}`);
+    else if (was.signatureUrl !== signatureUrl) changes.push(`ลายเซ็น ${signerName ?? "—"} (รูปใหม่)`);
+    if (was.signDate !== signDate) {
+      changes.push(`วันที่ข้างลายเซ็น ${was.signDate ? formatDisplayDate(was.signDate) : "—"} → ${signDate ? formatDisplayDate(signDate) : "—"}`);
+    }
+    await writeAudit(conn, { ...actor, action: "doc.update", documentId: id, docNo: strOrNull(row.docNo), detail: changes.join(" · ") });
   });
   return (await getAccDocument(id))!;
 }

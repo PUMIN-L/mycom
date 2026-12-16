@@ -13,7 +13,7 @@ import { repairTruncatedRichText } from "./sanitizeHtml";
 // did not lower the 33 already written to `settings`, so the next change to
 // reuse 33 was skipped entirely and its tables were never created in
 // production. Reverting a migration means moving FORWARD to a new number.
-const SCHEMA_VERSION = 67;
+const SCHEMA_VERSION = 68;
 
 type DbPool = ReturnType<typeof mysql.createPool>;
 
@@ -2050,6 +2050,31 @@ async function bootstrapSchemaOnce(): Promise<void> {
       }
     }
 
+    // ── v68: our side's signature picture + date on every accounting paper (the owner, 2026-12-16) ──
+    // On the document's own page someone picks, from the salespeople, whose
+    // signature picture prints over OUR sign line (the picture only — no name)
+    // and, optionally, a date beside it. `signerId` is the salesperson picked
+    // (the same type as salespersonId); `signerName` their name WHEN PICKED (a
+    // snapshot, for the history and for the page's picker if they are deleted
+    // later — never printed); `signatureUrl` a SNAPSHOT of their picture's
+    // address (like a quotation's approverSignatureUrl), so changing or deleting
+    // the salesperson's picture later changes no document; `signDate` the day
+    // printed on our "วันที่" line, "YYYY-MM-DD". NULL on every row until someone
+    // picks. ALTERs for an existing database; a fresh one has the columns in its
+    // CREATE TABLE as well. signatureUrl is an address, never entity-escaped.
+    for (const statement of [
+      "ALTER TABLE acc_documents ADD COLUMN IF NOT EXISTS signerId VARCHAR(255) DEFAULT NULL",
+      "ALTER TABLE acc_documents ADD COLUMN IF NOT EXISTS signerName VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL",
+      "ALTER TABLE acc_documents ADD COLUMN IF NOT EXISTS signatureUrl VARCHAR(1000) DEFAULT NULL",
+      "ALTER TABLE acc_documents ADD COLUMN IF NOT EXISTS signDate VARCHAR(10) DEFAULT NULL",
+    ]) {
+      try {
+        await connection.query(statement);
+      } catch (error) {
+        if (!isBenignSchemaError(error)) throw error;
+      }
+    }
+
     // ── Seed default admin user ────────────────────────────────────────────
     // Credentials come from the environment, never from source. If
     // ADMIN_PASSWORD is unset we skip the seed instead of creating a weak
@@ -2604,6 +2629,10 @@ async function createAccountingTables(connection: mysql.PoolConnection): Promise
         voidedBy VARCHAR(255) DEFAULT NULL,
         issuedAt VARCHAR(30) DEFAULT NULL,
         issuedBy VARCHAR(255) DEFAULT NULL,
+        signerId VARCHAR(255) DEFAULT NULL,
+        signerName VARCHAR(255) ${TEXT} DEFAULT NULL,
+        signatureUrl VARCHAR(1000) DEFAULT NULL,
+        signDate VARCHAR(10) DEFAULT NULL,
         createdAt VARCHAR(30) NOT NULL,
         createdBy VARCHAR(255) NOT NULL,
         updatedAt VARCHAR(30) NOT NULL,

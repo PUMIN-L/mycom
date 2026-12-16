@@ -9,7 +9,8 @@ import type { ImageReference } from "./missingImages";
 // imageUsageHelper.getAllUsedImageUrls, which protects files from deletion,
 // minus quotations' `uploadedImages`: that list only records which uploads a
 // quote owns, and a file in it that the quote no longer prints shows nowhere.
-// A salesperson's signature picture IS listed (since step 5.2 a quotation prints it).
+// A salesperson's signature picture IS listed (since step 5.2 a quotation prints it), and so is the copy of it
+// an accounting document keeps and prints (v68).
 // __tests__/lib/imageReferences.test.ts holds the two lists together.
 
 const PAGE_SIZE = 100;
@@ -18,6 +19,15 @@ const BLOCK_LABEL: Record<string, string> = {
   image: "รูป",
   "text-image": "ข้อความ + รูป",
   gallery: "แกลเลอรี",
+};
+
+/** Each accounting paper's own page, where its signature is picked again. */
+const ACCOUNTING_PAGE: Record<string, string> = {
+  INV: "/accounting/invoices",
+  BN: "/accounting/billing-notes",
+  RE: "/accounting/receipts",
+  CN: "/accounting/credit-notes",
+  DN: "/accounting/debit-notes",
 };
 
 const isCloudinaryUrl = (value: unknown): value is string =>
@@ -152,7 +162,29 @@ export async function listImageReferences(): Promise<ImageReference[]> {
     });
   }
 
-  // 5. Quotations — what they print. A page at a
+  // 5. Accounting documents: the signature picture picked on a paper's page and printed over OUR sign line (v68). Each
+  // document keeps its own copy of the address, which outlives the salesperson's picture — so a missing file is fixed
+  // by picking again on the document's page. ONE read of the documents that have one.
+  const [accountingRows] = await query<RowDataPacket[]>(
+    "SELECT id, docType, docNo, signerName, signatureUrl FROM acc_documents WHERE signatureUrl IS NOT NULL AND signatureUrl != ''"
+  );
+  for (const row of accountingRows) {
+    if (!isCloudinaryUrl(row.signatureUrl)) continue;
+    const id = String(row.id);
+    const name = displayText(String(row.signerName ?? ""));
+    const docNo = displayText(String(row.docNo ?? ""));
+    refs.push({
+      url: row.signatureUrl,
+      kind: "accountingDocument",
+      sourceId: id,
+      title: `ลายเซ็น ${[name, docNo].filter(Boolean).join(" · ") || id}`,
+      where: "รูปลายเซ็น",
+      href: `${ACCOUNTING_PAGE[String(row.docType)] ?? "/accounting/invoices"}/${encodeURIComponent(id)}`,
+      hidden: false,
+    });
+  }
+
+  // 6. Quotations — what they print. A page at a
   // time: two years of quotes, up to 200 KB each, is too much to hold at once.
   const documents = [
     {
