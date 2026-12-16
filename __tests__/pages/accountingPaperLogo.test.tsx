@@ -25,6 +25,9 @@ function expectLogoBeforeSellerName() {
   expect(logo.compareDocumentPosition(name) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   // Side by side, not stacked: they share the seller block.
   expect(logo.parentElement!.contains(name)).toBe(true);
+  // The picture ABOVE the name is the quotation's alone (2026-12-16): no accounting paper has one.
+  expect(document.querySelector(".bn-logo-above")).toBeNull();
+  expect(document.querySelector('img[src="/images/profinlab-logo-wordmark.png"]')).toBeNull();
 }
 
 describe("the company logo on the accounting papers", () => {

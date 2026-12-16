@@ -10,11 +10,19 @@ import type { QuoteState } from "./quoteTypes";
 export type QuotationPaperHandle = SheetPaperHandle;
 
 /**
+ * The owner's new company logo — an orange penguin and the word PROFINLAB, cropped to the logo (1008 x 480, transparent) — that the
+ * quotation's paper draws ABOVE our company's name, as the owner's FlowAccount sample has it (the owner, 2026-12-16). The quotation's paper ONLY:
+ * every accounting paper keeps the website's logo (`SELLER_LOGO_SRC`) beside the name.
+ */
+export const QUOTATION_LOGO_SRC = "/images/profinlab-logo-wordmark.png";
+
+/**
  * The quotation (ใบเสนอราคา) on A4, laid out as the owner's orange FlowAccount quotation sample has it (2026-12-11): the title in the
  * large size and, like every label, in the owner's purple (#462279 — 2026-12-13, in place of the sample's orange), the details (เลขที่, วันที่, เครดิต, ยืนราคา, ผู้ขาย, and the salesperson's โทร. and อีเมล
  * when filled), the seven columns (no ภาษี and no หัก ณ ที่จ่าย, the owner 2026-12-15 — six without ส่วนลด, see `discountColumn`) with each item's description and picture under it, the totals (VAT only at the end), หมายเหตุ (the conditions, then
  * the note) and the three signature blocks (ผู้สั่งซื้อสินค้า, ผู้เสนอราคา, ผู้อนุมัติ) — all in Thai. The sample's triangle at the
- * top right is NOT drawn: the owner took it off (2026-12-13).
+ * top right is NOT drawn: the owner took it off (2026-12-13). Our company's name has the owner's new PROFINLAB logo ABOVE it, as the
+ * sample has it (2026-12-16, `QUOTATION_LOGO_SRC` — the accounting papers have the website's logo beside the name instead).
  *
  * It is ONE paper: `single` — no ต้นฉบับ / สำเนา and no copy (the quotation is printed once), while the print root stays, so the
  * page's print button still prints just the paper. The sheets themselves — measuring, pagination, the item pictures — are the
@@ -59,6 +67,7 @@ export default function QuotationPaper({
       single
       taxColumns={false}
       discountColumn={discountColumn}
+      logoAbove={QUOTATION_LOGO_SRC}
       details={parts.details}
       seller={parts.seller}
       buyer={parts.buyer}

@@ -647,6 +647,8 @@ describe("SheetPaper — without the three new options the sheets are byte for b
     for (const marker of [
       "bn-docs", "bn-docrow", "bn-detailrow", "bn-ruled", "bn-trow-text", "bn-trule-light", "bn-ttext", "bn-closing", "-closing-block", "-paper-docs", "-totals-rule-light",
       "bn-pic", "bn-row-pic", "data-bn-picture", "bn-single", "-top-corner", "bn-sheet-last",
+      // …and the quotation's own logo above our name (`logoAbove`, 2026-12-16).
+      "bn-logo-above",
     ]) {
       expect(markup, marker).not.toContain(marker);
     }
@@ -654,7 +656,8 @@ describe("SheetPaper — without the three new options the sheets are byte for b
 
   it("the stylesheet's EXISTING rules are untouched: take the new classes' lines out and what is left is the old stylesheet, byte for byte", () => {
     // …and the two-block foot's picture / date over OUR lines (2026-12-16): `.bn-sig-signed`, `.bn-sig-over`, `.bn-sig-when` — each new rule names one of them.
-    const old = BILLING_PAPER_CSS.split("\n").filter((line) => !/\.bn-(docs|trow-text|trule-light|closing|pay-|pic|row-pic|single|top-corner|sheet-last|sig-signed|sig-over|sig-when)/.test(line)).join("\n");
+    // …and the quotation's logo above our name (`.bn-logo-above`, 2026-12-16).
+    const old = BILLING_PAPER_CSS.split("\n").filter((line) => !/\.bn-(docs|trow-text|trule-light|closing|pay-|pic|row-pic|single|top-corner|sheet-last|sig-signed|sig-over|sig-when|logo-above)/.test(line)).join("\n");
     expect(crypto.createHash("sha256").update(old, "utf8").digest("hex")).toBe("ce2af1fe86992313125546ba8051c99baa40644c81562aa9be3a206d0ea6240a");
   });
 });
@@ -2155,6 +2158,110 @@ describe("SheetPaper — discountColumn: the items table without ส่วนล
     ];
     const table: SheetPaperTable = { className: "bn-docs tabular-nums", columns, rows: [{ key: "d1", cells: ["1", "INV1", "10.00"], ruleAfter: true }] };
     expect(html({ table, discountColumn: false })).toBe(html({ table }));
+  });
+});
+
+// ══ logoAbove — the quotation's own logo, ABOVE our company's name (the owner, 2026-12-16) ════════════════════════════════════════
+// `logoAbove` (an address; absent = every accounting paper) puts a plain `<img class="bn-logo-above">` straight in the heading's left column,
+// over our company's lines, in place of the website logo that sits beside them. The lines themselves are the same either way.
+
+describe("SheetPaper — logoAbove: a logo above our company's name instead of the website's beside it", () => {
+  const SITE_LOGO = "/images/profin-logo-3.png";
+  const ABOVE = "/x.png";
+  const html = (extra: Partial<SheetPaperProps>) => {
+    cleanup();
+    return render(<SheetPaper {...props(extra)} />).container.innerHTML;
+  };
+  const copies = () => [
+    ["original", document.querySelector('[data-testid="invoice-copy-original"]') as HTMLElement],
+    ["copy", document.querySelector('[data-testid="invoice-copy-duplicate"]') as HTMLElement],
+    ["measuring copy", document.querySelector('[data-testid="invoice-measurer"]') as HTMLElement],
+  ] as const;
+  /** Our company's name line in a copy (the measuring copy carries no test ids, so it is found by its words). */
+  const sellerNameIn = (copy: HTMLElement) => [...copy.querySelectorAll<HTMLElement>(".bn-head-left p")].find((p) => p.textContent!.includes(SELLER.name))!;
+
+  it("without it, every sheet has the website's logo BESIDE the name (in a flex row with it) and no `.bn-logo-above`", () => {
+    const { container } = render(<SheetPaper {...props()} />);
+    for (const [name, copy] of copies()) {
+      const logos = copy.querySelectorAll<HTMLImageElement>('img[alt="โลโก้บริษัท"]');
+      expect(logos, name).toHaveLength(1);
+      expect(logos[0], name).toHaveAttribute("src", SITE_LOGO);
+      expect(logos[0].closest(".flex")!.contains(sellerNameIn(copy)), name).toBe(true);
+      expect(copy.querySelector(".bn-logo-above"), name).toBeNull();
+    }
+    // (The stylesheet, which names the class, is not the markup.)
+    expect(container.innerHTML.replace(/<style>[\s\S]*?<\/style>/g, "")).not.toContain("bn-logo-above");
+  });
+
+  it("with it, every sheet — the original's, the copy's and the measuring copy's — has ONE `img.bn-logo-above` with that address and no website logo", () => {
+    const { container } = render(<SheetPaper {...props({ logoAbove: ABOVE })} />);
+    for (const [name, copy] of copies()) {
+      const logos = copy.querySelectorAll<HTMLImageElement>('img[alt="โลโก้บริษัท"]');
+      expect(logos, name).toHaveLength(1);
+      expect(logos[0], name).toHaveAttribute("src", ABOVE);
+      expect(logos[0], name).toHaveClass("bn-logo-above");
+      expect(copy.querySelectorAll("img.bn-logo-above"), name).toHaveLength(1);
+      expect(copy.querySelector(`img[src="${SITE_LOGO}"]`), name).toBeNull();
+    }
+    expect(container.innerHTML).not.toContain(SITE_LOGO);
+  });
+
+  it("it is straight in the left column, before our company's lines — no flex row around it, nothing with a data-jump or a picture mark", () => {
+    render(<SheetPaper {...props({ logoAbove: ABOVE })} />);
+    for (const [name, copy] of copies()) {
+      const logo = copy.querySelector<HTMLImageElement>("img.bn-logo-above")!;
+      const sellerName = sellerNameIn(copy);
+      expect(sellerName, name).toBeDefined();
+      expect(logo.parentElement, name).toHaveClass("bn-head-left");
+      expect(logo.nextElementSibling!.contains(sellerName), name).toBe(true);
+      expect(logo.compareDocumentPosition(sellerName) & Node.DOCUMENT_POSITION_FOLLOWING, name).toBeTruthy();
+      expect(copy.querySelector(".bn-head-left .flex"), name).toBeNull();
+      expect(logo.hasAttribute("data-jump"), name).toBe(false);
+      expect(logo.closest("[data-jump]"), name).toBeNull();
+      expect(logo.hasAttribute("data-bn-picture"), name).toBe(false);
+      expect(logo.hasAttribute("data-bn-signature"), name).toBe(false);
+    }
+  });
+
+  it("our company's lines are the same either way: the name, address, tax id and contact, byte for byte", () => {
+    const lines = (extra: Partial<SheetPaperProps>) => {
+      cleanup();
+      render(<SheetPaper {...props(extra)} />);
+      return original().getByTestId("invoice-seller-name").parentElement!.innerHTML;
+    };
+    expect(lines({ logoAbove: ABOVE })).toBe(lines({}));
+  });
+
+  it("`logoAbove` left out, undefined or an empty string is the same markup as before, byte for byte", () => {
+    expect(html({ logoAbove: undefined })).toBe(html({}));
+    expect(html({ logoAbove: "" })).toBe(html({}));
+  });
+
+  it("it is part of what is measured: switching it measures again, and a repeat with the same address does not", () => {
+    const { rerender } = render(<SheetPaper {...props({ logoAbove: ABOVE })} />);
+    const afterFirst = measure.mock.calls.length;
+    rerender(<SheetPaper {...props({ logoAbove: ABOVE })} />);
+    expect(measure.mock.calls.length).toBe(afterFirst);
+    rerender(<SheetPaper {...props({})} />);
+    expect(measure.mock.calls.length).toBeGreaterThan(afterFirst);
+    const afterOff = measure.mock.calls.length;
+    rerender(<SheetPaper {...props({ logoAbove: ABOVE })} />);
+    expect(measure.mock.calls.length).toBeGreaterThan(afterOff);
+    const afterOn = measure.mock.calls.length;
+    rerender(<SheetPaper {...props({ logoAbove: "/y.png" })} />);
+    expect(measure.mock.calls.length).toBeGreaterThan(afterOn);
+  });
+
+  it("the print never waits for it, however loaded it looks", () => {
+    const ref = createRef<SheetPaperHandle>();
+    render(<SheetPaper {...props({ logoAbove: ABOVE })} ref={ref} />);
+    const logos = [...document.querySelectorAll<HTMLImageElement>("img.bn-logo-above")];
+    expect(logos.length).toBeGreaterThan(0);
+    for (const logo of logos) setComplete(logo, false);
+    expect(pictureImgs()).toHaveLength(0);
+    const before = measure.mock.calls.length;
+    expect(ref.current!.prepareForPrint()).toBeUndefined();
+    expect(measure.mock.calls.length).toBeGreaterThan(before);
   });
 });
 

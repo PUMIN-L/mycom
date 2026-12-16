@@ -1659,12 +1659,14 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
       are in the image PDF too. (The sample's orange triangle at the top right
       was drawn here, then taken off at the owner's word on 2026-12-13.)
       Against the sample, the title, the top rule of the details box, every column and
-      total of the table and the signature lines are within 0.5 pt. Two
-      differences are left as they are: our logo sits BESIDE the company's name,
-      as on every accounting paper, where the sample has it ABOVE the name — so
-      everything under the heading starts about 55 pt higher than in the
-      sample; and the box has one more row (ยืนราคา), so its bottom rule is one
-      row lower than the sample's. Check again whenever the print CSS changes.
+      total of the table and the signature lines are within 0.5 pt. One
+      difference is left as it is: the box has one more row (ยืนราคา), so its
+      bottom rule is one row lower than the sample's. (The logo sat BESIDE the
+      company's name, as on every accounting paper, until the owner's new
+      PROFINLAB logo went ABOVE the name on 2026-12-16 — the quotation only,
+      `SheetPaper`'s `logoAbove` / `.bn-logo-above`, placed as in the sample, so
+      everything under the heading now starts where the sample has it; it used
+      to be about 55 pt higher.) Check again whenever the print CSS changes.
   - **K — the signatures (the owner, 2026-12-13; step 5.2).** The paper's foot
     carries THREE blocks in ONE row, left to right: **ผู้สั่งซื้อสินค้า** ("ในนาม
     {customer company or contact}"; the customer signs by hand — a row of plain
@@ -2927,7 +2929,9 @@ see "The old /billing is removed" below). Files:
     no copy, so Ctrl+P there prints the page as it is. Every paper of the module (invoice,
     receipt, billing note, credit note) puts the website's own logo in front of
     our company's name ([`SellerLogo.tsx`](./app/accounting/SellerLogo.tsx) — a
-    plain `<img>`, 11 mm wide, as on the quotation's paper). All four print with
+    plain `<img>`, 11 mm wide); the quotation's paper is the one exception — the owner's
+    new PROFINLAB logo sits ABOVE the name there (`SheetPaper`'s `logoAbove`, 2026-12-16,
+    see below). All four print with
     ONE stylesheet, [`paperPrint.ts`](./app/accounting/paperPrint.ts) (the invoice, the receipt and the billing
     note add their sheet rules after it, `BILLING_PAPER_CSS`): the PAGE has
     no margin, so the browser has nowhere to print its date, time and page title
@@ -3414,7 +3418,12 @@ see "The old /billing is removed" below). Files:
     `td:nth-child(6)` rule (5.33px of right padding, meant for the discount) would land on ภาษี / มูลค่า, which sat past the sixth place and
     had 9.33px — so that cell gets an inline `padding-right: 9.33px` (written only then: the stylesheet and every default markup stay as they
     were, the hash tests). The documents' `table` ignores it. The quotation page asks for it through `QuotationPaper`'s `discountColumn`
-    (§8, step I: only when no line has a discount, and only from what goes out). The quotation's page also passes `jump` (a `SheetPaperJump`:
+    (§8, step I: only when no line has a discount, and only from what goes out). **`logoAbove`** (an address, 2026-12-16; absent on every
+    accounting paper) draws a plain `<img class="bn-logo-above">` straight in the heading's left column, ABOVE our company's lines, in place
+    of the website's `SellerLogo` beside them (the lines are one variable, used by both branches, so they are the same either way); the
+    quotation passes `QUOTATION_LOGO_SRC` (`/images/profinlab-logo-wordmark.png`, 1008 x 480, cropped to the logo). It is on every sheet and
+    in the measuring copy, has no `data-jump` and no `data-bn-picture` (so the print never waits for it), is part of `dataKey`, and the
+    stylesheet gives it a FIXED height (59.1 px) so the heading measures the same before the picture has loaded. The quotation's page also passes `jump` (a `SheetPaperJump`:
     `buyer`, `details[]`, `items`, `rows` by row number, `totals`, `note`, and `signatures[]` by block (three blocks only) — each a target string or
     undefined): it becomes a `data-jump` attribute on the customer block, each details row's `dt` and `dd`,
     the table's `thead`, each item row and its picture row (every piece of a split row), the totals and the note
@@ -3499,7 +3508,9 @@ see "The old /billing is removed" below). Files:
     It went live at the bottom LEFT first (1b8d27c, beside "หน้าที่ n/N"); the owner
     moved it to the right the same day. An inline `<svg>` in `BILLING_PURPLE`,
     absolutely placed (`right`, from the 210 mm sheet's edge), so it takes no room
-    and moves nothing; not drawn in the measurer. **The heading**: seller (our logo BESIDE our name, as before) and
+    and moves nothing; not drawn in the measurer. **The heading**: seller (our logo BESIDE our name, as before — on the
+    quotation's paper alone the owner's new PROFINLAB logo sits ABOVE the name instead, `logoAbove` /
+    `.bn-logo-above`, a fixed 59.1 px tall, 2026-12-16) and
     customer on the left, the title block 79.7 mm wide on the right (its edge 7.3 mm
     inside the margin) with rules above and below its five rows; no rule under the
     heading. **Round 3 (2026-12-08)**: the seller block (logo, name, address, tax ID,

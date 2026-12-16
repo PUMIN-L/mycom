@@ -226,6 +226,15 @@ export interface SheetPaperProps {
    */
   discountColumn?: boolean;
   /**
+   * The address of a logo drawn ABOVE our company's name, in place of the website's logo that sits BESIDE it — the quotation's paper (the
+   * owner, 2026-12-16: the new PROFINLAB logo, placed as on the owner's FlowAccount sample). It is a plain `<img class="bn-logo-above">` straight in
+   * the heading's left column, over our company's lines (the stylesheet gives it a fixed height, so the heading measures the same before the
+   * picture has loaded); it is on every sheet and in the measuring copy (the heading's height is measured), carries no `data-jump` and is not
+   * an item's picture, so the print never waits for it. Part of what is measured, so a change measures again. Absent (the default, every
+   * accounting paper): the website's logo beside the name, the markup exactly as it always was.
+   */
+  logoAbove?: string;
+  /**
    * Click-to-jump regions (the quotation's editor): which parts of the paper carry a `data-jump` and what it says — see
    * `SheetPaperJump`. Only the sheets carry it, never the measuring copy, and it changes no size, so it is not part of what is
    * measured. Absent (the default, every accounting paper): no part carries one and the markup is what it always was.
@@ -387,6 +396,8 @@ interface PaperContext {
   taxColumns: boolean;
   /** The items' table has ส่วนลด (every accounting paper) — or not (the quotation's, when no line has a discount). The measuring copy has the same. */
   discountColumn: boolean;
+  /** The logo above our company's name (the quotation's, 2026-12-16) — or none: the website's logo beside it (every accounting paper). The measuring copy has the same. */
+  logoAbove: string | undefined;
   /** The click-to-jump regions, when the paper has any (the sheets only — see `SheetPaperJump`). */
   jump: SheetPaperJump | undefined;
 }
@@ -521,6 +532,7 @@ export default function SheetPaper({
   single = false,
   taxColumns = true,
   discountColumn = true,
+  logoAbove,
   jump,
   ref,
 }: SheetPaperProps) {
@@ -556,6 +568,7 @@ export default function SheetPaper({
     single,
     taxColumns,
     discountColumn,
+    logoAbove,
     jump,
   };
 
@@ -604,8 +617,8 @@ export default function SheetPaper({
   // the same note does not measure again. (The figures come from the invoices and the rate, so they change
   // exactly when those do.)
   const dataKey = useMemo(
-    () => JSON.stringify([title, titleSize, copyWords, details, after, seller, buyer, figures, note, signatures, table, single, taxColumns, discountColumn]),
-    [title, titleSize, copyWords, details, after, seller, buyer, figures, note, signatures, table, single, taxColumns, discountColumn],
+    () => JSON.stringify([title, titleSize, copyWords, details, after, seller, buyer, figures, note, signatures, table, single, taxColumns, discountColumn, logoAbove]),
+    [title, titleSize, copyWords, details, after, seller, buyer, figures, note, signatures, table, single, taxColumns, discountColumn, logoAbove],
   );
   useLayoutEffect(() => {
     measureNow();
@@ -862,26 +875,39 @@ function extraLines(lines: string[] | undefined): ReactNode {
 
 /** The heading every sheet repeats: our company and the customer on the left, the title and the details on the right. */
 function Heading({ ctx, original, ids, jump }: { ctx: PaperContext; original: boolean; ids: boolean; jump: SheetPaperJump | undefined }) {
-  const { idPrefix, accentStyle, title, titleSize, copyWords, details, detailsAfter, seller, buyer } = ctx;
+  const { idPrefix, accentStyle, title, titleSize, copyWords, details, detailsAfter, seller, buyer, logoAbove } = ctx;
   const sellerBranch = branchLabel(seller.branchCode);
   const buyerBranch = branchLabel(buyer.branch);
   const contact = [seller.phone && `โทร. ${seller.phone}`, seller.email].filter(Boolean).join(" · ");
   const id = (name: string) => (ids ? `${idPrefix}-${name}` : undefined);
+  // Our company's lines — the same whether the logo sits beside them or above them.
+  const sellerLines = (
+    <div className="min-w-0">
+      <p data-testid={id("seller-name")}>
+        {seller.name || "— ยังไม่ได้ตั้งชื่อบริษัท —"}
+        {sellerBranch && <> <span>({sellerBranch})</span></>}
+      </p>
+      <p data-testid={id("seller-address")} className="whitespace-pre-line">{breakAtDistrict(spaceAddressLabels(seller.address))}</p>
+      <p className="tabular-nums">เลขประจำตัวผู้เสียภาษี {formatTaxIdPlain(seller.taxId) || "—"}</p>
+      {contact && <p>{contact}</p>}
+    </div>
+  );
   return (
     <div className="bn-head">
       <div className="bn-head-left min-w-0">
-        <div className="flex items-start gap-3">
-          <SellerLogo />
-          <div className="min-w-0">
-            <p data-testid={id("seller-name")}>
-              {seller.name || "— ยังไม่ได้ตั้งชื่อบริษัท —"}
-              {sellerBranch && <> <span>({sellerBranch})</span></>}
-            </p>
-            <p data-testid={id("seller-address")} className="whitespace-pre-line">{breakAtDistrict(spaceAddressLabels(seller.address))}</p>
-            <p className="tabular-nums">เลขประจำตัวผู้เสียภาษี {formatTaxIdPlain(seller.taxId) || "—"}</p>
-            {contact && <p>{contact}</p>}
+        {logoAbove ? (
+          <>
+            {/* The quotation's logo, ABOVE our name (the owner, 2026-12-16). Never a data-jump, never an item picture (no data-bn-picture). */}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={logoAbove} alt="โลโก้บริษัท" className="bn-logo-above" />
+            {sellerLines}
+          </>
+        ) : (
+          <div className="flex items-start gap-3">
+            <SellerLogo />
+            {sellerLines}
           </div>
-        </div>
+        )}
         <div className="bn-customer min-w-0" data-jump={jump?.buyer}>
           <p style={accentStyle}>ลูกค้า</p>
           <p data-testid={id("buyer-name")}>

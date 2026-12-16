@@ -208,6 +208,15 @@ const SINGLE_DETAILS_GAP_PX = 2.73;
  * sheet with no copy (`.bn-single`: the details box rises where there is no copy word; `.bn-sheet-last`: no page break after
  * the last sheet, so no blank page is printed). There is no corner triangle on it (the owner took it off, 2026-12-13).
  *
+ * Only the quotation's paper carries `.bn-logo-above` (the owner's new PROFINLAB logo, ABOVE our company's name as on the owner's FlowAccount sample,
+ * 2026-12-16 — every accounting paper keeps the website's logo beside the name, and its markup never has the class). Measured from the
+ * owner's sample PDF (QT202612070001): the penguin's visible top is at 31.75 pt and it is 44.04 pt tall; our company's name has its baseline
+ * at 96.9 pt. The picture is cropped to the logo (4 px of clear space in 1230), so its height 59.1 px = 44.3 pt shows a 44.04 pt penguin; the
+ * left column's content starts at 61 px (the 12.7 mm = 48 px margin + 13 px padding), so margin-top −18.85 px puts the picture's top at
+ * 42.15 px (31.6 pt); margin-bottom 16.95 px puts the name's line box at 118.2 px, its baseline 11 px lower at 129.2 px = 96.9 pt. The height
+ * is FIXED so the heading measures the same before the picture has loaded (the width follows the picture's proportions: about 124 px ≈ 33 mm).
+ * Everything under the heading now starts where the sample has it (it used to start about 55 pt higher, with the logo beside the name).
+ *
  * The accounting papers' two-block foot may carry OUR side's signature picture and date (the owner, 2026-12-16): a block's picture stands on
  * its sign line (`.bn-sig-over`, a holder that is the box's first child) and its date text sits on its วันที่ line (`.bn-sig-when`). Both are
  * taken out of the flow (`position: absolute; bottom: 100%` — the holder's bottom edge is the box's top, i.e. the line) in the 75.3 px room the
@@ -247,6 +256,7 @@ export const BILLING_PAPER_CSS = `
 .billing-paper .bn-head { position: relative; display: grid; grid-template-columns: 1fr 79.7mm; column-gap: 4.2mm; padding-right: 7.3mm; }
 .billing-paper .bn-head-left { padding-top: 13px; }
 .billing-paper .bn-head-left img { margin-top: -4px; }
+.billing-paper .bn-head-left .bn-logo-above { display: block; width: auto; height: 59.1px; margin-top: -18.85px; margin-bottom: 16.95px; }
 .billing-paper .bn-body { display: flow-root; margin-top: 13.9px; }
 .billing-paper .bn-title { font-size: 28px; line-height: 1; margin-top: 12.1px; }
 .billing-paper .bn-title-small { font-size: 22.67px; line-height: 24px; }

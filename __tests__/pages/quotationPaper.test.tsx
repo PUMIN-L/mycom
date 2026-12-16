@@ -8,10 +8,13 @@
  * Built in step 4.2 and not yet on the page (step 4.3 puts it there), so it is rendered here directly. The sheet machinery itself
  * (measuring, pagination, the options) is guarded in accountingSheetPaper.test.tsx; the parts the paper is made of in quotePaper.test.ts.
  */
+import fs from "node:fs";
+import path from "node:path";
 import { createRef, type Ref } from "react";
 import { render, within, cleanup, fireEvent } from "@testing-library/react";
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
-import QuotationPaper from "@/app/quotation/QuotationPaper";
+import QuotationPaper, { QUOTATION_LOGO_SRC } from "@/app/quotation/QuotationPaper";
+import { SELLER_LOGO_SRC } from "@/app/accounting/SellerLogo";
 import type { SheetPaperHandle } from "@/app/accounting/SheetPaper";
 import type { QuoteItem, QuoteState } from "@/app/quotation/quoteTypes";
 import { measureBillingPaper } from "@/app/accounting/billing-notes/measureBillingPaper";
@@ -249,6 +252,98 @@ describe("our block and the customer's", () => {
     expect(original().getByTestId("quotation-buyer-name").textContent).toBe("บริษัท ทดสอบ จำกัด");
     expect(detailsBox().find(([label]) => label === "ผู้ขาย")![1]).toBe("วิชัย ยอดขาย");
     expect(original().getByTestId("quotation-signatures").querySelector(".bn-sig-party")!.textContent).toBe("ในนาม บริษัท ทดสอบ จำกัด");
+  });
+});
+
+// The owner (2026-12-16) sent a new company logo — an orange penguin and the word PROFINLAB — and wants it on the quotation paper ONLY,
+// ABOVE our company's name as on the owner's FlowAccount sample, in place of the small website logo that sits beside the name on every paper.
+describe("the logo (the owner, 2026-12-16): the new PROFINLAB picture ABOVE our name", () => {
+  const logos = (root: ParentNode) => [...root.querySelectorAll<HTMLImageElement>('img[alt="โลโก้บริษัท"]')];
+  const logo = () => logos(sheet())[0];
+
+  it("the sheet's heading has exactly one logo: the new picture, in the class `bn-logo-above`", () => {
+    render(paper());
+    expect(logos(sheet())).toHaveLength(1);
+    expect(original().getAllByRole("img", { name: "โลโก้บริษัท" })).toHaveLength(1);
+    expect(QUOTATION_LOGO_SRC).toBe("/images/profinlab-logo-wordmark.png");
+    expect(logo()).toHaveAttribute("src", QUOTATION_LOGO_SRC);
+    expect(logo().className).toBe("bn-logo-above");
+    expect(logo().closest(".bn-head")).not.toBeNull();
+  });
+
+  it("the website's own logo (the one beside the name on every accounting paper) is nowhere in the paper's markup", () => {
+    const { container } = render(paper());
+    expect(SELLER_LOGO_SRC).toBe("/images/profin-logo-3.png");
+    expect(container.querySelector(`img[src="${SELLER_LOGO_SRC}"]`)).toBeNull();
+    expect(container.innerHTML).not.toContain(SELLER_LOGO_SRC);
+    expect(container.innerHTML).not.toContain("profin-logo-3");
+  });
+
+  it("it is STACKED over our name, not beside it: before the name in the document, the column's own child, no flex row around it", () => {
+    render(paper());
+    const name = original().getByTestId("quotation-seller-name");
+    // DOCUMENT_POSITION_FOLLOWING: the name comes after the logo.
+    expect(logo().compareDocumentPosition(name) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The picture sits straight in the left column, and the block with the name is the very next element: one under the other.
+    expect(logo().parentElement!.classList.contains("bn-head-left")).toBe(true);
+    expect(logo().nextElementSibling!.contains(name)).toBe(true);
+    // The accounting papers' logo shares a `flex` row with the name block: here there is no such row around either of them.
+    expect(logo().closest(".flex")).toBeNull();
+    expect(name.closest(".flex")).toBeNull();
+    expect(sheet().querySelector(".bn-head-left .flex")).toBeNull();
+    // Our company's lines are all still under it, in their order.
+    const block = logo().nextElementSibling as HTMLElement;
+    expect([...block.children].map((el) => el.tagName)).toEqual(["P", "P", "P", "P"]);
+    expect(block.textContent).toContain("บริษัท โปรฟิน แล็บสเกล จำกัด (สำนักงานใหญ่)");
+    expect(block.textContent).toContain("เลขประจำตัวผู้เสียภาษี 0125569024424");
+  });
+
+  it("the measuring copy has it too — the heading's height is measured with the picture in it", () => {
+    const { container } = render(paper());
+    const measurer = container.querySelector('[data-testid="quotation-measurer"]') as HTMLElement;
+    const inMeasurer = measurer.querySelectorAll("img.bn-logo-above");
+    expect(inMeasurer).toHaveLength(1);
+    expect(inMeasurer[0]).toHaveAttribute("src", QUOTATION_LOGO_SRC);
+    expect(container.querySelectorAll("img.bn-logo-above")).toHaveLength(2);
+  });
+
+  it("it is not a click-to-jump region and is not inside one — with jumps off or on", () => {
+    for (const jumps of [false, true]) {
+      cleanup();
+      render(<QuotationPaper quote={QUOTE} jumps={jumps} />);
+      expect(logo().hasAttribute("data-jump")).toBe(false);
+      expect(logo().closest("[data-jump]")).toBeNull();
+      expect(logo().parentElement!.hasAttribute("data-jump")).toBe(false);
+    }
+  });
+
+  it("it is not an item's picture: no data-bn-picture, so the print never waits for it", () => {
+    const { container } = render(paper());
+    expect(logo().hasAttribute("data-bn-picture")).toBe(false);
+    expect(logo().hasAttribute("data-bn-signature")).toBe(false);
+    expect([...container.querySelectorAll("img[data-bn-picture]")].includes(logo())).toBe(false);
+  });
+
+  it("the file is in public/images and is a PNG, wider than tall", () => {
+    const file = path.join(process.cwd(), "public/images/profinlab-logo-wordmark.png");
+    expect(fs.existsSync(file)).toBe(true);
+    const bytes = fs.readFileSync(file);
+    expect([...bytes.subarray(0, 8)]).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    // IHDR, the first chunk: width at byte 16, height at 20 — the picture is cropped to the logo.
+    expect(bytes.readUInt32BE(16)).toBeGreaterThan(bytes.readUInt32BE(20));
+  });
+
+  it("the stylesheet gives it a FIXED height (59.1 px), so the heading measures the same before the picture has loaded", () => {
+    const m = BILLING_PAPER_CSS.match(/^\.billing-paper \.bn-head-left \.bn-logo-above \{([^}]*)\}/m);
+    expect(m, "no rule for .billing-paper .bn-head-left .bn-logo-above").not.toBeNull();
+    const css = m![1];
+    expect(css).toMatch(/(?:^|[\s;])height:\s*59\.1px/);
+    expect(css).toMatch(/display:\s*block/);
+    expect(css).toMatch(/width:\s*auto/);
+    expect(css).toMatch(/margin-top:\s*-18\.85px/);
+    expect(css).toMatch(/margin-bottom:\s*16\.95px/);
+    // The accounting papers' nudge for the old logo is untouched.
+    expect(BILLING_PAPER_CSS).toContain(".billing-paper .bn-head-left img { margin-top: -4px; }");
   });
 });
 
@@ -823,6 +918,7 @@ describe("jumps — click-to-jump regions", () => {
     const quiet = [
       original().getByTestId("quotation-seller-name"),
       original().getByTestId("quotation-seller-address"),
+      sheet().querySelector<HTMLElement>('img[alt="โลโก้บริษัท"]')!,
       sheet().querySelector(".bn-title")!,
     ];
     for (const el of quiet) {
