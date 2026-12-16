@@ -988,7 +988,8 @@ describe("เครดิต (วัน)", () => {
     // The labels of the section, in order (the grid is the box's parent's parent).
     const grid = box.parentElement!.parentElement!;
     expect([...grid.querySelectorAll("label")].map((l) => l.textContent?.trim())).toEqual(["เลขที่ (No.)", "วันที่ (Date)", "ยืนราคา (วัน)", "เครดิต (วัน)"]);
-    expect(grid.className).toContain("sm:grid-cols-[1fr_1fr_76px_76px]");
+    expect(grid.className).toContain("xl:grid-cols-2");
+    expect(grid.className).not.toContain("76px");
   });
 
   it("typing 30 and saving sends creditDays: 30 — a NUMBER — in the saved data", async () => {

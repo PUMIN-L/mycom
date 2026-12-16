@@ -2668,10 +2668,12 @@ export default function QuotationPage() {
           {/* เอกสาร */}
           <section id="quote-section-document" className={SECTION}>
             <SectionHeading n={1}>เอกสาร</SectionHeading>
-            {/* On a phone the number has a row of its own: in a third of the
-                width "QT031126-30" was cut off. */}
-            <div className="grid grid-cols-2 sm:grid-cols-[1fr_1fr_76px_76px] gap-3">
-              <div className="col-span-2 sm:col-span-1">
+            {/* Two by two (number | date, then ยืนราคา | เครดิต) on a phone and in the 420 px form column
+                (xl): there the old row of four left the number and the date about 95 px each and cut
+                "QT161226-…" and "2026-12-16" off. Between md and xl the form has the page's whole width,
+                so four fit in one row. */}
+            <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-2 gap-3">
+              <div>
                 <label className={LABEL}>เลขที่ (No.)</label>
                 <input
                   id="quote-doc-no"
@@ -2708,8 +2710,8 @@ export default function QuotationPage() {
                 {/* How many days the customer has to pay. Digits only, three at most; the key is written
                     only when a number is typed and goes again when the box is emptied (withCreditDays), so
                     a quotation saved before this box existed opens, compares and saves as it was. A BRAND-NEW
-                    quotation starts at 30 (DEFAULT_CREDIT_DAYS, put on by freshState only). A phone
-                    keeps the row the number has, the date and ยืนราคา share the next, and this one the row after. */}
+                    quotation starts at 30 (DEFAULT_CREDIT_DAYS, put on by freshState only). It sits
+                    beside ยืนราคา, on the second row of the two-by-two layout. */}
                 <label className={LABEL}>เครดิต (วัน)</label>
                 <input
                   id="quote-credit-days"

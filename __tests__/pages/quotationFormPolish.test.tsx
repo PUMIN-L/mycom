@@ -475,14 +475,27 @@ describe("the same look for the same thing", () => {
     for (const el of [line, condition]) expect(classes(el)).toEqual(expect.arrayContaining(["rounded-xl", "border", "border-gray-200"]));
   });
 
-  it("the document's number box has the whole row on a phone (it was cut off at 390 px)", async () => {
+  it("the document's number and date boxes show their whole value: two by two in the 420 px column (they were cut off at 95 px)", async () => {
     await openSaved();
     const box = document.getElementById("quote-doc-no")!.parentElement!;
-    expect(classes(box)).toEqual(expect.arrayContaining(["col-span-2", "sm:col-span-1"]));
-    // Four boxes from sm up (number, date, ยืนราคา, เครดิต — the last two 76 px); on a phone the number keeps its row, the date and
-    // ยืนราคา share the next and เครดิต goes on the one after.
-    expect(classes(box.parentElement!)).toEqual(expect.arrayContaining(["grid", "grid-cols-2", "sm:grid-cols-[1fr_1fr_76px_76px]"]));
-    expect(box.parentElement!.contains(document.getElementById("quote-credit-days"))).toBe(true);
+    const grid = box.parentElement!;
+    // The four boxes (number, date, ยืนราคา, เครดิต) are two by two on a phone and in the 420 px column (xl), four in a row between
+    // (md up to below xl, where the form has the whole page width). No 76 px column, and the number keeps no row of its own.
+    expect(classes(grid)).toEqual(expect.arrayContaining(["grid", "grid-cols-2", "md:grid-cols-4", "xl:grid-cols-2"]));
+    expect(grid.className).not.toContain("76px");
+    expect(grid.className).not.toContain("sm:grid-cols");
+    expect(classes(box)).not.toContain("col-span-2");
+    expect(classes(box)).not.toContain("sm:col-span-1");
+    expect(grid.contains(document.getElementById("quote-credit-days"))).toBe(true);
+  });
+
+  it("the date box fills its cell: the date picker's input and its wrapper are both full width", async () => {
+    await openSaved();
+    const date = document.getElementById("quote-date")!;
+    expect(classes(date)).toContain("w-full");
+    // react-datepicker wraps the input in two inline-blocks; the shared stylesheet makes the outer one 100% wide.
+    expect(date.closest(".react-datepicker-wrapper")).not.toBeNull();
+    expect(date.closest(".react-datepicker__input-container")).not.toBeNull();
   });
 
   it("the label + box sibling structure `field(label)` relies on is intact", async () => {
