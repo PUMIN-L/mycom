@@ -1,5 +1,5 @@
-// Grouping, searching, naming and checking for /product-specs. Pure — the page
-// renders them, the tests pin them.
+// The product list, search, tab counts, selection, highlight, naming and
+// checking for /product-specs. Pure — the page renders them, the tests pin them.
 import { stripHtml } from "../lib/stripHtml";
 import { thCompare } from "../lib/thCompare";
 
@@ -27,73 +27,164 @@ export function productName(p: SpecProduct | undefined): string {
   return stripHtml(p.title_th || p.title_en || "").replace(/🐧/g, "").trim();
 }
 
-export interface SpecGroup {
+export type ProductListTab = "all" | "with" | "without";
+
+/** An unknown product's entry key is this plus its productId; a known
+ *  product's key is its productId. */
+export const UNKNOWN_PREFIX = "unknown:";
+
+/** One row of the product list on the left of /product-specs. */
+export interface ProductEntry {
+  /** What the page remembers the selection by: the productId for a product in
+   *  the list, `UNKNOWN_PREFIX + productId` for one that is not. */
+  key: string;
   productId: string;
   /** "" when the product is not in the list (it failed to load, or is gone). */
-  productName: string;
-  specs: ProductSpec[];
+  name: string;
+  known: boolean;
+  /** All the product's specs. */
+  total: number;
+  /** The specs the search found — all of them when there is no search, or the
+   *  product's name matched. */
+  matched: number;
+  /** The product's name matches the search. True for an empty search. */
+  nameMatches: boolean;
 }
 
-export interface SpecFilter {
-  query: string;
-  productId: string;
+/** Does this spec's heading or detail contain the (lower-cased) search? */
+function specMatches(spec: ProductSpec, q: string): boolean {
+  return (spec.name || "").toLowerCase().includes(q) || (spec.detail || "").toLowerCase().includes(q);
 }
 
 /**
- * The specs that match the search box and the product picker, grouped by
- * product: products A→Z (a product not in the list last), and within one
- * product its specs by name with numbers as numbers — 5kN, 10kN, 50kN — ties
- * oldest first. The search box reads the product name, the spec's heading and
- * its detail.
+ * Every row of the product list for the search box, before the tab narrows it:
+ * every product in the list A→Z (one with no spec too), then one row for each
+ * productId that has specs but is not in the list. A search keeps a product
+ * when its name matches or any of its specs' heading or detail does —
+ * ignoring case and outer spaces.
  */
-export function groupSpecs(
-  specs: readonly ProductSpec[],
-  products: readonly SpecProduct[],
-  { query, productId }: SpecFilter
-): SpecGroup[] {
-  const names = new Map(products.map((p) => [p.id, productName(p)]));
+function searchedEntries(products: readonly SpecProduct[], specs: readonly ProductSpec[], query: string): ProductEntry[] {
   const q = query.trim().toLowerCase();
-  const groups = new Map<string, SpecGroup>();
+  const byProduct = new Map<string, ProductSpec[]>();
   for (const spec of specs) {
-    if (productId && spec.productId !== productId) continue;
-    const name = names.get(spec.productId) ?? "";
-    if (
-      q &&
-      !name.toLowerCase().includes(q) &&
-      !(spec.name || "").toLowerCase().includes(q) &&
-      !(spec.detail || "").toLowerCase().includes(q)
-    ) {
-      continue;
-    }
-    let group = groups.get(spec.productId);
-    if (!group) {
-      group = { productId: spec.productId, productName: name, specs: [] };
-      groups.set(spec.productId, group);
-    }
-    group.specs.push(spec);
+    const list = byProduct.get(spec.productId);
+    if (list) list.push(spec);
+    else byProduct.set(spec.productId, [spec]);
   }
-  for (const group of groups.values()) {
-    group.specs.sort((a, b) => thCompare(a.name, b.name) || (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0));
+  const make = (productId: string, name: string, known: boolean): ProductEntry => {
+    const own = byProduct.get(productId) ?? [];
+    const nameMatches = !q || name.toLowerCase().includes(q);
+    const matched = nameMatches ? own.length : own.filter((s) => specMatches(s, q)).length;
+    return { key: known ? productId : UNKNOWN_PREFIX + productId, productId, name, known, total: own.length, matched, nameMatches };
+  };
+
+  const seen = new Set<string>();
+  const known: ProductEntry[] = [];
+  for (const p of products) {
+    if (seen.has(p.id)) continue;
+    seen.add(p.id);
+    known.push(make(p.id, productName(p), true));
   }
-  return [...groups.values()].sort((a, b) => {
-    if (!a.productName !== !b.productName) return a.productName ? -1 : 1;
-    return thCompare(a.productName, b.productName) || (a.productId < b.productId ? -1 : 1);
-  });
+  known.sort((a, b) => thCompare(a.name, b.name) || (a.productId < b.productId ? -1 : a.productId > b.productId ? 1 : 0));
+
+  const unknown: ProductEntry[] = [];
+  for (const productId of byProduct.keys()) {
+    if (!seen.has(productId)) unknown.push(make(productId, "", false));
+  }
+  unknown.sort((a, b) => (a.productId < b.productId ? -1 : a.productId > b.productId ? 1 : 0));
+
+  return [...known, ...unknown].filter((e) => !q || e.nameMatches || e.matched > 0);
 }
 
-/** Products with no spec at all, A→Z — narrowed by the search box (on the
- *  product name) like the list. Without a spec, a quotation line for that
- *  product has nothing to fill in from. */
-export function productsWithoutSpecs(
+/**
+ * The product list for the search box and the tab: products A→Z, then the
+ * products that are gone (they have specs but are not in the list), one entry
+ * each so their specs stay apart. The tab keeps all of them, those with at
+ * least one spec ("with"), or those with none ("without").
+ */
+export function productEntries(
+  products: readonly SpecProduct[],
+  specs: readonly ProductSpec[],
+  { query, tab }: { query: string; tab: ProductListTab }
+): ProductEntry[] {
+  const entries = searchedEntries(products, specs, query);
+  if (tab === "with") return entries.filter((e) => e.total > 0);
+  if (tab === "without") return entries.filter((e) => e.total === 0);
+  return entries;
+}
+
+/** How many products each tab holds for this search. */
+export function tabCounts(
   products: readonly SpecProduct[],
   specs: readonly ProductSpec[],
   query: string
-): SpecProduct[] {
-  const withSpecs = new Set(specs.map((s) => s.productId));
+): Record<ProductListTab, number> {
+  const entries = searchedEntries(products, specs, query);
+  const withSpecs = entries.filter((e) => e.total > 0).length;
+  return { all: entries.length, with: withSpecs, without: entries.length - withSpecs };
+}
+
+/**
+ * The specs to show for one entry: that product's own, in order — by heading
+ * with numbers as numbers (5kN, 10kN, 50kN), ties oldest first. A search keeps
+ * only the specs whose heading or detail matches, unless the product's name
+ * matched (then all of them).
+ */
+export function specsOfEntry(specs: readonly ProductSpec[], entry: ProductEntry, query: string): ProductSpec[] {
   const q = query.trim().toLowerCase();
-  return products
-    .filter((p) => !withSpecs.has(p.id) && (!q || productName(p).toLowerCase().includes(q)))
-    .sort((a, b) => thCompare(productName(a), productName(b)));
+  const all = !q || entry.nameMatches;
+  return specs
+    .filter((s) => s.productId === entry.productId && (all || specMatches(s, q)))
+    .sort((a, b) => thCompare(a.name, b.name) || (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0));
+}
+
+/** The numbers on the stat tiles. `specs` counts every spec, those of a product
+ *  that is gone included; the product numbers count products in the list only. */
+export function specStats(
+  products: readonly SpecProduct[],
+  specs: readonly ProductSpec[]
+): { specs: number; products: number; withSpecs: number; without: number } {
+  const ids = new Set(products.map((p) => p.id));
+  const withSpecs = new Set<string>();
+  for (const s of specs) if (ids.has(s.productId)) withSpecs.add(s.productId);
+  return { specs: specs.length, products: ids.size, withSpecs: withSpecs.size, without: ids.size - withSpecs.size };
+}
+
+/** The key of the list entry a product has — what to select to show a spec
+ *  that was just saved to `productId`: the id itself for a product in the
+ *  list, `UNKNOWN_PREFIX` plus the id for one that is not. */
+export function entryKey(products: readonly SpecProduct[], productId: string): string {
+  return products.some((p) => p.id === productId) ? productId : UNKNOWN_PREFIX + productId;
+}
+
+/** Which entry is selected: the current one while it is in the list, else the
+ *  first with a spec, else the first, else nothing (""). */
+export function pickSelected(entries: readonly ProductEntry[], currentKey: string): string {
+  if (entries.some((e) => e.key === currentKey)) return currentKey;
+  return (entries.find((e) => e.total > 0) ?? entries[0])?.key ?? "";
+}
+
+const REGEX_SPECIALS = /[.*+?^${}()|[\]\\]/g;
+
+/**
+ * `text` cut into plain and matching pieces, for marking what the search found.
+ * Every occurrence of the trimmed `query` counts, in any case; its characters
+ * are taken literally, not as a pattern. The pieces joined are always `text`.
+ */
+export function highlightParts(text: string, query: string): { text: string; hit: boolean }[] {
+  const q = query.trim();
+  if (!q) return [{ text, hit: false }];
+  const pattern = new RegExp(q.replace(REGEX_SPECIALS, "\\$&"), "gi");
+  const parts: { text: string; hit: boolean }[] = [];
+  let last = 0;
+  let m: RegExpExecArray | null;
+  while ((m = pattern.exec(text)) !== null) {
+    if (m.index > last) parts.push({ text: text.slice(last, m.index), hit: false });
+    parts.push({ text: m[0], hit: true });
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) parts.push({ text: text.slice(last), hit: false });
+  return parts.length ? parts : [{ text, hit: false }];
 }
 
 const COPY_SUFFIX = / \(สำเนา(?: \d+)?\)$/;
@@ -140,9 +231,9 @@ export function isSpecDirty(original: SpecDraft, draft: SpecDraft): boolean {
 }
 
 /**
- * Whether a detail is longer than `lines` lines in the list, so it is shown
+ * Whether a detail is longer than `lines` lines on a spec card, so it is shown
  * cut with a "ดูเพิ่ม". Estimated from its line breaks and an average line
- * width — measuring the DOM would mean a layout pass per row. A detail judged
+ * width — measuring the DOM would mean a layout pass per card. A detail judged
  * short is never cut, so a wrong guess shows a line too many, never hides one.
  */
 export function detailNeedsClamp(detail: string, lines = 3, charsPerLine = 80): boolean {

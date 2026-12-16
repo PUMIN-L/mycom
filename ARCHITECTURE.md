@@ -100,8 +100,10 @@ app/
 ├── quotation/           Admin quotation builder (client-side PDF export);
 │                        saved/ is the list of saved quotations (§8).
 ├── product-specs/       Spec texts per product, picked in the quotation builder
-│                        to fill a line's detail. Grouped by product; pure
-│                        logic (group/search/copy name/checks) in specHelpers.ts.
+│                        to fill a line's detail. Master–detail (2026-12-16):
+│                        products on the left, the selected one's specs on
+│                        the right; pure logic (product list/search/tabs/
+│                        highlight/copy name/checks) in specHelpers.ts.
 ├── settings/            Admin settings (change contact-email recipient).
 ├── assets/ stock/       Asset register + stock (admin, phone-friendly) — §8d.
 ├── login/               Admin login page.
