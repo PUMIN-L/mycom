@@ -66,6 +66,10 @@ async function clickDownload() {
 const downloadButton = () => screen.getByRole("button", { name: /ดาวน์โหลด PDF/ }) as HTMLButtonElement;
 
 beforeEach(() => {
+  // A draft the page autosaved in the previous test (500 ms after its last edit)
+  // would be offered on this one and disable บันทึก — see quotationDocNo.test.tsx.
+  window.localStorage.clear();
+  window.sessionStorage.clear();
   window.history.replaceState(null, "", "/quotation?id=q1&view=1");
   html2canvas.mockClear();
   pdfSave.mockClear();

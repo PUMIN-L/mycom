@@ -2,12 +2,6 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import QuotationPage from '@/app/quotation/page';
 
-// The waits on the save / 409 / re-read path are long ON PURPOSE. The pre-push
-// hook runs the whole suite in parallel with coverage, which is slow, and
-// `waitFor`'s default 1 s was not enough there (the file passes alone, always).
-const SLOW_WAIT = { timeout: 5000 };
-const SLOW_TEST = 30_000;
-
 /**
  * Where a NEW quotation number comes from.
  *
@@ -112,6 +106,13 @@ async function openOn25Oct2026() {
 }
 
 beforeEach(() => {
+  // The page autosaves a browser draft to localStorage 500 ms after the last
+  // edit. On a busy machine (the full suite under coverage in the pre-push hook)
+  // a test outlives that, its draft stays behind, and the NEXT test's fresh page
+  // finds it on offer — and a draft on offer disables บันทึก, so the save the
+  // test clicks never happens. Start every test with empty browser storage.
+  window.localStorage.clear();
+  window.sessionStorage.clear();
   ledgerByBase = {};
   recentWindow = [];
   baseLookupFails = false;
@@ -228,7 +229,7 @@ describe('quotation builder — minting the running number', () => {
 
     // Before this fix the box read QT251026-26 — "free" according to the window,
     // owned since 2025 according to used_docnos, and refused at save time.
-    await waitFor(() => expect(docNoInput().value).toBe('QT251026-22'), SLOW_WAIT);
+    await waitFor(() => expect(docNoInput().value).toBe('QT251026-22'), { timeout: 2000 });
     expect(docNoInput().value).not.toBe('QT251026-26');
     // What is left is the day's OPENING number: no allocation happened, and the
     // number was still re-seated onto the date the document now carries instead
@@ -237,7 +238,7 @@ describe('quotation builder — minting the running number', () => {
     // Warned, not blocked: used_docnos' PRIMARY KEY and the 409 path are the
     // enforcement, and the admin may still save.
     expect(saveButton()).not.toBeDisabled();
-  }, SLOW_TEST);
+  });
 
   // The failed state has to be escapable without reloading the page, because
   // until the unwindowed ledger is read no number can be issued at all.
@@ -246,16 +247,16 @@ describe('quotation builder — minting the running number', () => {
     ledgerByBase[CURRENT_PREFIX] = lastYearsNumbers(22, 23, 24);
 
     await openOn25Oct2026();
-    await waitFor(() => expect(docNoInput().value).toBe('QT251026-22'), SLOW_WAIT);
+    await waitFor(() => expect(docNoInput().value).toBe('QT251026-22'));
 
     baseLookupFails = false; // the DB is back
     fireEvent.click(screen.getByRole('button', { name: /ลองตรวจสอบเลขที่อีกครั้ง/ }));
 
     // Now — and only now — the day's sequence continues past last year's
     // numbers, and the warning goes away.
-    await waitFor(() => expect(docNoInput().value).toBe('QT251026-25'), SLOW_WAIT);
+    await waitFor(() => expect(docNoInput().value).toBe('QT251026-25'));
     expect(screen.queryByText(/ยังยืนยันไม่ได้ว่าเลขที่นี้ว่าง/)).not.toBeInTheDocument();
-  }, SLOW_TEST);
+  });
 
   // The 409 path re-reads the ledger and moves the document forward. If that
   // re-read also fails, the number it advanced onto must STAY: dragging it back
@@ -264,7 +265,7 @@ describe('quotation builder — minting the running number', () => {
   it('never drags a 409-advanced number back to the opening number', async () => {
     ledgerByBase[CURRENT_PREFIX] = [];
     await openOn25Oct2026();
-    await waitFor(() => expect(docNoInput().value).toBe('QT251026-22'), SLOW_WAIT);
+    await waitFor(() => expect(docNoInput().value).toBe('QT251026-22'));
 
     // Another admin takes -22, and by the time the 409 comes back the ledger
     // itself is down — so the re-read inside the recovery path fails too.
@@ -274,23 +275,22 @@ describe('quotation builder — minting the running number', () => {
     fireEvent.click(saveButton());
 
     // It still moves FORWARD off the refused number …
-    await waitFor(() => expect(docNoInput().value).toBe('QT251026-23'), SLOW_WAIT);
+    await waitFor(() => expect(docNoInput().value).toBe('QT251026-23'));
     // … and the now-failed ledger, which the mint effect sees next, must not
     // pull it back to the opening number the server has just refused.
-    await waitFor(
-      () => expect(screen.getByText(/ยังยืนยันไม่ได้ว่าเลขที่นี้ว่าง/)).toBeInTheDocument(),
-      SLOW_WAIT
+    await waitFor(() =>
+      expect(screen.getByText(/ยังยืนยันไม่ได้ว่าเลขที่นี้ว่าง/)).toBeInTheDocument()
     );
     await new Promise((r) => setTimeout(r, 60));
     expect(docNoInput().value).toBe('QT251026-23');
-  }, SLOW_TEST);
+  });
 });
 
 describe('quotation builder — a number the server refuses', () => {
   it('advances onto a free number instead of handing the same one back', async () => {
     ledgerByBase[CURRENT_PREFIX] = []; // nothing taken when the page minted
     await openOn25Oct2026();
-    await waitFor(() => expect(docNoInput().value).toBe('QT251026-22'), SLOW_WAIT);
+    await waitFor(() => expect(docNoInput().value).toBe('QT251026-22'));
 
     // Meanwhile another admin issues -22 AND -23.
     ledgerByBase[CURRENT_PREFIX] = [
@@ -300,11 +300,11 @@ describe('quotation builder — a number the server refuses', () => {
     saveResponses = [{ status: 409, body: { error: 'เลขที่นี้ถูกใช้แล้ว' } }];
 
     fireEvent.click(saveButton());
-    await waitFor(() => expect(postedDocNos).toEqual(['QT251026-22']), SLOW_WAIT);
+    await waitFor(() => expect(postedDocNos).toEqual(['QT251026-22']));
 
     // Past BOTH of the other admin's numbers in one go — advancing one at a
     // time would just bounce off -23 next.
-    await waitFor(() => expect(docNoInput().value).toBe('QT251026-24'), SLOW_WAIT);
+    await waitFor(() => expect(docNoInput().value).toBe('QT251026-24'));
     expect(
       screen.getByText(/ระบบเปลี่ยนเป็น QT251026-24/)
     ).toBeInTheDocument();
@@ -312,9 +312,9 @@ describe('quotation builder — a number the server refuses', () => {
     // And pressing เซฟ again really does post the NEW number.
     saveResponses = [{ status: 200, body: {} }];
     fireEvent.click(saveButton());
-    await waitFor(() => expect(postedDocNos).toHaveLength(2), SLOW_WAIT);
+    await waitFor(() => expect(postedDocNos).toHaveLength(2));
     expect(postedDocNos[1]).toBe('QT251026-24');
-  }, SLOW_TEST);
+  });
 
   it('continues a VERSION number as a version, never as a day number', async () => {
     ledgerByBase[CURRENT_PREFIX] = [];
@@ -330,6 +330,6 @@ describe('quotation builder — a number the server refuses', () => {
     saveResponses = [{ status: 409, body: { error: 'เลขที่นี้ถูกใช้แล้ว' } }];
 
     fireEvent.click(saveButton());
-    await waitFor(() => expect(docNoInput().value).toBe('QT251026-23v2'), SLOW_WAIT);
-  }, SLOW_TEST);
+    await waitFor(() => expect(docNoInput().value).toBe('QT251026-23v2'));
+  });
 });
