@@ -8,6 +8,10 @@ import { receiptPaperFigures, type ReceiptPaysRef } from "../../lib/accounting/r
 import type { SellerProfile } from "../../lib/accounting/types";
 import SheetPaper, { type SheetPaperHandle, type SheetPaperRow, type SheetPaperTable, type SheetPaperTableColumn, type SheetPaperTableRow } from "../SheetPaper";
 import { RECEIPT_COLUMN_WIDTHS, RECEIPT_GREEN, RECEIPT_PAY } from "../billing-notes/billingPaperStyle";
+import { ourSignatureOf } from "../paperSignature";
+
+/** The role printed under OUR sign line — the page's picker names it ("ลายเซ็นช่อง …"), so the paper and the picker read one constant. */
+export const RECEIPT_OUR_SIGN_ROLE = "ผู้รับเงิน";
 
 export interface ReceiptPaperDocument {
   docNo: string | null;
@@ -23,6 +27,9 @@ export interface ReceiptPaperDocument {
   projectName: string;
   /** The document's own note (หมายเหตุ); blank / absent: the payment's note is used. */
   note?: string;
+  /** OUR side's signature picture (a Cloudinary signatures-folder address) and the day beside it (yyyy-mm-dd) — both optional; the paper draws each only when valid (`ourSignatureOf`). */
+  signatureUrl?: string | null;
+  signDate?: string | null;
   vatRate: number;
   vatBaseSatang: number;
   vatSatang: number;
@@ -140,7 +147,7 @@ export default function ReceiptPaper({
       closingBlock={{ topPx: RECEIPT_PAY.topPx, content: <PaymentRow payment={fillPayment ? payment : null} receivedSatang={figures.payableSatang} /> }}
       signatures={[
         { party: `ในนาม ${doc.buyerName || "—"}`, role: "ผู้จ่ายเงิน" },
-        { party: `ในนาม ${seller.name || "—"}`, role: "ผู้รับเงิน" },
+        { party: `ในนาม ${seller.name || "—"}`, role: RECEIPT_OUR_SIGN_ROLE, ...ourSignatureOf(doc) },
       ]}
       voided={doc.status === "void"}
       ref={ref}

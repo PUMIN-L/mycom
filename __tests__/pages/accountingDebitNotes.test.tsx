@@ -26,6 +26,7 @@ import DebitNoteListPage from "@/app/accounting/debit-notes/page";
 import InvoiceDocumentPage from "@/app/accounting/invoices/[id]/page";
 import { ACCOUNTING_TABS } from "@/app/accounting/AccountingFrame";
 import { DEBIT_REASONS } from "@/app/lib/accounting/debitRules";
+import { describeSignatureOnPage } from "../helpers/signatureOnPage";
 
 const SELLER = { name: "บริษัท โปรฟิน แล็บ จำกัด", address: "93 นนทบุรี", taxId: "0107537000114", branchCode: "00000", phone: "", email: "" };
 const BANK = { id: "b1", bankName: "กสิกรไทย", accountNo: "123-4-56789-0", accountName: "บจก. โปรฟิน แล็บ", isActive: true, sortOrder: 0 };
@@ -1005,7 +1006,9 @@ describe("one debit note", () => {
       expect(warning).toHaveTextContent(WARNING);
       expect(warning.className).toContain("border-amber-200");
       expect(warning.className).toContain("bg-amber-50");
-      expect(warning.nextElementSibling).toBe(button);
+      // The signature picker (2026-12-16) sits between the notice and the button: notice → picker → print button.
+      expect(warning.nextElementSibling).toBe(screen.getByTestId("paper-signature-picker"));
+      expect(screen.getByTestId("paper-signature-picker").nextElementSibling).toBe(button);
       expect(aside()).toContainElement(warning);
       expect(screen.queryByTestId("buyer-no-tax-id-note")).toBeNull();
       fireEvent.click(button);
@@ -1501,4 +1504,25 @@ describe("the invoice a debit note was added to", () => {
     expect(screen.getByText("ลบเอกสารนี้ไม่ได้")).toBeInTheDocument();
     expect(screen.getByText(/\(ใบเสร็จ \/ ใบลดหนี้ \/ ใบเพิ่มหนี้\)/)).toBeInTheDocument();
   });
+});
+
+// ── Our side's signature picture and date (the owner, 2026-12-16) ──
+describeSignatureOnPage({
+  name: "one debit note",
+  prefix: "debit",
+  role: "ผู้อนุมัติ",
+  issueDate: "2026-11-19",
+  issueDateText: "19/11/2026",
+  docPath: "/api/accounting/documents/dn1",
+  answer: (change) => ({ ...DN_ANSWER, document: { ...DN, ...change } }),
+  voided: { status: "void", voidReason: "ออกผิดใบ", voidedAt: "2026-11-19T05:00:00.000Z" },
+  use: (fn) => {
+    override = fn;
+  },
+  calls: (path, method) => calls(path, method),
+  open: async () => {
+    params = { id: "dn1" };
+    render(<DebitNotePage />);
+    await screen.findByRole("button", { name: "พิมพ์ / บันทึก PDF" });
+  },
 });

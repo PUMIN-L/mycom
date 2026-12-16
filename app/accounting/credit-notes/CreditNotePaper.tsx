@@ -12,6 +12,10 @@ import { serviceBaseSatang } from "../../lib/accounting/paymentRules";
 import type { SellerProfile } from "../../lib/accounting/types";
 import SheetPaper, { type SheetPaperHandle, type SheetPaperRow } from "../SheetPaper";
 import { CREDIT_NOTE_NAVY } from "../billing-notes/billingPaperStyle";
+import { ourSignatureOf } from "../paperSignature";
+
+/** The role printed under OUR sign line — the page's picker names it ("ลายเซ็นช่อง …"), so the paper and the picker read one constant. */
+export const CREDIT_NOTE_OUR_SIGN_ROLE = "ผู้อนุมัติ/ผู้รับสินค้าคืน";
 
 /** What the credit-note paper prints — an issued one, or one being written. */
 export interface CreditPaperDocument {
@@ -41,6 +45,9 @@ export interface CreditPaperDocument {
   remark: string;
   /** ผู้ขาย — the salesperson's name; absent / "" prints —. (The document holds only an id: the page brings the name.) */
   salespersonName?: string;
+  /** OUR side's signature picture (a Cloudinary signatures-folder address) and the day beside it (yyyy-mm-dd) — both optional; the paper draws each only when valid (`ourSignatureOf`). */
+  signatureUrl?: string | null;
+  signDate?: string | null;
   lines: (DocLineInput & { amountSatang?: number })[];
 }
 
@@ -137,7 +144,7 @@ export default function CreditNotePaper({
       note={remark ? `${reason}\n\n${remark}` : reason}
       signatures={[
         { party: `ในนาม ${doc.buyerName || "—"}`, role: "ผู้ส่งสินค้าคืน/ผู้รับบริการ" },
-        { party: `ในนาม ${seller.name || "—"}`, role: "ผู้อนุมัติ/ผู้รับสินค้าคืน" },
+        { party: `ในนาม ${seller.name || "—"}`, role: CREDIT_NOTE_OUR_SIGN_ROLE, ...ourSignatureOf(doc) },
       ]}
       voided={voided}
       printable={printable}

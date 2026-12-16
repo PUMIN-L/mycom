@@ -17,13 +17,14 @@ import { describe, it, expect, afterEach } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import BillingNotePaper from "@/app/accounting/billing-notes/BillingNotePaper";
+import BillingNotePaper, { BILLING_OUR_SIGN_ROLE } from "@/app/accounting/billing-notes/BillingNotePaper";
 import { BILLING_LINE, BILLING_PAPER_CSS, BILLING_PURPLE } from "@/app/accounting/billing-notes/billingPaperStyle";
 import { PAPER_PRINT_CSS } from "@/app/accounting/paperPrint";
 import { BILLING_SHEET } from "@/app/lib/accounting/billingPages";
 import { breakAtDistrict } from "@/app/lib/accounting/billingAddress";
 import { spaceAddressLabels } from "@/app/lib/thaiAddressSpacing";
 import type { PaperInvoiceIn } from "@/app/lib/accounting/billingPaperTotals";
+import { describeOurSignature } from "../helpers/ourSignatureOnPaper";
 
 const SELLER = { name: "บริษัท โปรฟิน แล็บสเกล จำกัด", address: "93 ซอยงามวงศ์วาน 27 อำเภอเมืองนนทบุรี จังหวัดนนทบุรี 11000", taxId: "0125569024424", branchCode: "00000", phone: "0620129895", email: "" };
 const DOC = {
@@ -814,4 +815,13 @@ describe("the text exactly like the sample's: ONE weight (nothing bold), three s
     const inner = [...container.querySelectorAll('[data-testid^="billing-copy-"] *')] as HTMLElement[];
     for (const el of inner) expect(typeof el.className === "string" ? el.className : "").not.toMatch(/\bborder(-[a-z]+)?-(gray|slate|zinc)-\d+|\bborder-[btlr]\b|\bborder-y\b/);
   });
+});
+
+// ── Our side's signature picture and date (the owner, 2026-12-16) ──
+describeOurSignature({
+  paper: "the billing note's paper",
+  prefix: "billing",
+  role: "ผู้วางบิล",
+  roleConstant: BILLING_OUR_SIGN_ROLE,
+  draw: (fields) => <BillingNotePaper seller={SELLER} doc={{ ...DOC, ...fields }} invoices={[SAMPLE_INVOICE]} whtPercent={0} />,
 });

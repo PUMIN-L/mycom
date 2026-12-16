@@ -11,10 +11,11 @@
 import { createRef } from "react";
 import { render, within, cleanup } from "@testing-library/react";
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
-import DebitNotePaper, { type DebitNotePaperHandle, type DebitPaperDocument } from "@/app/accounting/debit-notes/DebitNotePaper";
+import DebitNotePaper, { DEBIT_NOTE_OUR_SIGN_ROLE, type DebitNotePaperHandle, type DebitPaperDocument } from "@/app/accounting/debit-notes/DebitNotePaper";
 import { measureBillingPaper } from "@/app/accounting/billing-notes/measureBillingPaper";
 import { BILLING_PAPER_CSS, CREDIT_NOTE_NAVY, DEBIT_NOTE_NAVY, INVOICE_BLUE } from "@/app/accounting/billing-notes/billingPaperStyle";
 import { PAPER_PRINT_CSS } from "@/app/accounting/paperPrint";
+import { describeOurSignature } from "../helpers/ourSignatureOnPaper";
 
 // jsdom has no layout: without a measure the paper is one sheet per copy.
 vi.mock("@/app/accounting/billing-notes/measureBillingPaper", () => ({ measureBillingPaper: vi.fn(() => null) }));
@@ -456,4 +457,13 @@ describe("the handle for the page's print button", () => {
     expect(typeof ref.current?.prepareForPrint).toBe("function");
     await expect(Promise.resolve(ref.current!.prepareForPrint())).resolves.toBeUndefined();
   });
+});
+
+// ── Our side's signature picture and date (the owner, 2026-12-16) ──
+describeOurSignature({
+  paper: "the debit note's paper",
+  prefix: "debit",
+  role: "ผู้อนุมัติ",
+  roleConstant: DEBIT_NOTE_OUR_SIGN_ROLE,
+  draw: (fields) => paper({ doc: fields }),
 });

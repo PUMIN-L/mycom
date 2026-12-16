@@ -208,6 +208,16 @@ const SINGLE_DETAILS_GAP_PX = 2.73;
  * sheet with no copy (`.bn-single`: the details box rises where there is no copy word; `.bn-sheet-last`: no page break after
  * the last sheet, so no blank page is printed). There is no corner triangle on it (the owner took it off, 2026-12-13).
  *
+ * The accounting papers' two-block foot may carry OUR side's signature picture and date (the owner, 2026-12-16): a block's picture stands on
+ * its sign line (`.bn-sig-over`, a holder that is the box's first child) and its date text sits on its วันที่ line (`.bn-sig-when`). Both are
+ * taken out of the flow (`position: absolute; bottom: 100%` — the holder's bottom edge is the box's top, i.e. the line) in the 75.3 px room the
+ * pair already has above its lines, so NOTHING else on the sheet moves; the box that holds one wears `.bn-sig-signed` (`position: relative`,
+ * the anchor). The picture is lifted 1 px off the line (`padding-bottom: 1px`), at most 64 px tall (64 + 1 < 75.3: it never reaches the
+ * "ในนาม …" line above), no wider than its box (126.67 px — the date box 120 px) and in its own proportions (`object-fit: contain`), centred.
+ * The date is the paper's own text (no size, weight or colour of its own), centred on one line with its line box ending on the line — so
+ * its baseline sits the font's descent (about 4 px) above it. It is a `div`, not a `p`: `.bn-sig-box p` would give it the role's 4.7 px margin.
+ * An unsigned paper has none of these classes in its markup, so every rule here is dormant for it.
+ *
  * The quotation's foot (step 5.2): THREE signature blocks in ONE row (`.bn-sign-3`) in place of the two. Every rule for it starts
  * `.billing-paper.bn-single .bn-sign-3 ` — only a `single` paper has three blocks, so no accounting paper's look can change.
  * Sizes, in px of the 697.7 px content width (A4 210 mm less two 12.7 mm margins). The customer's block (ผู้สั่งซื้อสินค้า) is 220 px:
@@ -278,6 +288,10 @@ export const BILLING_PAPER_CSS = `
 .billing-paper .bn-sig-box p { margin-top: 4.7px; text-align: center; }
 .billing-paper .bn-sig-right { display: flex; flex-direction: column; align-items: flex-end; padding-right: 6.67px; }
 .billing-paper .bn-sig-right .bn-sig-box:last-child { width: 120px; }
+.billing-paper .bn-sig-box.bn-sig-signed { position: relative; }
+.billing-paper .bn-sig-box .bn-sig-over { position: absolute; left: 0; right: 0; bottom: 100%; padding-bottom: 1px; display: flex; justify-content: center; }
+.billing-paper .bn-sig-box .bn-sig-over img { display: block; width: auto; height: auto; max-width: 100%; max-height: 64px; object-fit: contain; }
+.billing-paper .bn-sig-box .bn-sig-when { position: absolute; left: 0; right: 0; bottom: 100%; text-align: center; white-space: nowrap; }
 .billing-paper.bn-single .bn-sign-3 .bn-sig-3 { flex: none; width: 220px; }
 .billing-paper.bn-single .bn-sign-3 .bn-sig-party { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .billing-paper.bn-single .bn-sign-3 .bn-sig-3:first-child .bn-sig-party { width: max-content; max-width: 440px; }

@@ -11,11 +11,12 @@
 import { createRef } from "react";
 import { render, within, cleanup } from "@testing-library/react";
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
-import InvoicePaper, { type PaperDocument } from "@/app/accounting/invoices/InvoicePaper";
+import InvoicePaper, { INVOICE_OUR_SIGN_ROLE, type PaperDocument } from "@/app/accounting/invoices/InvoicePaper";
 import type { SheetPaperHandle } from "@/app/accounting/SheetPaper";
 import { measureBillingPaper } from "@/app/accounting/billing-notes/measureBillingPaper";
 import { BILLING_PAPER_CSS, INVOICE_BLUE } from "@/app/accounting/billing-notes/billingPaperStyle";
 import { PAPER_PRINT_CSS } from "@/app/accounting/paperPrint";
+import { describeOurSignature } from "../helpers/ourSignatureOnPaper";
 
 // jsdom has no layout: without a measure the paper is one sheet per copy.
 vi.mock("@/app/accounting/billing-notes/measureBillingPaper", () => ({ measureBillingPaper: vi.fn(() => null) }));
@@ -528,4 +529,13 @@ describe("the handle", () => {
     expect(typeof ref.current?.prepareForPrint).toBe("function");
     await expect(Promise.resolve(ref.current!.prepareForPrint())).resolves.toBeUndefined();
   });
+});
+
+// ── Our side's signature picture and date (the owner, 2026-12-16) ──
+describeOurSignature({
+  paper: "the invoice's paper",
+  prefix: "invoice",
+  role: "ผู้อนุมัติ",
+  roleConstant: INVOICE_OUR_SIGN_ROLE,
+  draw: (fields) => paper({ doc: fields }),
 });

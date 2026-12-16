@@ -10,6 +10,7 @@
  */
 import { render, screen, fireEvent, waitFor, within, act } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describeSignatureOnPage } from "../helpers/signatureOnPage";
 
 const router = { push: vi.fn(), replace: vi.fn(), prefetch: vi.fn(), back: vi.fn() };
 let params: Record<string, string> = {};
@@ -536,7 +537,9 @@ describe("one credit note", () => {
       expect(warning).toHaveTextContent(WARNING);
       expect(warning.className).toContain("border-amber-200");
       expect(warning.className).toContain("bg-amber-50");
-      expect(warning.nextElementSibling).toBe(button);
+      // The signature picker (2026-12-16) sits between the notice and the button: notice → picker → print button.
+      expect(warning.nextElementSibling).toBe(screen.getByTestId("paper-signature-picker"));
+      expect(screen.getByTestId("paper-signature-picker").nextElementSibling).toBe(button);
       expect(aside().contains(warning)).toBe(true);
       expect(screen.queryByTestId("buyer-no-tax-id-note")).toBeNull();
       fireEvent.click(button);
@@ -790,4 +793,25 @@ describe("receivables", () => {
     expect(section).toHaveTextContent("1,070.00");
     expect(within(section).getByRole("link", { name: "INV2026110001" })).toHaveAttribute("href", "/accounting/invoices/inv1");
   });
+});
+
+// ── Our side's signature picture and date (the owner, 2026-12-16) ──
+describeSignatureOnPage({
+  name: "one credit note",
+  prefix: "credit",
+  role: "ผู้อนุมัติ/ผู้รับสินค้าคืน",
+  issueDate: "2026-11-19",
+  issueDateText: "19/11/2026",
+  docPath: "/api/accounting/documents/cn1",
+  answer: (change) => ({ document: { ...CN, ...change }, seller: SELLER, impact: CN_IMPACT, paper: PAPER, creditOf: CREDIT_OF }),
+  voided: { status: "void", voidReason: "ออกผิดใบ", voidedAt: "2026-11-19T05:00:00.000Z" },
+  use: (fn) => {
+    override = fn;
+  },
+  calls: (path, method) => calls(path, method),
+  open: async () => {
+    params = { id: "cn1" };
+    render(<CreditNotePage />);
+    await screen.findByRole("button", { name: "พิมพ์ / บันทึก PDF" });
+  },
 });

@@ -3371,8 +3371,8 @@ see "The old /billing is removed" below). Files:
     each a "ในนาม …" line over a [sign box | date box] pair, each box a `.bn-sig-room` above its line — or over the sign box
     ALONE when the block's `dateBox` is false (default true; such a block also wears `.bn-sig-solo`, the stylesheet's hook
     for its 180 px; the date box's room is always empty, the date is written by hand); the optional
-    `imageUrl` / `name` / `nameRow` / `dateBox` of a `SheetPaperSignature` are read only by three blocks and ignored by two (a `name` prints as it is, no brackets; `nameRow` without a name is a row of dots — see step K). The
-    picture is `<img data-bn-signature alt="ลายเซ็น {name}">` through `cloudinaryResized(url, 480)`, on the real sheets only —
+    `name` / `nameRow` / `dateBox` of a `SheetPaperSignature` are read only by three blocks and ignored by two (a `name` prints as it is, no brackets; `nameRow` without a name is a row of dots — see step K); `imageUrl` is read by BOTH feet and `dateText` by the two-block foot only (the next bullet). The
+    picture is `<img data-bn-signature alt="ลายเซ็น {name}">` (on a two-block foot `alt="ลายเซ็น"`, no name) through `cloudinaryResized(url, 480)`, on the real sheets only —
     never the measuring copy, so it feeds no measure; the empty party line is a non-breaking space so it keeps its height).
     The quotation's paper also passes `taxColumns={false}` (default `true` — every accounting paper): the items' table without its
     ภาษี and หัก ณ ที่จ่าย columns (seven instead of nine; their width goes to รายละเอียด; every colSpan follows — see step I) and part of
@@ -3396,6 +3396,26 @@ see "The old /billing is removed" below). Files:
     no attribute is written and the markup is byte for byte what it was (the hash tests). The paper is
     [`QuotationPaper.tsx`](./app/quotation/QuotationPaper.tsx) in the owner's purple (`QUOTATION_PURPLE` = #462279, 2026-12-13; it was the sample's orange #f49739; §8, step I). What
     follows describes the billing note's paper itself.
+  - **The two-block foot draws OUR picture and date (step 2 of the signature work, the owner, 2026-12-16).** The picture and the
+    date go in the 75.3 px room (`.bn-sig-pair { margin-top: 75.3px }`) the pair already has above its lines, **taken out of the
+    flow** — so nothing on the sheet moves, the sheet's height is the same and the paginator measures nothing new. `Signature`
+    (in `SheetPaper.tsx`) takes `imageUrl` and `dateText` per block (both optional; only OUR block, `signatures[1]`, ever gets
+    them from the accounting papers). Given a picture, OUR sign box becomes `bn-sig-box bn-sig-signed` and its FIRST child is
+    `<div class="bn-sig-over"><img alt="ลายเซ็น" data-bn-signature></div>`; given `dateText`, OUR date box is
+    `bn-sig-box bn-sig-signed` with `<div class="bn-sig-when">dd/mm/yyyy</div>` first (a `div`, not a `p`: `.bn-sig-box p` would give
+    it the role's 4.7 px margin). Given neither, **the markup is byte for byte what it was** — the two hash tests in
+    `accountingSheetPaper.test.tsx` / `accountingBillingPaper.test.tsx` pass unchanged. The CSS is NEW lines only (each holds one
+    of the new class names; every existing line is untouched, and `PAPER_PRINT_CSS` too): `.bn-sig-signed` is `position: relative`
+    (the anchor); `.bn-sig-over` is `position: absolute; left: 0; right: 0; bottom: 100%; padding-bottom: 1px` (a flex row,
+    centred) so its bottom edge is the line's top, lifted 1 px; its `img` is `max-height: 64px; max-width: 100%; width/height: auto;
+    object-fit: contain` (64 + 1 < 75.3: it never reaches the "ในนาม …" line above; 126.67 px at the widest — the sign box);
+    `.bn-sig-when` is `position: absolute; left: 0; right: 0; bottom: 100%; text-align: center; white-space: nowrap` over the 120 px
+    date box, with no font size, weight or colour of its own (the paper's text). The `bn-sig-date…` names are NOT used: the
+    stylesheet-guard test forbids that prefix outside the quotation's `.bn-sign-3` rules. The picture is on the real sheets
+    only (never the measuring copy), is part of `dataKey` like every `signatures` change, and `prepareForPrint` waits for it
+    (`img[data-bn-signature]`). Only an address that passes `isSignatureUrl` is drawn and only a real day (`isValidDateString`)
+    is written — through `ourSignatureOf` in [`paperSignature.ts`](./app/accounting/paperSignature.ts), so a document row that
+    holds anything else prints a plain paper. No NAME is ever printed.
   - **The paper** ([`BillingNotePaper.tsx`](./app/accounting/billing-notes/BillingNotePaper.tsx),
     the owner's FlowAccount sample, 2026-12-07; no FlowAccount branding):
     our name followed by our branch, tax IDs without dashes, DD/MM/YYYY dates
@@ -4022,7 +4042,7 @@ see "The old /billing is removed" below). Files:
     as the first issue puts the cursor in `#inv-buyerTaxId` and turns the line RED (`taxIdRefused`, cleared by the next save or
     issue attempt) — the toast is unchanged; a TYPED note shows the red field problem `shown.fields.buyerTaxId` after an attempt,
     like `buyerName`. On the pages of issued documents (invoice, billing note, credit note, debit note, receipt)
-    [`BuyerTaxIdNotice`](./app/accounting/BuyerTaxIdNotice.tsx), just above the print button, shows a small amber warning
+    [`BuyerTaxIdNotice`](./app/accounting/BuyerTaxIdNotice.tsx), above the print button (the signature picker, 2026-12-16 — see "Our side's signature and date on a paper" below — now sits between the two), shows a small amber warning
     (`data-testid="no-buyer-tax-id-warning"`) when `missingBuyerTaxId` is true — also for a voided document, never for an outside
     invoice, never blocking the print — or one grey line (`buyer-no-tax-id-note`) when the tick is on. An older answer without
     the tick counts as no tick. The papers print nothing for either. The warning reads `NO_BUYER_TAX_ID_WARNING` (no claim about
@@ -4046,6 +4066,77 @@ see "The old /billing is removed" below). Files:
     through a single receipt the rule already allows.
     Tests: `accountingDeposits.test.ts` (refused with no delivery, taken with one — issued or draft), `accountingSalesOrders.test.ts`
     (`orderCanBeEdited`) and `accountingSalesOrders.test.tsx` (the PO form, the page warning).
+- **Our side's signature and date on a paper (v68, in 2 steps: the server, then the paper and the picker; the owner, 2026-12-16:
+  "ในเอกสารบัญชีทุกเอกสาร ทำให้เลือกใส่ลายเซ็นกับวันที่ได้ด้วย ลายเซ็นให้เลือกจากรายชื่อเซลล์").** On each of the five papers
+  (ใบแจ้งหนี้/ใบกำกับภาษี, ใบวางบิล, ใบเสร็จ, ใบลดหนี้, ใบเพิ่มหนี้) OUR sign line may carry a salesperson's signature PICTURE and OUR
+  "วันที่" line a DATE. The owner's four decisions: the picker sits on each document's own page right above the print button;
+  only the picture prints, never a name; the date is a tick "ใส่วันที่" that starts at the document's own date and can be changed;
+  a document starts with neither, and either can be changed any time (also after it is issued) and is saved with the document,
+  so every reprint is the same. A customer PO is never printed as a paper and an invoice recorded from elsewhere has none here,
+  so neither has it.
+  - **Step 1 — the server.** Four columns on `acc_documents` (schema v68, "Database"): `signerId`, `signerName` (the name when picked,
+    for the history and for the picker if the person is deleted later — never printed), `signatureUrl` (a SNAPSHOT of the
+    picture's address, like a quotation's `approverSignatureUrl`, so changing or deleting the salesperson's picture later changes
+    no document) and `signDate` (`YYYY-MM-DD`). `setDocumentSignature` in [`documents.ts`](./app/lib/accounting/documents.ts) takes the
+    WHOLE wanted state `{ signerId, signDate }`; `PATCH /api/accounting/documents/[id]/signature` (body keys both required,
+    null or "" = none) answers the document, unwrapped, like `…/billing-date`. Only a salesperson with a picture of OURS
+    (`isOurSignatureUrl`) can be picked; picking the same person again takes their NEW picture (or name) if it changed; the
+    document's OWN signer who can no longer be picked keeps the stored copy, so the day beside it can still be changed. Refused
+    with 400 (a day that is not real, a salesperson not found, one with no picture), 404 (not a printed type) and 409 (an outside
+    invoice, a cancelled document). Nothing is written, and no history line, when nothing would change; otherwise one UPDATE and one
+    history line naming only what changed — `ลายเซ็น {old|—} → {new|—}` (`ลายเซ็น {name} (รูปใหม่)` for the same person with a new
+    picture) and `วันที่ข้างลายเซ็น {old|—} → {new|—}`. `updatedAt` is left alone (it is not the document's content). The four
+    fields are NEVER copied to a document made from another (a receipt, a credit note, an invoice from a billing note …): each
+    signs for itself (static tests). Image safety: the pictures documents keep count as "in use" (`isCloudinaryImageInUse`,
+    `getAllUsedImageUrls`), so cleaning up a salesperson's old picture cannot delete one a paper still prints, and the
+    missing-image scan lists them (`listImageReferences`, kind `accountingDocument`, label "ลายเซ็นในเอกสารบัญชี").
+  - **Step 2 — the paper.** The five papers' `doc` takes the two printable fields (`signatureUrl?`, `signDate?`, both optional,
+    so an older answer is a plain paper) and each exports the words of OUR role as a constant that the picker reads too:
+    `INVOICE_OUR_SIGN_ROLE` "ผู้อนุมัติ", `BILLING_OUR_SIGN_ROLE` "ผู้วางบิล", `RECEIPT_OUR_SIGN_ROLE` "ผู้รับเงิน",
+    `CREDIT_NOTE_OUR_SIGN_ROLE` "ผู้อนุมัติ/ผู้รับสินค้าคืน", `DEBIT_NOTE_OUR_SIGN_ROLE` "ผู้อนุมัติ". Each paper's `signatures[1]` is
+    `{ party, role, ...ourSignatureOf(doc) }` and the customer's block is unchanged. [`paperSignature.ts`](./app/accounting/paperSignature.ts)
+    holds the pure rules the papers and the pages share and the picker's test guards: `ourSignatureOf` (the picture only when the
+    address passes `isSignatureUrl`, the date only when `isValidDateString`, written dd/mm/yyyy; a key is left out when there is
+    nothing) and `signatureFieldsOf` (the four fields out of the server's answer, `null` for what is not text). How the sheet
+    draws them is the previous section ("The two-block foot draws OUR picture and date"). `CommissionPayoutPaper` is not one of
+    the five and is untouched.
+  - **Step 2 — the picker** ([`PaperSignaturePicker.tsx`](./app/accounting/PaperSignaturePicker.tsx)). Props: `documentId`, `role`,
+    `issueDate`, the saved `signerId` / `signerName` / `signDate`, and `onSaved(fields)`. It fetches `/api/salespeople` once
+    (`no-store`; an error answer, the network or something that is not a list shows one small grey line, never "nobody has a
+    picture") and keeps the state on its root (`data-testid="paper-signature-picker"`, `data-list` = `loading | ready | failed`).
+    Controls, in a `<fieldset disabled>` while a save is on its way: a `SearchableDropdown` (`#paper-signer`, labelled
+    "ลายเซ็นช่อง “{role}”") listing "ไม่ใส่ลายเซ็น (เซ็นมือ)" first and then ONLY the people with a picture of ours (`signatureOf`),
+    ก to ฮ, with a search box only above 6 rows; the saved signer who can no longer be listed stays as one row, second, by the
+    name saved, with the note "ลายเซ็นที่บันทึกไว้ — ไม่อยู่ในรายชื่อแล้ว" (said ONLY once the list has been read — `data-list="ready"`;
+    while it is loading, or when it failed to load, nothing is known about the person and the row has no note); a tick "ใส่วันที่" (`#paper-sign-date-on`) that saves the
+    document's own date (today in Bangkok when that is not a real day) and, ticked, the shared `DatePicker` (`#paper-sign-date`).
+    Every change is saved at ONCE (the date: see the last paragraph of this bullet) with the whole state (`PATCH …/signature`) — the same listed person again is sent (the server
+    takes a new picture if there is one); "none" when none is chosen, the stored row again, and the same day again send nothing
+    — and what the server answered goes to `onSaved`. A refusal shows the server's words in a red `role="alert"` (401: the
+    session-expired message), the props stay as they were, so the old state stays on screen. A grey line says what prints where
+    and that no name is printed; when nobody has a picture a grey hint links to `/customers?tab=salespeople`.
+    **The date is saved when its calendar CLOSES, never on a keystroke.** The shared `DatePicker` (react-datepicker, `yyyy-MM-dd`)
+    calls `onChange` on every typed prefix that parses — typing 2026-12-15 passes through 2026-12-01 — so saving there would write
+    a history line per keystroke and the fieldset would switch the input off under the typist's hands. So `onChange` only keeps a
+    DRAFT (a ref read by the close, and a state that draws the field), and `DatePicker` takes ONE optional prop for it,
+    `onCalendarClose`, passed straight to react-datepicker (nothing else in [`DatePicker.tsx`](./app/components/DatePicker.tsx)
+    changed; every other user is unaffected). The close saves the draft once, only when it is a real day other than the saved one:
+    a click on a day closes the calendar (one save); typing saves when the field is left (Tab, Enter, a click outside). A draft
+    belongs to the saved day and the document it was typed against (`documentId|day`), so a saved day that changed (after a
+    save, or another document) leaves it behind; after the save — whatever the answer — it is let go, so a refusal puts the
+    field back on the saved day. An unparseable or cleared text is no draft. Tests: `DatePicker.test.tsx` (the prop is passed
+    through) and the date describe of `accountingPaperSignaturePicker.test.tsx` (typing character by character makes no request
+    until the field is left, then exactly one).
+  - **Step 2 — the five pages** (`invoices`, `billing-notes`, `receipts`, `credit-notes`, `debit-notes` `/[id]/page.tsx`). Each
+    shows the picker right above the print button, under `BuyerTaxIdNotice` (so the notice's next element is the picker, no longer
+    the button), in the same panel — not on a cancelled document; on the invoice page also not on an outside invoice (it has no
+    print button) and not on a draft (it is in the editor). `onSaved` merges the four fields into the document the page holds (a billing
+    note's into `note`) — the paper on screen shows the picture and the date at once, with no spinner and no fetch of the document
+    again; the invoice page and the receipt page also read the history again (the save added a line to it; the credit and debit
+    note pages have no history list). Tests: `accountingPaperSignaturePicker.test.tsx` (the picker and the two helpers),
+    `__tests__/helpers/ourSignatureOnPaper.tsx` (the same eight checks for each of the five papers) and
+    `__tests__/helpers/signatureOnPage.tsx` (the same page checks for each of the five pages), plus the sheet cases at the end of
+    `accountingSheetPaper.test.tsx`.
 
 ### 8h. Commission — ฟอร์ด and พี่ต่อ (ค่าคอมมิชชั่น, the owner 2026-11-25)
 Part of the accounting module (same gate: admin + two-factor, no-store). The
@@ -5106,6 +5197,7 @@ the public pages follow; `__tests__/components/MobileLayout.test.tsx` pins them:
 - **v65** adds `salespeople.signatureUrl` (`VARCHAR(1000) DEFAULT NULL`) — an `ALTER … ADD COLUMN IF NOT EXISTS`, additive only, nothing is read back or rewritten. A preview deploy of the branch never bootstraps (below), so it meets the live database WITHOUT the column until production's first cold start after the merge runs v65 — saving a salesperson or asking whether a picture is in use would fail on that preview until then.
 - **v66** adds the table `acc_retention_notices` (§8g Q7.2 — who the owner has been told about before the 6-year delete: one row per set of documents, `idsHash CHAR(64)` UNIQUE) — one `CREATE TABLE IF NOT EXISTS` with its two indexes inside, nothing existing altered, nothing written by the bootstrap. Only the nightly cron reads or writes it, and Vercel Cron runs on production alone — whose first cold start after the merge runs v66 before the next night's run (and if it ever did not, the notice would fail and be logged, with nothing else affected).
 - **v67** adds the column `acc_documents.buyerNoTaxId TINYINT(1) NOT NULL DEFAULT 0` (§8g, "Customer tax id — or the tick": the tick "ลูกค้าไม่มีเลขผู้เสียภาษี" that lets a document be issued without the customer's tax id) — an `ALTER TABLE … ADD COLUMN IF NOT EXISTS`, additive only, nothing existing altered and nothing written by the bootstrap; the column is also in the base `CREATE TABLE`. A deploy that meets a database without the column (a Vercel preview on the live database before production's first cold start) fails on it until v67 has run.
+- **v68** adds four columns to `acc_documents` — `signerId VARCHAR(255)`, `signerName VARCHAR(255)` (utf8mb4), `signatureUrl VARCHAR(1000)` and `signDate VARCHAR(10)`, all `DEFAULT NULL` (§8g, "Our side's signature and date on a paper": whose signature picture prints over OUR sign line, and the date beside it) — each an `ALTER TABLE … ADD COLUMN IF NOT EXISTS`, additive only, nothing existing altered and nothing written by the bootstrap; the four are also in the base `CREATE TABLE`. A preview deploy of the branch never bootstraps (above), so it meets the live database WITHOUT the columns until production's first cold start after the merge runs v68 — saving a signature or asking whether a picture is in use would fail on that preview until then.
 - Tables (`db.ts` is the authoritative list): `users`, `product_categories`,
   `products`, `product_specs`, `contents`, `documents`, `settings`, `quotations`,
   `used_docnos`, `contact_messages`, `revisions`, plus the CRM/sales family —

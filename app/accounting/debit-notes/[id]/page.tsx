@@ -4,7 +4,9 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import AccountingFrame from "../../AccountingFrame";
-import DebitNotePaper, { type DebitNotePaperHandle, type DebitPaperDocument } from "../DebitNotePaper";
+import DebitNotePaper, { DEBIT_NOTE_OUR_SIGN_ROLE, type DebitNotePaperHandle, type DebitPaperDocument } from "../DebitNotePaper";
+import PaperSignaturePicker from "../../PaperSignaturePicker";
+import type { PaperSignatureFields } from "../../paperSignature";
 import DocumentDeleteDialog, { type DeletionImpactView } from "../../DocumentDeleteDialog";
 import VoidDocumentDialog from "../../VoidDocumentDialog";
 import BuyerTaxIdNotice from "../../BuyerTaxIdNotice";
@@ -27,14 +29,15 @@ export default function DebitNotePage() {
 }
 
 interface Loaded {
-  document: DebitPaperDocument & {
-    id: string;
-    docType: string;
-    voidReason: string | null;
-    voidedAt: string | null;
-    /** The "no tax id" tick (v67) — absent from an older answer. */
-    buyerNoTaxId?: boolean;
-  };
+  document: DebitPaperDocument &
+    Partial<PaperSignatureFields> & {
+      id: string;
+      docType: string;
+      voidReason: string | null;
+      voidedAt: string | null;
+      /** The "no tax id" tick (v67) — absent from an older answer. */
+      buyerNoTaxId?: boolean;
+    };
   seller: SellerProfile | null;
   impact: DeletionImpactView;
   /** ผู้ขาย and the customer's usual withholding rate — what the paper prints and works its withholding from. */
@@ -158,6 +161,17 @@ function DebitNote({ id, onTitle }: { id: string; onTitle: (title: string) => vo
             </div>
           )}
           <BuyerTaxIdNotice buyerTaxId={doc.buyerTaxId} buyerNoTaxId={doc.buyerNoTaxId} />
+          {!voided && (
+            <PaperSignaturePicker
+              documentId={doc.id}
+              role={DEBIT_NOTE_OUR_SIGN_ROLE}
+              issueDate={doc.issueDate}
+              signerId={doc.signerId}
+              signerName={doc.signerName}
+              signDate={doc.signDate}
+              onSaved={(fields) => setState((prev) => (prev.status === "ok" ? { ...prev, document: { ...prev.document, ...fields } } : prev))}
+            />
+          )}
           <button type="button" onClick={print} title="ต้นฉบับ + สำเนา ในไฟล์เดียว" className="w-full px-3 py-2.5 rounded-xl bg-sky-600 text-white font-semibold hover:bg-sky-700">
             พิมพ์ / บันทึก PDF
           </button>

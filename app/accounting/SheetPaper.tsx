@@ -40,15 +40,25 @@ export interface SheetPaperRow {
 }
 
 /**
- * "ในนาม {party}" over a pair of lines — one to sign on for the role, one for the date. The optional fields are for the
- * THREE-block foot only (the quotation's, step 5.2): a paper with two blocks ignores them, so its markup is what it always was.
+ * "ในนาม {party}" over a pair of lines — one to sign on for the role, one for the date. `imageUrl` and `dateText` are read by BOTH feet
+ * (the accounting papers' two blocks give them to OURS only — the owner, 2026-12-16); `name`, `nameRow` and `dateBox` are for the
+ * THREE-block foot only (the quotation's, step 5.2): a paper with two blocks ignores those, so its markup is what it always was.
  */
 export interface SheetPaperSignature {
   party: string;
   role: string;
-  /** The signer's picture, drawn over the sign line (a Cloudinary address; the page has already checked its shape). */
+  /**
+   * The signer's picture, drawn standing on the sign line (a Cloudinary address; the page has already checked its shape). On the two-block
+   * foot it is absolutely placed in the room above the line, so nothing on the sheet moves, and only when given — an unsigned paper's markup
+   * is byte for byte what it was.
+   */
   imageUrl?: string;
-  /** The signer's name, printed as it is (no brackets) under the line, before the role. */
+  /**
+   * A date, already written (dd/mm/yyyy), drawn centred on the วันที่ line — TWO-block foot only (the three-block foot's date box stays
+   * blank: the quotation's date is written by hand). Absolutely placed like the picture; nothing given, nothing drawn.
+   */
+  dateText?: string;
+  /** The signer's name, printed as it is (no brackets) under the line, before the role. Three blocks only — no name is ever printed on a two-block foot. */
   name?: string;
   /**
    * Whether the block has a date box (a second line, "วันที่", beside the sign box). Left out = true. false: the block is ONE sign box
@@ -175,7 +185,8 @@ export interface SheetPaperProps {
   /**
    * Two blocks — [the customer's (left), ours (right)], "ในนาม …" over the role / วันที่ lines — or three in ONE row (the quotation's:
    * ผู้สั่งซื้อสินค้า, ผู้เสนอราคา, ผู้อนุมัติ), each a sign box and — unless its `dateBox` is false — a date box, with the optional
-   * picture and name of the block.
+   * picture and name of the block. The two-block foot also draws a block's `imageUrl` (on its sign line) and `dateText` (on its วันที่
+   * line) when given — the accounting papers give them to OURS (the owner, 2026-12-16), never to the customer's.
    */
   signatures: SheetPaperSignatures;
   voided: boolean;
@@ -648,8 +659,9 @@ export default function SheetPaper({
         const fonts = typeof document !== "undefined" ? document.fonts : undefined;
         // The ITEM pictures still on their way (`data-bn-picture` — the company logo is not one, so a paper with no item picture
         // prints as it always did): a row's height is its picture's once it has loaded, so measuring before that is measuring wrong.
-        // The SIGNATURE pictures (`data-bn-signature`, the quotation's foot) are waited for too — they change no row, but a picture
-        // still on its way would print as a gap over the line. They are not in the measuring copy, so they never feed the measuring.
+        // The SIGNATURE pictures (`data-bn-signature` — the quotation's foot, and OUR block on the accounting papers) are waited for too —
+        // they change no row, but a picture still on its way would print as a gap over the line. They are not in the measuring copy, so they
+        // never feed the measuring.
         const loading = [...(rootRef.current?.querySelectorAll<HTMLImageElement>("img[data-bn-picture], img[data-bn-signature]") ?? [])].filter(
           (img) => !img.complete,
         );
@@ -825,8 +837,8 @@ function Sheet({
           </div>
         ) : (
           <div data-testid={`${idPrefix}-signatures`} className="bn-sign">
-            <Signature party={signatures[0].party} role={signatures[0].role} />
-            <Signature party={signatures[1].party} role={signatures[1].role} ours />
+            <Signature party={signatures[0].party} role={signatures[0].role} imageUrl={signatures[0].imageUrl} dateText={signatures[0].dateText} />
+            <Signature party={signatures[1].party} role={signatures[1].role} imageUrl={signatures[1].imageUrl} dateText={signatures[1].dateText} ours />
           </div>
         )
       )}
@@ -1246,17 +1258,30 @@ function SignatureBlock({ signature, jump }: { signature: SheetPaperSignature; j
  * "ในนาม …" over a pair of lines — one to sign on for the role, one for the
  * date — as the sample has it. The customer's side is flush left, ours flush
  * right (`ours`).
+ *
+ * The accounting papers may stand a signature PICTURE on the sign line and write a DATE on the วันที่ line (the owner, 2026-12-16): each
+ * is a holder that is the box's first child, taken out of the flow (`position: absolute; bottom: 100%` — its bottom edge is the line) in
+ * the room the pair already has above its lines (75.3 px), and the box that holds one wears `bn-sig-signed` (`position: relative`, the
+ * holder's anchor). Nothing else on the sheet moves. With neither given the markup is exactly what it always was — no class, no element.
+ * The picture is `data-bn-signature`, so `prepareForPrint` waits for it; no name is ever drawn.
  */
-function Signature({ party, role, ours = false }: { party: string; role: string; ours?: boolean }) {
+function Signature({ party, role, ours = false, imageUrl, dateText }: { party: string; role: string; ours?: boolean; imageUrl?: string; dateText?: string }) {
   return (
     <div className={ours ? "bn-sig-right ml-auto" : undefined}>
       <p>{party}</p>
       <div className="bn-sig-pair">
-        <div className="bn-sig-box">
+        <div className={imageUrl ? "bn-sig-box bn-sig-signed" : "bn-sig-box"}>
+          {imageUrl && (
+            <div className="bn-sig-over">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={cloudinaryResized(imageUrl, 480) ?? imageUrl} alt="ลายเซ็น" data-bn-signature="" />
+            </div>
+          )}
           <div className="bn-sig-line" />
           <p>{role}</p>
         </div>
-        <div className="bn-sig-box">
+        <div className={dateText ? "bn-sig-box bn-sig-signed" : "bn-sig-box"}>
+          {dateText && <div className="bn-sig-when">{dateText}</div>}
           <div className="bn-sig-line" />
           <p>วันที่</p>
         </div>

@@ -26,6 +26,7 @@ import NewInvoicePage from "@/app/accounting/invoices/new/page";
 import InvoiceDocumentPage from "@/app/accounting/invoices/[id]/page";
 import RecordExternalInvoicePage from "@/app/accounting/invoices/record-external/page";
 import NewSalesOrderPage from "@/app/accounting/sales-orders/new/page";
+import { describeSignatureOnPage } from "../helpers/signatureOnPage";
 
 const SELLER = { name: "บริษัท โปรฟิน แล็บ จำกัด", address: "93 นนทบุรี", taxId: "0107537000114", branchCode: "00000", phone: "", email: "" };
 const SETTINGS = { seller: SELLER, sellerVersionId: "v1", vatRate: 7, creditDays: 30, bankAccounts: [] };
@@ -1071,7 +1072,9 @@ describe("an issued invoice — the customer's tax id (v67): a warning near the 
     expect(warning.className).toContain("border-amber-200");
     expect(warning.className).toContain("bg-amber-50");
     expect(warning.className).toContain("text-xs");
-    expect(warning.nextElementSibling).toBe(printButton());
+    // The signature picker (2026-12-16) sits between the notice and the button: notice → picker → print button.
+    expect(warning.nextElementSibling).toBe(screen.getByTestId("paper-signature-picker"));
+    expect(screen.getByTestId("paper-signature-picker").nextElementSibling).toBe(printButton());
     expect(screen.getByRole("complementary", { name: "รายละเอียดเอกสาร" }).contains(warning)).toBe(true);
     expect(screen.queryByTestId("buyer-no-tax-id-note")).toBeNull();
     fireEvent.click(printButton());
@@ -1385,5 +1388,76 @@ describe("the invoice list — ออกใบวางบิลแล้ว / �
     fireEvent.click(screen.getByRole("tab", { name: "ยังไม่ได้ออกใบวางบิล 2" }));
     expect(table().getAllByRole("row")).toHaveLength(3);
     expect(table().queryByText("INV2026110003")).toBeNull();
+  });
+});
+
+// ── Our side's signature picture and date (the owner, 2026-12-16) ──
+describeSignatureOnPage({
+  name: "an issued invoice",
+  prefix: "invoice",
+  role: "ผู้อนุมัติ",
+  issueDate: "2026-11-06",
+  issueDateText: "06/11/2026",
+  docPath: "/api/accounting/documents/d3",
+  answer: (change) => ({ document: { ...ISSUED_DOC, ...change }, seller: SELLER, impact: IMPACT }),
+  voided: { status: "void", voidReason: "ออกผิด" },
+  use: (fn) => {
+    override = fn;
+  },
+  calls: (path, method) => calls(path, method),
+  open: async () => {
+    params = { id: "d3" };
+    render(<InvoiceDocumentPage />);
+    await screen.findByRole("button", { name: "พิมพ์ / บันทึก PDF" });
+  },
+});
+
+describe("an issued invoice — the signature picker is for what can be printed here", () => {
+  const PIC = "https://res.cloudinary.com/demo/image/upload/v1/samples/mycom/signatures/somchai.png";
+  beforeEach(() => {
+    params = { id: "d3" };
+  });
+
+  it("an invoice issued elsewhere has no print button, so no picker (its paper is only looked at)", async () => {
+    override = (path, init) =>
+      path === "/api/accounting/documents/d3" && !init?.method ? json({ document: { ...ISSUED_DOC, source: "external", externalNote: "แฟ้มใบกำกับ 2569 ตู้ 2" }, seller: SELLER, impact: IMPACT }) : undefined;
+    render(<InvoiceDocumentPage />);
+    await screen.findByTestId("external-banner");
+    expect(screen.queryByRole("button", { name: "พิมพ์ / บันทึก PDF" })).toBeNull();
+    expect(screen.queryByTestId("paper-signature-picker")).toBeNull();
+  });
+
+  it("a draft is in the editor — no print button, no picker", async () => {
+    override = (path, init) =>
+      path === "/api/accounting/documents/d3" && !init?.method
+        ? json({ document: { ...ISSUED_DOC, status: "draft", docNo: null, issuedAt: null, issuedBy: null }, seller: SELLER, impact: IMPACT })
+        : undefined;
+    render(<InvoiceDocumentPage />);
+    // The editor is up (its date field is "วันที่ออกเอกสาร") — it has no print button and no picker.
+    await screen.findByText("วันที่ออกเอกสาร", { exact: false });
+    expect(screen.queryByRole("button", { name: "พิมพ์ / บันทึก PDF" })).toBeNull();
+    expect(screen.queryByTestId("paper-signature-picker")).toBeNull();
+  });
+
+  it("a save is a line in the document's history — the list is read again, as it is after every other change there", async () => {
+    let history = 0;
+    override = (path, init) => {
+      if (path === "/api/accounting/documents/d3" && !init?.method) return json({ document: ISSUED_DOC, seller: SELLER, impact: IMPACT });
+      if (path === "/api/accounting/audit") {
+        history += 1;
+        return json([]);
+      }
+      if (path === "/api/salespeople") return json([{ id: "s1", name: "สมชาย ใจดี", signatureUrl: PIC }]);
+      if (path === "/api/accounting/documents/d3/signature" && init?.method === "PATCH") return json({ ...ISSUED_DOC, signerId: "s1", signerName: "สมชาย ใจดี", signatureUrl: PIC, signDate: null });
+      return undefined;
+    };
+    render(<InvoiceDocumentPage />);
+    await screen.findByRole("button", { name: "พิมพ์ / บันทึก PDF" });
+    await waitFor(() => expect(screen.getByTestId("paper-signature-picker")).toHaveAttribute("data-list", "ready"));
+    await waitFor(() => expect(history).toBeGreaterThan(0));
+    const before = history;
+    fireEvent.click(document.getElementById("paper-signer")!);
+    fireEvent.click(within(document.querySelector("[data-dropdown-panel]") as HTMLElement).getByText("สมชาย ใจดี"));
+    await waitFor(() => expect(history).toBeGreaterThan(before));
   });
 });

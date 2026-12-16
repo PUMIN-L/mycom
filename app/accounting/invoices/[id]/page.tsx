@@ -8,7 +8,9 @@ import AccountingFrame from "../../AccountingFrame";
 import StatusBadge from "../../StatusBadge";
 import DocumentDeleteDialog, { type DeletionImpactView } from "../../DocumentDeleteDialog";
 import InvoiceEditor, { type EditorDocument } from "../InvoiceEditor";
-import InvoicePaper, { type InvoicePaperHandle, type PaperDocument } from "../InvoicePaper";
+import InvoicePaper, { INVOICE_OUR_SIGN_ROLE, type InvoicePaperHandle, type PaperDocument } from "../InvoicePaper";
+import PaperSignaturePicker from "../../PaperSignaturePicker";
+import type { PaperSignatureFields } from "../../paperSignature";
 import Spinner from "../../../components/Spinner";
 import { errorMessageOf } from "../../../lib/apiErrorMessage";
 import { bangkokDateString, formatDisplayDate, formatDisplayDateTime, isValidDateString, toLocalDateString } from "../../../lib/dateFormat";
@@ -30,7 +32,8 @@ import RefundDialog from "../../payments/RefundDialog";
 import { owedSatang } from "../../../lib/accounting/creditRules";
 
 type LoadedDocument = EditorDocument &
-  PaperDocument & {
+  PaperDocument &
+  Partial<PaperSignatureFields> & {
     docType: string;
     paidSatang: number;
     /** What its issued credit notes took off it (step 8). */
@@ -190,6 +193,7 @@ function InvoiceDocument({ id, onTitle }: { id: string; onTitle: (title: string)
         bankAccounts={accSettings.bankAccounts}
         onDelete={() => setDeleting(true)}
         onChanged={() => setReload((n) => n + 1)}
+        onSignatureSaved={(fields) => setState((prev) => (prev.status === "ok" ? { ...prev, document: { ...prev.document, ...fields } } : prev))}
       />
       {deleteDialog}
     </>
@@ -380,6 +384,7 @@ function IssuedView({
   bankAccounts,
   onDelete,
   onChanged,
+  onSignatureSaved,
 }: {
   doc: LoadedDocument;
   seller: SellerProfile | null;
@@ -393,6 +398,8 @@ function IssuedView({
   onDelete: () => void;
   /** Something changed it (a payment, a corrected number): fetch it again. */
   onChanged: () => void;
+  /** Our side's signature picture or date was saved (step 2 of 2, 2026-12-16): the page holds the new fields — no fetch again. */
+  onSignatureSaved: (fields: PaperSignatureFields) => void;
 }) {
   const external = doc.source === "external";
   // The customer's PO number is on this page only — never on the paper (the owner, 2026-12-10).
@@ -562,6 +569,21 @@ function IssuedView({
           ) : (
             <>
               <BuyerTaxIdNotice buyerTaxId={doc.buyerTaxId} buyerNoTaxId={doc.buyerNoTaxId} />
+              {doc.status !== "void" && (
+                <PaperSignaturePicker
+                  documentId={doc.id}
+                  role={INVOICE_OUR_SIGN_ROLE}
+                  issueDate={doc.issueDate}
+                  signerId={doc.signerId}
+                  signerName={doc.signerName}
+                  signDate={doc.signDate}
+                  onSaved={(fields) => {
+                    onSignatureSaved(fields);
+                    // The history gained a line (who signs, the date beside it).
+                    setAuditKey((n) => n + 1);
+                  }}
+                />
+              )}
               <button type="button" onClick={print} title="ต้นฉบับ + สำเนา ในไฟล์เดียว" className="w-full px-3 py-2.5 rounded-xl bg-sky-600 text-white font-semibold hover:bg-sky-700">
                 พิมพ์ / บันทึก PDF
               </button>

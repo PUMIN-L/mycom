@@ -26,6 +26,7 @@ import BillingNoteListPage from "@/app/accounting/billing-notes/page";
 import NewBillingNotePage from "@/app/accounting/billing-notes/new/page";
 import BillingNotePage from "@/app/accounting/billing-notes/[id]/page";
 import ReceiptDocumentPage from "@/app/accounting/receipts/[id]/page";
+import { describeSignatureOnPage } from "../helpers/signatureOnPage";
 
 const SELLER = { name: "บริษัท โปรฟิน แล็บ จำกัด", address: "93 นนทบุรี", taxId: "0107537000114", branchCode: "00000", phone: "", email: "" };
 const SETTINGS = { seller: SELLER, sellerVersionId: "v1", vatRate: 7, creditDays: 30, bankAccounts: [] };
@@ -519,7 +520,9 @@ describe("one billing note", () => {
       expect(warning).toHaveTextContent(WARNING);
       expect(warning.className).toContain("border-amber-200");
       expect(warning.className).toContain("bg-amber-50");
-      expect(warning.nextElementSibling).toBe(printButton());
+      // The signature picker (2026-12-16) sits between the notice and the button: notice → picker → print button.
+      expect(warning.nextElementSibling).toBe(screen.getByTestId("paper-signature-picker"));
+      expect(screen.getByTestId("paper-signature-picker").nextElementSibling).toBe(printButton());
       expect(screen.getByRole("complementary", { name: "การทำรายการกับใบวางบิล" }).contains(warning)).toBe(true);
       expect(screen.queryByTestId("buyer-no-tax-id-note")).toBeNull();
       fireEvent.click(printButton());
@@ -705,4 +708,26 @@ describe("a billing note's payment, on one of its invoices", () => {
     fireEvent.click(screen.getByRole("button", { name: "ยกเลิกรายการ" }));
     expect(await screen.findByText(/ทุกใบแจ้งหนี้ที่รับชำระครั้งนี้ และใบเสร็จรวม จะถูกยกเลิกด้วยกัน/)).toBeInTheDocument();
   });
+});
+
+// ── Our side's signature picture and date (the owner, 2026-12-16) ──
+describeSignatureOnPage({
+  name: "one billing note",
+  prefix: "billing",
+  role: "ผู้วางบิล",
+  issueDate: "2026-11-19",
+  issueDateText: "19/11/2026",
+  docPath: "/api/accounting/billing-notes/bn1",
+  patchPath: "/api/accounting/documents/bn1/signature",
+  answer: (change) => ({ ...NOTE, note: { ...NOTE.note, ...change } }),
+  voided: { status: "void", voidReason: "ผิด" },
+  use: (fn) => {
+    override = fn;
+  },
+  calls: (path, method) => calls(path, method),
+  open: async () => {
+    params = { id: "bn1" };
+    render(<BillingNotePage />);
+    await screen.findByRole("button", { name: "พิมพ์ / บันทึก PDF" });
+  },
 });

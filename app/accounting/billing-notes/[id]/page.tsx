@@ -4,7 +4,9 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import AccountingFrame from "../../AccountingFrame";
-import BillingNotePaper, { type BillingPaperHandle } from "../BillingNotePaper";
+import BillingNotePaper, { BILLING_OUR_SIGN_ROLE, type BillingPaperHandle } from "../BillingNotePaper";
+import PaperSignaturePicker from "../../PaperSignaturePicker";
+import type { PaperSignatureFields } from "../../paperSignature";
 import DocumentDeleteDialog, { type DeletionImpactView } from "../../DocumentDeleteDialog";
 import PaymentDialog from "../../payments/PaymentDialog";
 import { Cert50Dialog, VoidPaymentDialog, type PaymentView } from "../../payments/PaymentsPanel";
@@ -74,7 +76,7 @@ interface Loaded {
     totalSatang: number;
     note: string;
     voidReason: string | null;
-  };
+  } & Partial<PaperSignatureFields>;
   /** ผู้ขาย on the paper — "" when the note has none. */
   salespersonName: string;
   /** "items": a note of typed items — a statement (แจ้งยอด), no invoices, nothing to pay. Absent (an older answer): "invoices". */
@@ -371,6 +373,17 @@ function BillingNote({ id, onTitle }: { id: string; onTitle: (title: string) => 
             </button>
           )}
           <BuyerTaxIdNotice buyerTaxId={n.buyerTaxId} buyerNoTaxId={n.buyerNoTaxId} />
+          {!cancelled && (
+            <PaperSignaturePicker
+              documentId={n.id}
+              role={BILLING_OUR_SIGN_ROLE}
+              issueDate={n.issueDate}
+              signerId={n.signerId}
+              signerName={n.signerName}
+              signDate={n.signDate}
+              onSaved={(fields) => setState((prev) => (prev.status === "ok" ? { ...prev, note: { ...prev.note, ...fields } } : prev))}
+            />
+          )}
           <button type="button" onClick={print} title="ต้นฉบับ + สำเนา ในไฟล์เดียว" className="w-full px-3 py-2.5 rounded-xl bg-sky-600 text-white font-semibold hover:bg-sky-700">
             พิมพ์ / บันทึก PDF
           </button>

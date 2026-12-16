@@ -7,7 +7,9 @@ import AccountingFrame from "../../AccountingFrame";
 import StatusBadge from "../../StatusBadge";
 import DocumentDeleteDialog, { type DeletionImpactView } from "../../DocumentDeleteDialog";
 import BuyerTaxIdNotice from "../../BuyerTaxIdNotice";
-import ReceiptPaper, { type ReceiptPaperBilling, type ReceiptPaperDocument, type ReceiptPaperHandle } from "../ReceiptPaper";
+import ReceiptPaper, { RECEIPT_OUR_SIGN_ROLE, type ReceiptPaperBilling, type ReceiptPaperDocument, type ReceiptPaperHandle } from "../ReceiptPaper";
+import PaperSignaturePicker from "../../PaperSignaturePicker";
+import type { PaperSignatureFields } from "../../paperSignature";
 import { usePrintFileTitle } from "../../usePrintFileTitle";
 import { VoidPaymentDialog, type PaymentView } from "../../payments/PaymentsPanel";
 import Spinner from "../../../components/Spinner";
@@ -20,14 +22,15 @@ import type { ReceiptPaysRef } from "../../../lib/accounting/receiptPaperTotals"
 import type { AuditEntry, SellerProfile } from "../../../lib/accounting/types";
 
 interface LoadedReceipt {
-  document: ReceiptPaperDocument & {
-    id: string;
-    docType: string;
-    relatedDocId: string | null;
-    voidReason: string | null;
-    /** The "no tax id" tick (v67) — absent from an older answer. */
-    buyerNoTaxId?: boolean;
-  };
+  document: ReceiptPaperDocument &
+    Partial<PaperSignatureFields> & {
+      id: string;
+      docType: string;
+      relatedDocId: string | null;
+      voidReason: string | null;
+      /** The "no tax id" tick (v67) — absent from an older answer. */
+      buyerNoTaxId?: boolean;
+    };
   seller: SellerProfile | null;
   impact: DeletionImpactView;
   receipt?: {
@@ -100,6 +103,19 @@ function ReceiptDocument({ id, onTitle }: { id: string; onTitle: (title: string)
       cancelled = true;
     };
   }, [id, reload, onTitle, router]);
+
+  // Our side's signature or date was saved: the page holds the new fields (no fetch of the document again), and the history gained a line.
+  const afterSignatureSaved = (fields: PaperSignatureFields) => {
+    setState((prev) => (prev.status === "ok" ? { ...prev, document: { ...prev.document, ...fields } } : prev));
+    void (async () => {
+      try {
+        const res = await fetch(`/api/accounting/audit?documentId=${encodeURIComponent(id)}`, { cache: "no-store" });
+        if (res.ok) setAudit(await res.json());
+      } catch {
+        // The history as it was stays.
+      }
+    })();
+  };
 
   if (state.status === "loading") {
     return (
@@ -197,6 +213,17 @@ function ReceiptDocument({ id, onTitle }: { id: string; onTitle: (title: string)
           ) : null}
           <div className="space-y-2 pt-1">
             <BuyerTaxIdNotice buyerTaxId={doc.buyerTaxId} buyerNoTaxId={doc.buyerNoTaxId} />
+            {!voided && (
+              <PaperSignaturePicker
+                documentId={doc.id}
+                role={RECEIPT_OUR_SIGN_ROLE}
+                issueDate={doc.issueDate}
+                signerId={doc.signerId}
+                signerName={doc.signerName}
+                signDate={doc.signDate}
+                onSaved={afterSignatureSaved}
+              />
+            )}
             <button type="button" onClick={print} title="ต้นฉบับ + สำเนา ในไฟล์เดียว" className="w-full px-3 py-2.5 rounded-xl bg-sky-600 text-white font-semibold hover:bg-sky-700">
               พิมพ์ / บันทึก PDF
             </button>

@@ -1027,7 +1027,9 @@ describe("one note of typed items", () => {
       path === NOTE_PATH && (init?.method ?? "GET") === "GET" ? json({ ...DETAIL, note: { ...NOTE, buyerTaxId: "", buyerNoTaxId: false } }) : undefined;
     await loaded();
     const warning = screen.getByTestId("no-buyer-tax-id-warning");
-    expect(warning.nextElementSibling).toBe(screen.getByRole("button", { name: "พิมพ์ / บันทึก PDF" }));
+    // The signature picker (2026-12-16) sits between the notice and the button: notice → picker → print button.
+    expect(warning.nextElementSibling).toBe(screen.getByTestId("paper-signature-picker"));
+    expect(screen.getByTestId("paper-signature-picker").nextElementSibling).toBe(screen.getByRole("button", { name: "พิมพ์ / บันทึก PDF" }));
     expect(screen.queryByTestId("buyer-no-tax-id-note")).not.toBeInTheDocument();
   });
 

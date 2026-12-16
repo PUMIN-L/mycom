@@ -28,6 +28,7 @@ import ReceiptListPage from "@/app/accounting/receipts/page";
 import ReceivablesPage from "@/app/accounting/receivables/page";
 import PaymentDialog from "@/app/accounting/payments/PaymentDialog";
 import { bangkokDateString } from "@/app/lib/dateFormat";
+import { describeSignatureOnPage } from "../helpers/signatureOnPage";
 
 const SELLER = { name: "บริษัท โปรฟิน แล็บ จำกัด", address: "93 นนทบุรี", taxId: "0107537000114", branchCode: "00000", phone: "", email: "" };
 const BANK = { id: "b1", bankName: "กสิกรไทย", accountNo: "123-4-56789-0", accountName: "บจก. โปรฟิน แล็บ", isActive: true, sortOrder: 0 };
@@ -479,7 +480,9 @@ describe("the receipt's page", () => {
       expect(warning).toHaveTextContent(WARNING);
       expect(warning.className).toContain("border-amber-200");
       expect(warning.className).toContain("bg-amber-50");
-      expect(warning.nextElementSibling).toBe(button);
+      // The signature picker (2026-12-16) sits between the notice and the button: notice → picker → print button.
+      expect(warning.nextElementSibling).toBe(screen.getByTestId("paper-signature-picker"));
+      expect(screen.getByTestId("paper-signature-picker").nextElementSibling).toBe(button);
       expect(aside().contains(warning)).toBe(true);
       expect(screen.queryByTestId("buyer-no-tax-id-note")).toBeNull();
       fireEvent.click(button);
@@ -512,6 +515,26 @@ describe("the receipt's page", () => {
       await printButton();
       expect(screen.getByTestId("no-buyer-tax-id-warning")).toBeInTheDocument();
     });
+  });
+
+  // Our side's signature picture and date (the owner, 2026-12-16).
+  describeSignatureOnPage({
+    name: "the receipt's page",
+    prefix: "receipt",
+    role: "ผู้รับเงิน",
+    issueDate: "2026-11-18",
+    issueDateText: "18/11/2026",
+    docPath: "/api/accounting/documents/re1",
+    answer: (change) => ({ ...answer, document: { ...RECEIPT, ...change } }),
+    voided: { status: "void", voidReason: "บันทึกยอดผิด" },
+    use: (fn) => {
+      override = fn;
+    },
+    calls: (path, method) => calls(path, method),
+    open: async () => {
+      render(<ReceiptDocumentPage />);
+      await screen.findByRole("button", { name: "พิมพ์ / บันทึก PDF" });
+    },
   });
 
   // Printing: ONE button, both copies in one file, named {us}_{RE no.}_{customer}_{ชื่องาน}; and a switch that blanks the payment row.

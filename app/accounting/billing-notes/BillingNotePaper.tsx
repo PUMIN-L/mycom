@@ -7,6 +7,10 @@ import { billingPaperFigures, type PaperInvoiceIn } from "../../lib/accounting/b
 import type { SellerProfile } from "../../lib/accounting/types";
 import SheetPaper, { type SheetPaperHandle } from "../SheetPaper";
 import { BILLING_PURPLE } from "./billingPaperStyle";
+import { ourSignatureOf } from "../paperSignature";
+
+/** The role printed under OUR sign line — the page's picker names it ("ลายเซ็นช่อง …"), so the paper and the picker read one constant. */
+export const BILLING_OUR_SIGN_ROLE = "ผู้วางบิล";
 
 export interface BillingPaperDocument {
   docNo: string | null;
@@ -22,6 +26,9 @@ export interface BillingPaperDocument {
   note: string;
   /** ผู้ขาย — the note's salesperson; "" when none. */
   salespersonName: string;
+  /** OUR side's signature picture (a Cloudinary signatures-folder address) and the day beside it (yyyy-mm-dd) — both optional; the paper draws each only when valid (`ourSignatureOf`). */
+  signatureUrl?: string | null;
+  signDate?: string | null;
 }
 
 export type BillingPaperInvoice = PaperInvoiceIn;
@@ -70,7 +77,7 @@ export default function BillingNotePaper({
       note={doc.note}
       signatures={[
         { party: `ในนาม ${doc.buyerName || "—"}`, role: "ผู้รับวางบิล" },
-        { party: `ในนาม ${seller.name || "—"}`, role: "ผู้วางบิล" },
+        { party: `ในนาม ${seller.name || "—"}`, role: BILLING_OUR_SIGN_ROLE, ...ourSignatureOf(doc) },
       ]}
       voided={doc.status === "void"}
       ref={ref}

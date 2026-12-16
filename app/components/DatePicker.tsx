@@ -11,6 +11,12 @@ interface DatePickerProps {
   isClearable?: boolean;
   /** Put on the text input, so a <label htmlFor> can name this field. */
   id?: string;
+  /**
+   * Optional, passed straight to react-datepicker: called when the calendar closes (a click on a day, Tab, Enter, Escape, a click outside).
+   * react-datepicker calls `onChange` on EVERY typed prefix that parses (2026-12-1 is already a day), so a caller that must not act on
+   * each keystroke keeps a draft in `onChange` and acts here.
+   */
+  onCalendarClose?: () => void;
 }
 
 const months = [
@@ -135,12 +141,13 @@ function CustomHeader({
   );
 }
 
-export default function DatePicker({ selected, onChange, className, placeholderText, isClearable, id }: DatePickerProps) {
+export default function DatePicker({ selected, onChange, className, placeholderText, isClearable, id, onCalendarClose }: DatePickerProps) {
   return (
     <ReactDatePicker
       id={id}
       selected={selected}
       onChange={onChange}
+      onCalendarClose={onCalendarClose}
       dateFormat="yyyy-MM-dd"
       // text-gray-900 and the explicit placeholder colour are NOT decoration:
       // the input background is always light, but the text colour used to be

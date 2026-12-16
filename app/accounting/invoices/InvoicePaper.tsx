@@ -10,6 +10,10 @@ import { serviceBaseSatang } from "../../lib/accounting/paymentRules";
 import type { SellerProfile } from "../../lib/accounting/types";
 import SheetPaper, { type SheetPaperHandle, type SheetPaperRow } from "../SheetPaper";
 import { INVOICE_BLUE } from "../billing-notes/billingPaperStyle";
+import { ourSignatureOf } from "../paperSignature";
+
+/** The role printed under OUR sign line — the page's picker names it ("ลายเซ็นช่อง …"), so the paper and the picker read one constant. */
+export const INVOICE_OUR_SIGN_ROLE = "ผู้อนุมัติ";
 
 /** What the paper prints — an issued document, or a draft being edited. */
 export interface PaperDocument {
@@ -35,6 +39,9 @@ export interface PaperDocument {
   totalSatang: number;
   /** ผู้ขาย — the salesperson's name; absent / "" prints —. (The document holds only an id: the page brings the name.) */
   salespersonName?: string;
+  /** OUR side's signature picture (a Cloudinary signatures-folder address) and the day beside it (yyyy-mm-dd) — both optional; the paper draws each only when valid (`ourSignatureOf`). */
+  signatureUrl?: string | null;
+  signDate?: string | null;
   lines: (DocLineInput & { amountSatang: number })[];
 }
 
@@ -130,7 +137,7 @@ export default function InvoicePaper({
       note={doc.note}
       signatures={[
         { party: `ในนาม ${doc.buyerName || "—"}`, role: "ผู้รับสินค้า / บริการ" },
-        { party: `ในนาม ${seller.name || "—"}`, role: "ผู้อนุมัติ" },
+        { party: `ในนาม ${seller.name || "—"}`, role: INVOICE_OUR_SIGN_ROLE, ...ourSignatureOf(doc) },
       ]}
       voided={voided}
       draft={draft}
