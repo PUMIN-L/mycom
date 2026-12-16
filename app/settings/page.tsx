@@ -709,6 +709,18 @@ export default function SettingsPage() {
         </div>
         <p className="text-gray-600 mb-8">การตั้งค่านี้เห็นได้เฉพาะผู้ดูแลระบบที่ login แล้วเท่านั้น</p>
 
+        {/* The library of quotation logos has a page of its own (the owner, 2026-12-16). */}
+        <Link
+          href="/settings/quotation-logo"
+          className="mb-6 flex items-center justify-between gap-4 rounded-lg bg-white p-5 shadow transition hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400"
+        >
+          <div>
+            <h2 className="text-lg font-bold text-gray-900">โลโก้ใบเสนอราคา</h2>
+            <p className="mt-1 text-sm text-gray-600">อัปโหลดโลโก้ เลือกโลโก้ค่าเริ่มต้นของใบเสนอราคาใหม่</p>
+          </div>
+          <span aria-hidden="true" className="text-2xl text-orange-500">→</span>
+        </Link>
+
         <form onSubmit={handleRequestOtp} className="bg-white rounded-lg shadow p-6 space-y-4 relative z-10">
           <div>
             <label className="block text-sm font-semibold mb-2 text-gray-700">

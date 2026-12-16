@@ -10,6 +10,8 @@ import {
   BUILTIN_LOGO_ID,
   BUILTIN_LOGO_NAME,
   BUILTIN_LOGO_URL,
+  LOGO_PRINT_HEIGHT_PX,
+  LOGO_PRINT_MAX_WIDTH_PX,
   MAX_LOGO_NAME_LENGTH,
   MAX_QUOTATION_LOGOS,
   QUOTATION_LOGOS_SETTING,
@@ -42,6 +44,11 @@ describe("the constants", () => {
 
   it("the library lives in the settings row named quotation_logos", () => {
     expect(QUOTATION_LOGOS_SETTING).toBe("quotation_logos");
+  });
+
+  it("a logo prints 59.1 px high and at most 280 px wide (the settings page preview and the quotation paper share the numbers)", () => {
+    expect(LOGO_PRINT_HEIGHT_PX).toBe(59.1);
+    expect(LOGO_PRINT_MAX_WIDTH_PX).toBe(280);
   });
 });
 

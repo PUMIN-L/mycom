@@ -105,6 +105,8 @@ app/
 │                        the right; pure logic (product list/search/tabs/
 │                        highlight/copy name/checks) in specHelpers.ts.
 ├── settings/            Admin settings (change contact-email recipient).
+│   └── quotation-logo/  The quotation logo library page (upload, default, rename,
+│                        delete, paper preview) — see "The quotation logo library".
 ├── assets/ stock/       Asset register + stock (admin, phone-friendly) — §8d.
 ├── login/               Admin login page.
 └── showcase/            Public content browsing + admin in-place editing.
@@ -874,8 +876,8 @@ protected from deletion by the same JSON search; they are never in
 `uploadedImages`.
 
 **The quotation logo library** (the owner, 2026-12-16) — the logo a quotation prints
-above our company's name; server side first (the settings page and the paper come
-later). The BUILT-IN PROFINLAB logo (`/images/profinlab-logo-wordmark.png`, id
+above our company's name; the server side and the settings page are built (the paper
+and the quotation's picker come later). The BUILT-IN PROFINLAB logo (`/images/profinlab-logo-wordmark.png`, id
 `"builtin"`) is always in the library, cannot be renamed or deleted and is **never
 stored**; uploaded logos go to `LOGO_FOLDER` = `samples/mycom/logos` (a child of
 `UPLOAD_FOLDER`, so the orphan scan lists it). `uploadFolderFor("logo")` →
@@ -915,6 +917,37 @@ library, and `listImageReferences` lists each uploaded logo — kind `"quotation
 href `/settings/quotation-logo`. Tests: `quotationLogo`, `quotationLogoStore`,
 `quotationLogos` (routes), plus `uploadLimits`, `upload`, `uploadSign`, `quotations`,
 `imageUsageHelper`, `imageReferences`, `missingImages`.
+
+**The logo settings page** — `/settings/quotation-logo` (`app/settings/quotation-logo/`,
+behind the login proxy's `/settings/:path*`; a link card on `/settings` opens it).
+`page.tsx` only renders `QuotationLogoSettings.tsx`; the cards and helpers sit beside
+it (`LogoCard`, `LogoUploadCard`, `LogoPaperPreview`, `FromQuotationNote`,
+`logoClient.ts` = the four routes from the browser, `logoUpload.ts` = the accepted
+files, the logo's name and the trip of one file). It lists the library (built-in
+first, an orange ring and a "ค่าเริ่มต้น" badge on the default), sets the default,
+renames and deletes (each call answers the whole library; the newest answer wins, so
+a slow one cannot bring a deleted card back), and has an upload card (a drop zone and
+a file button; at 20 uploaded logos it is disabled). **SVG is accepted but never
+reaches the server:** `lib/svgToPng.ts` (`isSvgFile`, `svgRasterSize`, `svgFileToPng`)
+draws the SVG as an `<img>` on a transparent canvas — 600 px high, at most 3000 px
+wide, at most 5 MB in — in the BROWSER (an SVG with no `xmlns` on its root, or
+`xlink:` without `xmlns:xlink`, gets them added to the TEXT first —
+`withSvgNamespaces` — never with `setAttribute` after parsing, which would leave the
+children in no namespace) and the page uploads the PNG that comes out
+(`purpose: "logo"`, `uploadFormData`); the server's own `ALLOWED_IMAGE_TYPES` stays
+without `image/svg+xml` on purpose (an SVG file can carry scripts). The upload's
+answer must pass `isLogoUrl` before `POST /api/settings/quotation-logos`, and the new
+logo is named after the original file without its extension, not made the default.
+**`?from=quotation`** (the quotation's "แก้ไขโลโก้" opens this page in a NEW tab, so
+the quotation's unsaved work is never lost) shows a blue note; `FromQuotationNote`
+reads `useSearchParams` inside its own `<Suspense>` so the rest of the page is not
+held up. The paper preview ("ตัวอย่างบนใบเสนอราคา") draws the previewed logo in the
+paper's font (the aside is `lg:w-96`: 342 px inside the sheet's border and padding,
+room for the widest 280 px logo) with `LOGO_PRINT_HEIGHT_PX` = 59.1 and
+`LOGO_PRINT_MAX_WIDTH_PX` = 280 (`lib/quotationLogo.ts`) — **the quotation paper's CSS (`.bn-logo-above`,
+`accounting/billing-notes/billingPaperStyle.ts`) must use the same two numbers**, or the
+preview lies. Tests: `svgToPng`, `quotationLogoSettingsPage`,
+`settingsQuotationLogoLink`, plus the print numbers in `quotationLogo`.
 
 **Image-deletion safety invariant:** deleting a quotation must never destroy a
 Cloudinary image still referenced by a product or content block. `quotationStore`

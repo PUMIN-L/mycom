@@ -37,6 +37,16 @@ export const MAX_QUOTATION_LOGOS = 20;
 /** The longest name a logo may have, in characters. */
 export const MAX_LOGO_NAME_LENGTH = 100;
 
+/**
+ * How big the quotation paper prints the logo: 59.1 px high (as wide as it needs,
+ * the picture's own shape) and at most 280 px wide, kept at the left. The settings
+ * page's paper preview (settings/quotation-logo) draws it with these numbers, and
+ * the quotation paper's CSS MUST use the same two numbers, or the preview lies —
+ * change them here and there together.
+ */
+export const LOGO_PRINT_HEIGHT_PX = 59.1;
+export const LOGO_PRINT_MAX_WIDTH_PX = 280;
+
 /** An uploaded logo, as stored. */
 export interface QuotationLogo {
   id: string;
