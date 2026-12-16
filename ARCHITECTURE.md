@@ -820,6 +820,33 @@ required; the signature fixes the folder, the allowed formats and — for a PDF'
 raw copy — the public id). Same answer shape either way: `{ url }`, or
 `{ url, coverUrl }` for a PDF.
 
+**One size limit: Cloudinary's.** `CLOUDINARY_MAX_FILE_BYTES` (10 MB,
+[`lib/uploadLimits.ts`](./app/lib/uploadLimits.ts)) is the per-file limit of the
+account's Cloudinary plan — image and raw uploads alike, and a PDF is uploaded
+twice (an image copy for the cover, a raw copy to download), so a PDF over it is
+refused twice (`400 "File size too large…"`). `MAX_PDF_BYTES` and `MAX_IMAGE_BYTES`
+both equal it (the PDF's old 25 MB passed our check only to be refused after a long
+upload); raise it only if the plan changes. `lib/pdfValidate.ts`'s 50 MB is the
+in-browser PDF editor's own limit — nothing is uploaded there, leave it. A file
+that is too big is always said with ONE sentence, `fileTooLargeMessage(bytes,
+isDocument)` (the file's size to one decimal, the limit, what to do; a PDF also
+gets how to shrink it): `/api/upload` uses it, `uploadFormData` uses it for a file
+it refuses itself, and `uploadFormData` also uses it (413) when Cloudinary refuses
+anyway — its English `File size too large…` text is turned into the same Thai
+words; any other Cloudinary error stays `อัปโหลดไป Cloudinary ไม่สำเร็จ: {message}`.
+The documents page (`/documents`, "อัปโหลดเอกสาร PDF") judges a file the moment it
+is chosen with `pdfFileProblem(file)` (`NOT_A_PDF_MESSAGE`, then the size message):
+a red `role="alert"` under the file box, the file is not kept, and the hint under
+the box states the limit from the constant — never a typed number.
+**A caller of `uploadFormData` shows the answer's `{ error }`**, read with
+`errorMessageOf(res, fallback)` ([`lib/apiErrorMessage.ts`](./app/lib/apiErrorMessage.ts);
+a 401 reads as the expired session) and a Thai fallback — never a generic English
+text. `/documents`, `/create-content`, `/create-product`, `/edit-product/[id]`,
+`/showcase/[id]`, `/quotation` and the signature picture all do. Tests:
+`uploadLimits`, `uploadClient`, `upload` route, `documentsUpload`,
+`createContentUploadFailure`, `productImageUploadFailure`,
+`ShowcaseUploadFailure`, `quotationImageUploadFailure`.
+
 **A salesperson's signature picture** (schema v65, §5c) goes to its own
 sub-folder, `SIGNATURE_FOLDER` = `samples/mycom/signatures` — a child of
 `UPLOAD_FOLDER`, so the orphan scan's prefix listing sees it too.

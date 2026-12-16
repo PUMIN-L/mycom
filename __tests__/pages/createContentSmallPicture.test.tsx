@@ -110,7 +110,7 @@ describe("create-content — adding an image block", () => {
     );
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     fireEvent.change(fileInputs()[0], { target: { files: [file("a4.jpg")] } });
-    await waitFor(() => expect(toastText()).toContain("Error uploading image"));
+    await waitFor(() => expect(toastText()).toContain("อัปโหลดรูปไม่สำเร็จ"));
     expect(toast()!.className).toContain("bg-red-500");
     expect(toastText()).not.toContain("ภาพนี้เล็ก");
   });

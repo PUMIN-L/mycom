@@ -28,6 +28,7 @@ import FormattedNumberInput from "../components/FormattedNumberInput";
 import ConfirmDialog from "../components/ConfirmDialog";
 import DatePicker from "../components/DatePicker";
 import { uploadFormData } from "../lib/uploadClient";
+import { errorMessageOf } from "../lib/apiErrorMessage";
 import { retentionLabel } from "../lib/quotationRetention";
 import {
   LEGACY_DRAFT_KEY,
@@ -1528,7 +1529,11 @@ export default function QuotationPage() {
       const formData = new FormData();
       formData.append("file", file);
       const res = await uploadFormData(formData);
-      if (!res.ok) throw new Error();
+      if (!res.ok) {
+        // The reason the answer carries (too big, session ended…); the old words if it has none.
+        showToast(await errorMessageOf(res, "อัปโหลดรูปไม่สำเร็จ"), "error");
+        return;
+      }
       const { url } = await res.json();
       // imageUploaded:true → this image was created for this quote and will be
       // removed from Cloudinary if the quotation is deleted/expires.

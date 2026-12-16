@@ -19,8 +19,14 @@ import {
   DIRECT_UPLOAD_THRESHOLD,
   MAX_IMAGE_BYTES,
   MAX_PDF_BYTES,
+  NOT_A_PDF_MESSAGE,
+  fileTooLargeMessage,
   isPdfFile,
 } from "./uploadLimits";
+
+/** Cloudinary's refusal of a file over the plan's limit starts like this
+ *  ("File size too large. Got 10929489. Maximum is 10485760."). */
+const CLOUDINARY_TOO_LARGE = /^file size too large/i;
 
 interface SignedUpload {
   resourceType: "image" | "raw";
@@ -50,11 +56,11 @@ export async function uploadFormData(formData: FormData): Promise<Response> {
   // The checks /api/upload makes, made here — the file never passes it.
   const maxBytes = isDocument ? MAX_PDF_BYTES : MAX_IMAGE_BYTES;
   if (file.size > maxBytes) {
-    return jsonResponse(413, { error: `ไฟล์ใหญ่เกินไป (สูงสุด ${Math.round(maxBytes / (1024 * 1024))}MB)` });
+    return jsonResponse(413, { error: fileTooLargeMessage(file.size, isDocument) });
   }
   const name = file instanceof File ? file.name : "";
   if (isDocument && !isPdfFile({ name, type: file.type })) {
-    return jsonResponse(400, { error: "เอกสารต้องเป็นไฟล์ PDF เท่านั้น" });
+    return jsonResponse(400, { error: NOT_A_PDF_MESSAGE });
   }
   if (!isDocument && !ALLOWED_IMAGE_TYPES.includes(file.type)) {
     return jsonResponse(400, { error: "ไม่รองรับไฟล์รูปประเภทนี้ (รองรับ JPEG, PNG, WebP, GIF)" });
@@ -81,7 +87,7 @@ export async function uploadFormData(formData: FormData): Promise<Response> {
 
   // Both copies of a PDF at once, as /api/upload does.
   const results = await Promise.all(
-    signed.uploads.map(async (upload): Promise<{ url?: string; error?: string }> => {
+    signed.uploads.map(async (upload): Promise<{ url?: string; error?: string; tooLarge?: true }> => {
       const body = new FormData();
       body.append("file", file);
       body.append("api_key", signed.apiKey!);
@@ -95,13 +101,18 @@ export async function uploadFormData(formData: FormData): Promise<Response> {
         const data = (await res.json().catch(() => null)) as { secure_url?: unknown; error?: { message?: unknown } } | null;
         if (res.ok && typeof data?.secure_url === "string") return { url: data.secure_url };
         const reason = typeof data?.error?.message === "string" ? data.error.message : `HTTP ${res.status}`;
-        return { error: reason };
+        return CLOUDINARY_TOO_LARGE.test(reason) ? { error: reason, tooLarge: true } : { error: reason };
       } catch {
         return { error: "เชื่อมต่อ Cloudinary ไม่ได้" };
       }
     })
   );
 
+  // Cloudinary refused a file over the plan's limit even though ours let it
+  // through: the same Thai words as our own check, not Cloudinary's English.
+  if (results.some((r) => r.tooLarge)) {
+    return jsonResponse(413, { error: fileTooLargeMessage(file.size, isDocument) });
+  }
   const failed = results.find((r) => !r.url);
   if (failed) {
     return jsonResponse(502, { error: `อัปโหลดไป Cloudinary ไม่สำเร็จ: ${failed.error}` });

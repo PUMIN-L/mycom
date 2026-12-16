@@ -13,6 +13,11 @@ import { stripHtml } from "../../lib/stripHtml";
 import { useLeaveGuard } from "../../components/LeaveGuard";
 import AdminHomeButton from "../../components/AdminHomeButton";
 import { uploadFormData } from "../../lib/uploadClient";
+import { errorMessageOf } from "../../lib/apiErrorMessage";
+
+// What the toast says when the upload's answer has no reason of its own (the
+// network, a proxy's error page) — Thai, never the browser's English.
+const UPLOAD_IMAGE_FAILED = "อัปโหลดรูปไม่สำเร็จ กรุณาลองใหม่อีกครั้ง";
 
 interface ProductCategory {
   id: number;
@@ -157,13 +162,17 @@ export default function EditProduct({ params }: { params: Promise<{ id: string }
     try {
       const response = await uploadFormData(formData);
 
-      if (!response.ok) throw new Error("Failed to upload image");
+      if (!response.ok) {
+        // The reason the answer carries (the picture is too big, the session ended…).
+        showToast(await errorMessageOf(response, UPLOAD_IMAGE_FAILED), "error");
+        return;
+      }
 
       const data = await response.json();
       setImageUrl(data.url);
       setImagePreview(data.url);
     } catch (error) {
-      showToast("Error uploading image. Please try again.", "error");
+      showToast(UPLOAD_IMAGE_FAILED, "error");
       console.error(error);
     } finally {
       setIsUploading(false);

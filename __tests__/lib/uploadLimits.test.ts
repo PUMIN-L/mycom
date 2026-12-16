@@ -8,7 +8,22 @@
  * strictly — by shape, not just "is it on Cloudinary").
  */
 import { describe, it, expect } from "vitest";
-import { SIGNATURE_FOLDER, UPLOAD_FOLDER, isSignatureUrl, uploadFolderFor } from "@/app/lib/uploadLimits";
+import {
+  CLOUDINARY_MAX_FILE_BYTES,
+  DIRECT_UPLOAD_THRESHOLD,
+  MAX_IMAGE_BYTES,
+  MAX_PDF_BYTES,
+  NOT_A_PDF_MESSAGE,
+  SIGNATURE_FOLDER,
+  UPLOAD_FOLDER,
+  fileTooLargeMessage,
+  isSignatureUrl,
+  megabytesText,
+  pdfFileProblem,
+  uploadFolderFor,
+} from "@/app/lib/uploadLimits";
+
+const MB = 1024 * 1024;
 
 const CLD = "https://res.cloudinary.com/demo-cloud/image/upload";
 const SIG = `${CLD}/v1700000000/samples/mycom/signatures/somchai.png`;
@@ -128,5 +143,90 @@ describe("isSignatureUrl — only Cloudinary's own address of an image in the si
 
   it("refuses the empty string", () => {
     expect(isSignatureUrl("")).toBe(false);
+  });
+});
+
+// The account's Cloudinary plan refuses any single file over 10 MB (an image and
+// a raw upload alike), so our own limit is that number — one source for the route,
+// the signing path, the browser helper and the documents page.
+describe("the one size limit", () => {
+  it("CLOUDINARY_MAX_FILE_BYTES is 10 MB (10,485,760 bytes)", () => {
+    expect(CLOUDINARY_MAX_FILE_BYTES).toBe(10 * MB);
+    expect(CLOUDINARY_MAX_FILE_BYTES).toBe(10_485_760);
+  });
+
+  it("a PDF and an image are held to it — no more 25 MB the plan would refuse anyway", () => {
+    expect(MAX_PDF_BYTES).toBe(CLOUDINARY_MAX_FILE_BYTES);
+    expect(MAX_IMAGE_BYTES).toBe(CLOUDINARY_MAX_FILE_BYTES);
+  });
+
+  it("the direct-upload threshold stays below it (a file over 4 MB can still be allowed)", () => {
+    expect(DIRECT_UPLOAD_THRESHOLD).toBeLessThan(CLOUDINARY_MAX_FILE_BYTES);
+  });
+});
+
+describe("megabytesText — how a limit reads", () => {
+  it("a whole number of megabytes has no decimal; otherwise one", () => {
+    expect(megabytesText(10 * MB)).toBe("10");
+    expect(megabytesText(25 * MB)).toBe("25");
+    expect(megabytesText(5.5 * MB)).toBe("5.5");
+  });
+});
+
+describe("fileTooLargeMessage(bytes, isDocument)", () => {
+  const BASE_10_4 = "ไฟล์ขนาด 10.4 MB ใหญ่เกินไป — ระบบรับไฟล์ได้ไม่เกิน 10 MB ต่อไฟล์ กรุณาลดขนาดไฟล์ก่อนแล้วลองใหม่";
+
+  it("an image: the file's own size with one decimal, the limit, and what to do", () => {
+    expect(fileTooLargeMessage(10_929_489, false)).toBe(BASE_10_4);
+  });
+
+  it("a PDF: the same words, then how to make a PDF smaller", () => {
+    expect(fileTooLargeMessage(10_929_489, true)).toBe(
+      `${BASE_10_4} เช่น บันทึก PDF แบบลดขนาด (Reduced Size PDF) หรือลดความละเอียดรูปในไฟล์`
+    );
+  });
+
+  it("the size always has its decimal, even for a whole number of megabytes", () => {
+    expect(fileTooLargeMessage(12 * MB, false)).toContain("ไฟล์ขนาด 12.0 MB ใหญ่เกินไป");
+  });
+
+  it("one byte over never reads as the limit itself (10.1, not 10.0)", () => {
+    const text = fileTooLargeMessage(CLOUDINARY_MAX_FILE_BYTES + 1, false);
+    expect(text).toContain("ไฟล์ขนาด 10.1 MB ใหญ่เกินไป");
+    expect(text).not.toContain("10.0");
+  });
+
+  it("the limit in it comes from the constant, never a typed number", () => {
+    expect(fileTooLargeMessage(30 * MB, false)).toContain(`ไม่เกิน ${megabytesText(MAX_IMAGE_BYTES)} MB ต่อไฟล์`);
+    expect(fileTooLargeMessage(30 * MB, true)).toContain(`ไม่เกิน ${megabytesText(MAX_PDF_BYTES)} MB ต่อไฟล์`);
+  });
+});
+
+describe("pdfFileProblem(file) — what a catalogue file may be, said before anything is uploaded", () => {
+  const pdf = (size: number, name = "catalogue.pdf", type = "application/pdf") => ({ name, type, size });
+
+  it("a PDF within the limit has no problem — 10,485,760 bytes exactly is allowed", () => {
+    expect(pdfFileProblem(pdf(1024))).toBeNull();
+    expect(pdfFileProblem(pdf(10_485_760))).toBeNull();
+  });
+
+  it("one byte over the limit is refused with the size message", () => {
+    expect(pdfFileProblem(pdf(10_485_761))).toBe(fileTooLargeMessage(10_485_761, true));
+  });
+
+  it("the owner's 10,929,489-byte catalogue: 10.4 MB against 10 MB", () => {
+    const text = pdfFileProblem(pdf(10_929_489));
+    expect(text).toContain("10.4 MB");
+    expect(text).toContain("ไม่เกิน 10 MB");
+  });
+
+  it("a file that is not a PDF is refused with the route's own words, whatever its size", () => {
+    expect(pdfFileProblem(pdf(1024, "photo.jpg", "image/jpeg"))).toBe(NOT_A_PDF_MESSAGE);
+    expect(pdfFileProblem(pdf(1024, "notes.pdf.txt", "text/plain"))).toBe(NOT_A_PDF_MESSAGE);
+    expect(pdfFileProblem(pdf(30 * MB, "film.mp4", "video/mp4"))).toBe(NOT_A_PDF_MESSAGE);
+  });
+
+  it("NOT_A_PDF_MESSAGE is the sentence /api/upload has always used", () => {
+    expect(NOT_A_PDF_MESSAGE).toBe("เอกสารต้องเป็นไฟล์ PDF เท่านั้น");
   });
 });

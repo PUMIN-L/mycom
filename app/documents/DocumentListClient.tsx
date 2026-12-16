@@ -11,10 +11,19 @@ import ImageDeleteConfirmDialog, { type OrphanedImage } from "../components/Imag
 import type { DocumentData } from "../lib/types";
 import { displayText } from "../lib/stripHtml";
 import { uploadFormData } from "../lib/uploadClient";
+import { MAX_PDF_BYTES, megabytesText, pdfFileProblem } from "../lib/uploadLimits";
+import { errorMessageOf } from "../lib/apiErrorMessage";
 
 interface DocumentListClientProps {
   initialDocuments: DocumentData[];
 }
+
+// What the admin reads when the server's answer has no reason of its own (a proxy's
+// error page, an empty body) — never the English "Upload failed" / "Save failed".
+const UPLOAD_FILE_FAILED = "อัปโหลดไฟล์ไม่สำเร็จ กรุณาลองใหม่อีกครั้ง";
+const SAVE_DOCUMENT_FAILED = "บันทึกเอกสารไม่สำเร็จ กรุณาลองใหม่อีกครั้ง";
+const SAVE_EDIT_FAILED = "บันทึกการเปลี่ยนแปลงไม่สำเร็จ กรุณาลองใหม่อีกครั้ง";
+const GENERIC_SAVE_PROBLEM = "เกิดข้อผิดพลาดในการบันทึกข้อมูล กรุณาลองใหม่อีกครั้ง";
 
 // ─── Main ─────────────────────────────────────────────────────────────────────
 export default function DocumentListClient({
@@ -33,6 +42,9 @@ export default function DocumentListClient({
   const [docTitle, setDocTitle] = useState("");
   const [docDesc, setDocDesc] = useState("");
   const [docFile, setDocFile] = useState<File | null>(null);
+  // Why the file just chosen cannot be used (not a PDF / over the size limit), told
+  // at once — the file is not kept, so the save button asks for another.
+  const [docFileProblem, setDocFileProblem] = useState<string | null>(null);
 
   // Document edit state
   const [editingDoc, setEditingDoc] = useState<DocumentData | null>(null);
@@ -81,6 +93,27 @@ export default function DocumentListClient({
 
 
   // ── Document Handlers ────────────────────────────────────────────────────────
+  // A file was chosen in the upload dialog: judged at once (a PDF, within the
+  // size limit), so the admin learns it before pressing save and not after a long
+  // upload. A refused file is not kept — its box is emptied too, so what the box
+  // shows is what will be saved — and the save button asks for another.
+  function handleChooseDocFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0] ?? null;
+    const problem = file ? pdfFileProblem(file) : null;
+    setDocFileProblem(problem);
+    if (problem) {
+      e.target.value = "";
+      setDocFile(null);
+      return;
+    }
+    setDocFile(file);
+  }
+
+  function closeUploadModal() {
+    setShowUploadModal(false);
+    setDocFileProblem(null);
+  }
+
   async function handleUploadDocument(e: React.FormEvent) {
     e.preventDefault();
     if (!docFile || !docTitle) {
@@ -105,7 +138,11 @@ export default function DocumentListClient({
       formData.append("isDocument", "true");
 
       const uploadRes = await uploadFormData(formData);
-      if (!uploadRes.ok) throw new Error("Upload failed");
+      if (!uploadRes.ok) {
+        // The reason the answer carries (the file is too big, the session ended…).
+        setErrorModal({ isOpen: true, message: await errorMessageOf(uploadRes, UPLOAD_FILE_FAILED) });
+        return;
+      }
       const uploadData = await uploadRes.json();
 
       const pdfUrl = uploadData.url;
@@ -125,7 +162,10 @@ export default function DocumentListClient({
         }),
       });
 
-      if (!saveRes.ok) throw new Error("Save failed");
+      if (!saveRes.ok) {
+        setErrorModal({ isOpen: true, message: await errorMessageOf(saveRes, SAVE_DOCUMENT_FAILED) });
+        return;
+      }
       const newDoc = await saveRes.json();
 
       setDocuments((prev) => [newDoc, ...prev]);
@@ -136,10 +176,12 @@ export default function DocumentListClient({
       setDocTitle("");
       setDocDesc("");
       setDocFile(null);
-      setDocFile(null);
-    } catch (error: any) {
+      setDocFileProblem(null);
+    } catch (error) {
+      // The request itself failed (offline, a broken answer): the browser's own
+      // English ("Failed to fetch") is not shown.
       console.error(error);
-      setErrorModal({ isOpen: true, message: error.message || "เกิดข้อผิดพลาดในการบันทึกข้อมูล กรุณาลองใหม่อีกครั้ง" });
+      setErrorModal({ isOpen: true, message: GENERIC_SAVE_PROBLEM });
     } finally {
       setUploadingDoc(false);
     }
@@ -166,8 +208,8 @@ export default function DocumentListClient({
         body: JSON.stringify({ title: editDocTitle, description: editDocDesc }),
       });
       if (!res.ok) {
-        const text = await res.text();
-        throw new Error(`Save failed: ${res.status} ${text}`);
+        setErrorModal({ isOpen: true, message: await errorMessageOf(res, SAVE_EDIT_FAILED) });
+        return;
       }
 
       setDocuments((prev) =>
@@ -177,9 +219,9 @@ export default function DocumentListClient({
       );
       showToast("บันทึกการเปลี่ยนแปลงสำเร็จ", "success");
       setEditingDoc(null);
-    } catch (error: any) {
+    } catch (error) {
       console.error(error);
-      setErrorModal({ isOpen: true, message: error.message || "เกิดข้อผิดพลาดในการบันทึกข้อมูล กรุณาลองใหม่อีกครั้ง" });
+      setErrorModal({ isOpen: true, message: GENERIC_SAVE_PROBLEM });
     } finally {
       setSavingDoc(false);
     }
@@ -398,7 +440,7 @@ export default function DocumentListClient({
           <div className="bg-white rounded-2xl shadow-xl w-full max-w-md overflow-hidden animate-slideUp">
             <div className="p-6 border-b border-gray-100 flex justify-between items-center">
               <h3 className="text-xl font-bold text-gray-900">อัปโหลดเอกสาร PDF</h3>
-              <button onClick={() => setShowUploadModal(false)} className="text-gray-400 hover:text-gray-600">
+              <button onClick={closeUploadModal} className="text-gray-400 hover:text-gray-600">
                 <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
               </button>
             </div>
@@ -430,15 +472,21 @@ export default function DocumentListClient({
                   type="file"
                   required
                   accept=".pdf"
-                  onChange={(e) => setDocFile(e.target.files?.[0] || null)}
+                  onChange={handleChooseDocFile}
                   className="w-full file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"
                 />
+                {docFileProblem && (
+                  <p role="alert" className="mt-2 text-sm text-red-700 bg-red-50 border border-red-100 rounded-lg px-3 py-2">
+                    {docFileProblem}
+                  </p>
+                )}
                 <p className="text-xs text-gray-500 mt-2">* ระบบจะดึงรูปหน้าแรกของ PDF มาเป็นหน้าปกให้อัตโนมัติ</p>
+                <p className="text-xs text-gray-500 mt-1">* ไฟล์ PDF ขนาดไม่เกิน {megabytesText(MAX_PDF_BYTES)} MB</p>
               </div>
               <div className="pt-4 mt-2 border-t border-gray-100 flex gap-3">
                 <button
                   type="button"
-                  onClick={() => setShowUploadModal(false)}
+                  onClick={closeUploadModal}
                   className="flex-1 py-2.5 bg-gray-100 text-gray-700 font-bold rounded-xl hover:bg-gray-200 transition"
                 >
                   ยกเลิก

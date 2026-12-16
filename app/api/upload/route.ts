@@ -6,6 +6,8 @@ import {
   ALLOWED_IMAGE_TYPES,
   MAX_IMAGE_BYTES,
   MAX_PDF_BYTES,
+  NOT_A_PDF_MESSAGE,
+  fileTooLargeMessage,
   isPdfFile,
   uploadFolderFor,
 } from "../../lib/uploadLimits";
@@ -72,20 +74,18 @@ export const POST = withRoute(
     // so a large body can't exhaust the server heap.
     // (Files over ~4 MB never get here on Vercel — its 4.5 MB body limit —
     // they go straight to Cloudinary through /api/upload/sign; see
-    // lib/uploadLimits.ts. These limits are the same numbers, shared.)
+    // lib/uploadLimits.ts. These limits are the same numbers, shared, and so
+    // are the words for a file that is too big.)
     const maxBytes = isDocument ? MAX_PDF_BYTES : MAX_IMAGE_BYTES;
     if (file.size > maxBytes) {
-      return NextResponse.json(
-        { error: `ไฟล์ใหญ่เกินไป (สูงสุด ${Math.round(maxBytes / (1024 * 1024))}MB)` },
-        { status: 413 }
-      );
+      return NextResponse.json({ error: fileTooLargeMessage(file.size, isDocument) }, { status: 413 });
     }
 
     const buffer = Buffer.from(await file.arrayBuffer());
     
     if (isDocument) {
       if (!isPdfFile(file)) {
-        return NextResponse.json({ error: "เอกสารต้องเป็นไฟล์ PDF เท่านั้น" }, { status: 400 });
+        return NextResponse.json({ error: NOT_A_PDF_MESSAGE }, { status: 400 });
       }
       // For PDFs: Upload twice. 
       // 1. As 'image' to generate cover image

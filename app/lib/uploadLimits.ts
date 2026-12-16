@@ -53,8 +53,56 @@ export function isSignatureUrl(url: unknown): boolean {
   return typeof url === "string" && url.length <= 1000 && SIGNATURE_URL_PATTERN.test(url);
 }
 
-export const MAX_IMAGE_BYTES = 10 * 1024 * 1024; // 10 MB
-export const MAX_PDF_BYTES = 25 * 1024 * 1024; // 25 MB
+/**
+ * The biggest single file Cloudinary takes — 10 MB, the per-file limit of this
+ * account's plan. It applies to image AND raw uploads alike, and a PDF is
+ * uploaded twice (an image copy for the cover, a raw copy to download), each
+ * copy as big as the file itself, so each is refused above it: Cloudinary
+ * answers 400 "File size too large. Got …. Maximum is 10485760." Raise this
+ * only if the plan changes (the number is the plan's, not ours to choose);
+ * everything below follows it.
+ */
+export const CLOUDINARY_MAX_FILE_BYTES = 10 * 1024 * 1024; // 10 MB
+
+/** What our own checks allow: exactly what Cloudinary accepts — a larger file
+ *  would only pass our check to be refused after a long upload. (The in-browser
+ *  PDF editor's 50 MB, lib/pdfValidate.ts, is a different thing: nothing is
+ *  uploaded there.) */
+export const MAX_IMAGE_BYTES = CLOUDINARY_MAX_FILE_BYTES;
+export const MAX_PDF_BYTES = CLOUDINARY_MAX_FILE_BYTES;
+
+const MEGABYTE = 1024 * 1024;
+
+/** A limit as the admin reads it: "10" for a whole number of megabytes,
+ *  otherwise one decimal ("5.5"). The caller adds " MB". */
+export function megabytesText(bytes: number): string {
+  const mb = bytes / MEGABYTE;
+  return Number.isInteger(mb) ? String(mb) : mb.toFixed(1);
+}
+
+/**
+ * The one sentence for a file that is too big — the upload route, the browser
+ * helper (whether it refuses the file itself or Cloudinary does) and the
+ * documents page all say it with these words, so the admin reads the same thing
+ * whichever way the file travelled. It names the file's own size (one decimal)
+ * and the limit, and says what to do; for a PDF it adds how to make one smaller.
+ * "MB" is 1024 × 1024 bytes.
+ */
+export function fileTooLargeMessage(bytes: number, isDocument: boolean): string {
+  const limit = isDocument ? MAX_PDF_BYTES : MAX_IMAGE_BYTES;
+  const mb = bytes / MEGABYTE;
+  // Rounded to the nearest tenth — but a file over the limit must never read as
+  // "10.0 MB" against a limit of 10 MB, so those round up instead.
+  let shown = Math.round(mb * 10) / 10;
+  if (bytes > limit && shown <= limit / MEGABYTE) shown = Math.ceil(mb * 10) / 10;
+  const text =
+    `ไฟล์ขนาด ${shown.toFixed(1)} MB ใหญ่เกินไป — ระบบรับไฟล์ได้ไม่เกิน ${megabytesText(limit)} MB ต่อไฟล์ ` +
+    "กรุณาลดขนาดไฟล์ก่อนแล้วลองใหม่";
+  return isDocument ? `${text} เช่น บันทึก PDF แบบลดขนาด (Reduced Size PDF) หรือลดความละเอียดรูปในไฟล์` : text;
+}
+
+/** The sentence for a file that is not a PDF where a PDF is needed. */
+export const NOT_A_PDF_MESSAGE = "เอกสารต้องเป็นไฟล์ PDF เท่านั้น";
 
 export const ALLOWED_IMAGE_TYPES: readonly string[] = ["image/jpeg", "image/png", "image/webp", "image/gif"];
 
@@ -76,4 +124,17 @@ export const DIRECT_UPLOAD_THRESHOLD = 4 * 1024 * 1024;
 
 export function isPdfFile(file: { name: string; type: string }): boolean {
   return file.name.toLowerCase().endsWith(".pdf") && file.type === "application/pdf";
+}
+
+/**
+ * Why a file chosen for a document upload cannot be used — in the words the
+ * server would answer — or null when it can. The documents page asks the moment
+ * a file is chosen, so the admin learns it before pressing save, not after a long
+ * upload. The type is judged first: a 30 MB video is not a PDF however small it
+ * is made.
+ */
+export function pdfFileProblem(file: { name: string; type: string; size: number }): string | null {
+  if (!isPdfFile(file)) return NOT_A_PDF_MESSAGE;
+  if (file.size > MAX_PDF_BYTES) return fileTooLargeMessage(file.size, true);
+  return null;
 }

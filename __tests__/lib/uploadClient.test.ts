@@ -8,7 +8,13 @@
  */
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { uploadFormData } from "@/app/lib/uploadClient";
-import { DIRECT_UPLOAD_THRESHOLD, MAX_IMAGE_BYTES, MAX_PDF_BYTES } from "@/app/lib/uploadLimits";
+import {
+  CLOUDINARY_MAX_FILE_BYTES,
+  DIRECT_UPLOAD_THRESHOLD,
+  MAX_IMAGE_BYTES,
+  MAX_PDF_BYTES,
+  fileTooLargeMessage,
+} from "@/app/lib/uploadLimits";
 
 const MB = 1024 * 1024;
 
@@ -148,6 +154,122 @@ describe("uploadFormData — large files go straight to Cloudinary", () => {
       [CLOUD_RAW]: "network-error",
     });
     const res = await uploadFormData(form(fileOf(8 * MB, "c.pdf", "application/pdf"), true));
+    expect(res.status).toBe(502);
+  });
+});
+
+// The Cloudinary account refuses any file over 10 MB (image and raw alike) with a
+// 400 "File size too large…". Our own limit is that number, so a file over it is
+// refused HERE, before anything is signed or sent, in Thai and with the numbers —
+// and if Cloudinary refuses anyway, its English text becomes the same Thai words.
+describe("uploadFormData — a file over Cloudinary's 10 MB", () => {
+  const OWNERS_PDF = 10_929_489; // the catalogue that was refused on the live site, 10.4 MB
+  const CLOUDINARY_TOO_LARGE = {
+    status: 400,
+    body: { error: { message: "File size too large. Got 10929489. Maximum is 10485760." } },
+  } as const;
+
+  it("refuses a 10.4 MB PDF before ANY request: no signature, no Cloudinary, no /api/upload", async () => {
+    const fetchMock = stubFetch({});
+    const res = await uploadFormData(form(fileOf(OWNERS_PDF, "catalogue.pdf", "application/pdf"), true));
+    expect(res.status).toBe(413);
+    const { error } = await res.json();
+    expect(error).toBe(fileTooLargeMessage(OWNERS_PDF, true));
+    expect(error).toContain("ไฟล์ขนาด 10.4 MB ใหญ่เกินไป");
+    expect(error).toContain("ไม่เกิน 10 MB ต่อไฟล์");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses a 10.4 MB image the same way, without the PDF hint", async () => {
+    const fetchMock = stubFetch({});
+    const res = await uploadFormData(form(fileOf(OWNERS_PDF, "huge.jpg", "image/jpeg")));
+    expect(res.status).toBe(413);
+    const { error } = await res.json();
+    expect(error).toBe(fileTooLargeMessage(OWNERS_PDF, false));
+    expect(error).not.toContain("Reduced Size PDF");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("a PDF of 9.9 MB still goes the signed way", async () => {
+    const fetchMock = stubFetch({
+      "/api/upload/sign": { status: 200, body: SIGNED_DOC },
+      [CLOUD_IMAGE]: { status: 200, body: { secure_url: "https://res.cloudinary.com/demo-cloud/image/upload/v1/a.pdf" } },
+      [CLOUD_RAW]: { status: 200, body: { secure_url: "https://res.cloudinary.com/demo-cloud/raw/upload/v1/a.pdf" } },
+    });
+    const res = await uploadFormData(form(fileOf(Math.round(9.9 * MB), "catalogue.pdf", "application/pdf"), true));
+    expect(res.status).toBe(200);
+    expect(fetchMock.mock.calls.map(([u]) => u)).toEqual(["/api/upload/sign", CLOUD_IMAGE, CLOUD_RAW]);
+  });
+
+  it("exactly 10 MB is allowed; one byte more is not", async () => {
+    stubFetch({
+      "/api/upload/sign": { status: 200, body: SIGNED_DOC },
+      [CLOUD_IMAGE]: { status: 200, body: { secure_url: "https://res.cloudinary.com/demo-cloud/image/upload/v1/a.pdf" } },
+      [CLOUD_RAW]: { status: 200, body: { secure_url: "https://res.cloudinary.com/demo-cloud/raw/upload/v1/a.pdf" } },
+    });
+    expect((await uploadFormData(form(fileOf(CLOUDINARY_MAX_FILE_BYTES, "a.pdf", "application/pdf"), true))).status).toBe(200);
+    vi.unstubAllGlobals();
+    const fetchMock = stubFetch({});
+    expect((await uploadFormData(form(fileOf(CLOUDINARY_MAX_FILE_BYTES + 1, "a.pdf", "application/pdf"), true))).status).toBe(413);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("when Cloudinary refuses a PDF as too large anyway, the answer is the Thai message with 413 — not the English text", async () => {
+    stubFetch({
+      "/api/upload/sign": { status: 200, body: SIGNED_DOC },
+      [CLOUD_IMAGE]: CLOUDINARY_TOO_LARGE,
+      [CLOUD_RAW]: CLOUDINARY_TOO_LARGE,
+    });
+    const res = await uploadFormData(form(fileOf(9 * MB, "catalogue.pdf", "application/pdf"), true));
+    expect(res.status).toBe(413);
+    const { error } = await res.json();
+    expect(error).toBe(fileTooLargeMessage(9 * MB, true));
+    expect(error).not.toContain("File size too large");
+    expect(error).not.toContain("Cloudinary");
+  });
+
+  it("the same for an image", async () => {
+    stubFetch({ "/api/upload/sign": { status: 200, body: SIGNED_IMAGE }, [CLOUD_IMAGE]: CLOUDINARY_TOO_LARGE });
+    const res = await uploadFormData(form(fileOf(5 * MB, "big.jpg", "image/jpeg")));
+    expect(res.status).toBe(413);
+    expect((await res.json()).error).toBe(fileTooLargeMessage(5 * MB, false));
+  });
+
+  it("if only ONE of a PDF's two copies is refused as too large, that still says so", async () => {
+    stubFetch({
+      "/api/upload/sign": { status: 200, body: SIGNED_DOC },
+      [CLOUD_IMAGE]: { status: 200, body: { secure_url: "https://res.cloudinary.com/demo-cloud/image/upload/v1/a.pdf" } },
+      [CLOUD_RAW]: CLOUDINARY_TOO_LARGE,
+    });
+    const res = await uploadFormData(form(fileOf(9 * MB, "c.pdf", "application/pdf"), true));
+    expect(res.status).toBe(413);
+    expect((await res.json()).error).toBe(fileTooLargeMessage(9 * MB, true));
+  });
+
+  it("the too-large text is recognised by how it starts, whatever the numbers", async () => {
+    stubFetch({
+      "/api/upload/sign": { status: 200, body: SIGNED_IMAGE },
+      [CLOUD_IMAGE]: { status: 400, body: { error: { message: "File size too large. Got 99. Maximum is 5." } } },
+    });
+    expect((await uploadFormData(form(fileOf(5 * MB, "big.jpg", "image/jpeg")))).status).toBe(413);
+  });
+
+  it("any OTHER Cloudinary error keeps its own words: อัปโหลดไป Cloudinary ไม่สำเร็จ: {message}", async () => {
+    stubFetch({
+      "/api/upload/sign": { status: 200, body: SIGNED_IMAGE },
+      [CLOUD_IMAGE]: { status: 400, body: { error: { message: "Invalid Signature" } } },
+    });
+    const res = await uploadFormData(form(fileOf(5 * MB, "big.jpg", "image/jpeg")));
+    expect(res.status).toBe(502);
+    expect((await res.json()).error).toBe("อัปโหลดไป Cloudinary ไม่สำเร็จ: Invalid Signature");
+  });
+
+  it("an error that only MENTIONS size later in its text is not mistaken for a too-large file", async () => {
+    stubFetch({
+      "/api/upload/sign": { status: 200, body: SIGNED_IMAGE },
+      [CLOUD_IMAGE]: { status: 400, body: { error: { message: "Invalid image file. File size too large to decode" } } },
+    });
+    const res = await uploadFormData(form(fileOf(5 * MB, "big.jpg", "image/jpeg")));
     expect(res.status).toBe(502);
   });
 });

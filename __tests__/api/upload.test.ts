@@ -4,7 +4,14 @@ import { NextRequest } from 'next/server';
 import { POST } from '@/app/api/upload/route';
 import { DELETE } from '@/app/api/upload/delete/route';
 import { CLOUDINARY_DELETE_BLOCKED } from '@/app/lib/cloudinaryDeleteGuard';
-import { MAX_IMAGE_BYTES, SIGNATURE_FOLDER, UPLOAD_FOLDER } from '@/app/lib/uploadLimits';
+import {
+  CLOUDINARY_MAX_FILE_BYTES,
+  MAX_IMAGE_BYTES,
+  MAX_PDF_BYTES,
+  SIGNATURE_FOLDER,
+  UPLOAD_FOLDER,
+  fileTooLargeMessage,
+} from '@/app/lib/uploadLimits';
 
 // Both routes go through cloudinaryHelper — keep Cloudinary inert.
 vi.mock('@/app/lib/cloudinaryHelper', () => ({
@@ -127,6 +134,61 @@ describe('Upload API Route', () => {
         coverUrl: imageUrl.replace(/\.pdf$/i, '.jpg'),
       });
       expect(uploadImage).toHaveBeenCalledTimes(2);
+    });
+
+    // Cloudinary's plan refuses a file over 10 MB, so the route's limit is 10 MB
+    // too, in the same Thai words the browser helper uses for a file that skips it.
+    describe('size limit', () => {
+      const OVER = CLOUDINARY_MAX_FILE_BYTES + 1;
+      const bigFile = (bytes: number, name: string, type: string) =>
+        new File([new Uint8Array(bytes)], name, { type });
+
+      it('a PDF over 10 MB is 413 with the shared message (size and limit in it), and nothing is uploaded', async () => {
+        vi.mocked(getSession).mockResolvedValue(adminSession);
+        const fd = new FormData();
+        fd.set('file', bigFile(10_929_489, 'catalogue.pdf', 'application/pdf'));
+        fd.set('isDocument', 'true');
+
+        const res = await POST(uploadRequest(fd));
+        expect(res.status).toBe(413);
+        const { error } = await res.json();
+        expect(error).toBe(fileTooLargeMessage(10_929_489, true));
+        expect(error).toContain('ไฟล์ขนาด 10.4 MB ใหญ่เกินไป');
+        expect(error).toContain('ไม่เกิน 10 MB ต่อไฟล์');
+        expect(uploadImage).not.toHaveBeenCalled();
+      });
+
+      it('an image over 10 MB is 413 with the same words, without the PDF hint', async () => {
+        vi.mocked(getSession).mockResolvedValue(adminSession);
+        const fd = new FormData();
+        fd.set('file', bigFile(OVER, 'huge.png', 'image/png'));
+
+        const res = await POST(uploadRequest(fd));
+        expect(res.status).toBe(413);
+        expect((await res.json()).error).toBe(fileTooLargeMessage(OVER, false));
+        expect(uploadImage).not.toHaveBeenCalled();
+      });
+
+      it('a PDF no longer gets 25 MB: 11 MB is refused, and the limit is the same number as for an image', async () => {
+        vi.mocked(getSession).mockResolvedValue(adminSession);
+        const fd = new FormData();
+        fd.set('file', bigFile(11 * 1024 * 1024, 'doc.pdf', 'application/pdf'));
+        fd.set('isDocument', 'true');
+
+        expect((await POST(uploadRequest(fd))).status).toBe(413);
+        expect(uploadImage).not.toHaveBeenCalled();
+        expect(MAX_PDF_BYTES).toBe(MAX_IMAGE_BYTES);
+      });
+
+      it('exactly 10 MB is still accepted', async () => {
+        vi.mocked(getSession).mockResolvedValue(adminSession);
+        vi.mocked(uploadImage).mockResolvedValue('https://res.cloudinary.com/demo/image/upload/v1/pic.png');
+        const fd = new FormData();
+        fd.set('file', bigFile(CLOUDINARY_MAX_FILE_BYTES, 'edge.png', 'image/png'));
+
+        expect((await POST(uploadRequest(fd))).status).toBe(200);
+        expect(uploadImage).toHaveBeenCalledTimes(1);
+      });
     });
 
     // A salesperson's signature picture goes to its own subfolder

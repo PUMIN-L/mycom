@@ -15,7 +15,16 @@ import { useLeaveGuard, LeaveGuardModal } from "../components/LeaveGuard";
 import YoutubeEmbed from "../components/YoutubeEmbed";
 import type { ContentBlock } from "../lib/types";
 import { uploadFormData } from "../lib/uploadClient";
+import { errorMessageOf } from "../lib/apiErrorMessage";
 import { smallPictureSize, smallPictureWarning, type PictureSize } from "../lib/pictureSize";
+
+// What the toast says when the upload's answer has no reason of its own (the
+// network, a proxy's error page) — Thai, never the browser's English.
+const UPLOAD_IMAGE_FAILED = "อัปโหลดรูปไม่สำเร็จ กรุณาลองใหม่อีกครั้ง";
+
+/** A refused upload whose message is the reason the server gave. Anything else
+ *  thrown while uploading (the network) says UPLOAD_IMAGE_FAILED instead. */
+class UploadRefused extends Error {}
 
 interface ProductCategory {
   id: number;
@@ -249,7 +258,7 @@ function CreateContentInner() {
       const response = await uploadFormData(formData);
 
       if (!response.ok) {
-        throw new Error("Failed to upload image");
+        throw new UploadRefused(await errorMessageOf(response, UPLOAD_IMAGE_FAILED));
       }
 
       const data = await response.json();
@@ -262,7 +271,7 @@ function CreateContentInner() {
       scrollToBlock(newBlock.id);
       warnIfSmall([await sizeCheck]);
     } catch (error) {
-      showToast("Error uploading image. Please try again.", "error");
+      showToast(error instanceof UploadRefused ? error.message : UPLOAD_IMAGE_FAILED, "error");
       console.error(error);
     } finally {
       setIsUploading(false);
@@ -283,12 +292,12 @@ function CreateContentInner() {
 
     try {
       const response = await uploadFormData(formData);
-      if (!response.ok) throw new Error("Failed to upload image");
+      if (!response.ok) throw new UploadRefused(await errorMessageOf(response, UPLOAD_IMAGE_FAILED));
       const data = await response.json();
       updateBlock(replacingBlockId, { imageUrl: data.url });
       warnIfSmall([await sizeCheck]);
     } catch (error) {
-      showToast("Error uploading image", "error");
+      showToast(error instanceof UploadRefused ? error.message : UPLOAD_IMAGE_FAILED, "error");
       console.error(error);
     } finally {
       setUploadingBlockId(null);
@@ -322,7 +331,7 @@ function CreateContentInner() {
         const formData = new FormData();
         formData.append("file", file);
         const res = await uploadFormData(formData);
-        if (!res.ok) throw new Error("Upload failed");
+        if (!res.ok) throw new UploadRefused(await errorMessageOf(res, UPLOAD_IMAGE_FAILED));
         const data = await res.json();
         return data.url;
       });
@@ -340,7 +349,7 @@ function CreateContentInner() {
       }));
       warnIfSmall(await Promise.all(sizeChecks));
     } catch (error) {
-      showToast("Error uploading images", "error");
+      showToast(error instanceof UploadRefused ? error.message : UPLOAD_IMAGE_FAILED, "error");
       console.error(error);
     } finally {
       setUploadingBlockId(null);

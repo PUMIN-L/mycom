@@ -23,6 +23,7 @@ import type { SearchableDropdownOption } from "../../components/SearchableDropdo
 import YoutubeEmbed from "../../components/YoutubeEmbed";
 import ResponsiveImage from "../../components/ResponsiveImage";
 import { uploadFormData } from "../../lib/uploadClient";
+import { errorMessageOf } from "../../lib/apiErrorMessage";
 import { browserSavesData } from "../../lib/browserSavesData";
 import { smallPictureSize, smallPictureWarning, type PictureSize } from "../../lib/pictureSize";
 
@@ -772,7 +773,8 @@ export default function ShowcaseClient({
       formData.append("file", file);
       const uploadRes = await uploadFormData(formData);
       if (!uploadRes.ok) {
-        showToast("อัปโหลดรูปใหม่ไม่สำเร็จ", "error");
+        // The reason the answer carries (too big, session ended…); the old words if it has none.
+        showToast(await errorMessageOf(uploadRes, "อัปโหลดรูปใหม่ไม่สำเร็จ"), "error");
         return;
       }
       const { url } = await uploadRes.json();
@@ -895,7 +897,7 @@ export default function ShowcaseClient({
       formData.append("file", file);
       const uploadRes = await uploadFormData(formData);
       if (!uploadRes.ok) {
-        showToast("อัปโหลดรูปไม่สำเร็จ", "error");
+        showToast(await errorMessageOf(uploadRes, "อัปโหลดรูปไม่สำเร็จ"), "error");
         return;
       }
       const { url } = await uploadRes.json();
@@ -954,7 +956,8 @@ export default function ShowcaseClient({
         const formData = new FormData();
         formData.append("file", file);
         const uploadRes = await uploadFormData(formData);
-        if (!uploadRes.ok) throw new Error("Upload failed");
+        // The catch below says "…ไม่สำเร็จ: {message}", so the message is the reason.
+        if (!uploadRes.ok) throw new Error(await errorMessageOf(uploadRes, "กรุณาลองใหม่อีกครั้ง"));
         const data = await uploadRes.json();
         return data.url;
       });
