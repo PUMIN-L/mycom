@@ -12,7 +12,7 @@ export type QuotationPaperHandle = SheetPaperHandle;
 /**
  * The quotation (ใบเสนอราคา) on A4, laid out as the owner's orange FlowAccount quotation sample has it (2026-12-11): the title in the
  * large size and, like every label, in the owner's purple (#462279 — 2026-12-13, in place of the sample's orange), the details (เลขที่, วันที่, เครดิต, ยืนราคา, ผู้ขาย, and the salesperson's โทร. and อีเมล
- * when filled), the seven columns (no ภาษี and no หัก ณ ที่จ่าย, the owner 2026-12-15) with each item's description and picture under it, the totals (VAT only at the end), หมายเหตุ (the conditions, then
+ * when filled), the seven columns (no ภาษี and no หัก ณ ที่จ่าย, the owner 2026-12-15 — six without ส่วนลด, see `discountColumn`) with each item's description and picture under it, the totals (VAT only at the end), หมายเหตุ (the conditions, then
  * the note) and the three signature blocks (ผู้สั่งซื้อสินค้า, ผู้เสนอราคา, ผู้อนุมัติ) — all in Thai. The sample's triangle at the
  * top right is NOT drawn: the owner took it off (2026-12-13).
  *
@@ -28,6 +28,7 @@ export default function QuotationPaper({
   quote,
   printable = true,
   jumps = false,
+  discountColumn = true,
   ref,
 }: {
   quote: QuoteState;
@@ -35,6 +36,12 @@ export default function QuotationPaper({
   printable?: boolean;
   /** true: the parts of the paper lead to the field that makes them when clicked (the editor's preview). false (the default): nothing does. */
   jumps?: boolean;
+  /**
+   * true (the default): the table has its ส่วนลด column. false: it is left out and its width goes to รายละเอียด — what the page asks for
+   * when no line has a discount and the paper is printed, downloaded or only viewed (the owner, 2026-12-16). The figures are the same
+   * either way: the bill discount row (หักส่วนลด) is a totals row and stays.
+   */
+  discountColumn?: boolean;
   ref?: Ref<QuotationPaperHandle>;
 }) {
   // The parts are worked out again only when the quotation changes; the sheets re-measure on their CONTENT, not on identity.
@@ -51,6 +58,7 @@ export default function QuotationPaper({
       copyWords={null}
       single
       taxColumns={false}
+      discountColumn={discountColumn}
       details={parts.details}
       seller={parts.seller}
       buyer={parts.buyer}

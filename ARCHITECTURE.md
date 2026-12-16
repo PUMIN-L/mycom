@@ -1010,7 +1010,15 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
   reopens it. While editing, "บันทึก + ดาวน์โหลด PDF" saves and downloads in
   one step; Ctrl+S / ⌘S saves (matched on `e.code === "KeyS"` too — with the
   Thai layout the key reports "ห"). The leave dialog's บันทึกแล้วออก goes on
-  to where the admin was going, and only once the save landed.
+  to where the admin was going, and only once the save landed. **No keep-or-delete
+  question after a download** (the owner, 2026-12-16: "ถ้ากดบันทึก + ดาวน์โหลดไม่ต้องขึ้นหน้านี้แล้ว
+  ให้เซฟเก็บไว้ 2 ปีอย่างเดียว"): once the PDF is made, `handleDownload` only shows
+  the success toast "ดาวน์โหลด PDF แล้ว — เก็บใบเสนอราคานี้ไว้ในระบบ {retentionLabel()}"
+  (the words follow `RETENTION_DAYS`); the old dialog, its `savePrompt` /
+  `deletingQuote` state, `handleDeleteQuotation` and the orphaned-images dialog it
+  opened are gone from this page — the page never calls the DELETE route now. A
+  quotation is deleted from the saved list (`/quotation/saved`), which keeps its
+  own `ImageDeleteConfirmDialog`, or purged by the retention cron.
 - **Drafts** ([`app/quotation/quoteDraft.ts`](./app/quotation/quoteDraft.ts)):
   unsaved edits are kept in `localStorage`, one draft per document
   (`new`, `edit:<id>`, `clone:<sourceId>`), half a second after the last
@@ -1224,8 +1232,14 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
     (in `<body>`) never sit in; view-only has neither the class nor the click.
     Nothing here is visible on the paper (data attributes only) or in
     `QuoteState`.
-  - **G — crisp print / PDF.** A secondary toolbar button "พิมพ์ / PDF คมชัด"
-    (edit and view-only, next to the download) opens the browser's own print
+  - **G — crisp print / PDF.** A secondary toolbar button — **"พิมพ์ + บันทึก"
+    while editing, just "พิมพ์" while viewing a saved quotation** (the owner,
+    2026-12-16: "เพราะว่าถ้าจะพิมพ์หมายความว่าต้องบันทึกไปแล้วด้วย"; viewing prints
+    without saving, so "+ บันทึก" would be untrue there — a decision of ours, the
+    owner was told; it was "พิมพ์ / PDF คมชัด" before; the hints (`title`) differ the
+    same way: `PRINT_TITLE_EDIT` starts "บันทึกใบนี้ก่อน แล้วเปิดหน้าต่างพิมพ์ — …",
+    `PRINT_TITLE_VIEW` is the old "พิมพ์ หรือเลือก «บันทึกเป็น PDF» …") — next to the
+    download opens the browser's own print
     dialog, where "บันทึกเป็น PDF" gives a PDF with real, selectable text — the
     image PDF of "ดาวน์โหลด PDF" is a picture of each sheet of the paper
     (step J). Editing: `requestPrint` asks the same question as the download
@@ -1235,8 +1249,8 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
     guards, `persist()`, and only a save that landed prints, through
     `printPaper()` (since step J: `markPrintTitle()`, then the paper's
     `prepareForPrint()` — web fonts and pictures ready — and only then
-    `window.print()`; a failed save → a toast, no print). No keep-or-delete prompt: a print is not a
-    throw-away download. Viewing a saved quotation: `window.print()` at once,
+    `window.print()`; a failed save → a toast, no print). A print is not a
+    download: no "downloaded / kept" message after it. Viewing a saved quotation: `window.print()` at once,
     nothing saved (also through `printPaper()`). Chrome names a "Save as PDF" file after `document.title`,
     so for the time of any print — the button or plain Ctrl+P — the title reads
     `{number}_{item}_{customer's company}` (owner, 2026-12-10), the image
@@ -1311,7 +1325,12 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
     sheet's pane sticks at 90px under it. Below sm the sticky wrapper is
     `max-sm:contents` (pure CSS), so the toolbar row scrolls away and only the tabs
     strip stays pinned (`max-sm:sticky`, against the page container); from sm up the
-    whole toolbar is pinned with the tabs inside, as before. Layout cannot be tested
+    whole toolbar is pinned with the tabs inside, as before. **The way back
+    ("← ใบเสนอราคาที่บันทึกไว้", `NAV_BUTTON`) is a soft orange pill** (the owner,
+    2026-12-16: "ปุ่มนี้เพิ่มสีให้เด่นๆหน่อย") — `bg-orange-50 text-orange-700 border
+    border-orange-300`, hover 100 / 800 — on the same `big()` base as the other
+    toolbar buttons (height, focus ring), light enough not to be taken for the solid
+    orange main action. Layout cannot be tested
     in jsdom: it was checked by rendering the real DOM in headless Chrome at 1440,
     768 and 390 px.
   - **H — both customer names are required (owner, 2026-12-10).** The one
@@ -1459,7 +1478,30 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
       every colSpan — on the real sheets and on the measuring copy — and gives
       their width (9.17 + 11.08 = 20.25 %) to รายละเอียด (18.4 → 38.65 %, the
       seven still add up to the nine's 99.99 %). The rows keep their `vatText` /
-      `whtText` (the row type asks for them) but nothing draws them. Totals:
+      `whtText` (the row type asks for them) but nothing draws them.
+      **The ส่วนลด column goes too when no line has a discount — but only from what goes
+      OUT** (the owner, 2026-12-16: "ถ้าไม่ใส่ส่วนลดเลยในแต่ละรายการสักรายการเดียว ก็ให้เอา
+      ส่วนลดออก ตอนทำให้โชว์ก่อนแต่พอตอนเซฟหรือตอนพิมพ์ ให้ตัดออก"; also when only the
+      BILL discount is filled in): `QuotationPaper`'s `discountColumn` (default true) goes
+      to `SheetPaper`'s (§8g) and the table has SIX columns, its 11.08 % given to
+      รายละเอียด (49.73 %; still 99.99 % in all). The page works it out — `discountColumn
+      = hasLineDiscounts || (!forOutput && !isViewOnly)` — where `hasLineDiscounts` is
+      `computeQuoteTotals(q).lineDiscountTotal > 0` (a discount typed but worth 0 baht
+      counts as none) and `forOutput` is a UI state, never saved, true only while a
+      print or an image PDF is being made: the column SHOWS while the quotation is being
+      made (editing), is LEFT OUT while a saved quotation is only viewed (the screen shows
+      the paper as it prints), in the print and in the image PDF; one line with a
+      discount keeps it everywhere. `generatePdf` and `printPaper` switch `forOutput` on
+      with `flushSync` BEFORE `prepareForPrint`, so the sheets are measured and cut
+      without the column, then `paperToPdf` / `window.print()`; it is switched back in a
+      `finally` (the PDF) or on `afterprint` (once) and again right after
+      `window.print()` returns, for a browser that never fires it — harmless twice. The
+      paper's own `beforeprint` re-measure runs after the switch, so it sees the same
+      columns. **Not covered:** a print made straight from the browser (Ctrl+P, no
+      button) — nothing switches the paper then, it prints as it is on screen (with the
+      column while editing). The bill discount row (หักส่วนลด) and every figure are
+      untouched. Tests: `quotationDiscountColumn.test.tsx` (page) and the
+      `discountColumn` group in `accountingSheetPaper.test.tsx`. Totals:
       รวมเป็นเงิน, หักส่วนลด (only when the bill discount takes something off;
       "… 10%" when a percent), **ภาษีมูลค่าเพิ่ม 7%** (the owner, 2026-12-15 — one
       space, no space before the %; the "7" is worked out from `VAT_RATE` in
@@ -1510,13 +1552,18 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
       "quote-doc-no" : undefined)`), and the dashed outline is still CSS under
       `.quote-preview-live` only: view-only has neither the class, nor the click,
       nor the attributes (`jumps` false).
-    - **พิมพ์ / PDF คมชัด** — `printPaper()` (both the edit and the view-only
-      branch of `handlePrint`): `markPrintTitle()`, then the paper's
+    - **พิมพ์ + บันทึก** (editing) / **พิมพ์** (viewing) — `printPaper()` (both the
+      edit and the view-only branch of `handlePrint`): `markPrintTitle()`, then the
+      paper is switched to its output form (`forOutput`, `flushSync` — no ส่วนลด
+      column when no line has a discount, see the quotation paper above), then the paper's
       `prepareForPrint()` (web fonts and the pictures still loading; a rejection
-      still prints), then `window.print()`. The paper is the print root and brings
+      still prints), then `window.print()`; the paper goes back on `afterprint` and right
+      after `window.print()` returns. The paper is the print root and brings
       its own stylesheets (step G above); the page keeps only its layout rules.
     - **ดาวน์โหลด PDF** — `generatePdf()` finds
-      `#quote-paper [data-testid="quotation-paper"]`, awaits `prepareForPrint()`,
+      `#quote-paper [data-testid="quotation-paper"]`, switches the paper to its
+      output form (`forOutput`, `flushSync`; back in a `finally`, a failing PDF
+      too), awaits `prepareForPrint()`,
       and hands the paper to `paperToPdf`
       ([`paperPdf.ts`](./app/quotation/paperPdf.ts)), then saves
       `${quoteFileBase}.pdf`. `paperToPdf`: ONE A4 page per sheet of the ORIGINAL
@@ -3331,7 +3378,16 @@ see "The old /billing is removed" below). Files:
     ภาษี and หัก ณ ที่จ่าย columns (seven instead of nine; their width goes to รายละเอียด; every colSpan follows — see step I) and part of
     `dataKey`, so a switch is measured again; the documents' `table` ignores it. `Totals` gives `bn-trow-b1` to the FIRST row of the tax
     group (`exempt`, `taxable`, `vat`, `grand`) that is present — `exempt` on every accounting paper, `vat` on the quotation's, which has
-    neither exempt nor taxable. The quotation's page also passes `jump` (a `SheetPaperJump`:
+    neither exempt nor taxable. **`discountColumn`** (default `true`, 2026-12-16) is the same kind of switch for the ส่วนลด column (the sixth of the
+    nine): `false` leaves it out of the heading, the `<colgroup>`, every row's cells and every colSpan, on the real sheets and the
+    measuring copy, and gives its 11.08 % to รายละเอียด. It combines with `taxColumns` — one small function, `columnsWithout(leftOut)`,
+    builds the four `ItemColumns` sets once (nine; seven = no tax; eight = no discount, รายละเอียด 29.48 %; six = neither, 49.73 %; each adds
+    up to the nine's 99.99 %, rounded to the hundredth), each carrying `keep` (which of the nine cells it draws), so a row builds all nine cells
+    and draws `keep.map(at => cells[at])`. It is part of `dataKey` (a switch is measured again), and with ส่วนลด gone the stylesheet's
+    `td:nth-child(6)` rule (5.33px of right padding, meant for the discount) would land on ภาษี / มูลค่า, which sat past the sixth place and
+    had 9.33px — so that cell gets an inline `padding-right: 9.33px` (written only then: the stylesheet and every default markup stay as they
+    were, the hash tests). The documents' `table` ignores it. The quotation page asks for it through `QuotationPaper`'s `discountColumn`
+    (§8, step I: only when no line has a discount, and only from what goes out). The quotation's page also passes `jump` (a `SheetPaperJump`:
     `buyer`, `details[]`, `items`, `rows` by row number, `totals`, `note`, and `signatures[]` by block (three blocks only) — each a target string or
     undefined): it becomes a `data-jump` attribute on the customer block, each details row's `dt` and `dd`,
     the table's `thead`, each item row and its picture row (every piece of a split row), the totals and the note

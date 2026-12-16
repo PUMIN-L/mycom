@@ -64,8 +64,9 @@ export const PRIMARY_BUTTON = big("gap-2 px-4 bg-orange-500 hover:bg-orange-600 
 export const SECONDARY_BUTTON = big(
   "gap-2 px-4 bg-white border border-gray-300 text-gray-800 shadow-sm hover:border-orange-300 hover:bg-orange-50 hover:text-orange-700"
 );
-/** The way back, in the toolbar. */
-export const NAV_BUTTON = big("gap-1.5 px-3 text-gray-600 hover:text-gray-900 hover:bg-gray-100");
+/** The way back, in the toolbar ("← ใบเสนอราคาที่บันทึกไว้"): a soft orange pill so it stands out (the owner, 2026-12-16), in the
+ *  page's orange but light — orange-50 with an orange-300 line — so it is not mistaken for the solid orange main action. */
+export const NAV_BUTTON = big("gap-1.5 px-3 bg-orange-50 text-orange-700 border border-orange-300 hover:bg-orange-100 hover:text-orange-800");
 
 export const SMALL_PRIMARY_BUTTON = small("px-3 bg-orange-500 hover:bg-orange-600 text-white shadow-sm");
 export const SMALL_SECONDARY_BUTTON = small("px-3 bg-white border border-gray-200 text-gray-700 hover:bg-gray-50");

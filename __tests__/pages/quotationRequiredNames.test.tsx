@@ -133,7 +133,7 @@ const sheet = () => document.querySelector<HTMLElement>('#quote-paper [data-test
 const status = () => screen.getByTestId("quote-status").textContent;
 const nameInput = () => screen.getByPlaceholderText("ชื่อเครื่อง / รุ่น") as HTMLInputElement;
 const saveButton = () => screen.getByRole("button", { name: "บันทึก" }) as HTMLButtonElement;
-const printButton = () => screen.getByRole("button", { name: "พิมพ์ / PDF คมชัด" }) as HTMLButtonElement;
+const printButton = () => screen.getByRole("button", { name: "พิมพ์ + บันทึก" }) as HTMLButtonElement;
 const downloadButton = () => screen.getByRole("button", { name: "บันทึก + ดาวน์โหลด PDF" }) as HTMLButtonElement;
 const tickBox = () => screen.getByRole("checkbox", { name: "ไม่มีบริษัท" }) as HTMLInputElement;
 const drafts = () => JSON.parse(window.localStorage.getItem(DRAFTS_STORAGE_KEY) || "{}");
@@ -226,7 +226,7 @@ const ACTIONS: [string, () => void][] = [
   ["the บันทึก button", () => fireEvent.click(saveButton())],
   ["Ctrl+S", () => ctrlS()],
   ["บันทึก + ดาวน์โหลด PDF", () => fireEvent.click(downloadButton())],
-  ["พิมพ์ / PDF คมชัด", () => fireEvent.click(printButton())],
+  ["พิมพ์ + บันทึก", () => fireEvent.click(printButton())],
 ];
 const CASES: { label: string; contact: string; company: string; missing: string[] }[] = [
   { label: "only the contact is typed", contact: "คุณลูกค้า", company: "", missing: [COMPANY_LINE] },
@@ -466,7 +466,7 @@ describe("both names filled: all four work as before", () => {
     expect(screen.queryByText("ยังขาดข้อมูลบางอย่าง")).toBeNull();
   });
 
-  it("พิมพ์ / PDF คมชัด saves, then prints", async () => {
+  it("พิมพ์ + บันทึก saves, then prints", async () => {
     await filled();
     fireEvent.click(printButton());
     await waitFor(() => expect(printSpy).toHaveBeenCalledTimes(1));
@@ -550,7 +550,9 @@ describe("the tick ไม่มีบริษัท", () => {
     await waitFor(() => expect(printSpy).toHaveBeenCalledTimes(1));
     fireEvent.click(downloadButton());
     await waitFor(() => expect(pdfSave).toHaveBeenCalledTimes(1));
-    expect(await screen.findByText("ดาวน์โหลดเรียบร้อย ✅")).toBeInTheDocument(); // the download is over
+    // The download is over: the page says so (a toast — no keep-or-delete question) and is free again for the next save.
+    expect(await screen.findByText(/ดาวน์โหลด PDF แล้ว/)).toBeInTheDocument();
+    expect(screen.queryByText("ดาวน์โหลดเรียบร้อย ✅")).toBeNull();
     ctrlS();
     await waitFor(() => expect(posts).toHaveLength(3));
     expect(popup()).toBeNull();
@@ -750,7 +752,8 @@ describe("the tick ไม่มีบริษัท", () => {
 describe("an old saved quotation with a contact and no company", () => {
   it("viewing it: พิมพ์ prints at once, whatever it lacks — no pop-up, nothing saved", async () => {
     await openSaved("qold", true);
-    fireEvent.click(printButton());
+    // Viewing saves nothing, so there the button is just "พิมพ์" (while editing it is "พิมพ์ + บันทึก").
+    fireEvent.click(screen.getByRole("button", { name: "พิมพ์" }));
     expect(printSpy).toHaveBeenCalledTimes(1);
     expect(popup()).toBeNull();
     expect(posts).toHaveLength(0);

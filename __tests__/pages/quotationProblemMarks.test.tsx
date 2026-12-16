@@ -66,7 +66,7 @@ function field(label: string): HTMLInputElement | HTMLTextAreaElement {
 const nameInput = () => screen.getByPlaceholderText("ชื่อเครื่อง / รุ่น") as HTMLInputElement;
 const priceInput = () => field("ราคา/หน่วย (฿)");
 const downloadButton = () => screen.getByRole("button", { name: "บันทึก + ดาวน์โหลด PDF" });
-const printButton = () => screen.getByRole("button", { name: "พิมพ์ / PDF คมชัด" });
+const printButton = () => screen.getByRole("button", { name: "พิมพ์ + บันทึก" });
 const backToFix = () => fireEvent.click(screen.getByRole("button", { name: "กลับไปแก้" }));
 const problemsButton = (n: number) => screen.getByRole("button", { name: `ยังขาด ${n} อย่าง` });
 

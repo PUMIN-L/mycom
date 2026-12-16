@@ -243,15 +243,24 @@ describe("the toolbar is three groups", () => {
   it("actions keep every button, its text and its order (editing)", async () => {
     await openSaved();
     const actionGroup = screen.getByRole("group", { name: "การทำงานกับเอกสาร" });
-    expect(items(actionGroup)).toEqual(["Dashboard", "กลับหน้าระบบจัดการ", "บันทึก", "พิมพ์ / PDF คมชัด", "บันทึก + ดาวน์โหลด PDF"]);
+    expect(items(actionGroup)).toEqual(["Dashboard", "กลับหน้าระบบจัดการ", "บันทึก", "พิมพ์ + บันทึก", "บันทึก + ดาวน์โหลด PDF"]);
     expect(within(actionGroup).getByRole("button", { name: "บันทึก" })).toHaveAttribute("title", "บันทึก (Ctrl+S)");
-    expect(within(actionGroup).getByRole("button", { name: "พิมพ์ / PDF คมชัด" })).toHaveAttribute("title", expect.stringContaining("พิมพ์"));
+    // Printing saves first, and the button and its hint say so (the owner, 2026-12-16).
+    expect(within(actionGroup).getByRole("button", { name: "พิมพ์ + บันทึก" })).toHaveAttribute(
+      "title",
+      "บันทึกใบนี้ก่อน แล้วเปิดหน้าต่างพิมพ์ — เลือก «บันทึกเป็น PDF» ได้ ตัวหนังสือคมชัด คัดลอกได้",
+    );
   });
 
   it("actions keep every button, its text and its order (viewing a saved one)", async () => {
     await openViewOnly();
     const actionGroup = screen.getByRole("group", { name: "การทำงานกับเอกสาร" });
-    expect(items(actionGroup)).toEqual(["Dashboard", "กลับหน้าระบบจัดการ", "แก้ไข (New Ver.)", "พิมพ์ / PDF คมชัด", "ดาวน์โหลด PDF"]);
+    // Viewing saves nothing, so the print button is just "พิมพ์" and its hint does not say the quotation is saved first.
+    expect(items(actionGroup)).toEqual(["Dashboard", "กลับหน้าระบบจัดการ", "แก้ไข (New Ver.)", "พิมพ์", "ดาวน์โหลด PDF"]);
+    expect(within(actionGroup).getByRole("button", { name: "พิมพ์" })).toHaveAttribute(
+      "title",
+      "พิมพ์ หรือเลือก «บันทึกเป็น PDF» ในหน้าต่างพิมพ์ — ตัวหนังสือคมชัด คัดลอกได้",
+    );
     expect(screen.getByRole("group", { name: "การนำทาง" })).toBeInTheDocument();
     expect(within(screen.getByRole("group", { name: "สถานะเอกสาร" })).getByTestId("quote-status")).toHaveTextContent("ดูอย่างเดียว");
   });
@@ -288,6 +297,28 @@ describe("the toolbar is three groups", () => {
     expect(own.length).toBe(4);
     for (const b of own) expect(classes(b), nameOf(b)).toContain("min-h-10");
     expect(classes(screen.getByTestId("quote-status"))).toContain("h-7");
+  });
+
+  it("the way back (← ใบเสนอราคาที่บันทึกไว้) stands out: a soft orange pill, not the grey text button it was (the owner, 2026-12-16)", async () => {
+    await openSaved();
+    const back = within(screen.getByRole("group", { name: "การนำทาง" })).getByRole("button", { name: "ใบเสนอราคาที่บันทึกไว้" });
+    expect(classes(back)).toEqual(expect.arrayContaining(["bg-orange-50", "text-orange-700", "border", "border-orange-300", "hover:bg-orange-100", "hover:text-orange-800"]));
+    // Not the old grey one.
+    for (const old of ["text-gray-600", "hover:text-gray-900", "hover:bg-gray-100"]) expect(classes(back)).not.toContain(old);
+    // It keeps the toolbar button's height and focus ring, and its words and arrow.
+    expect(classes(back)).toContain("min-h-10");
+    expect(cls(back)).toContain("focus-visible:ring-orange-500");
+    expect(back.textContent!.trim()).toBe("ใบเสนอราคาที่บันทึกไว้");
+    expect(back.querySelector("svg")).not.toBeNull();
+  });
+
+  it("…and it is a different orange from the main button: soft (50 / 300), not the solid orange-500 of บันทึก + ดาวน์โหลด PDF", async () => {
+    await openSaved();
+    const back = screen.getByRole("button", { name: "ใบเสนอราคาที่บันทึกไว้" });
+    const download = screen.getByRole("button", { name: "บันทึก + ดาวน์โหลด PDF" });
+    expect(classes(download)).toContain("bg-orange-500");
+    expect(classes(back)).not.toContain("bg-orange-500");
+    expect(classes(back)).not.toContain("text-white");
   });
 });
 
@@ -464,7 +495,7 @@ describe("the same look for the same thing", () => {
     expect(classes(adds[0])).toContain("bg-orange-500");
     expect(classes(adds[1])).toContain("min-h-10");
     expect(classes(screen.getByRole("button", { name: "อัปโหลดรูป" }))).toContain("h-8");
-    for (const name of ["บันทึก", "พิมพ์ / PDF คมชัด", "บันทึก + ดาวน์โหลด PDF"]) expect(classes(screen.getByRole("button", { name }))).toContain("min-h-10");
+    for (const name of ["บันทึก", "พิมพ์ + บันทึก", "บันทึก + ดาวน์โหลด PDF"]) expect(classes(screen.getByRole("button", { name }))).toContain("min-h-10");
   });
 
   it("the two sub-cards (a line, a condition) have the same radius and border", async () => {

@@ -1928,6 +1928,235 @@ describe("SheetPaper — taxColumns: the items table without ภาษี and �
   });
 });
 
+// ══ discountColumn — the quotation's paper leaves out ส่วนลด when nothing goes out with it (the owner, 2026-12-16) ═════════════
+// `discountColumn` (default true = the sample's nine columns, as every accounting paper has them) false drops the ส่วนลด column (the sixth)
+// from the heading, the <colgroup>, every row's cells and every colSpan, and gives its width to รายละเอียด — on the real sheets AND on
+// the measuring copy, alone or together with `taxColumns: false` (the quotation's seven become six). The totals are not its business.
+
+describe("SheetPaper — discountColumn: the items table without ส่วนลด", () => {
+  const NINE = ["#", "รายละเอียด", "จำนวน", "", "ราคาต่อหน่วย", "ส่วนลด", "ภาษี", "หัก ณ ที่จ่าย", "มูลค่า"];
+  const EIGHT = ["#", "รายละเอียด", "จำนวน", "", "ราคาต่อหน่วย", "ภาษี", "หัก ณ ที่จ่าย", "มูลค่า"];
+  const SEVEN = ["#", "รายละเอียด", "จำนวน", "", "ราคาต่อหน่วย", "ส่วนลด", "มูลค่า"];
+  const SIX = ["#", "รายละเอียด", "จำนวน", "", "ราคาต่อหน่วย", "มูลค่า"];
+  const NINE_WIDTHS = [6.31, 18.4, 9.75, 8.22, 12.99, 11.08, 9.17, 11.08, 12.99];
+  const EIGHT_WIDTHS = [6.31, 29.48, 9.75, 8.22, 12.99, 9.17, 11.08, 12.99];
+  const SEVEN_WIDTHS = [6.31, 38.65, 9.75, 8.22, 12.99, 11.08, 12.99];
+  const SIX_WIDTHS = [6.31, 49.73, 9.75, 8.22, 12.99, 12.99];
+  const sum = (xs: number[]) => Math.round(xs.reduce((a, b) => a + b, 0) * 100) / 100;
+  const tablesOf = (container: HTMLElement): [string, HTMLElement][] => [
+    ["original", container.querySelector('[data-testid="invoice-copy-original"] table.bn-items') as HTMLElement],
+    ["copy", container.querySelector('[data-testid="invoice-copy-duplicate"] table.bn-items') as HTMLElement],
+    ["measuring copy", container.querySelector('[data-testid="invoice-measurer"] table.bn-items') as HTMLElement],
+  ];
+  const heads = (table: HTMLElement) => [...table.querySelectorAll("thead th")].map((th) => th.textContent);
+  const widths = (table: HTMLElement) => [...table.querySelectorAll<HTMLElement>("colgroup > col")].map((col) => parseFloat(col.style.width));
+  const cellsOf = (tr: Element) => [...tr.children].map((td) => td.textContent);
+  const html = (extra: Partial<SheetPaperProps>) => {
+    cleanup();
+    return render(<SheetPaper {...props(extra)} />).container.innerHTML;
+  };
+  /** The invoice with a discount of 1,000.00 on its first line, so the sixth cell of that row says something. */
+  const DISCOUNTED: PaperInvoiceIn = { ...INVOICE, lines: [{ ...INVOICE.lines[0], discountSatang: 100_000 }, INVOICE.lines[1]] };
+
+  it("left out (or true) it is the sample's nine columns, as ever — in the original, the copy and the measuring copy", () => {
+    for (const extra of [{}, { discountColumn: true }]) {
+      cleanup();
+      const { container } = render(<SheetPaper {...props(extra)} />);
+      for (const [name, table] of tablesOf(container)) {
+        expect(heads(table), name).toEqual(NINE);
+        expect(widths(table), name).toEqual(NINE_WIDTHS);
+        for (const tr of table.querySelectorAll("tbody tr.bn-row")) expect(tr.children, name).toHaveLength(9);
+      }
+    }
+  });
+
+  it("`discountColumn: true` said out loud is the same markup as left out, byte for byte — and with the tax columns off too", () => {
+    expect(html({ discountColumn: true })).toBe(html({}));
+    expect(html({ discountColumn: undefined })).toBe(html({}));
+    expect(html({ discountColumn: true, taxColumns: false })).toBe(html({ taxColumns: false }));
+  });
+
+  it("false: no ส่วนลด in the heading, eight columns in the heading, the <colgroup> and every row — on the original, the copy AND the measuring copy", () => {
+    const { container } = render(<SheetPaper {...props({ discountColumn: false })} />);
+    for (const [name, table] of tablesOf(container)) {
+      expect(heads(table), name).toEqual(EIGHT);
+      expect(heads(table), name).not.toContain("ส่วนลด");
+      expect(table.querySelectorAll("colgroup > col"), name).toHaveLength(8);
+      const rows = [...table.querySelectorAll("tbody tr.bn-row")];
+      expect(rows, name).toHaveLength(2);
+      for (const tr of rows) expect(tr.children, name).toHaveLength(8);
+    }
+  });
+
+  it("false: the columns still add up to what the nine did (99.99 %) — the ส่วนลด 11.08 went to รายละเอียด", () => {
+    expect(sum(NINE_WIDTHS)).toBe(99.99);
+    const { container } = render(<SheetPaper {...props({ discountColumn: false })} />);
+    for (const [name, table] of tablesOf(container)) {
+      expect(widths(table), name).toEqual(EIGHT_WIDTHS);
+      expect(sum(widths(table)), name).toBe(sum(NINE_WIDTHS));
+      expect(widths(table)[1] - NINE_WIDTHS[1], name).toBeCloseTo(11.08, 2);
+    }
+  });
+
+  it("false: a row is the nine's row without its sixth cell — even when the line HAS a discount (the prop is how the paper is drawn, not what it says)", () => {
+    for (const invoice of [INVOICE, DISCOUNTED]) {
+      cleanup();
+      const full = render(<SheetPaper {...props({ figures: billingPaperFigures([invoice], 3) })} />).container;
+      const fullRows = [...tablesOf(full)[0][1].querySelectorAll("tbody tr.bn-row")].map(cellsOf);
+      cleanup();
+      const less = render(<SheetPaper {...props({ figures: billingPaperFigures([invoice], 3), discountColumn: false })} />).container;
+      const lessRows = [...tablesOf(less)[0][1].querySelectorAll("tbody tr.bn-row")].map(cellsOf);
+      expect(lessRows).toHaveLength(2);
+      lessRows.forEach((cells, i) => expect(cells).toEqual(fullRows[i].filter((_, at) => at !== 5)));
+    }
+    // The line with a discount really did say something in the sixth place, and that figure is gone from the row.
+    cleanup();
+    const full = render(<SheetPaper {...props({ figures: billingPaperFigures([DISCOUNTED], 3) })} />).container;
+    expect(cellsOf(tablesOf(full)[0][1].querySelector("tbody tr.bn-row")!)[5]).toBe("1,000.00");
+  });
+
+  it("false: each cell keeps its own alignment — the alignment follows the column, not the place", () => {
+    const { container } = render(<SheetPaper {...props({ discountColumn: false })} />);
+    for (const [name, table] of tablesOf(container)) {
+      const row = table.querySelector("tbody tr.bn-row")!;
+      expect([...row.children].map((td) => td.className), name).toEqual(["text-center", "text-left", "text-right", "text-left", "text-right", "text-right", "text-right", "text-right"]);
+      expect([...table.querySelectorAll("thead th")].map((th) => th.className), name).toEqual(["text-center", "text-center", "text-right", "text-left", "text-right", "text-right", "text-right", "text-right"]);
+    }
+  });
+
+  it("with taxColumns: false too the table is SIX columns — #, รายละเอียด, จำนวน, the unit, ราคาต่อหน่วย, มูลค่า — and still adds up to 99.99 %", () => {
+    const { container } = render(<SheetPaper {...props({ discountColumn: false, taxColumns: false })} />);
+    for (const [name, table] of tablesOf(container)) {
+      expect(heads(table), name).toEqual(SIX);
+      expect(widths(table), name).toEqual(SIX_WIDTHS);
+      expect(sum(widths(table)), name).toBe(sum(NINE_WIDTHS));
+      // รายละเอียด has everything the three left out: 18.4 + 9.17 + 11.08 + 11.08.
+      expect(widths(table)[1], name).toBeCloseTo(18.4 + 9.17 + 11.08 + 11.08, 2);
+      const rows = [...table.querySelectorAll("tbody tr.bn-row")];
+      expect(rows, name).toHaveLength(2);
+      for (const tr of rows) expect(tr.children, name).toHaveLength(6);
+      // The value is the last cell.
+      expect(cellsOf(rows[0]).pop(), name).toBe("15,000.00");
+      expect(cellsOf(rows[1]).pop(), name).toBe("5,000.00");
+      expect([...rows[0].children].map((td) => td.className), name).toEqual(["text-center", "text-left", "text-right", "text-left", "text-right", "text-right"]);
+      expect([...table.querySelectorAll("thead th")].map((th) => th.className), name).toEqual(["text-center", "text-center", "text-right", "text-left", "text-right", "text-right"]);
+    }
+  });
+
+  it("every one of the four sets works: nine, eight (no discount), seven (no tax) and six (neither)", () => {
+    const sets: [Partial<SheetPaperProps>, string[], number[]][] = [
+      [{}, NINE, NINE_WIDTHS],
+      [{ discountColumn: false }, EIGHT, EIGHT_WIDTHS],
+      [{ taxColumns: false }, SEVEN, SEVEN_WIDTHS],
+      [{ taxColumns: false, discountColumn: false }, SIX, SIX_WIDTHS],
+    ];
+    for (const [extra, labels, columnWidths] of sets) {
+      cleanup();
+      const { container } = render(<SheetPaper {...props(extra)} />);
+      for (const [name, table] of tablesOf(container)) {
+        expect(heads(table), name).toEqual(labels);
+        expect(widths(table), name).toEqual(columnWidths);
+        expect(sum(columnWidths), name).toBe(99.99);
+        for (const tr of table.querySelectorAll("tbody tr.bn-row")) expect(tr.children, name).toHaveLength(labels.length);
+      }
+    }
+  });
+
+  it("a invoice's sub-heading spans every column, a picture's cell all but the number: 8 and 7 without ส่วนลด, 6 and 5 without it and the tax", () => {
+    const second: PaperInvoiceIn = { ...INVOICE, id: "i2", docNo: "INV-B", lines: [{ ...INVOICE.lines[0], imageUrl: PIC }] };
+    const figures = billingPaperFigures([INVOICE, second], 3);
+    const spans = (container: HTMLElement) => ({
+      sub: [...container.querySelectorAll('[data-testid="invoice-copy-original"] tr.bn-subhead td')].map((td) => td.getAttribute("colspan")),
+      pic: [...container.querySelectorAll('[data-testid="invoice-copy-original"] tr.bn-pic td')].map((td) => td.getAttribute("colspan")),
+    });
+    expect(spans(render(<SheetPaper {...props({ figures })} />).container)).toEqual({ sub: ["9", "9"], pic: [null, "8"] });
+    cleanup();
+    expect(spans(render(<SheetPaper {...props({ figures, discountColumn: false })} />).container)).toEqual({ sub: ["8", "8"], pic: [null, "7"] });
+    cleanup();
+    expect(spans(render(<SheetPaper {...props({ figures, taxColumns: false, discountColumn: false })} />).container)).toEqual({ sub: ["6", "6"], pic: [null, "5"] });
+  });
+
+  it("a row split over sheets: every piece still has all eight cells (the figures on the first piece only)", () => {
+    const PITCH = 17.475;
+    const PAD = 6.7;
+    const lines = Array.from({ length: 60 }, (_, i) => `บรรทัด ${i + 1}`);
+    const tall: PaperInvoiceIn = { ...INVOICE, lines: [{ lineType: "goods", name: "เครื่องวัดความหนา", qty: 3, unit: "เครื่อง", unitPriceSatang: 1_500_000, discountSatang: 0, detailLines: lines }] };
+    measure.mockReturnValue({ bodyTop: 300, tableHead: 30, units: [lines.length * PITCH + PAD], totals: 200, note: 80, tall: { 0: { lines, pitch: PITCH, pad: PAD } } });
+    render(<SheetPaper {...props({ figures: billingPaperFigures([tall], 0), discountColumn: false })} />);
+    const rows = sheetsOfCopy("original").flatMap((s) => itemTrs(s));
+    expect(rows).toHaveLength(2);
+    expect(rows.map((tr) => tr.children.length)).toEqual([8, 8]);
+    expect(cellsOf(rows[0]).filter((_, i) => i !== 1)).toEqual(["1", "3", "เครื่อง", "15,000.00", "7 %", "ไม่หัก", "45,000.00"]);
+    expect(cellsOf(rows[1]).filter((_, i) => i !== 1)).toEqual(["", "", "", "", "", "", ""]);
+  });
+
+  it("it is part of what is measured: switching it measures again, and a repeat with the same value does not", () => {
+    const { rerender } = render(<SheetPaper {...props({ discountColumn: false })} />);
+    const afterFirst = measure.mock.calls.length;
+    rerender(<SheetPaper {...props({ discountColumn: false })} />);
+    expect(measure.mock.calls.length).toBe(afterFirst);
+    rerender(<SheetPaper {...props({ discountColumn: true })} />);
+    expect(measure.mock.calls.length).toBeGreaterThan(afterFirst);
+    const afterBack = measure.mock.calls.length;
+    rerender(<SheetPaper {...props({ discountColumn: false })} />);
+    expect(measure.mock.calls.length).toBeGreaterThan(afterBack);
+  });
+
+  it("the measuring copy has the same columns as the sheets WHEN it is measured (the row heights are read off this table)", () => {
+    const seen: number[] = [];
+    // (The file's `beforeEach` returns the mock, which vitest then calls after the test as a clean-up — with no element: skip that call.)
+    measure.mockImplementation((el) => {
+      if (el) seen.push(el.querySelector("table.bn-items thead tr")!.children.length);
+      return null;
+    });
+    const { rerender } = render(<SheetPaper {...props({ discountColumn: false })} />);
+    expect(seen.at(-1)).toBe(8);
+    rerender(<SheetPaper {...props({ discountColumn: true })} />);
+    expect(seen.at(-1)).toBe(9);
+    rerender(<SheetPaper {...props({ discountColumn: false, taxColumns: false })} />);
+    expect(seen.at(-1)).toBe(6);
+  });
+
+  it("the sixth cell keeps the right padding of the cell it was in the nine (the stylesheet pads the 6th cell 5.33px and the 7th and later 9.33px)", () => {
+    const sixthStyle = (extra: Partial<SheetPaperProps>) => {
+      cleanup();
+      const { container } = render(<SheetPaper {...props(extra)} />);
+      return [...tablesOf(container)[0][1].querySelectorAll("tbody tr.bn-row")].map((tr) => (tr.children[5] as HTMLElement).getAttribute("style"));
+    };
+    // Nine, and seven without the tax columns: the sixth cell is the discount's, as the stylesheet expects — nothing is written.
+    expect(sixthStyle({})).toEqual([null, null]);
+    expect(sixthStyle({ taxColumns: false })).toEqual([null, null]);
+    // Without the discount the sixth cell is ภาษี (eight) or มูลค่า (six): each was past the sixth place before.
+    expect(sixthStyle({ discountColumn: false })).toEqual(["padding-right: 9.33px;", "padding-right: 9.33px;"]);
+    expect(sixthStyle({ discountColumn: false, taxColumns: false })).toEqual(["padding-right: 9.33px;", "padding-right: 9.33px;"]);
+    // …and no other cell, in no set, carries a style.
+    cleanup();
+    const { container } = render(<SheetPaper {...props({ discountColumn: false, taxColumns: false })} />);
+    const row = tablesOf(container)[0][1].querySelector("tbody tr.bn-row")!;
+    expect([...row.children].map((td) => td.hasAttribute("style"))).toEqual([false, false, false, false, false, true]);
+    expect(tablesOf(container)[0][1].querySelector("thead [style]")).toBeNull();
+  });
+
+  it("the totals are not its business: the same totals block with and without the column", () => {
+    const totals = (extra: Partial<SheetPaperProps>) => {
+      cleanup();
+      return render(<SheetPaper {...props(extra)} />).container.querySelector('[data-testid="invoice-copy-original"] [data-testid="invoice-paper-totals"]')!.innerHTML;
+    };
+    expect(totals({ discountColumn: false })).toBe(totals({}));
+    expect(totals({ discountColumn: false, taxColumns: false })).toBe(totals({ taxColumns: false }));
+  });
+
+  it("the documents' table (the receipt's) is its own columns: discountColumn changes nothing there", () => {
+    const columns: SheetPaperTable["columns"] = [
+      { label: "#", width: 20, headAlign: "center", cellAlign: "center" },
+      { label: "เลขที่เอกสาร", width: 40, headAlign: "left", cellAlign: "left" },
+      { label: "ยอดชำระ", width: 40, headAlign: "right", cellAlign: "right" },
+    ];
+    const table: SheetPaperTable = { className: "bn-docs tabular-nums", columns, rows: [{ key: "d1", cells: ["1", "INV1", "10.00"], ruleAfter: true }] };
+    expect(html({ table, discountColumn: false })).toBe(html({ table }));
+  });
+});
+
 describe("SheetPaper — the totals' first tax-group row has the gap (bn-trow-b1), whichever row it is", () => {
   const rowOf = (key: string) => original().getByTestId("invoice-paper-totals").querySelector(`[data-row="${key}"]`) as HTMLElement;
   const without = (...keys: string[]): SheetPaperProps["figures"] => {

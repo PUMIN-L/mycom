@@ -1,6 +1,7 @@
 "use client";
 import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from "react";
 import AdminHomeButton from "../components/AdminHomeButton";
+import { flushSync } from "react-dom";
 import { useRouter } from "next/navigation";
 import { useAuth } from "../context/AuthContext";
 import Toast from "../components/Toast";
@@ -25,7 +26,6 @@ import SearchableDropdown, { type SearchableDropdownOption } from "../components
 import { thCompare } from "../lib/thCompare";
 import FormattedNumberInput from "../components/FormattedNumberInput";
 import ConfirmDialog from "../components/ConfirmDialog";
-import ImageDeleteConfirmDialog, { type OrphanedImage } from "../components/ImageDeleteConfirmDialog";
 import DatePicker from "../components/DatePicker";
 import { uploadFormData } from "../lib/uploadClient";
 import { retentionLabel } from "../lib/quotationRetention";
@@ -461,9 +461,11 @@ function shortProblemText(p: QuoteProblem): string {
   return p.target.startsWith("item:") ? (LINE_PROBLEM_SHORT[p.key.split(":")[0]] ?? p.text) : p.text;
 }
 
-/** The hint on "พิมพ์ / PDF คมชัด" — the browser's own print dialog, where
- *  "บันทึกเป็น PDF" makes a PDF whose text is real, sharp and copyable. */
-const PRINT_TITLE = "พิมพ์ หรือเลือก «บันทึกเป็น PDF» ในหน้าต่างพิมพ์ — ตัวหนังสือคมชัด คัดลอกได้";
+/** The hints on the print button — the browser's own print dialog, where "บันทึกเป็น PDF" makes a PDF whose text is real, sharp and
+ *  copyable. While editing the button is "พิมพ์ + บันทึก" (printing saves the quotation first — the owner, 2026-12-16) and its hint says
+ *  so; viewing a saved quotation prints WITHOUT saving, so that button is just "พิมพ์" and its hint does not claim it. */
+const PRINT_TITLE_EDIT = "บันทึกใบนี้ก่อน แล้วเปิดหน้าต่างพิมพ์ — เลือก «บันทึกเป็น PDF» ได้ ตัวหนังสือคมชัด คัดลอกได้";
+const PRINT_TITLE_VIEW = "พิมพ์ หรือเลือก «บันทึกเป็น PDF» ในหน้าต่างพิมพ์ — ตัวหนังสือคมชัด คัดลอกได้";
 const PRINT_ICON = (
   <svg aria-hidden="true" className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" /></svg>
 );
@@ -539,9 +541,9 @@ export default function QuotationPage() {
   const [uploadingItemId, setUploadingItemId] = useState<string | null>(null);
   const [generating, setGenerating] = useState(false); // building the PDF
 
-  const [savePrompt, setSavePrompt] = useState(false); // "keep 30d or delete now?" after download
-  const [deletingQuote, setDeletingQuote] = useState(false);
-  const [orphanedImages, setOrphanedImages] = useState<OrphanedImage[]>([]);
+  // True ONLY while a print or an image PDF is being made (never saved, never part of the quotation): the paper is then drawn as it goes
+  // OUT — without its ส่วนลด column when no line has a discount (`discountColumn` below). See `printPaper` and `generatePdf`.
+  const [forOutput, setForOutput] = useState(false);
   const [savingQuote, setSavingQuote] = useState(false); // "เซฟ" (save without printing)
   const [showResetConfirm, setShowResetConfirm] = useState(false); // reset form modal
   const [isViewOnly, setIsViewOnly] = useState(false);
@@ -604,11 +606,11 @@ export default function QuotationPage() {
   const [collapsedItems, setCollapsedItems] = useState<ReadonlySet<string>>(new Set());
   // "ผู้เสนอราคา" (salesperson + our company lines): folded or open, per document.
   const [sellerUi, setSellerUi] = useState<{ docId: string; open: boolean }>({ docId: "", open: true });
-  // "บันทึก + ดาวน์โหลด PDF" (or "พิมพ์ / PDF คมชัด") pressed while the quotation
+  // "บันทึก + ดาวน์โหลด PDF" (or "พิมพ์ + บันทึก") pressed while the quotation
   // lacks something: asked first (quoteChecks.ts), nothing saved until the admin
   // says go on. Which button asked decides what "go on" does.
   const [incompleteFor, setIncompleteFor] = useState<"download" | "print" | null>(null);
-  // "พิมพ์ / PDF คมชัด" is saving the document before it opens the print dialog.
+  // "พิมพ์ + บันทึก" is saving the document before it opens the print dialog.
   const [printing, setPrinting] = useState(false);
   // The pop-up "กรอกชื่อลูกค้าให้ครบก่อน": a save, print or download was tried
   // while the customer's or the company's name is empty (PartyRequiredDialog).
@@ -1591,6 +1593,12 @@ export default function QuotationPage() {
   // Does ANY line actually carry a discount? The hint under the bill discount
   // says what it comes off (the paper's own figures are quotePaperParts').
   const hasLineDiscounts = lineDiscountTotal > 0;
+  // The paper's ส่วนลด column (the owner, 2026-12-16): with no discount on any line it is left off what goes OUT — the print and
+  // the image PDF, and a saved quotation that is only being viewed (the screen shows the paper as it prints) — and shown while the
+  // quotation is being MADE (editing, outside a print or a PDF), so the admin still sees where a line's discount would go. One line
+  // with a discount keeps the column everywhere. The bill discount (ส่วนลดท้ายใบ, the หักส่วนลด totals row) has nothing to do with
+  // it. `forOutput` is on only while a print or a PDF is being made (printPaper, generatePdf).
+  const discountColumn = hasLineDiscounts || (!forOutput && !isViewOnly);
 
   // Duplicate doc-number guard: is this docNo already used by a DIFFERENT saved
   // quotation? (Same id = editing the same one, allowed.)
@@ -1613,12 +1621,23 @@ export default function QuotationPage() {
   // per sheet of the original, exactly where the paper cuts; this page paginates
   // nothing by hand. prepareForPrint first: the font and the item pictures in, the
   // sheets dealt (it returns at once when that is already so).
+  //
+  // The paper is switched to its OUTPUT form first (`forOutput`: no ส่วนลด column when no line
+  // has a discount): flushSync commits that render before prepareForPrint measures, so the
+  // sheets are cut WITHOUT the column, and the clones paperToPdf takes are of that. It is
+  // switched back whatever happens (a PDF that fails too), and the paper on screen is the
+  // editor's again.
   async function generatePdf() {
     const paper = document.querySelector<HTMLElement>('#quote-paper [data-testid="quotation-paper"]');
     if (!paper) throw new Error("The quotation paper is not on the page.");
-    await paperRef.current?.prepareForPrint();
-    const pdf = await paperToPdf(paper);
-    pdf.save(`${fileBase}.pdf`);
+    flushSync(() => setForOutput(true));
+    try {
+      await paperRef.current?.prepareForPrint();
+      const pdf = await paperToPdf(paper);
+      pdf.save(`${fileBase}.pdf`);
+    } finally {
+      setForOutput(false);
+    }
   }
 
   // ── Excel — a single styled sheet laid out like the printed document
@@ -1806,7 +1825,7 @@ export default function QuotationPage() {
     handleDownload();
   }
 
-  /** "พิมพ์ / PDF คมชัด" while editing: a missing name stops it, and the same
+  /** "พิมพ์ + บันทึก" while editing: a missing name stops it, and the same
    *  question as the download when something else is lacking (กลับไปแก้ =
    *  nothing saved, nothing printed). */
   function requestPrint() {
@@ -1834,16 +1853,45 @@ export default function QuotationPage() {
   // the text stays sharp and copyable. The paper is the print root (its own
   // stylesheet, PAPER_PRINT_CSS, shows nothing but it); this page only adds the
   // layout the paper cannot know (the <style> below). Printing is not a
-  // throw-away download, so there is no keep-or-delete question after it.
+  // download, so nothing is said about keeping the quotation after it.
 
   /** The browser's print dialog — once the paper has cut itself into the sheets that will print: the font and the item
    *  pictures in, the parts measured (usually already so, and then it is synchronous). The title carries the file name first
-   *  (some browsers read it before `beforeprint` has run). */
+   *  (some browsers read it before `beforeprint` has run).
+   *
+   *  The paper is switched to its OUTPUT form first (`forOutput`: no ส่วนลด column when no line has a discount), flushSync so
+   *  that prepareForPrint measures — and the dialog prints — the sheets WITHOUT the column; and the paper's own `beforeprint`
+   *  re-measure, which runs when `window.print()` opens the dialog, comes after that switch and sees the same columns. It is
+   *  switched back when the browser says the print is over (`afterprint`, once) — and again right after `window.print()`
+   *  returns, for a browser that never fires it (a dialog that blocks has been closed by then; one that returns at once is
+   *  printing the copy of the page it took during the call). Switching back twice is harmless: the second finds the paper already
+   *  back and changes nothing.
+   *  A print made straight from the browser (Ctrl+P, no button) is out of scope: nothing switches the paper then, only its own
+   *  `beforeprint` measures what is on screen. */
   function printPaper() {
     markPrintTitle();
-    const ready = paperRef.current?.prepareForPrint();
-    if (ready) void ready.then(() => window.print(), () => window.print());
-    else window.print();
+    flushSync(() => setForOutput(true));
+    const back = () => {
+      window.removeEventListener("afterprint", back);
+      setForOutput(false);
+    };
+    window.addEventListener("afterprint", back, { once: true });
+    const open = () => {
+      try {
+        window.print();
+      } finally {
+        back();
+      }
+    };
+    let ready: void | Promise<void>;
+    try {
+      ready = paperRef.current?.prepareForPrint();
+    } catch (error) {
+      back();
+      throw error;
+    }
+    if (ready) void ready.then(open, open);
+    else open();
   }
 
   async function handlePrint() {
@@ -1880,7 +1928,10 @@ export default function QuotationPage() {
     printPaper();
   }
 
-  // ── Download → save record → generate PDF → ask keep/delete ───────────────
+  // ── Download → save record → generate PDF → say it is kept ─────────────────
+  // The quotation is simply KEPT for the system's retention (2 years — retentionLabel): there is no keep-or-delete
+  // question after a download any more (the owner, 2026-12-16: "ถ้ากดบันทึก + ดาวน์โหลดไม่ต้องขึ้นหน้านี้แล้ว
+  // ให้เซฟเก็บไว้ 2 ปีอย่างเดียว"); a toast says so. A quotation is deleted from the saved list, never from here.
   async function handleDownload() {
     if (generating || savingRef.current) return;
     if (draftOffer) {
@@ -1915,7 +1966,7 @@ export default function QuotationPage() {
       return;
     }
     setGenerating(false);
-    setSavePrompt(true);
+    showToast(`ดาวน์โหลด PDF แล้ว — เก็บใบเสนอราคานี้ไว้ในระบบ ${retentionLabel()}`, "success");
   }
 
   // After a quote is persisted, reserve its number locally and stop the
@@ -2112,47 +2163,6 @@ export default function QuotationPage() {
     return () => window.removeEventListener("keydown", onKey);
   }, [isViewOnly]);
 
-  async function handleDeleteQuotation() {
-    setDeletingQuote(true);
-    try {
-      const res = await fetch(`/api/quotations/${q.id}`, { method: "DELETE" });
-      if (res.ok) {
-        const data = await res.json();
-        // Strip dead image refs from local state. What stays on screen is no
-        // longer a saved document: a fresh id, and — being what the admin
-        // chose to throw away — nothing that warns about leaving it.
-        adoptState({
-          ...q,
-          id: randomId(),
-          items: q.items.map((it) =>
-            it.imageUploaded ? { ...it, imageUrl: "", imageUploaded: false } : it
-          ),
-        });
-        if (!isViewOnly) {
-          // The URL named the deleted quotation; a refresh must not look for it.
-          setDraftCtx({ kind: "new" });
-          setIsEditing(false);
-          router.replace("/quotation?new=1");
-        }
-        showToast("ลบใบเสนอราคาแล้ว", "success");
-        // Show image deletion confirmation dialog
-        if (data.orphanedImages?.length > 0) {
-          setOrphanedImages(data.orphanedImages.map((url: string) => ({
-            url,
-            reason: "ลบใบเสนอราคา"
-          })));
-        }
-      } else {
-        showToast("ลบไม่สำเร็จ", "error");
-      }
-    } catch {
-      showToast("เกิดข้อผิดพลาดในการลบ", "error");
-    } finally {
-      setDeletingQuote(false);
-      setSavePrompt(false);
-    }
-  }
-
   if (isLoading || !isLoggedIn) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-50">
@@ -2297,7 +2307,7 @@ export default function QuotationPage() {
         />
       )}
 
-      {/* "บันทึก + ดาวน์โหลด PDF" / "พิมพ์ / PDF คมชัด" with something lacking:
+      {/* "บันทึก + ดาวน์โหลด PDF" / "พิมพ์ + บันทึก" with something lacking:
           ask before saving. */}
       {incompleteFor && (
         <ConfirmDialog
@@ -2347,42 +2357,6 @@ export default function QuotationPage() {
 
       <input ref={imageInputRef} type="file" accept="image/*" className="hidden" onChange={handleImageUpload} />
 
-      {/* Keep-or-delete prompt shown after download */}
-      {savePrompt && (
-        <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6">
-            <h3 className="text-lg font-bold text-gray-900 mb-2">ดาวน์โหลดเรียบร้อย ✅</h3>
-            <p className="text-sm text-gray-600 mb-5">
-              ต้องการเก็บใบเสนอราคานี้ไว้ในระบบไหม? ถ้าเก็บไว้ ระบบจะ
-              <span className="font-semibold"> ลบให้อัตโนมัติเมื่อครบ {retentionLabel()}</span>
-              {" "}หรือจะลบทันทีเลยก็ได้ (รูปที่อัปโหลดสำหรับใบนี้จะถูกลบออกจากคลาวด์ด้วย — รูปสินค้าจาก catalog ไม่ถูกลบ)
-            </p>
-            <div className="flex gap-3 justify-end">
-              <button
-                onClick={() => setSavePrompt(false)}
-                disabled={deletingQuote}
-                className="px-4 py-2 rounded-lg border border-gray-300 text-gray-700 font-semibold hover:bg-gray-50 transition text-sm disabled:opacity-60"
-              >
-                เก็บไว้ {retentionLabel()}
-              </button>
-              <button
-                onClick={handleDeleteQuotation}
-                disabled={deletingQuote}
-                className="px-4 py-2 rounded-lg bg-red-500 text-white font-semibold hover:bg-red-600 transition text-sm disabled:opacity-60 flex items-center gap-2"
-              >
-                {deletingQuote && (
-                  <svg className="animate-spin h-4 w-4" viewBox="0 0 24 24" fill="none">
-                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                  </svg>
-                )}
-                🗑️ ลบทันที
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Number inputs: typeable, no up/down spinner buttons */}
       <style>{`
         .quote-form input[type="number"]::-webkit-inner-spin-button,
@@ -2405,7 +2379,7 @@ export default function QuotationPage() {
           outline-offset: 2px;
         }
 
-        /* "พิมพ์ / PDF คมชัด": only the paper prints. The paper is the print
+        /* "พิมพ์ + บันทึก" / "พิมพ์": only the paper prints. The paper is the print
            root and brings its own stylesheet (PAPER_PRINT_CSS: A4, no margin,
            everything hidden but the root, the root at the corner of the page;
            BILLING_PAPER_CSS: the screen scale taken off the sheets, the
@@ -2517,11 +2491,11 @@ export default function QuotationPage() {
                   type="button"
                   onClick={requestPrint}
                   disabled={generating || savingQuote || printing || docNoDup || !!draftOffer}
-                  title={PRINT_TITLE}
+                  title={PRINT_TITLE_EDIT}
                   className={SECONDARY_BUTTON}
                 >
                   {PRINT_ICON}
-                  พิมพ์ / PDF คมชัด
+                  พิมพ์ + บันทึก
                 </button>
                 <button
                   type="button"
@@ -2556,11 +2530,11 @@ export default function QuotationPage() {
                   type="button"
                   onClick={requestPrint}
                   disabled={docNoDup || generating}
-                  title={PRINT_TITLE}
+                  title={PRINT_TITLE_VIEW}
                   className={SECONDARY_BUTTON}
                 >
                   {PRINT_ICON}
-                  พิมพ์ / PDF คมชัด
+                  พิมพ์
                 </button>
                 <button
                   type="button"
@@ -3350,18 +3324,11 @@ export default function QuotationPage() {
               edit mode only: the paper carries the data-jump regions (`jumps`) and this
               wrapper reads them. */}
           <div id="quote-paper" className={isViewOnly ? "" : "quote-preview-live"} onClick={isViewOnly ? undefined : onSheetClick}>
-            <QuotationPaper quote={q} jumps={!isViewOnly} ref={paperRef} />
+            <QuotationPaper quote={q} jumps={!isViewOnly} discountColumn={discountColumn} ref={paperRef} />
           </div>
         </div>
       </div>
     </div>
-
-    {orphanedImages.length > 0 && (
-      <ImageDeleteConfirmDialog
-        images={orphanedImages}
-        onComplete={() => setOrphanedImages([])}
-      />
-    )}
 
     {/* ── Unsaved-changes confirmation modal ── */}
     {showLeaveConfirm && (

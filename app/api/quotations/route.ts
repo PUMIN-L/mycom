@@ -48,8 +48,8 @@ export const GET = withRoute(
 );
 
 // POST /api/quotations (login required) — save/upsert a quotation so it can be
-// deleted from the "keep or delete?" prompt and auto-purged once it is past the
-// retention window (2 years — RETENTION_DAYS in the cleanup route).
+// deleted from the saved list and auto-purged once it is past the retention
+// window (2 years — RETENTION_DAYS in the cleanup route).
 export const POST = withRoute(
   "บันทึกใบเสนอราคาไม่สำเร็จ",
   async (request: NextRequest) => {

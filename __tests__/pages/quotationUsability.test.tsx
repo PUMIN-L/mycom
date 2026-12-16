@@ -179,12 +179,12 @@ describe("1 · how long a saved quotation is kept", () => {
     expect(document.body.textContent).not.toMatch(/เก็บไว้[^ย]{0,12}30 วัน|ครบ 30 วัน/);
   });
 
-  it("says two years in the keep-or-delete prompt after a download", async () => {
+  it("says two years in the toast after a download (no keep-or-delete prompt any more), never 30 days", async () => {
     await openSaved("?id=q1&view=1");
     fireEvent.click(screen.getByRole("button", { name: /ดาวน์โหลด PDF/ }));
-    expect(await screen.findByText("ดาวน์โหลดเรียบร้อย ✅")).toBeInTheDocument();
-    expect(document.body.textContent).toContain("ลบให้อัตโนมัติเมื่อครบ 2 ปี");
-    expect(screen.getByRole("button", { name: "เก็บไว้ 2 ปี" })).toBeInTheDocument();
+    expect(await screen.findByText(/ดาวน์โหลด PDF แล้ว — เก็บใบเสนอราคานี้ไว้ในระบบ 2 ปี/)).toBeInTheDocument();
+    expect(screen.queryByText("ดาวน์โหลดเรียบร้อย ✅")).toBeNull();
+    expect(screen.queryByRole("button", { name: /เก็บไว้ 2 ปี|ลบทันที/ })).toBeNull();
     // ("ยืนราคา 30 วัน" on the sheet is the price validity, not this.)
     expect(document.body.textContent).not.toMatch(/เก็บไว้[^ย]{0,12}30 วัน|ครบ 30 วัน/);
   });
@@ -457,13 +457,14 @@ describe("6 · there is no คืนค่าเริ่มต้น button any
 
 // ── 7 ─────────────────────────────────────────────────────────────────────
 describe("7 · save and download in one step while editing", () => {
-  it("saves, then makes the PDF, then asks keep-or-delete", async () => {
+  it("saves, then makes the PDF, then says it is kept — one toast, no question", async () => {
     await openNew();
     fillCompleteQuotation();
     fireEvent.click(screen.getByRole("button", { name: "บันทึก + ดาวน์โหลด PDF" }));
     await waitFor(() => expect(pdfSave).toHaveBeenCalledTimes(1));
     expect(posts).toHaveLength(1);
-    expect(await screen.findByText("ดาวน์โหลดเรียบร้อย ✅")).toBeInTheDocument();
+    expect(await screen.findByText(/ดาวน์โหลด PDF แล้ว — เก็บใบเสนอราคานี้ไว้ในระบบ 2 ปี/)).toBeInTheDocument();
+    expect(screen.queryByText("ดาวน์โหลดเรียบร้อย ✅")).toBeNull();
     expect(status()).toBe("บันทึกแล้ว");
   });
 
@@ -476,16 +477,17 @@ describe("7 · save and download in one step while editing", () => {
     expect(pdfSave).not.toHaveBeenCalled();
   });
 
-  it("ลบทันที after it leaves a new quotation, not a link to a deleted one", async () => {
+  it("after the download the quotation STAYS: kept and saved, its own link, nothing deleted and no new quotation started", async () => {
     await openNew();
     fillCompleteQuotation();
     fireEvent.click(screen.getByRole("button", { name: "บันทึก + ดาวน์โหลด PDF" }));
-    await screen.findByText("ดาวน์โหลดเรียบร้อย ✅");
-    nav.replace.mockClear();
-    fireEvent.click(screen.getByRole("button", { name: /ลบทันที/ }));
-    await waitFor(() => expect(deletes).toHaveLength(1));
-    await waitFor(() => expect(nav.replace).toHaveBeenCalledWith("/quotation?new=1"));
-    expect(status()).toBe("ใบใหม่");
+    await screen.findByText(/ดาวน์โหลด PDF แล้ว/);
+    const id = posts[0].body.id;
+    // (The URL became the saved quotation's own when it was saved; it never goes back to ?new=1.)
+    expect(nav.replace).toHaveBeenCalledWith(`/quotation?id=${encodeURIComponent(id)}`);
+    expect(nav.replace).not.toHaveBeenCalledWith("/quotation?new=1");
+    expect(deletes).toHaveLength(0);
+    expect(status()).toBe("บันทึกแล้ว");
   });
 });
 
@@ -833,7 +835,7 @@ describe("bug check · round 1", () => {
     window.localStorage.setItem("quotation-last-seller-v1", JSON.stringify({ sellerName: "คุณของฉัน" }));
     await openSaved("?id=q1&view=1");
     fireEvent.click(screen.getByRole("button", { name: /ดาวน์โหลด PDF/ }));
-    await screen.findByText("ดาวน์โหลดเรียบร้อย ✅");
+    await screen.findByText(/ดาวน์โหลด PDF แล้ว/);
     expect(JSON.parse(window.localStorage.getItem("quotation-last-seller-v1")!).sellerName).toBe("คุณของฉัน");
   });
 });

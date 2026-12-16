@@ -205,6 +205,16 @@ export interface SheetPaperProps {
    */
   taxColumns?: boolean;
   /**
+   * true (the default): the items' table has the ส่วนลด column (the sixth of the nine) — every accounting paper.
+   * false: that column is left out of the heading, the `<colgroup>`, every row's cells and every colSpan, and its width (11.08 %)
+   * goes to รายละเอียด, exactly as `taxColumns` does for the two tax columns — the quotation's paper when no line has a discount (the
+   * owner, 2026-12-16: the column is cut from what is printed and downloaded, and shown while the quotation is being made). It
+   * combines with `taxColumns`: all four sets (nine, eight, seven, six columns) add up to the same total. It applies to the real
+   * sheets and to the measuring copy alike (the row heights are measured on the same table) and is part of what is measured, so a
+   * switch measures again. The documents' table (`table`) has its own columns and ignores it.
+   */
+  discountColumn?: boolean;
+  /**
    * Click-to-jump regions (the quotation's editor): which parts of the paper carry a `data-jump` and what it says — see
    * `SheetPaperJump`. Only the sheets carry it, never the measuring copy, and it changes no size, so it is not part of what is
    * measured. Absent (the default, every accounting paper): no part carries one and the markup is what it always was.
@@ -222,30 +232,54 @@ const HEAD_ALIGN = ["text-center", "text-center", "text-right", "text-left", "te
 /** …and its cells: the description and the unit left. */
 const CELL_ALIGN = ["text-center", "text-left", "text-right", "text-left", "text-right", "text-right", "text-right", "text-right", "text-right"];
 
-/** The columns of the items' table, left to right: the heading, the width in %, and how the heading and its cells are aligned. */
+/**
+ * The columns of the items' table, left to right: where each one sits among the nine (`keep`), the heading, the width in %, and
+ * how the heading and its cells are aligned. A row builds all nine cells and draws `keep.map((at) => cells[at])`.
+ */
 interface ItemColumns {
+  keep: number[];
   labels: string[];
   widths: number[];
   headAlign: string[];
   cellAlign: string[];
 }
+/** Where ส่วนลด sits among the nine — the column the quotation leaves out when no line has a discount (`discountColumn` false). */
+const DISCOUNT_COLUMN_AT = 5;
 /** Where ภาษี and หัก ณ ที่จ่าย sit among the nine — the two columns the quotation leaves out (`taxColumns` false). */
-const TAX_COLUMN_AT: ReadonlySet<number> = new Set([6, 7]);
-const ALL_COLUMNS: ItemColumns = { labels: COLUMNS, widths: COLUMN_WIDTHS, headAlign: HEAD_ALIGN, cellAlign: CELL_ALIGN };
+const TAX_COLUMN_AT: readonly number[] = [6, 7];
 /**
- * The seven that are left: the two tax columns go, and their width (9.17 + 11.08 = 20.25 %) is given to รายละเอียด (the second),
- * so the table adds up to the same total as the nine do (99.99 %), rounded to the hundredth as every width is written.
+ * The columns that are left once `leftOut` (their places among the nine) are gone: the heading, alignment and cell of each stay with their own column, and the
+ * width of the ones gone is given to รายละเอียด (the second), so every set adds up to the same total as the nine do (99.99 %),
+ * rounded to the hundredth as every width is written. With nothing left out it is the nine exactly.
  */
-const NO_TAX_COLUMNS: ItemColumns = (() => {
-  const keep = <T,>(xs: T[]) => xs.filter((_, i) => !TAX_COLUMN_AT.has(i));
-  const freed = COLUMN_WIDTHS.filter((_, i) => TAX_COLUMN_AT.has(i)).reduce((sum, w) => sum + w, 0);
+function columnsWithout(leftOut: readonly number[]): ItemColumns {
+  const keep = COLUMNS.map((_, at) => at).filter((at) => !leftOut.includes(at));
+  const freed = leftOut.reduce((sum, at) => sum + COLUMN_WIDTHS[at], 0);
   return {
-    labels: keep(COLUMNS),
-    widths: keep(COLUMN_WIDTHS).map((w, i) => (i === 1 ? Math.round((w + freed) * 100) / 100 : w)),
-    headAlign: keep(HEAD_ALIGN),
-    cellAlign: keep(CELL_ALIGN),
+    keep,
+    labels: keep.map((at) => COLUMNS[at]),
+    widths: keep.map((at) => (at === 1 && freed > 0 ? Math.round((COLUMN_WIDTHS[at] + freed) * 100) / 100 : COLUMN_WIDTHS[at])),
+    headAlign: keep.map((at) => HEAD_ALIGN[at]),
+    cellAlign: keep.map((at) => CELL_ALIGN[at]),
   };
-})();
+}
+/** The four sets, built once: nine, seven (no tax), eight (no discount) and six (neither). */
+const COLUMN_SETS = {
+  all: columnsWithout([]),
+  noTax: columnsWithout(TAX_COLUMN_AT),
+  noDiscount: columnsWithout([DISCOUNT_COLUMN_AT]),
+  noTaxNoDiscount: columnsWithout([DISCOUNT_COLUMN_AT, ...TAX_COLUMN_AT]),
+};
+const itemColumns = (taxColumns: boolean, discountColumn: boolean): ItemColumns =>
+  taxColumns
+    ? discountColumn ? COLUMN_SETS.all : COLUMN_SETS.noDiscount
+    : discountColumn ? COLUMN_SETS.noTax : COLUMN_SETS.noTaxNoDiscount;
+/**
+ * The stylesheet pads a row's SIXTH cell 5.33px on the right (the discount's, `.bn-items td:nth-child(6)`) and every later one 9.33px.
+ * With ส่วนลด gone the sixth cell is another column's — ภาษี or มูลค่า, which sat past the sixth place and keeps the 9.33px it had.
+ */
+const SIXTH_CELL_AT = 5;
+const LATER_CELL_PADDING = { paddingRight: "9.33px" } as const;
 /** Which totals rows belong to which group of the sample (the second group sits looser, between the two gaps). */
 const TAX_GROUP = new Set(["exempt", "taxable", "vat", "grand"]);
 /**
@@ -340,6 +374,8 @@ interface PaperContext {
   single: boolean;
   /** The items' table has ภาษี and หัก ณ ที่จ่าย (every accounting paper) — or not (the quotation's). The measuring copy has the same. */
   taxColumns: boolean;
+  /** The items' table has ส่วนลด (every accounting paper) — or not (the quotation's, when no line has a discount). The measuring copy has the same. */
+  discountColumn: boolean;
   /** The click-to-jump regions, when the paper has any (the sheets only — see `SheetPaperJump`). */
   jump: SheetPaperJump | undefined;
 }
@@ -473,6 +509,7 @@ export default function SheetPaper({
   printable = true,
   single = false,
   taxColumns = true,
+  discountColumn = true,
   jump,
   ref,
 }: SheetPaperProps) {
@@ -507,6 +544,7 @@ export default function SheetPaper({
     draft,
     single,
     taxColumns,
+    discountColumn,
     jump,
   };
 
@@ -555,8 +593,8 @@ export default function SheetPaper({
   // the same note does not measure again. (The figures come from the invoices and the rate, so they change
   // exactly when those do.)
   const dataKey = useMemo(
-    () => JSON.stringify([title, titleSize, copyWords, details, after, seller, buyer, figures, note, signatures, table, single, taxColumns]),
-    [title, titleSize, copyWords, details, after, seller, buyer, figures, note, signatures, table, single, taxColumns],
+    () => JSON.stringify([title, titleSize, copyWords, details, after, seller, buyer, figures, note, signatures, table, single, taxColumns, discountColumn]),
+    [title, titleSize, copyWords, details, after, seller, buyer, figures, note, signatures, table, single, taxColumns, discountColumn],
   );
   useLayoutEffect(() => {
     measureNow();
@@ -704,7 +742,7 @@ function Sheet({
   /** The measuring copy: no test ids, no stamp, no signatures. */
   measuring?: boolean;
 }) {
-  const { idPrefix, accent, accentStyle, figures, units, table, closingBlock, note, signatures, voided, draft, single, taxColumns, jump } = ctx;
+  const { idPrefix, accent, accentStyle, figures, units, table, closingBlock, note, signatures, voided, draft, single, taxColumns, discountColumn, jump } = ctx;
   const ids = !measuring;
   // The click-to-jump regions are drawn on the real sheets only; the measuring copy never carries one.
   const jumpTo = ids ? jump : undefined;
@@ -756,6 +794,7 @@ function Sheet({
               ids={ids}
               measuring={measuring}
               taxColumns={taxColumns}
+              discountColumn={discountColumn}
               jump={jumpTo}
             />
           ))}
@@ -894,6 +933,7 @@ function ItemsTable({
   ids,
   measuring,
   taxColumns,
+  discountColumn,
   jump,
 }: {
   units: TableUnit[];
@@ -901,13 +941,15 @@ function ItemsTable({
   idPrefix: string;
   ids: boolean;
   measuring: boolean;
-  /** With ภาษี and หัก ณ ที่จ่าย (nine columns) or without (seven) — see `SheetPaperProps.taxColumns`. */
+  /** With ภาษี and หัก ณ ที่จ่าย or without them — see `SheetPaperProps.taxColumns`. */
   taxColumns: boolean;
+  /** With ส่วนลด or without it — see `SheetPaperProps.discountColumn`. */
+  discountColumn: boolean;
   /** The click-to-jump regions of the real sheets (undefined on the measuring copy and on every accounting paper). */
   jump?: SheetPaperJump;
 }) {
   const unitMark: Record<string, string> = measuring ? { "data-bn-unit": "" } : {};
-  const columns = taxColumns ? ALL_COLUMNS : NO_TAX_COLUMNS;
+  const columns = itemColumns(taxColumns, discountColumn);
   const span = columns.labels.length;
   return (
     <table className="bn-items tabular-nums" data-testid={ids ? `${idPrefix}-paper-items` : undefined} {...(measuring ? { "data-bn-table": "" } : {})}>
@@ -950,7 +992,7 @@ function ItemsTable({
               />
             )}
             {u.picture && (
-              // An item's picture, in a row of its own: an empty first cell, then ONE cell over the other columns (eight, or six with no tax columns).
+              // An item's picture, in a row of its own: an empty first cell, then ONE cell over the other columns (eight; fewer by every column left out).
               <tr className="bn-pic" data-jump={jump?.rows?.[u.picture.number]} {...unitMark}>
                 <td />
                 <td colSpan={span - 1}>
@@ -1063,12 +1105,13 @@ function ItemRow({
     if (piece.continued) cells.fill("");
     cells[1] = piece.lines.map(pieceLine);
   }
-  // A table without ภาษี and หัก ณ ที่จ่าย (`taxColumns` false): their two cells are not drawn.
-  const shown = columns === ALL_COLUMNS ? cells : cells.filter((_, i) => !TAX_COLUMN_AT.has(i));
+  // A table without some columns (`taxColumns` / `discountColumn` false): the cells of the columns that are gone are not drawn.
   return (
     <tr className={withPicture ? "bn-row bn-row-pic" : "bn-row"} data-jump={jump} {...unitMark}>
-      {shown.map((c, i) => (
-        <td key={i} className={columns.cellAlign[i]}>{c}</td>
+      {columns.keep.map((at, i) => (
+        <td key={i} className={columns.cellAlign[i]} style={i === SIXTH_CELL_AT && at > SIXTH_CELL_AT ? LATER_CELL_PADDING : undefined}>
+          {cells[at]}
+        </td>
       ))}
     </tr>
   );

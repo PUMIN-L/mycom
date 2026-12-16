@@ -401,7 +401,7 @@ describe("บันทึก + ดาวน์โหลด PDF with something la
     expect(screen.getByText("ยังขาดข้อมูลบางอย่าง")).toBeInTheDocument();
   });
 
-  it("ดาวน์โหลดต่อ goes on exactly as before: saves, makes the PDF, asks keep-or-delete", async () => {
+  it("ดาวน์โหลดต่อ goes on exactly as before: saves, makes the PDF, says the quotation is kept (no question)", async () => {
     await openNew();
     nameTheCustomer();
     fireEvent.click(downloadButton());
@@ -409,7 +409,9 @@ describe("บันทึก + ดาวน์โหลด PDF with something la
     await waitFor(() => expect(pdfSave).toHaveBeenCalledTimes(1));
     expect(posts).toHaveLength(1);
     expect(screen.queryByText("ยังขาดข้อมูลบางอย่าง")).toBeNull();
-    expect(await screen.findByText("ดาวน์โหลดเรียบร้อย ✅")).toBeInTheDocument();
+    expect(await screen.findByText(/ดาวน์โหลด PDF แล้ว — เก็บใบเสนอราคานี้ไว้ในระบบ 2 ปี/)).toBeInTheDocument();
+    expect(screen.queryByText("ดาวน์โหลดเรียบร้อย ✅")).toBeNull();
+    expect(screen.queryByRole("button", { name: /ลบทันที/ })).toBeNull();
     expect(screen.getByTestId("quote-status").textContent).toBe("บันทึกแล้ว");
   });
 

@@ -1,13 +1,13 @@
 /**
  * The quotation builder's crisp print, step G of the UX pass: a toolbar button
- * "พิมพ์ / PDF คมชัด" that opens the browser's own print dialog (where "บันทึกเป็น
- * PDF" gives a PDF with real, selectable text — the image PDF of "ดาวน์โหลด PDF"
- * is a picture).
+ * that opens the browser's own print dialog (where "บันทึกเป็น PDF" gives a PDF
+ * with real, selectable text — the image PDF of "ดาวน์โหลด PDF" is a picture).
+ * It reads "พิมพ์ + บันทึก" while editing (the owner, 2026-12-16: printing means the
+ * quotation is saved too) and just "พิมพ์" while viewing a saved one (nothing is saved there).
  *
  *  - editing: the front half of "บันทึก + ดาวน์โหลด PDF" — the same guards, the
  *    "ยังขาดข้อมูลบางอย่าง" question — then SAVE, and only a save that landed
- *    prints. No image PDF, and no keep-or-delete question (a print is not a
- *    throw-away download);
+ *    prints. No image PDF, and no "downloaded" message (a print is not a download);
  *  - viewing a saved quotation: print at once, nothing saved;
  *  - printing makes the paper ready first (`prepareForPrint`: the font and the item
  *    pictures in, the sheets dealt) and only then opens the dialog;
@@ -99,10 +99,15 @@ function field(label: string): HTMLInputElement | HTMLTextAreaElement {
 /** The quotation paper in the preview (it holds every text twice: its sheets and the hidden copy it measures). */
 const sheet = () => document.querySelector<HTMLElement>('#quote-paper [data-testid="quotation-paper"]')!;
 const nameInput = () => screen.getByPlaceholderText("ชื่อเครื่อง / รุ่น") as HTMLInputElement;
-const printButton = () => screen.getByRole("button", { name: "พิมพ์ / PDF คมชัด" }) as HTMLButtonElement;
+// The button reads "พิมพ์ + บันทึก" while editing and "พิมพ์" while viewing (the two labels are pinned in "the toolbar button" below).
+const EDIT_LABEL = "พิมพ์ + บันทึก";
+const VIEW_LABEL = "พิมพ์";
+const printButton = () => screen.getByRole("button", { name: /^พิมพ์( \+ บันทึก)?$/ }) as HTMLButtonElement;
 const downloadButton = () => screen.getByRole("button", { name: "บันทึก + ดาวน์โหลด PDF" }) as HTMLButtonElement;
 const drafts = () => JSON.parse(window.localStorage.getItem(DRAFTS_STORAGE_KEY) || "{}");
-const TITLE = "พิมพ์ หรือเลือก «บันทึกเป็น PDF» ในหน้าต่างพิมพ์ — ตัวหนังสือคมชัด คัดลอกได้";
+/** The hints: editing says the quotation is saved first; viewing saves nothing, so its hint does not claim it. */
+const TITLE_EDIT = "บันทึกใบนี้ก่อน แล้วเปิดหน้าต่างพิมพ์ — เลือก «บันทึกเป็น PDF» ได้ ตัวหนังสือคมชัด คัดลอกได้";
+const TITLE_VIEW = "พิมพ์ หรือเลือก «บันทึกเป็น PDF» ในหน้าต่างพิมพ์ — ตัวหนังสือคมชัด คัดลอกได้";
 
 async function openNew() {
   window.history.replaceState(null, "", "/quotation?new=1");
@@ -160,19 +165,46 @@ afterEach(() => {
 });
 
 // ── The button ──────────────────────────────────────────────────────────────
-describe("the toolbar button พิมพ์ / PDF คมชัด", () => {
+describe("the toolbar button พิมพ์ + บันทึก / พิมพ์", () => {
   it("is there while editing, next to บันทึก + ดาวน์โหลด PDF, with its hint", async () => {
     await openNew();
-    expect(printButton().title).toBe(TITLE);
+    expect(printButton().title).toBe(TITLE_EDIT);
     expect(printButton().parentElement).toBe(downloadButton().parentElement);
     expect(printButton().querySelector("svg")).not.toBeNull();
   });
 
   it("is there while viewing a saved quotation, next to ดาวน์โหลด PDF", async () => {
     await openViewOnly();
-    expect(printButton().title).toBe(TITLE);
+    expect(printButton().title).toBe(TITLE_VIEW);
     const download = screen.getByRole("button", { name: /^ดาวน์โหลด PDF/ });
     expect(printButton().parentElement).toBe(download.parentElement);
+  });
+
+  it("reads \"พิมพ์ + บันทึก\" while editing — printing saves first — and no longer \"พิมพ์ / PDF คมชัด\"", async () => {
+    await openNew();
+    expect(screen.getByRole("button", { name: EDIT_LABEL })).toBe(printButton());
+    expect(printButton().textContent!.trim()).toBe(EDIT_LABEL);
+    expect(screen.queryByRole("button", { name: "พิมพ์ / PDF คมชัด" })).toBeNull();
+    expect(document.body.textContent).not.toContain("PDF คมชัด");
+  });
+
+  it("reads just \"พิมพ์\" while viewing a saved quotation — nothing is saved there, so it does not say so", async () => {
+    await openViewOnly();
+    expect(screen.getByRole("button", { name: VIEW_LABEL })).toBe(printButton());
+    expect(printButton().textContent!.trim()).toBe(VIEW_LABEL);
+    expect(screen.queryByRole("button", { name: EDIT_LABEL })).toBeNull();
+    expect(screen.queryByRole("button", { name: "พิมพ์ / PDF คมชัด" })).toBeNull();
+    expect(document.body.textContent).not.toContain("PDF คมชัด");
+  });
+
+  it("the hint while editing says the quotation is saved first; the one while viewing does not", async () => {
+    const edit = await openNew();
+    expect(printButton().title).toContain("บันทึกใบนี้ก่อน");
+    expect(printButton().title).toBe(TITLE_EDIT);
+    edit.unmount();
+    await openViewOnly();
+    expect(printButton().title).not.toContain("บันทึกใบนี้ก่อน");
+    expect(printButton().title).toBe(TITLE_VIEW);
   });
 
   it("is a secondary button — the orange one stays the download", async () => {
@@ -184,8 +216,8 @@ describe("the toolbar button พิมพ์ / PDF คมชัด", () => {
 });
 
 // ── Editing: save first, then print ─────────────────────────────────────────
-describe("พิมพ์ / PDF คมชัด while editing", () => {
-  it("a complete quotation: one save, THEN the print dialog — no image PDF, no keep-or-delete question", async () => {
+describe("พิมพ์ + บันทึก while editing", () => {
+  it("a complete quotation: one save, THEN the print dialog — no image PDF, no \"downloaded\" message", async () => {
     await openNew();
     fillComplete();
     fireEvent.click(printButton());
@@ -195,7 +227,8 @@ describe("พิมพ์ / PDF คมชัด while editing", () => {
     expect(screen.queryByText("ยังขาดข้อมูลบางอย่าง")).toBeNull();
     expect(html2canvas).not.toHaveBeenCalled();
     expect(pdfSave).not.toHaveBeenCalled();
-    expect(screen.queryByText("ดาวน์โหลดเรียบร้อย ✅")).toBeNull();
+    // A print is not a download: no "ดาวน์โหลด PDF แล้ว" toast, and nothing deletes the quotation.
+    expect(screen.queryByText(/ดาวน์โหลด PDF แล้ว/)).toBeNull();
     expect(screen.queryByRole("button", { name: /ลบทันที/ })).toBeNull();
     // It really is saved now: the status says so.
     expect(screen.getByTestId("quote-status").textContent).toBe("บันทึกแล้ว");
@@ -242,7 +275,7 @@ describe("พิมพ์ / PDF คมชัด while editing", () => {
     expect(screen.getByText("ยังขาดข้อมูลบางอย่าง")).toBeInTheDocument();
   });
 
-  it("พิมพ์ต่อ: saves, then prints — still no image PDF and no keep-or-delete question", async () => {
+  it("พิมพ์ต่อ: saves, then prints — still no image PDF and no \"downloaded\" message", async () => {
     await openNew();
     nameTheCustomer();
     fireEvent.click(printButton());
@@ -252,7 +285,7 @@ describe("พิมพ์ / PDF คมชัด while editing", () => {
     expect(screen.queryByText("ยังขาดข้อมูลบางอย่าง")).toBeNull();
     expect(html2canvas).not.toHaveBeenCalled();
     expect(pdfSave).not.toHaveBeenCalled();
-    expect(screen.queryByText("ดาวน์โหลดเรียบร้อย ✅")).toBeNull();
+    expect(screen.queryByText(/ดาวน์โหลด PDF แล้ว/)).toBeNull();
   });
 
   it("the download's own question is unchanged: still ดาวน์โหลดต่อ, still the image PDF", async () => {
@@ -329,7 +362,7 @@ describe("พิมพ์ / PDF คมชัด while editing", () => {
 });
 
 // ── Viewing: print what is on screen ────────────────────────────────────────
-describe("พิมพ์ / PDF คมชัด while viewing a saved quotation", () => {
+describe("พิมพ์ while viewing a saved quotation", () => {
   it("prints at once and saves nothing — whatever it lacks, nothing is asked", async () => {
     await openViewOnly();
     fireEvent.click(printButton());
@@ -338,7 +371,7 @@ describe("พิมพ์ / PDF คมชัด while viewing a saved quotation"
     expect(screen.queryByText("ยังขาดข้อมูลบางอย่าง")).toBeNull();
     expect(html2canvas).not.toHaveBeenCalled();
     expect(pdfSave).not.toHaveBeenCalled();
-    expect(screen.queryByText("ดาวน์โหลดเรียบร้อย ✅")).toBeNull();
+    expect(screen.queryByText(/ดาวน์โหลด PDF แล้ว/)).toBeNull();
   });
 });
 

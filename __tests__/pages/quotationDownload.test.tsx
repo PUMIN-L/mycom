@@ -31,6 +31,7 @@ vi.mock("jspdf", () => ({
 }));
 
 import QuotationPage from "@/app/quotation/page";
+import { retentionLabel } from "@/app/lib/quotationRetention";
 
 const DOC_NO = "QT250926-7";
 const RECORD = {
@@ -76,13 +77,43 @@ afterEach(() => {
 });
 
 describe("quotation ⬇️ ดาวน์โหลด PDF — saves first, and never makes a PDF of an unsaved quotation", () => {
-  it("makes the PDF when the save lands, then asks whether to keep the record", async () => {
+  it("makes the PDF when the save lands, then says the quotation is kept — a toast, no question", async () => {
     mockFetch({ status: 200 });
     await clickDownload();
     await waitFor(() => expect(pdfSave).toHaveBeenCalledTimes(1));
     // {number}_{item}_{company} — this record has no item, so the number and the company.
     expect(pdfSave.mock.calls[0][0]).toBe("QT250926-7_ลูกค้าทดสอบ.pdf");
-    expect(await screen.findByText("ดาวน์โหลดเรียบร้อย ✅")).toBeDefined();
+    expect(await screen.findByText(/ดาวน์โหลด PDF แล้ว — เก็บใบเสนอราคานี้ไว้ในระบบ 2 ปี/)).toBeDefined();
+  });
+
+  it("no keep-or-delete dialog any more (the owner, 2026-12-16): nothing is asked, no button to keep or delete", async () => {
+    mockFetch({ status: 200 });
+    await clickDownload();
+    await waitFor(() => expect(pdfSave).toHaveBeenCalledTimes(1));
+    await screen.findByText(/ดาวน์โหลด PDF แล้ว/);
+    expect(screen.queryByText("ดาวน์โหลดเรียบร้อย ✅")).toBeNull();
+    expect(screen.queryByText(/ต้องการเก็บใบเสนอราคานี้ไว้ในระบบไหม/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /ลบทันที/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^เก็บไว้/ })).toBeNull();
+    expect(document.querySelector('[class*="bg-black/40"]')).toBeNull();
+  });
+
+  it("the quotation is KEPT: nothing calls the DELETE route, whatever happens after the download", async () => {
+    const fetchMock = mockFetch({ status: 200 });
+    await clickDownload();
+    await waitFor(() => expect(pdfSave).toHaveBeenCalledTimes(1));
+    await screen.findByText(/ดาวน์โหลด PDF แล้ว/);
+    // Past the toast's own three seconds nothing else happens either.
+    await new Promise((r) => setTimeout(r, 100));
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "DELETE")).toHaveLength(0);
+    expect(screen.getByTestId("quote-status")).toBeDefined();
+  });
+
+  it("the toast says how long it is kept in the system's own words (retentionLabel), not a number of its own", async () => {
+    mockFetch({ status: 200 });
+    await clickDownload();
+    await waitFor(() => expect(pdfSave).toHaveBeenCalledTimes(1));
+    await screen.findByText(new RegExp(`เก็บใบเสนอราคานี้ไว้ในระบบ ${retentionLabel()}`));
   });
 
   it("makes NO PDF when the save fails (e.g. a 500, an expired session)", async () => {
@@ -91,7 +122,17 @@ describe("quotation ⬇️ ดาวน์โหลด PDF — saves first, and 
     expect(await screen.findByText(/บันทึกใบเสนอราคาไม่สำเร็จ จึงยังไม่ได้สร้าง PDF/)).toBeDefined();
     expect(html2canvas).not.toHaveBeenCalled();
     expect(pdfSave).not.toHaveBeenCalled();
-    expect(screen.queryByText("ดาวน์โหลดเรียบร้อย ✅")).toBeNull();
+    // …and so nothing says the PDF was made or the quotation kept.
+    expect(screen.queryByText(/ดาวน์โหลด PDF แล้ว/)).toBeNull();
+  });
+
+  it("a PDF that cannot be made says so, and does NOT say it was downloaded", async () => {
+    mockFetch({ status: 200 });
+    html2canvas.mockRejectedValueOnce(new Error("canvas failed"));
+    await clickDownload();
+    expect(await screen.findByText(/สร้าง PDF ไม่สำเร็จ/)).toBeDefined();
+    expect(pdfSave).not.toHaveBeenCalled();
+    expect(screen.queryByText(/ดาวน์โหลด PDF แล้ว/)).toBeNull();
   });
 
   it("makes NO PDF when the save never reaches the server", async () => {

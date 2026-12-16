@@ -359,6 +359,23 @@ describe("the items", () => {
     expect(widths[1]).toBeCloseTo(18.4 + 20.25, 2);
   });
 
+  it("discountColumn={false} leaves ส่วนลด out: six columns, six cells a row, the 11.08 % goes to รายละเอียด — and the default still draws it", () => {
+    const { rerender } = render(<QuotationPaper quote={QUOTE} discountColumn={false} />);
+    let table = original().getByTestId("quotation-paper-items");
+    expect([...table.querySelectorAll("thead th")].map((th) => th.textContent)).toEqual(["#", "รายละเอียด", "จำนวน", "", "ราคาต่อหน่วย", "มูลค่า"]);
+    expect([...table.querySelectorAll("tbody tr.bn-row")].map((tr) => tr.children.length)).toEqual([6, 6]);
+    const widths = widthsOf(table);
+    expect(widths).toEqual([6.31, 49.73, 9.75, 8.22, 12.99, 12.99]);
+    expect(sum(widths)).toBe(99.99);
+    // The line that has a discount keeps its price and its value; only the column goes.
+    const second = [...table.querySelectorAll<HTMLElement>("tbody tr.bn-row")][1];
+    expect([...second.children].map((td) => td.textContent)).toEqual(["2", "ชุดอุปกรณ์", "2", "เครื่อง", "500.00", "950.00"]);
+
+    rerender(<QuotationPaper quote={QUOTE} />);
+    table = original().getByTestId("quotation-paper-items");
+    expect([...table.querySelectorAll("thead th")].map((th) => th.textContent)).toEqual(SEVEN);
+  });
+
   it("the measuring copy — the one the paginator reads the row heights from — has the same seven columns, heading, cells and widths", () => {
     const { container } = render(paper());
     const measurer = container.querySelector('[data-testid="quotation-measurer"]') as HTMLElement;
