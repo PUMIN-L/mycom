@@ -9,6 +9,7 @@
 import { describe, it, expect } from "vitest";
 import { quotePaperParts, quotePaperJump } from "@/app/quotation/quotePaper";
 import { COMPANY } from "@/app/quotation/quoteCompany";
+import { quoteFileBase } from "@/app/quotation/quoteFileName";
 import type { QuoteItem, QuoteState } from "@/app/quotation/quoteTypes";
 import { computeQuoteTotals, round2 } from "@/app/lib/quotationTotals";
 
@@ -816,6 +817,84 @@ describe("quotePaperParts — Thai only, and it never changes the quotation", ()
     const before = JSON.stringify(q);
     quotePaperParts(q);
     expect(JSON.stringify(q)).toBe(before);
+  });
+});
+
+// The owner, 2026-12-16: "ผู้ติดต่อ ชื่อบริษัทลูกค้า หรือ บริษัทซัพพลายเออร์ ให้ใส่คำว่า "คุณ" นำหน้าชื่อตลอด". The customer's contact is
+// printed with คุณ in front — no space — in the three places the paper prints it; one that already starts with a title is left as it is.
+// Display only: the quotation keeps the name as it was typed, and the company, the salesperson, the approver and the file name are untouched.
+describe("quotePaperParts — คุณ before the contact's name (the owner, 2026-12-16)", () => {
+  const PLAIN = "พาคุเยน ชังกุ";
+  const parts = (over: Partial<QuoteState>) => quotePaperParts(quote({ customerContact: PLAIN, ...over }));
+
+  it("the line under the company: ผู้ติดต่อ คุณ… — the company's own name untouched", () => {
+    const { buyer } = parts({});
+    expect(buyer.name).toBe("บริษัท ทดสอบ จำกัด");
+    expect(buyer.linesAfterName).toEqual(["ผู้ติดต่อ คุณพาคุเยน ชังกุ"]);
+  });
+
+  it("the name typed with spaces round it is trimmed, and still gets คุณ", () => {
+    expect(parts({ customerContact: `  ${PLAIN}  ` }).buyer.linesAfterName).toEqual(["ผู้ติดต่อ คุณพาคุเยน ชังกุ"]);
+  });
+
+  it("no company: the contact is the customer's name on the paper, with คุณ; there is still no ผู้ติดต่อ line", () => {
+    const { buyer } = parts({ customerCompany: "" });
+    expect(buyer.name).toBe("คุณพาคุเยน ชังกุ");
+    expect(buyer.linesAfterName).toBeUndefined();
+  });
+
+  it("the tick ไม่มีบริษัท: the same, even with a company still typed behind it", () => {
+    const { buyer } = parts({ noCompany: true, customerCompany: "บริษัท ที่ยังค้างอยู่ จำกัด" });
+    expect(buyer.name).toBe("คุณพาคุเยน ชังกุ");
+    expect(JSON.stringify(buyer)).not.toContain("ค้างอยู่");
+  });
+
+  it("the first signature block: ในนาม คุณ… when the contact stands in for the company", () => {
+    expect(parts({ customerCompany: "" }).signatures[0].party).toBe("ในนาม คุณพาคุเยน ชังกุ");
+    expect(parts({ noCompany: true }).signatures[0].party).toBe("ในนาม คุณพาคุเยน ชังกุ");
+  });
+
+  it("with a company, ในนาม names the company and nothing says คุณ before it", () => {
+    const { signatures, buyer } = parts({});
+    expect(signatures[0].party).toBe("ในนาม บริษัท ทดสอบ จำกัด");
+    expect(buyer.name).not.toContain("คุณ");
+  });
+
+  it("a name that already starts with a title is printed as typed — นายสมชาย is never คุณนายสมชาย", () => {
+    for (const typed of ["นายสมชาย", "นางสาวสมศรี", "น.ส. สมศรี", "ดร.สมศักดิ์", "Mr. John", "คุณสมใจ ใจดี"]) {
+      const withCompany = parts({ customerContact: typed });
+      expect(withCompany.buyer.linesAfterName).toEqual([`ผู้ติดต่อ ${typed}`]);
+      const noCompany = parts({ customerContact: typed, customerCompany: "" });
+      expect(noCompany.buyer.name).toBe(typed);
+      expect(noCompany.signatures[0].party).toBe(`ในนาม ${typed}`);
+    }
+  });
+
+  it("nothing typed for the contact: no ผู้ติดต่อ line, an empty name, ในนาม — — never a bare คุณ", () => {
+    const withCompany = parts({ customerContact: "   " });
+    expect(withCompany.buyer.linesAfterName).toBeUndefined();
+    const nobody = parts({ customerContact: "", customerCompany: "" });
+    expect(nobody.buyer.name).toBe("");
+    expect(nobody.signatures[0].party).toBe("ในนาม —");
+    expect(nobody.buyer.linesAfterName).toBeUndefined();
+    expect(JSON.stringify(nobody.buyer)).not.toContain("คุณ");
+  });
+
+  it("the salesperson and the approver are not given คุณ — their names print as they are typed", () => {
+    const p = parts({ sellerName: "วิชัย ยอดขาย", approverName: "สมศรี อนุมัติ" });
+    expect(p.details.find((r) => r.label === "ผู้ขาย")!.value).toBe("วิชัย ยอดขาย");
+    expect(p.signatures[1].name).toBe("วิชัย ยอดขาย");
+    expect(p.signatures[2].name).toBe("สมศรี อนุมัติ");
+  });
+
+  it("display only: the quotation keeps the name as typed, and the file name does not get คุณ", () => {
+    const q = quote({ customerContact: PLAIN, customerCompany: "" });
+    const before = JSON.stringify(q);
+    quotePaperParts(q);
+    expect(JSON.stringify(q)).toBe(before);
+    expect(q.customerContact).toBe(PLAIN);
+    expect(quoteFileBase(q)).toBe("QT071226-22_เครื่องชั่ง_พาคุเยน ชังกุ");
+    expect(quoteFileBase(q)).not.toContain("คุณ");
   });
 });
 

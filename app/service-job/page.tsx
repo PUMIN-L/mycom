@@ -9,6 +9,7 @@ import SearchableDropdown from "../components/SearchableDropdown";
 import DatePicker from "../components/DatePicker";
 import { useLeaveGuard, LeaveGuardModal } from "../components/LeaveGuard";
 import { toLocalDateString, formatDisplayDate, isValidDateString } from "../lib/dateFormat";
+import { withKhun } from "../lib/personName";
 import { displayText } from "../lib/stripHtml";
 import type { ServiceJob, ServiceJobStatus } from "../lib/types";
 
@@ -1295,7 +1296,7 @@ export default function ServiceJobPage() {
                         {allContacts.map((c, i) => (
                           <span key={i}>
                             {i > 0 && <span className="text-gray-400">, </span>}
-                            {c.name}
+                            {withKhun(c.name)}
                             {c.phone && (
                               <span className="text-gray-500 text-[11px]"> (โทร {c.phone})</span>
                             )}

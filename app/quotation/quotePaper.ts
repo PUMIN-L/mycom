@@ -5,7 +5,7 @@
 // What the owner decided: the paper prints both เครดิต and ยืนราคา; our salesperson's phone and e-mail and the customer's phone
 // and e-mail stay on it; the conditions and the note go under หมายเหตุ only when filled; nothing is in English (the owner
 // dropped "QUOTATION" and the company's English name); "ในนาม …" names the customer's COMPANY — the contact when there is none
-// (the "ไม่มีบริษัท" tick). The items' table has NO ภาษี and NO หัก ณ ที่จ่าย column and the totals NO มูลค่าที่ไม่มี/ยกเว้นภาษี,
+// (the "ไม่มีบริษัท" tick). The contact's name always prints with คุณ in front (`withKhun`, the owner, 2026-12-16) — display only. The items' table has NO ภาษี and NO หัก ณ ที่จ่าย column and the totals NO มูลค่าที่ไม่มี/ยกเว้นภาษี,
 // มูลค่าที่คำนวณภาษี or หักภาษี ณ ที่จ่ายทั้งสิ้น row (the owner, 2026-12-15): VAT is worked out only at the end, in ภาษีมูลค่าเพิ่ม and
 // the total, whose row names its rate ("ภาษีมูลค่าเพิ่ม 7%", the owner, 2026-12-15) when VAT is on. The ยืนราคา row names the day it
 // runs to ("30 วัน (ถึงวันที่ 14/01/2027)", the owner, 2026-12-15) when the quotation has a real date. Our tax id is the fixed
@@ -16,6 +16,7 @@ import type { SheetPaperJump, SheetPaperProps, SheetPaperRow, SheetPaperSignatur
 import type { BillingPaperFigures, PaperRow, PaperTotalsRow } from "../lib/accounting/billingPaperTotals";
 import type { SellerProfile } from "../lib/accounting/types";
 import { addDaysToDateString, formatSlashDate, isValidDateString } from "../lib/dateFormat";
+import { withKhun } from "../lib/personName";
 import { VAT_RATE, computeQuoteTotals, round2 } from "../lib/quotationTotals";
 import { COMPANY } from "./quoteCompany";
 import { formatPhone } from "./formatPhone";
@@ -120,12 +121,15 @@ export function quotePaperParts(q: QuoteState): QuotePaperParts {
   const customerPhone = formatPhone(text(q.customerPhone));
   const customerEmail = text(q.customerEmail);
   const lastLine = [customerPhone && `โทร. ${customerPhone}`, customerEmail].filter(Boolean).join(" · ");
+  // The contact's name is PRINTED with คุณ in front (`withKhun`, the owner 2026-12-16) — as the customer's name when there is no company,
+  // on the ผู้ติดต่อ line and in "ในนาม …"; only the paper, the quotation keeps the name as typed. A company's name never gets it.
+  const contactPrinted = withKhun(contact);
   const buyer: SheetPaperProps["buyer"] = {
-    name: company || contact,
+    name: company || contactPrinted,
     address: text(q.customerAddress),
     taxId: "",
     branch: "",
-    ...(company && contact ? { linesAfterName: [`ผู้ติดต่อ ${contact}`] } : {}),
+    ...(company && contact ? { linesAfterName: [`ผู้ติดต่อ ${contactPrinted}`] } : {}),
     ...(lastLine ? { linesAtEnd: [lastLine] } : {}),
   };
 
@@ -219,7 +223,7 @@ export function quotePaperParts(q: QuoteState): QuotePaperParts {
     buyer,
     figures,
     note,
-    signatures: signatureBlocks(q, `ในนาม ${company || contact || NONE}`),
+    signatures: signatureBlocks(q, `ในนาม ${company || contactPrinted || NONE}`),
   };
 }
 

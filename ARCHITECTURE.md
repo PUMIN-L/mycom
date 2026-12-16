@@ -1432,7 +1432,19 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
       "ไม่มีบริษัท" tick even with a company still typed behind it); "ผู้ติดต่อ …"
       under the company's name only when both exist, and one last line
       "โทร. … · …" from the customer's phone and e-mail (just the one that is
-      filled); no tax id (a quotation keeps none). The figures are the
+      filled); no tax id (a quotation keeps none). **A contact's name prints with
+      "คุณ" in front** (the owner, 2026-12-16: "ผู้ติดต่อ ชื่อบริษัทลูกค้า หรือ
+      บริษัทซัพพลายเออร์ ให้ใส่คำว่า "คุณ" นำหน้าชื่อตลอด") — `withKhun` in
+      [`personName.ts`](./app/lib/personName.ts), pure and display only: no space
+      ("คุณพาคุเยน ชังกุ"); a name that already starts with a title (คุณ, นาย, นางสาว, ดร.,
+      Mr …; see `PERSON_TITLES` / `ENGLISH_PERSON_TITLES`) is left as it is; blank stays
+      blank. It is used in THREE places on THREE documents: here (the "ผู้ติดต่อ …"
+      line, the customer's name when there is no company, and the first signature's
+      "ในนาม …"), the purchase order's "ผู้ติดต่อ:" line (`po-sheet`, the supplier's
+      contact) and the service job sheet's "ผู้ติดต่อ:" line (`allContacts`, the
+      main contact and the additional ones). Never in an input, a picker, a list,
+      what is saved, an e-mail, the file name, a company's name or the accounting
+      papers (they print the company). The figures are the
       quotation's own arithmetic — `computeQuoteTotals` with the document's
       `totalsVersion` — every baht figure turned into satang by
       `Math.round(round2(x) * 100)`, the rounding the stored totals use, so an

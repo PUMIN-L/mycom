@@ -9,6 +9,7 @@ import SearchableDropdown from "../components/SearchableDropdown";
 import { poDocNoPrefix, nextPoDocNo } from "../lib/poNumber";
 import { DOCNO_START, pad2 } from "../lib/quotationNumber";
 import { toLocalDateString } from "../lib/dateFormat";
+import { withKhun } from "../lib/personName";
 import { computeQuoteTotals, CURRENT_TOTALS_VERSION } from "../lib/quotationTotals";
 import type { Supplier } from "../lib/types";
 
@@ -958,7 +959,7 @@ export default function PurchaseOrderPage() {
                   <div className="flex-1">
                     <div className="font-bold text-gray-700 mb-1">ผู้ขาย (Supplier)</div>
                     <div className="font-semibold">{po.supplierCompany || "-"}</div>
-                    {po.supplierContact && <div>ผู้ติดต่อ: {po.supplierContact}</div>}
+                    {po.supplierContact && <div>ผู้ติดต่อ: {withKhun(po.supplierContact)}</div>}
                     {po.supplierAddress && <div className="whitespace-pre-line text-gray-700">{po.supplierAddress}</div>}
                     {po.supplierPhone && <div className="text-gray-700">โทร {po.supplierPhone}</div>}
                     {po.supplierTaxId && <div className="text-gray-700">เลขผู้เสียภาษี {po.supplierTaxId}</div>}

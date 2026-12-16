@@ -40,6 +40,9 @@ const COMPANY = { id: 'co-1', name: 'บจก. ตัวอย่าง' };
 const OTHER_COMPANY = { id: 'co-2', name: 'บจก. อื่น' };
 const CONTACT = { id: 'cust-1', companyId: 'co-1', name: 'คุณสมชาย' };
 const OTHER_CONTACT = { id: 'cust-2', companyId: 'co-2', name: 'คุณสมหญิง' };
+/** Two more contacts of the first company, for the คุณ tests (2026-12-16): one typed with no title, one with a title of its own. */
+const PLAIN_CONTACT = { id: 'cust-3', companyId: 'co-1', name: 'พาคุเยน ชังกุ', phone: '081-234-5678' };
+const TITLED_CONTACT = { id: 'cust-4', companyId: 'co-1', name: 'นายวิชัย', phone: '' };
 const MACHINE = {
   id: 'eq-1',
   customerId: 'cust-1',
@@ -74,6 +77,8 @@ const SAVED_JOB = {
 let previewJobNo: string | null = '120926-30';
 /** The sheet ?id= reopens, when a test sets one. */
 let reopenedJob: Record<string, unknown> | null = null;
+/** The contacts the list answers with. */
+let customerList: Record<string, unknown>[] = [CONTACT, OTHER_CONTACT];
 
 function mockFetch() {
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
@@ -81,7 +86,7 @@ function mockFetch() {
       return { ok: true, json: async () => [COMPANY, OTHER_COMPANY] };
     // The note-less list: this page never reads a customer's call log.
     if (url === '/api/customers?fields=list')
-      return { ok: true, json: async () => [CONTACT, OTHER_CONTACT] };
+      return { ok: true, json: async () => customerList };
     if (url.startsWith('/api/admin/equipments'))
       return { ok: true, json: async () => [MACHINE, MACHINE_2] };
     if (url === '/api/settings/company-profile')
@@ -127,6 +132,7 @@ beforeEach(() => {
   auth = { isLoggedIn: true, isLoading: false };
   previewJobNo = '120926-30';
   reopenedJob = null;
+  customerList = [CONTACT, OTHER_CONTACT];
   setSearch('');
   vi.clearAllMocks();
   mockFetch();
@@ -372,5 +378,86 @@ describe('บริษัท → ผู้ติดต่อ → เครื่
 
     // One row on the sheet, not two.
     expect(document.getElementById('job-tbody')!.querySelectorAll('tr').length).toBe(1);
+  });
+});
+
+// ── คุณ before a contact's name on the printed sheet ─────────────────────────
+//
+// The owner, 2026-12-16: a contact's name printed on a paper always has คุณ in
+// front, written with no space; one that already starts with a title is left
+// as it is. DISPLAY ONLY: the pickers, the chips and what is saved keep the
+// name exactly as the contact's record has it.
+
+describe('คุณ before the contacts on the sheet', () => {
+  const customerInfo = () => document.getElementById('job-customer-info')!.textContent ?? '';
+
+  beforeEach(() => {
+    customerList = [CONTACT, OTHER_CONTACT, PLAIN_CONTACT, TITLED_CONTACT];
+  });
+
+  it('a contact whose record has no title prints as คุณ… on the sheet, with the phone after it', async () => {
+    render(<ServiceJobPage />);
+    await screen.findByText('เครื่องในใบงานนี้');
+
+    pick('เลือกบริษัท...', 'บจก. ตัวอย่าง');
+    pick('เลือกผู้ติดต่อ...', 'พาคุเยน ชังกุ');
+
+    expect(customerInfo()).toContain('ผู้ติดต่อ: คุณพาคุเยน ชังกุ (โทร 081-234-5678)');
+    // The company's name is not a person's: no คุณ.
+    expect(customerInfo()).toContain('บริษัทลูกค้า: บจก. ตัวอย่าง');
+    expect(customerInfo()).not.toContain('คุณบจก.');
+  });
+
+  it('the picker itself keeps the bare name — the closed button and the option list never say คุณพาคุเยน', async () => {
+    render(<ServiceJobPage />);
+    await screen.findByText('เครื่องในใบงานนี้');
+
+    pick('เลือกบริษัท...', 'บจก. ตัวอย่าง');
+    pick('เลือกผู้ติดต่อ...', 'พาคุเยน ชังกุ');
+    // The closed picker now shows the chosen contact's own name.
+    expect(screen.getByRole('button', { name: literal('พาคุเยน ชังกุ') })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /คุณพาคุเยน/ })).toBeNull();
+    // …and so does the list when it is opened again.
+    fireEvent.click(screen.getByRole('button', { name: literal('พาคุเยน ชังกุ') }));
+    expect(screen.queryByRole('button', { name: /คุณพาคุเยน/ })).toBeNull();
+    expect(screen.getAllByText('พาคุเยน ชังกุ').length).toBeGreaterThan(0);
+  });
+
+  it('a name that already starts with a title is not given a second one — คุณสมชาย and นายวิชัย print as they are', async () => {
+    render(<ServiceJobPage />);
+    await screen.findByText('เครื่องในใบงานนี้');
+
+    pick('เลือกบริษัท...', 'บจก. ตัวอย่าง');
+    pick('เลือกผู้ติดต่อ...', 'คุณสมชาย');
+    pick('เลือกผู้ติดต่อเพิ่ม...', 'นายวิชัย');
+
+    expect(customerInfo()).toContain('ผู้ติดต่อ: คุณสมชาย, นายวิชัย');
+    expect(customerInfo()).not.toContain('คุณคุณ');
+    expect(customerInfo()).not.toContain('คุณนาย');
+  });
+
+  it('every contact of the sheet — the main one and the additional ones — gets it, and the chip in the form does not', async () => {
+    render(<ServiceJobPage />);
+    await screen.findByText('เครื่องในใบงานนี้');
+
+    pick('เลือกบริษัท...', 'บจก. ตัวอย่าง');
+    pick('เลือกผู้ติดต่อ...', 'คุณสมชาย');
+    pick('เลือกผู้ติดต่อเพิ่ม...', 'พาคุเยน ชังกุ');
+
+    expect(customerInfo()).toContain('ผู้ติดต่อ: คุณสมชาย, คุณพาคุเยน ชังกุ (โทร 081-234-5678)');
+
+    // The chip under the picker is on the screen form, outside the sheet: the bare name.
+    const sheet = document.getElementById('job-sheet')!;
+    const chip = screen.getByText('พาคุเยน ชังกุ');
+    expect(sheet.contains(chip)).toBe(false);
+    expect(chip.textContent).not.toContain('คุณ');
+  });
+
+  it('no contact picked yet: the ruled blank, never a bare คุณ', async () => {
+    render(<ServiceJobPage />);
+    await screen.findByText('เครื่องในใบงานนี้');
+
+    expect(customerInfo()).toContain('ผู้ติดต่อ:');
+    expect(customerInfo()).not.toContain('คุณ');
   });
 });

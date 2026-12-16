@@ -221,6 +221,35 @@ describe("our block and the customer's", () => {
     const lines = [...sheet().querySelectorAll(".bn-customer > p")].map((p) => p.textContent);
     expect(lines).toEqual(["ลูกค้า", "บริษัท ทดสอบ จำกัด"]);
   });
+
+  // The owner, 2026-12-16: a contact's name always has คุณ in front, written with no space; a title already typed is left as it is.
+  it("a contact typed without a title prints with คุณ in front — the ผู้ติดต่อ line", () => {
+    render(paper({ customerContact: "พาคุเยน ชังกุ" }));
+    const lines = [...sheet().querySelectorAll(".bn-customer > p")].map((p) => p.textContent);
+    expect(lines).toEqual(["ลูกค้า", "บริษัท ทดสอบ จำกัด", "ผู้ติดต่อ คุณพาคุเยน ชังกุ", "99/9 อาคารเอ ชั้น 5", "โทร. 081-234-5678 · somjai@test.co.th"]);
+  });
+
+  it("no company: the name line and the ในนาม line of the first signature both carry คุณ", () => {
+    render(paper({ customerCompany: "", customerContact: "พาคุเยน ชังกุ" }));
+    const lines = [...sheet().querySelectorAll(".bn-customer > p")].map((p) => p.textContent);
+    expect(lines).toEqual(["ลูกค้า", "คุณพาคุเยน ชังกุ", "99/9 อาคารเอ ชั้น 5", "โทร. 081-234-5678 · somjai@test.co.th"]);
+    expect(original().getByTestId("quotation-buyer-name").textContent).toBe("คุณพาคุเยน ชังกุ");
+    expect(original().getByTestId("quotation-signatures").querySelector(".bn-sig-party")!.textContent).toBe("ในนาม คุณพาคุเยน ชังกุ");
+  });
+
+  it("a contact typed with a title of its own is not given a second one — นายสมชาย stays นายสมชาย", () => {
+    render(paper({ customerContact: "นายสมชาย" }));
+    const lines = [...sheet().querySelectorAll(".bn-customer > p")].map((p) => p.textContent);
+    expect(lines[2]).toBe("ผู้ติดต่อ นายสมชาย");
+    expect(sheet().querySelector(".bn-customer")!.textContent).not.toContain("คุณนาย");
+  });
+
+  it("the company's name and the salesperson's name are printed exactly as typed", () => {
+    render(paper({ customerContact: "พาคุเยน ชังกุ", sellerName: "วิชัย ยอดขาย" }));
+    expect(original().getByTestId("quotation-buyer-name").textContent).toBe("บริษัท ทดสอบ จำกัด");
+    expect(detailsBox().find(([label]) => label === "ผู้ขาย")![1]).toBe("วิชัย ยอดขาย");
+    expect(original().getByTestId("quotation-signatures").querySelector(".bn-sig-party")!.textContent).toBe("ในนาม บริษัท ทดสอบ จำกัด");
+  });
 });
 
 describe("the details box", () => {

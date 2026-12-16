@@ -156,6 +156,122 @@ describe("/purchase-order — a fresh visit", () => {
   });
 });
 
+// The owner, 2026-12-16: a contact's name printed on a paper always has คุณ in front. The PURCHASE ORDER prints the supplier's contact in
+// its "ผู้ขาย (Supplier)" block. Display only — the input, the saved data and the supplier's own record keep the name as typed.
+describe("/purchase-order — คุณ before the supplier's contact on the printed sheet", () => {
+  const PLAIN_SUPPLIER = {
+    id: "s2",
+    companyName: "บริษัท พาคุ จำกัด",
+    contactName: "พาคุเยน ชังกุ",
+    phone: "021111111",
+    address: "ที่อยู่ พาคุ",
+    taxId: "0105500000001",
+    createdAt: "2026-01-01",
+  };
+  const sheetText = () => document.getElementById("po-sheet")!.textContent ?? "";
+
+  afterEach(() => {
+    window.history.pushState({}, "", "/purchase-order");
+  });
+
+  it("a contact with no title prints as ผู้ติดต่อ: คุณ… while the input and the saved data hold the bare name", async () => {
+    const { createCalls } = stubFetch({ supplierList: [PLAIN_SUPPLIER] });
+    render(<PurchaseOrderPage />);
+    await screen.findByLabelText("เลขที่ใบสั่งซื้อ");
+
+    fireEvent.click(screen.getByText("ค้นหาซัพพลายเออร์..."));
+    fireEvent.click(await screen.findByText("บริษัท พาคุ จำกัด"));
+    await waitFor(() => expect((screen.getByLabelText("ชื่อบริษัทซัพพลายเออร์") as HTMLInputElement).value).toBe("บริษัท พาคุ จำกัด"));
+
+    // The paper.
+    expect(sheetText()).toContain("ผู้ติดต่อ: คุณพาคุเยน ชังกุ");
+    // The input is never touched: the bare name, and nowhere an input holding the คุณ form.
+    expect(screen.getByDisplayValue("พาคุเยน ชังกุ")).toBeInTheDocument();
+    expect(screen.queryByDisplayValue("คุณพาคุเยน ชังกุ")).not.toBeInTheDocument();
+
+    // What is saved is the bare name too.
+    fireEvent.change(screen.getByLabelText("ชื่อรายการ 1"), { target: { value: "น็อตหกเหลี่ยม" } });
+    fireEvent.change(screen.getByLabelText("จำนวน 1"), { target: { value: "10" } });
+    fireEvent.change(screen.getByLabelText("ราคาต่อหน่วย 1"), { target: { value: "5" } });
+    fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
+    await waitFor(() => expect(createCalls).toHaveLength(1));
+    const saved = createCalls[0] as { data: { supplierContact: string } };
+    expect(saved.data.supplierContact).toBe("พาคุเยน ชังกุ");
+  });
+
+  it("a contact that already starts with a title is not given a second one (คุณสมชาย stays คุณสมชาย)", async () => {
+    stubFetch();
+    render(<PurchaseOrderPage />);
+    await screen.findByLabelText("เลขที่ใบสั่งซื้อ");
+
+    fireEvent.click(screen.getByText("ค้นหาซัพพลายเออร์..."));
+    fireEvent.click(await screen.findByText("บริษัท ก จำกัด"));
+    await waitFor(() => expect((screen.getByLabelText("ชื่อบริษัทซัพพลายเออร์") as HTMLInputElement).value).toBe("บริษัท ก จำกัด"));
+
+    expect(sheetText()).toContain("ผู้ติดต่อ: คุณสมชาย");
+    expect(sheetText()).not.toContain("คุณคุณ");
+  });
+
+  it("an issued PO opened read-only prints the stored contact with คุณ too — the company's name is untouched", async () => {
+    window.history.pushState({}, "", "/purchase-order?id=po9");
+    stubFetch({
+      poById: {
+        po9: {
+          id: "po9",
+          docNo: "PO150926-29",
+          data: {
+            docDate: "2026-09-15",
+            supplierCompany: "บริษัท พาคุ จำกัด",
+            supplierContact: "นางสาวสมศรี",
+            items: [{ id: "i1", name: "น็อต", qty: 1, unit: "ชิ้น", unitPrice: 100 }],
+          },
+          cancelledAt: null,
+          supersededById: null,
+        },
+        po8: {
+          id: "po8",
+          docNo: "PO150926-28",
+          data: { docDate: "2026-09-15", supplierCompany: "บริษัท พาคุ จำกัด", supplierContact: "พาคุเยน ชังกุ", items: [] },
+          cancelledAt: null,
+          supersededById: null,
+        },
+      },
+    });
+    const { unmount } = render(<PurchaseOrderPage />);
+    await screen.findByText("PO150926-29");
+    // Already has a title: as it is.
+    expect(sheetText()).toContain("ผู้ติดต่อ: นางสาวสมศรี");
+    expect(sheetText()).not.toContain("คุณนางสาว");
+    unmount();
+
+    window.history.pushState({}, "", "/purchase-order?id=po8");
+    render(<PurchaseOrderPage />);
+    await screen.findByText("PO150926-28");
+    expect(sheetText()).toContain("ผู้ติดต่อ: คุณพาคุเยน ชังกุ");
+    expect(sheetText()).toContain("บริษัท พาคุ จำกัด");
+    expect(sheetText()).not.toContain("คุณบริษัท");
+  });
+
+  it("no contact: no ผู้ติดต่อ line at all, and never a bare คุณ", async () => {
+    window.history.pushState({}, "", "/purchase-order?id=po7");
+    stubFetch({
+      poById: {
+        po7: {
+          id: "po7",
+          docNo: "PO150926-27",
+          data: { docDate: "2026-09-15", supplierCompany: "บริษัท พาคุ จำกัด", supplierContact: "", items: [] },
+          cancelledAt: null,
+          supersededById: null,
+        },
+      },
+    });
+    render(<PurchaseOrderPage />);
+    await screen.findByText("PO150926-27");
+    expect(sheetText()).not.toContain("ผู้ติดต่อ");
+    expect(sheetText()).not.toContain("คุณ");
+  });
+});
+
 describe("/purchase-order?id=... — viewing an issued PO", () => {
   const REC = {
     id: "po1",
