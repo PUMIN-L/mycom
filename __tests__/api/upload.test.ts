@@ -6,6 +6,7 @@ import { DELETE } from '@/app/api/upload/delete/route';
 import { CLOUDINARY_DELETE_BLOCKED } from '@/app/lib/cloudinaryDeleteGuard';
 import {
   CLOUDINARY_MAX_FILE_BYTES,
+  LOGO_FOLDER,
   MAX_IMAGE_BYTES,
   MAX_PDF_BYTES,
   SIGNATURE_FOLDER,
@@ -248,7 +249,7 @@ describe('Upload API Route', () => {
         expect(uploadImage).not.toHaveBeenCalled();
       });
 
-      it.each(['logo', 'Signature', 'documents'])('an unknown purpose (%s) is 400 and nothing is uploaded', async (purpose) => {
+      it.each(['banner', 'Signature', 'Logo', 'logos', 'documents'])('an unknown purpose (%s) is 400 and nothing is uploaded', async (purpose) => {
         vi.mocked(getSession).mockResolvedValue(adminSession);
         const fd = new FormData();
         fd.set('file', imageFile('image/png'));
@@ -265,7 +266,7 @@ describe('Upload API Route', () => {
         const fd = new FormData();
         fd.set('file', new File([new Uint8Array([37, 80, 68, 70])], 'doc.pdf', { type: 'application/pdf' }));
         fd.set('isDocument', 'true');
-        fd.set('purpose', 'logo');
+        fd.set('purpose', 'banner');
 
         const res = await POST(uploadRequest(fd));
         expect(res.status).toBe(400);
@@ -287,7 +288,7 @@ describe('Upload API Route', () => {
         vi.mocked(getSession).mockResolvedValue(adminSession);
         const fd = new FormData();
         fd.set('file', new File([new Uint8Array(MAX_IMAGE_BYTES + 1)], 'big.png', { type: 'image/png' }));
-        fd.set('purpose', 'logo');
+        fd.set('purpose', 'banner');
 
         expect((await POST(uploadRequest(fd))).status).toBe(400);
         expect(uploadImage).not.toHaveBeenCalled();
@@ -301,6 +302,80 @@ describe('Upload API Route', () => {
 
         expect((await POST(uploadRequest(fd))).status).toBe(401);
         expect(uploadImage).not.toHaveBeenCalled();
+      });
+
+      // The quotation logo library (the owner, 2026-12-16): an uploaded logo goes to its own subfolder, samples/mycom/logos.
+      describe('"logo"', () => {
+        const logoUrl = 'https://res.cloudinary.com/demo/image/upload/v1/samples/mycom/logos/acme.png';
+
+        it('"logo" + an image uploads into the logos folder, pinned to image', async () => {
+          vi.mocked(getSession).mockResolvedValue(adminSession);
+          vi.mocked(uploadImage).mockResolvedValue(logoUrl);
+          const fd = new FormData();
+          fd.set('file', imageFile('image/png'));
+          fd.set('purpose', 'logo');
+
+          const res = await POST(uploadRequest(fd));
+          expect(res.status).toBe(200);
+          expect(await res.json()).toEqual({ url: logoUrl });
+          expect(uploadImage).toHaveBeenCalledTimes(1);
+          expect(uploadImage).toHaveBeenCalledWith(expect.any(Buffer), LOGO_FOLDER, 'image');
+          expect(LOGO_FOLDER).toBe('samples/mycom/logos');
+        });
+
+        it('a logo must be a picture: with isDocument=true it is 400 with the logo message, and nothing is uploaded', async () => {
+          vi.mocked(getSession).mockResolvedValue(adminSession);
+          const fd = new FormData();
+          fd.set('file', new File([new Uint8Array([37, 80, 68, 70])], 'doc.pdf', { type: 'application/pdf' }));
+          fd.set('isDocument', 'true');
+          fd.set('purpose', 'logo');
+
+          const res = await POST(uploadRequest(fd));
+          expect(res.status).toBe(400);
+          expect((await res.json()).error).toBe('โลโก้ต้องเป็นไฟล์รูปเท่านั้น');
+          expect(uploadImage).not.toHaveBeenCalled();
+        });
+
+        it('that is judged before the file is looked at: no file at all, or an oversized one, is still the logo message', async () => {
+          vi.mocked(getSession).mockResolvedValue(adminSession);
+          const noFile = new FormData();
+          noFile.set('isDocument', 'true');
+          noFile.set('purpose', 'logo');
+          const noFileRes = await POST(uploadRequest(noFile));
+          expect(noFileRes.status).toBe(400);
+          expect((await noFileRes.json()).error).toBe('โลโก้ต้องเป็นไฟล์รูปเท่านั้น');
+
+          const big = new FormData();
+          big.set('file', new File([new Uint8Array(MAX_PDF_BYTES + 1)], 'big.pdf', { type: 'application/pdf' }));
+          big.set('isDocument', 'true');
+          big.set('purpose', 'logo');
+          const bigRes = await POST(uploadRequest(big));
+          expect(bigRes.status).toBe(400);
+          expect((await bigRes.json()).error).toBe('โลโก้ต้องเป็นไฟล์รูปเท่านั้น');
+          expect(uploadImage).not.toHaveBeenCalled();
+        });
+
+        it('a logo that is not an image type is refused like any other picture, and nothing is uploaded', async () => {
+          vi.mocked(getSession).mockResolvedValue(adminSession);
+          const fd = new FormData();
+          fd.set('file', imageFile('application/pdf', 'logo.pdf'));
+          fd.set('purpose', 'logo');
+
+          const res = await POST(uploadRequest(fd));
+          expect(res.status).toBe(400);
+          expect((await res.json()).error).toContain('ไม่รองรับไฟล์รูปประเภทนี้');
+          expect(uploadImage).not.toHaveBeenCalled();
+        });
+
+        it('an anonymous caller is still 401', async () => {
+          vi.mocked(getSession).mockResolvedValue(null);
+          const fd = new FormData();
+          fd.set('file', imageFile('image/png'));
+          fd.set('purpose', 'logo');
+
+          expect((await POST(uploadRequest(fd))).status).toBe(401);
+          expect(uploadImage).not.toHaveBeenCalled();
+        });
       });
     });
   });

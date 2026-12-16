@@ -2,6 +2,7 @@ import { query } from "./db";
 import { RowDataPacket } from "mysql2";
 import { deleteCloudinaryImage, extractPublicId } from "./cloudinaryHelper";
 import { unreadableImageDataMessage } from "./orphanDelete";
+import { QUOTATION_LOGOS_SETTING } from "./quotationLogo";
 
 export type ExcludeSource = {
   type: "product" | "content" | "document" | "quotation";
@@ -11,8 +12,9 @@ export type ExcludeSource = {
 /**
  * Checks if a given Cloudinary image URL is still referenced by any product,
  * document, content block, quotation (uploaded images or line items),
- * salesperson (their signature picture) or accounting document (the signature
- * picture it prints) in the database.
+ * salesperson (their signature picture), accounting document (the signature
+ * picture it prints) or the quotation logo library (an uploaded logo) in the
+ * database.
  * @param imageUrl The URL to check
  * @param excludeSource The entity currently being deleted (to ignore it in the check)
  */
@@ -94,7 +96,41 @@ export async function isCloudinaryImageInUse(
   );
   if (documentRows.length > 0) return true;
 
+  // 7. The quotation logo library (the owner, 2026-12-16) — the uploaded logos
+  // (samples/mycom/logos) are ONE JSON value in the settings row
+  // `quotation_logos`. A new quotation prints the default logo, and a saved one
+  // keeps its own copy of the address (found by check 4), so a logo the library
+  // still holds must never be deleted from here. No exclusion: nothing that is
+  // being deleted through here owns a logo.
+  const [logoRows] = await query<RowDataPacket[]>(
+    "SELECT value FROM settings WHERE name = ?",
+    [QUOTATION_LOGOS_SETTING]
+  );
+  if (logoRows.length > 0 && settingValueHoldsImage(logoRows[0].value, imageUrl)) return true;
+
   return false;
+}
+
+/**
+ * Whether a settings value (JSON text, or already parsed) holds `imageUrl`
+ * anywhere inside it. Read LENIENTLY so nothing stored is missed: every
+ * Cloudinary address anywhere in the JSON counts, whatever the shape around it.
+ * An empty value or none holds nothing. A text that is not JSON cannot be read —
+ * the safe answer is "in use" when its raw text contains the address.
+ */
+function settingValueHoldsImage(value: unknown, imageUrl: string): boolean {
+  if (value === null || value === undefined || value === "") return false;
+  let json = value;
+  if (typeof value === "string") {
+    try {
+      json = JSON.parse(value);
+    } catch {
+      return value.includes(imageUrl);
+    }
+  }
+  const urls = new Set<string>();
+  collectCloudinaryUrls(json, urls);
+  return urls.has(imageUrl);
 }
 
 /**
@@ -201,11 +237,11 @@ function readJson(value: unknown, place: string): unknown {
 /**
  * Collect every Cloudinary URL currently referenced anywhere in the database
  * (products, documents, contents, quotations, salespeople's signature
- * pictures, the signature pictures accounting documents print). Returns a Set
- * for O(1) lookup.
+ * pictures, the signature pictures accounting documents print, the quotation
+ * logo library). Returns a Set for O(1) lookup.
  *
- * Throws {@link UnreadableImageDataError} when a content's blocks or a
- * quotation's data cannot be read — see there.
+ * Throws {@link UnreadableImageDataError} when a content's blocks, a
+ * quotation's data or the logo library's value cannot be read — see there.
  */
 export async function getAllUsedImageUrls(): Promise<Set<string>> {
   const urls = new Set<string>();
@@ -276,6 +312,22 @@ export async function getAllUsedImageUrls(): Promise<Set<string>> {
   );
   for (const row of documentSignatureRows) {
     if (row.signatureUrl && row.signatureUrl.includes("cloudinary.com")) urls.add(row.signatureUrl);
+  }
+
+  // 7. The quotation logo library (the owner, 2026-12-16): the uploaded logos
+  // live in samples/mycom/logos, which the scan lists with every other file —
+  // left out here, a logo every new quotation prints would be offered for
+  // deletion. ONE settings row of JSON; read with the same deep walk (any
+  // shape, so nothing stored is missed). No row, or the empty value the row is
+  // created with, holds nothing. A value that is not JSON STOPS the scan
+  // (readJson) — never skipped: a skipped library's logos would look unused.
+  const [logoRows] = await query<RowDataPacket[]>(
+    "SELECT value FROM settings WHERE name = ?",
+    [QUOTATION_LOGOS_SETTING]
+  );
+  for (const row of logoRows) {
+    if (row.value === null || row.value === undefined || row.value === "") continue;
+    collectCloudinaryUrls(readJson(row.value, `settings ${QUOTATION_LOGOS_SETTING}`), urls);
   }
 
   return urls;

@@ -2,8 +2,8 @@
 //
 // A drop-in for `fetch("/api/upload", { method: "POST", body: formData })`:
 // the same FormData in ("file", optional isDocument = "true", optional
-// purpose = "signature" — a salesperson's signature picture, which goes to its
-// own Cloudinary folder), a Response of
+// purpose = "signature" — a salesperson's signature picture — or "logo" — a
+// quotation logo; each goes to its own Cloudinary folder), a Response of
 // the same shape out ({ url } or { url, coverUrl }, or { error } with a status),
 // so the callers' handling does not change.
 //

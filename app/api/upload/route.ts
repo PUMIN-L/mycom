@@ -54,9 +54,10 @@ export const POST = withRoute(
     const isDocument = formData.get("isDocument") === "true"; // flag to upload as both
 
     // Where it goes: our usual folder, or — for a salesperson's signature
-    // picture — samples/mycom/signatures. Judged BEFORE the file is looked at
-    // or read into memory: a word we do not know is refused, never quietly
-    // uploaded into the usual folder.
+    // picture — samples/mycom/signatures, or — for a quotation logo —
+    // samples/mycom/logos. Judged BEFORE the file is looked at or read into
+    // memory: a word we do not know is refused, never quietly uploaded into the
+    // usual folder. A signature and a logo are pictures only.
     const purpose = formData.get("purpose");
     const folder = uploadFolderFor(purpose);
     if (folder === null) {
@@ -64,6 +65,9 @@ export const POST = withRoute(
     }
     if (purpose === "signature" && isDocument) {
       return NextResponse.json({ error: "ลายเซ็นต้องเป็นไฟล์รูปเท่านั้น" }, { status: 400 });
+    }
+    if (purpose === "logo" && isDocument) {
+      return NextResponse.json({ error: "โลโก้ต้องเป็นไฟล์รูปเท่านั้น" }, { status: 400 });
     }
 
     if (!file) {

@@ -16,27 +16,45 @@ export const UPLOAD_FOLDER = "samples/mycom";
  */
 export const SIGNATURE_FOLDER = `${UPLOAD_FOLDER}/signatures`;
 
+/**
+ * Where an uploaded quotation logo goes (the quotation logo library, the owner,
+ * 2026-12-16). A SUBFOLDER of UPLOAD_FOLDER on purpose, like SIGNATURE_FOLDER:
+ * the unused-picture scan lists Cloudinary by the prefix `samples/mycom`
+ * (listAllCloudinaryAssets), so logos are listed with everything else — which is
+ * why the scan must count the library (the `quotation_logos` settings row) as
+ * used (lib/imageUsageHelper.ts) — and the orphan delete's "inside our folder"
+ * test (startsWith("samples/mycom/")) still holds for them.
+ */
+export const LOGO_FOLDER = `${UPLOAD_FOLDER}/logos`;
+
 /** What an upload is FOR, when it is not the usual picture / catalog: sent as the
  *  `purpose` field of /api/upload and of /api/upload/sign. */
-export type UploadPurpose = "signature";
+export type UploadPurpose = "signature" | "logo";
 
 /**
  * The Cloudinary folder for a `purpose` field read off a request: none
- * (undefined, null, "") is the usual folder, "signature" its own. Anything
- * else — another word, a number, a File — is null: the routes answer 400
- * instead of quietly uploading somewhere the caller did not ask for.
+ * (undefined, null, "") is the usual folder, "signature" and "logo" each their
+ * own. Anything else — another word, a number, a File — is null: the routes
+ * answer 400 instead of quietly uploading somewhere the caller did not ask for.
  */
 export function uploadFolderFor(purpose: unknown): string | null {
   if (purpose === undefined || purpose === null || purpose === "") return UPLOAD_FOLDER;
   if (purpose === "signature") return SIGNATURE_FOLDER;
+  if (purpose === "logo") return LOGO_FOLDER;
   return null;
 }
 
-const SIGNATURE_URL_PATTERN = new RegExp(
-  "^https://res\\.cloudinary\\.com/[A-Za-z0-9_-]+/image/upload/(?:v\\d+/)?" +
-    SIGNATURE_FOLDER.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&") +
-    "/[A-Za-z0-9_-]+\\.(?:jpg|jpeg|png|webp|gif)$"
-);
+/** The pattern of what Cloudinary answers (`secure_url`) for an image in `folder` — see isSignatureUrl. */
+function imageUrlPatternIn(folder: string): RegExp {
+  return new RegExp(
+    "^https://res\\.cloudinary\\.com/[A-Za-z0-9_-]+/image/upload/(?:v\\d+/)?" +
+      folder.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&") +
+      "/[A-Za-z0-9_-]+\\.(?:jpg|jpeg|png|webp|gif)$"
+  );
+}
+
+const SIGNATURE_URL_PATTERN = imageUrlPatternIn(SIGNATURE_FOLDER);
+const LOGO_URL_PATTERN = imageUrlPatternIn(LOGO_FOLDER);
 
 /**
  * Whether `url` has the SHAPE of what Cloudinary answers (`secure_url`) for an
@@ -51,6 +69,18 @@ const SIGNATURE_URL_PATTERN = new RegExp(
  */
 export function isSignatureUrl(url: unknown): boolean {
   return typeof url === "string" && url.length <= 1000 && SIGNATURE_URL_PATTERN.test(url);
+}
+
+/**
+ * The same check as isSignatureUrl, for the LOGOS folder: whether `url` has the
+ * shape of what Cloudinary answers for an image uploaded as a quotation logo
+ * (purpose "logo"). A quotation prints it above our company's name on a paper
+ * sent to customers, so it is just as strict — and a signature address is NOT a
+ * logo, nor a logo address a signature. Pure (any cloud name); the SERVER also
+ * checks the cloud is ours — see quotationLogoStore.ts isOurLogoUrl.
+ */
+export function isLogoUrl(url: unknown): boolean {
+  return typeof url === "string" && url.length <= 1000 && LOGO_URL_PATTERN.test(url);
 }
 
 /**

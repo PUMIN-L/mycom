@@ -26,6 +26,14 @@ const URL_A = 'https://res.cloudinary.com/demo/image/upload/v1/a.jpg';
 const SIGNATURE_URL = 'https://res.cloudinary.com/demo/image/upload/v1/samples/mycom/signatures/sig-somchai.png';
 // A picture an accounting document keeps its own copy of (schema v68) — the one its person has since replaced.
 const DOCUMENT_SIGNATURE_URL = 'https://res.cloudinary.com/demo/image/upload/v1/samples/mycom/signatures/sig-somchai-old.png';
+// An uploaded quotation logo (the owner, 2026-12-16): kept in ONE settings row, `quotation_logos`, as JSON.
+const LOGO_URL = 'https://res.cloudinary.com/demo/image/upload/v1/samples/mycom/logos/acme.png';
+const OTHER_LOGO_URL = 'https://res.cloudinary.com/demo/image/upload/v1/samples/mycom/logos/beta.jpg';
+const logoLibraryValue = (...urls: string[]) =>
+  JSON.stringify({
+    logos: urls.map((url, i) => ({ id: `l${i + 1}`, url, name: `โลโก้ ${i + 1}`, createdAt: '2026-12-16T00:00:00.000Z' })),
+    defaultId: 'builtin',
+  });
 
 beforeEach(() => vi.clearAllMocks());
 
@@ -43,7 +51,7 @@ describe('isCloudinaryImageInUse', () => {
     expect(vi.mocked(query).mock.calls[0][0]).toContain('FROM products');
   });
 
-  it('checks products, documents, contents, quotations, salespeople and accounting documents in order when nothing matches', async () => {
+  it('checks products, documents, contents, quotations, salespeople, accounting documents and the quotation logo library in order when nothing matches', async () => {
     vi.mocked(query).mockResolvedValue([[]] as any);
     expect(await isCloudinaryImageInUse(URL_A)).toBe(false);
     const sqls = vi.mocked(query).mock.calls.map((c) => String(c[0]));
@@ -54,8 +62,9 @@ describe('isCloudinaryImageInUse', () => {
     expect(sqls[3]).toContain('JSON_SEARCH');
     expect(sqls[4]).toContain('FROM salespeople');
     expect(sqls[5]).toContain('FROM acc_documents');
+    expect(sqls[6]).toContain('FROM settings');
     // The old billing documents are gone with /billing.
-    expect(sqls).toHaveLength(6);
+    expect(sqls).toHaveLength(7);
     expect(sqls.join(' ')).not.toContain('billing_documents');
   });
 
@@ -132,6 +141,98 @@ describe('isCloudinaryImageInUse', () => {
       vi.mocked(query).mockImplementation((async (sql: string) => (sql.includes('FROM salespeople') ? [[{ id: 'sp1' }]] : [[]])) as never);
       expect(await isCloudinaryImageInUse(SIGNATURE_URL)).toBe(true);
       expect(vi.mocked(query).mock.calls.some((c) => String(c[0]).includes('FROM acc_documents'))).toBe(false);
+    });
+  });
+
+  // An uploaded quotation logo (samples/mycom/logos) is listed by the scan with every other file, and a saved
+  // quotation may still print it after it leaves the library — so /api/upload/delete (which asks this) must never
+  // delete it while the library still holds it.
+  describe('a logo in the quotation logo library (settings: quotation_logos)', () => {
+    /** Every table answers empty except the settings row, which answers with `value` (null = no row). */
+    function libraryHolds(value: string | null) {
+      vi.mocked(query).mockImplementation((async (sql: string) =>
+        sql.includes('FROM settings') ? [value === null ? [] : [{ value }]] : [[]]) as never);
+    }
+
+    it('is the last check: one read of the one row, by its name, with no exclusion', async () => {
+      vi.mocked(query)
+        .mockResolvedValueOnce([[]] as never) // products
+        .mockResolvedValueOnce([[]] as never) // documents
+        .mockResolvedValueOnce([[]] as never) // contents
+        .mockResolvedValueOnce([[]] as never) // quotations
+        .mockResolvedValueOnce([[]] as never) // salespeople
+        .mockResolvedValueOnce([[]] as never) // accounting documents
+        .mockResolvedValueOnce([[{ value: logoLibraryValue(LOGO_URL) }]] as never); // the library — match
+      expect(await isCloudinaryImageInUse(LOGO_URL)).toBe(true);
+      expect(query).toHaveBeenCalledTimes(7);
+      const [sql, params] = vi.mocked(query).mock.calls[6];
+      expect(String(sql).replace(/\s+/g, ' ')).toBe('SELECT value FROM settings WHERE name = ?');
+      expect(params).toEqual(['quotation_logos']);
+    });
+
+    it('a logo the library holds is in use — and one it does not hold is not', async () => {
+      libraryHolds(logoLibraryValue(LOGO_URL, OTHER_LOGO_URL));
+      expect(await isCloudinaryImageInUse(LOGO_URL)).toBe(true);
+      expect(await isCloudinaryImageInUse(OTHER_LOGO_URL)).toBe(true);
+      expect(await isCloudinaryImageInUse(LOGO_URL.replace('acme', 'gone'))).toBe(false);
+    });
+
+    it('is an exact match: an address that only starts like a logo, or only ends like one, is not in use', async () => {
+      libraryHolds(logoLibraryValue(LOGO_URL));
+      expect(await isCloudinaryImageInUse(LOGO_URL.replace('.png', ''))).toBe(false);
+      expect(await isCloudinaryImageInUse(`${LOGO_URL}x`)).toBe(false);
+      expect(await isCloudinaryImageInUse(LOGO_URL.replace('v1', 'v2'))).toBe(false);
+    });
+
+    it('reads the library leniently: a logo is found wherever it sits in the JSON, even in an entry that is not well-formed', async () => {
+      libraryHolds(JSON.stringify({ logos: [{ url: LOGO_URL }], defaultId: 'builtin' }));
+      expect(await isCloudinaryImageInUse(LOGO_URL)).toBe(true);
+      libraryHolds(JSON.stringify({ somethingAddedLater: { picture: OTHER_LOGO_URL } }));
+      expect(await isCloudinaryImageInUse(OTHER_LOGO_URL)).toBe(true);
+    });
+
+    it.each([
+      ['no row', null],
+      ['an empty value (a row that was only just created)', ''],
+      ['an empty library', logoLibraryValue()],
+    ])('%s: nothing is in use', async (_label, value) => {
+      libraryHolds(value);
+      expect(await isCloudinaryImageInUse(LOGO_URL)).toBe(false);
+    });
+
+    it('a value that is not JSON: in use when its text holds the address (the safe side), otherwise not', async () => {
+      libraryHolds(`{"logos":[{"url":"${LOGO_URL}"`); // cut off
+      expect(await isCloudinaryImageInUse(LOGO_URL)).toBe(true);
+      expect(await isCloudinaryImageInUse(OTHER_LOGO_URL)).toBe(false);
+      libraryHolds('not json at all');
+      expect(await isCloudinaryImageInUse(LOGO_URL)).toBe(false);
+    });
+
+    it('the entity being deleted never excludes the library: that check carries no exclusion', async () => {
+      vi.mocked(query).mockResolvedValue([[]] as never);
+      await isCloudinaryImageInUse(LOGO_URL, { type: 'quotation', id: 'q1' });
+      const [sql, params] = vi.mocked(query).mock.calls[6];
+      expect(String(sql)).not.toContain('id !=');
+      expect(params).toEqual(['quotation_logos']);
+    });
+
+    it('an earlier match stops the search before it: the row is read only when nothing else has the picture', async () => {
+      vi.mocked(query).mockImplementation((async (sql: string) => (sql.includes('FROM acc_documents') ? [[{ id: 'd3' }]] : [[]])) as never);
+      expect(await isCloudinaryImageInUse(LOGO_URL)).toBe(true);
+      expect(vi.mocked(query).mock.calls.some((c) => String(c[0]).includes('FROM settings'))).toBe(false);
+    });
+
+    it('safeDelete does NOT call Cloudinary delete for a logo the library still holds', async () => {
+      libraryHolds(logoLibraryValue(LOGO_URL));
+      expect(await safeDeleteCloudinaryImage(LOGO_URL)).toBe(false);
+      expect(deleteCloudinaryImage).not.toHaveBeenCalled();
+    });
+
+    it('…and deletes it once it has left the library and no quotation prints it', async () => {
+      libraryHolds(logoLibraryValue(OTHER_LOGO_URL));
+      vi.mocked(deleteCloudinaryImage).mockResolvedValue(true);
+      expect(await safeDeleteCloudinaryImage(LOGO_URL)).toBe(true);
+      expect(deleteCloudinaryImage).toHaveBeenCalledWith(LOGO_URL);
     });
   });
 
@@ -266,7 +367,7 @@ describe('safeDeleteCloudinaryImage(s)', () => {
 });
 
 describe('getAllUsedImageUrls', () => {
-  it('collects Cloudinary URLs from every source: products, documents, contents, quotations, salespeople, accounting documents', async () => {
+  it('collects Cloudinary URLs from every source: products, documents, contents, quotations, salespeople, accounting documents, the quotation logo library', async () => {
     vi.mocked(query)
       .mockResolvedValueOnce([[{ image: 'https://res.cloudinary.com/x/product.jpg' }]] as any) // products
       .mockResolvedValueOnce([
@@ -279,7 +380,8 @@ describe('getAllUsedImageUrls', () => {
         [{ uploadedImages: JSON.stringify(['https://res.cloudinary.com/x/quote.jpg']) }],
       ] as never) // quotations
       .mockResolvedValueOnce([[{ signatureUrl: SIGNATURE_URL }]] as never) // salespeople
-      .mockResolvedValueOnce([[{ signatureUrl: DOCUMENT_SIGNATURE_URL }]] as never); // accounting documents
+      .mockResolvedValueOnce([[{ signatureUrl: DOCUMENT_SIGNATURE_URL }]] as never) // accounting documents
+      .mockResolvedValueOnce([[{ value: logoLibraryValue(LOGO_URL) }]] as never); // the quotation logo library
 
     const urls = await getAllUsedImageUrls();
 
@@ -291,7 +393,8 @@ describe('getAllUsedImageUrls', () => {
     expect(urls.has('https://res.cloudinary.com/x/quote.jpg')).toBe(true);
     expect(urls.has(SIGNATURE_URL)).toBe(true);
     expect(urls.has(DOCUMENT_SIGNATURE_URL)).toBe(true);
-    expect(urls.size).toBe(8);
+    expect(urls.has(LOGO_URL)).toBe(true);
+    expect(urls.size).toBe(9);
     // The old billing documents are gone with /billing.
     for (const [sql] of vi.mocked(query).mock.calls) expect(String(sql)).not.toContain('billing_documents');
   });
@@ -307,7 +410,8 @@ describe('getAllUsedImageUrls', () => {
         [{ uploadedImages: ['https://res.cloudinary.com/x/parsed-quote.jpg'] }],
       ] as never) // quotations — already an array
       .mockResolvedValueOnce([[]] as never) // salespeople
-      .mockResolvedValueOnce([[]] as never); // accounting documents
+      .mockResolvedValueOnce([[]] as never) // accounting documents
+      .mockResolvedValueOnce([[]] as never); // settings (the quotation logo library)
 
     const urls = await getAllUsedImageUrls();
     expect(urls.has('https://res.cloudinary.com/x/parsed-block.jpg')).toBe(true);
@@ -359,7 +463,8 @@ describe('getAllUsedImageUrls', () => {
       .mockResolvedValueOnce([[{ id: 'c-null', blocks: null }]] as never)
       .mockResolvedValueOnce([[{ id: 'q-null', uploadedImages: null, data: null }]] as never)
       .mockResolvedValueOnce([[]] as never) // salespeople
-      .mockResolvedValueOnce([[]] as never); // accounting documents
+      .mockResolvedValueOnce([[]] as never) // accounting documents
+      .mockResolvedValueOnce([[]] as never); // settings (the quotation logo library)
     expect((await getAllUsedImageUrls()).size).toBe(0);
   });
 
@@ -392,7 +497,8 @@ describe('getAllUsedImageUrls', () => {
       ] as never)
       .mockResolvedValueOnce([[]] as never)
       .mockResolvedValueOnce([[]] as never) // salespeople
-      .mockResolvedValueOnce([[]] as never); // accounting documents
+      .mockResolvedValueOnce([[]] as never) // accounting documents
+      .mockResolvedValueOnce([[]] as never); // settings (the quotation logo library)
     const urls = await getAllUsedImageUrls();
     expect([...urls].sort()).toEqual([
       'https://res.cloudinary.com/x/image/upload/v1/poster.jpg',
@@ -409,7 +515,8 @@ describe('getAllUsedImageUrls', () => {
       ] as never)
       .mockResolvedValueOnce([[]] as never)
       .mockResolvedValueOnce([[]] as never) // salespeople
-      .mockResolvedValueOnce([[]] as never); // accounting documents
+      .mockResolvedValueOnce([[]] as never) // accounting documents
+      .mockResolvedValueOnce([[]] as never); // settings (the quotation logo library)
     expect([...(await getAllUsedImageUrls())]).toEqual(['https://res.cloudinary.com/x/image/upload/v1/hero.jpg']);
   });
 
@@ -436,7 +543,8 @@ describe('getAllUsedImageUrls', () => {
         [{ id: 'q1', uploadedImages: '[]', data: JSON.stringify({ note: 'Photo: https://res.cloudinary.com/x/image/upload/v1/in-quote.jpg, see it.' }) }],
       ] as never)
       .mockResolvedValueOnce([[]] as never) // salespeople
-      .mockResolvedValueOnce([[]] as never); // accounting documents
+      .mockResolvedValueOnce([[]] as never) // accounting documents
+      .mockResolvedValueOnce([[]] as never); // settings (the quotation logo library)
     const urls = await getAllUsedImageUrls();
     expect(urls.has('https://res.cloudinary.com/x/image/upload/v1/in-text.jpg')).toBe(true);
     expect(urls.has('https://res.cloudinary.com/x/image/upload/v1/inline.png')).toBe(true);
@@ -454,7 +562,8 @@ describe('getAllUsedImageUrls', () => {
       ] as never)
       .mockResolvedValueOnce([[]] as never)
       .mockResolvedValueOnce([[]] as never) // salespeople
-      .mockResolvedValueOnce([[]] as never); // accounting documents
+      .mockResolvedValueOnce([[]] as never) // accounting documents
+      .mockResolvedValueOnce([[]] as never); // settings (the quotation logo library)
     const urls = await getAllUsedImageUrls();
     expect(urls.has('https://res.cloudinary.com/x/image/upload/v1/end.jpg')).toBe(true);
   });
@@ -466,7 +575,8 @@ describe('getAllUsedImageUrls', () => {
       .mockResolvedValueOnce([[{ id: 'c1', blocks: [{ type: 'text', content: 'ไฟล์เก็บที่ cloudinary.com ครับ' }] }]] as never)
       .mockResolvedValueOnce([[]] as never)
       .mockResolvedValueOnce([[]] as never) // salespeople
-      .mockResolvedValueOnce([[]] as never); // accounting documents
+      .mockResolvedValueOnce([[]] as never) // accounting documents
+      .mockResolvedValueOnce([[]] as never); // settings (the quotation logo library)
     expect((await getAllUsedImageUrls()).size).toBe(0);
   });
 
@@ -486,7 +596,8 @@ describe('getAllUsedImageUrls', () => {
         ],
       ] as never) // quotations
       .mockResolvedValueOnce([[]] as never) // salespeople
-      .mockResolvedValueOnce([[]] as never); // accounting documents
+      .mockResolvedValueOnce([[]] as never) // accounting documents
+      .mockResolvedValueOnce([[]] as never); // settings (the quotation logo library)
 
     const urls = await getAllUsedImageUrls();
     expect(urls.has('https://res.cloudinary.com/x/old-product.jpg')).toBe(true);
@@ -537,7 +648,8 @@ describe('getAllUsedImageUrls', () => {
       .mockResolvedValueOnce([[]] as any)
       .mockResolvedValueOnce([[]] as any)
       .mockResolvedValueOnce([[{ signatureUrl: 'https://example.com/signature.png' }]] as never) // salespeople
-      .mockResolvedValueOnce([[{ signatureUrl: 'https://example.com/document-signature.png' }]] as never); // accounting documents
+      .mockResolvedValueOnce([[{ signatureUrl: 'https://example.com/document-signature.png' }]] as never) // accounting documents
+      .mockResolvedValueOnce([[]] as never); // settings (the quotation logo library)
 
     const urls = await getAllUsedImageUrls();
     expect(urls.size).toBe(0);
@@ -630,6 +742,89 @@ describe('getAllUsedImageUrls', () => {
       const error = await getAllUsedImageUrls().catch((e) => e);
       expect(error).toBeInstanceOf(UnreadableImageDataError);
       expect(vi.mocked(query).mock.calls.some((c) => String(c[0]).includes('FROM acc_documents'))).toBe(false);
+    });
+  });
+
+  // The quotation logo library (the owner, 2026-12-16): the logos live in samples/mycom/logos, which the scan lists
+  // with every other file — left out here, a logo that every new quotation prints would be offered for deletion.
+  describe('settings: quotation_logos (the quotation logo library)', () => {
+    /** Every table empty except the settings row, which answers with `value` (null = no row). */
+    function libraryHolds(value: unknown) {
+      vi.mocked(query).mockImplementation((async (sql: string) =>
+        sql.includes('FROM settings') ? [value === null ? [] : [{ value }]] : [[]]) as never);
+    }
+
+    it('counts each logo in the library as in use', async () => {
+      libraryHolds(logoLibraryValue(LOGO_URL, OTHER_LOGO_URL));
+      expect([...(await getAllUsedImageUrls())].sort()).toEqual([LOGO_URL, OTHER_LOGO_URL].sort());
+    });
+
+    it('asks for the one row, by its name', async () => {
+      libraryHolds(null);
+      await getAllUsedImageUrls();
+      const asked = vi.mocked(query).mock.calls
+        .filter((c) => String(c[0]).includes('FROM settings'))
+        .map((c) => [String(c[0]).replace(/\s+/g, ' '), c[1]]);
+      expect(asked).toEqual([['SELECT value FROM settings WHERE name = ?', ['quotation_logos']]]);
+    });
+
+    it.each([
+      ['no row', null],
+      ['an empty value (a row that was only just created)', ''],
+      ['an empty library', logoLibraryValue()],
+    ])('%s adds nothing', async (_label, value) => {
+      libraryHolds(value);
+      expect((await getAllUsedImageUrls()).size).toBe(0);
+    });
+
+    it('reads the library leniently: a logo is found wherever it sits in the JSON', async () => {
+      libraryHolds(JSON.stringify({ logos: [{ url: LOGO_URL }, { id: 'x', picture: { src: OTHER_LOGO_URL } }], defaultId: 'x' }));
+      expect([...(await getAllUsedImageUrls())].sort()).toEqual([LOGO_URL, OTHER_LOGO_URL].sort());
+    });
+
+    it('a value already parsed (an object, not text) is read too', async () => {
+      libraryHolds({ logos: [{ id: 'l1', url: LOGO_URL, name: 'x', createdAt: '' }], defaultId: 'builtin' });
+      expect([...(await getAllUsedImageUrls())]).toEqual([LOGO_URL]);
+    });
+
+    it('ignores an address that is not on Cloudinary', async () => {
+      libraryHolds(JSON.stringify({ logos: [{ id: 'l1', url: 'https://example.com/logo.png', name: 'x', createdAt: '' }] }));
+      expect((await getAllUsedImageUrls()).size).toBe(0);
+    });
+
+    // A value that cannot be read must STOP the scan, never be skipped: a skipped library's logos look unused, and
+    // "unused" is what the scanner offers to delete.
+    it('STOPS on a value that is not JSON — naming the place', async () => {
+      libraryHolds('{"logos":[{"url":"cut off');
+      const error = await getAllUsedImageUrls().catch((e) => e);
+      expect(error).toBeInstanceOf(UnreadableImageDataError);
+      expect(error.place).toBe('settings quotation_logos');
+      expect(error.message).toContain('settings quotation_logos');
+    });
+
+    it('the same logo in the library and on a quotation is counted once', async () => {
+      vi.mocked(query).mockImplementation((async (sql: string) => {
+        if (sql.includes('FROM quotations')) return [[{ id: 'q1', uploadedImages: '[]', data: JSON.stringify({ logoUrl: LOGO_URL }) }]];
+        if (sql.includes('FROM settings')) return [[{ value: logoLibraryValue(LOGO_URL) }]];
+        return [[]];
+      }) as never);
+      expect([...(await getAllUsedImageUrls())]).toEqual([LOGO_URL]);
+    });
+
+    it('is read last — after the accounting documents — and an unreadable quotation still stops the read before it', async () => {
+      vi.mocked(query).mockImplementation((async (sql: string) => {
+        if (sql.includes('FROM quotations')) return [[{ id: 'quo-bad', uploadedImages: 'not-json{', data: '{}' }]];
+        return [[]];
+      }) as never);
+      const error = await getAllUsedImageUrls().catch((e) => e);
+      expect(error).toBeInstanceOf(UnreadableImageDataError);
+      expect(vi.mocked(query).mock.calls.some((c) => String(c[0]).includes('FROM settings'))).toBe(false);
+
+      vi.clearAllMocks();
+      libraryHolds(null);
+      await getAllUsedImageUrls();
+      const sqls = vi.mocked(query).mock.calls.map((c) => String(c[0]));
+      expect(sqls.findIndex((s) => s.includes('FROM settings'))).toBeGreaterThan(sqls.findIndex((s) => s.includes('FROM acc_documents')));
     });
   });
 });

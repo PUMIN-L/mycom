@@ -11,12 +11,14 @@ import { describe, it, expect } from "vitest";
 import {
   CLOUDINARY_MAX_FILE_BYTES,
   DIRECT_UPLOAD_THRESHOLD,
+  LOGO_FOLDER,
   MAX_IMAGE_BYTES,
   MAX_PDF_BYTES,
   NOT_A_PDF_MESSAGE,
   SIGNATURE_FOLDER,
   UPLOAD_FOLDER,
   fileTooLargeMessage,
+  isLogoUrl,
   isSignatureUrl,
   megabytesText,
   pdfFileProblem,
@@ -27,11 +29,23 @@ const MB = 1024 * 1024;
 
 const CLD = "https://res.cloudinary.com/demo-cloud/image/upload";
 const SIG = `${CLD}/v1700000000/samples/mycom/signatures/somchai.png`;
+const LOGO = `${CLD}/v1700000000/samples/mycom/logos/acme.png`;
 
 describe("SIGNATURE_FOLDER", () => {
   it("is samples/mycom/signatures — a subfolder of the upload folder, so the scan lists it too", () => {
     expect(SIGNATURE_FOLDER).toBe("samples/mycom/signatures");
     expect(SIGNATURE_FOLDER.startsWith(`${UPLOAD_FOLDER}/`)).toBe(true);
+  });
+});
+
+describe("LOGO_FOLDER", () => {
+  it("is samples/mycom/logos — a subfolder of the upload folder, so the scan lists it too (and must count the library as used)", () => {
+    expect(LOGO_FOLDER).toBe("samples/mycom/logos");
+    expect(LOGO_FOLDER.startsWith(`${UPLOAD_FOLDER}/`)).toBe(true);
+  });
+
+  it("is not the signatures folder", () => {
+    expect(LOGO_FOLDER).not.toBe(SIGNATURE_FOLDER);
   });
 });
 
@@ -46,9 +60,18 @@ describe("uploadFolderFor(purpose)", () => {
     expect(uploadFolderFor("signature")).toBe(SIGNATURE_FOLDER);
   });
 
+  it('"logo" is the logos folder', () => {
+    expect(uploadFolderFor("logo")).toBe(LOGO_FOLDER);
+    expect(uploadFolderFor("logo")).toBe("samples/mycom/logos");
+  });
+
   it("anything else is refused (null): another word, another case, a number, a file, a list", () => {
     expect(uploadFolderFor("other")).toBeNull();
     expect(uploadFolderFor("Signature")).toBeNull();
+    expect(uploadFolderFor("Logo")).toBeNull();
+    expect(uploadFolderFor("logos")).toBeNull();
+    expect(uploadFolderFor(" logo")).toBeNull();
+    expect(uploadFolderFor(["logo"])).toBeNull();
     expect(uploadFolderFor(" signature")).toBeNull();
     expect(uploadFolderFor(5)).toBeNull();
     expect(uploadFolderFor(true)).toBeNull();
@@ -143,6 +166,106 @@ describe("isSignatureUrl — only Cloudinary's own address of an image in the si
 
   it("refuses the empty string", () => {
     expect(isSignatureUrl("")).toBe(false);
+  });
+
+  it("refuses an address in the logos folder — a logo is not a signature", () => {
+    expect(isSignatureUrl(LOGO)).toBe(false);
+    expect(isSignatureUrl(`${CLD}/samples/mycom/logos/acme.png`)).toBe(false);
+  });
+});
+
+// The quotation logo library (the owner, 2026-12-16): an uploaded logo is printed on a paper sent to customers, so its
+// address is checked as strictly as a signature's — only the folder differs.
+describe("isLogoUrl — only Cloudinary's own address of an image in the logos folder", () => {
+  it("accepts one with a version and one without", () => {
+    expect(isLogoUrl(LOGO)).toBe(true);
+    expect(isLogoUrl(`${CLD}/samples/mycom/logos/acme.png`)).toBe(true);
+  });
+
+  it.each(["jpg", "jpeg", "png", "webp", "gif"])("accepts .%s, with and without a version", (ext) => {
+    expect(isLogoUrl(`${CLD}/v1/samples/mycom/logos/logo.${ext}`)).toBe(true);
+    expect(isLogoUrl(`${CLD}/samples/mycom/logos/logo.${ext}`)).toBe(true);
+  });
+
+  it("accepts the characters Cloudinary puts in a cloud name and a file name: letters, digits, _ and -", () => {
+    expect(isLogoUrl("https://res.cloudinary.com/My_cloud-9/image/upload/v1/samples/mycom/logos/Ab_c-9xYz.webp")).toBe(true);
+  });
+
+  it("is exactly 1,000 characters at most: 1,000 is accepted, 1,001 is not", () => {
+    const head = `${CLD}/v1/samples/mycom/logos/`;
+    const tail = ".png";
+    const exactly = `${head}${"a".repeat(1000 - head.length - tail.length)}${tail}`;
+    expect(exactly).toHaveLength(1000);
+    expect(isLogoUrl(exactly)).toBe(true);
+    expect(isLogoUrl(`${head}${"a".repeat(1001 - head.length - tail.length)}${tail}`)).toBe(false);
+  });
+
+  it("refuses a signature picture — a signature is not a logo", () => {
+    expect(isLogoUrl(SIG)).toBe(false);
+    expect(isLogoUrl(`${CLD}/samples/mycom/signatures/somchai.png`)).toBe(false);
+  });
+
+  it("refuses a picture that is not in the logos folder: the plain upload folder, another subfolder, a folder that only starts like it, a deeper one", () => {
+    expect(isLogoUrl(`${CLD}/v1/samples/mycom/x.png`)).toBe(false);
+    expect(isLogoUrl(`${CLD}/v1/samples/mycom/other/x.png`)).toBe(false);
+    expect(isLogoUrl(`${CLD}/v1/samples/mycom/logos2/x.png`)).toBe(false);
+    expect(isLogoUrl(`${CLD}/v1/samples/mycom/logos-x/x.png`)).toBe(false);
+    expect(isLogoUrl(`${CLD}/v1/samples/mycom/logos/deeper/x.png`)).toBe(false);
+    expect(isLogoUrl(`${CLD}/v1/other/samples/mycom/logos/x.png`)).toBe(false);
+  });
+
+  it("refuses another host, even one that starts like Cloudinary's", () => {
+    expect(isLogoUrl("https://example.com/demo/image/upload/v1/samples/mycom/logos/a.png")).toBe(false);
+    expect(isLogoUrl("https://res.cloudinary.com.evil.com/demo/image/upload/v1/samples/mycom/logos/a.png")).toBe(false);
+    expect(isLogoUrl("https://res.cloudinary.com@evil.com/demo/image/upload/v1/samples/mycom/logos/a.png")).toBe(false);
+    expect(isLogoUrl("https://evil.com/https://res.cloudinary.com/demo/image/upload/v1/samples/mycom/logos/a.png")).toBe(false);
+  });
+
+  it("refuses http:, a protocol-relative address and a bare path — including the built-in logo's own path", () => {
+    expect(isLogoUrl(LOGO.replace("https:", "http:"))).toBe(false);
+    expect(isLogoUrl(LOGO.replace("https:", ""))).toBe(false);
+    expect(isLogoUrl("samples/mycom/logos/a.png")).toBe(false);
+    expect(isLogoUrl("/samples/mycom/logos/a.png")).toBe(false);
+    expect(isLogoUrl("/images/profinlab-logo-wordmark.png")).toBe(false);
+  });
+
+  it("refuses a query string, a fragment and anything after the file name", () => {
+    expect(isLogoUrl(`${LOGO}?x=1`)).toBe(false);
+    expect(isLogoUrl(`${LOGO}#top`)).toBe(false);
+    expect(isLogoUrl(`${LOGO}/`)).toBe(false);
+    expect(isLogoUrl(`${LOGO} `)).toBe(false);
+    expect(isLogoUrl(`${LOGO}\n`)).toBe(false);
+    expect(isLogoUrl(` ${LOGO}`)).toBe(false);
+  });
+
+  it("refuses .. and any dot in a name — the name is letters, digits, _ and - only", () => {
+    expect(isLogoUrl(`${CLD}/v1/samples/mycom/logos/../a.png`)).toBe(false);
+    expect(isLogoUrl(`${CLD}/v1/samples/mycom/../logos/a.png`)).toBe(false);
+    expect(isLogoUrl(`${CLD}/v1/samples/mycom/logos/a..png`)).toBe(false);
+    expect(isLogoUrl(`${CLD}/v1/samples/mycom/logos/a.b.png`)).toBe(false);
+    expect(isLogoUrl(`${CLD}/v1/samples/mycom/logos/%2e%2e/a.png`)).toBe(false);
+  });
+
+  it("refuses a raw or video upload, and a transformation in the address", () => {
+    expect(isLogoUrl("https://res.cloudinary.com/demo-cloud/raw/upload/v1/samples/mycom/logos/a.png")).toBe(false);
+    expect(isLogoUrl("https://res.cloudinary.com/demo-cloud/video/upload/v1/samples/mycom/logos/a.png")).toBe(false);
+    expect(isLogoUrl(`${CLD}/w_300,c_fill/v1/samples/mycom/logos/a.png`)).toBe(false);
+  });
+
+  it("refuses a version that is not digits, and an extension that is not an image", () => {
+    expect(isLogoUrl(`${CLD}/vabc/samples/mycom/logos/a.png`)).toBe(false);
+    expect(isLogoUrl(`${CLD}/v/samples/mycom/logos/a.png`)).toBe(false);
+    expect(isLogoUrl(`${CLD}/v1/samples/mycom/logos/a.pdf`)).toBe(false);
+    expect(isLogoUrl(`${CLD}/v1/samples/mycom/logos/a.svg`)).toBe(false);
+    expect(isLogoUrl(`${CLD}/v1/samples/mycom/logos/a`)).toBe(false);
+    expect(isLogoUrl(`${CLD}/v1/samples/mycom/logos/.png`)).toBe(false);
+  });
+
+  it("refuses anything that is not a string, and the empty string", () => {
+    for (const value of [undefined, null, 5, true, {}, [], [LOGO], new String(LOGO)]) {
+      expect(isLogoUrl(value), String(value)).toBe(false);
+    }
+    expect(isLogoUrl("")).toBe(false);
   });
 });
 

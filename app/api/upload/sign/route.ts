@@ -16,10 +16,11 @@ import { ALLOWED_IMAGE_FORMATS, uploadFolderFor } from "../../../lib/uploadLimit
 // chosen here. Same shape of result as /api/upload once the browser is done
 // (lib/uploadClient.ts), and the same two uploads for a PDF.
 //
-// Body: { kind: "image" | "document", purpose?: "signature" }
+// Body: { kind: "image" | "document", purpose?: "signature" | "logo" }
 // A purpose picks another folder (a salesperson's signature picture:
-// samples/mycom/signatures, an image only). The folder is part of what is
-// signed, so the browser cannot move the file anywhere else.
+// samples/mycom/signatures; a quotation logo: samples/mycom/logos — both an
+// image only). The folder is part of what is signed, so the browser cannot move
+// the file anywhere else.
 // → { cloudName, apiKey, uploads: [{ resourceType, params, signature }] }
 
 // Per account, like /api/upload: signing is cheap, the uploads it permits are
@@ -47,7 +48,8 @@ export const POST = withRoute(
     }
 
     // Where it goes — judged before anything is signed. An unknown purpose is
-    // refused, never signed for the usual folder; a signature is a picture.
+    // refused, never signed for the usual folder; a signature and a logo are
+    // pictures.
     const purpose = (body as { purpose?: unknown } | null)?.purpose;
     const folder = uploadFolderFor(purpose);
     if (folder === null) {
@@ -55,6 +57,9 @@ export const POST = withRoute(
     }
     if (purpose === "signature" && kind === "document") {
       return NextResponse.json({ error: "ลายเซ็นต้องเป็นไฟล์รูปเท่านั้น" }, { status: 400 });
+    }
+    if (purpose === "logo" && kind === "document") {
+      return NextResponse.json({ error: "โลโก้ต้องเป็นไฟล์รูปเท่านั้น" }, { status: 400 });
     }
 
     // Cloudinary rejects a signature older than an hour; the upload starts

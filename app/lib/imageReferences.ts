@@ -3,6 +3,7 @@ import type { RowDataPacket } from "mysql2";
 import { query } from "./db";
 import { displayText, htmlToText } from "./stripHtml";
 import type { ImageReference } from "./missingImages";
+import { QUOTATION_LOGOS_SETTING, parseLogoLibrary } from "./quotationLogo";
 
 // Every place the site SHOWS a Cloudinary file, with the page it is on — for
 // the missing-image scan (lib/missingImages.ts). The same sources as
@@ -10,7 +11,9 @@ import type { ImageReference } from "./missingImages";
 // minus quotations' `uploadedImages`: that list only records which uploads a
 // quote owns, and a file in it that the quote no longer prints shows nowhere.
 // A salesperson's signature picture IS listed (since step 5.2 a quotation prints it), and so is the copy of it
-// an accounting document keeps and prints (v68).
+// an accounting document keeps and prints (v68), and so is every logo in the quotation logo library (a quotation
+// prints the one it is saved with above our company's name — that copy, `logoUrl` in the quotation's data, is found by
+// the quotations' deep walk like any other address in `data`).
 // __tests__/lib/imageReferences.test.ts holds the two lists together.
 
 const PAGE_SIZE = 100;
@@ -184,7 +187,26 @@ export async function listImageReferences(): Promise<ImageReference[]> {
     });
   }
 
-  // 6. Quotations — what they print. A page at a
+  // 6. The quotation logo library (the owner, 2026-12-16): every uploaded logo, printed above our company's name on the
+  // quotations. ONE settings row of JSON; read with parseLogoLibrary, which keeps only entries it can print (an empty
+  // value, a value that is not JSON or an entry that is not one of our logo addresses lists nothing — this scan deletes
+  // nothing, so it skips what it cannot read). A missing file is fixed on the logo settings page, by uploading it again.
+  const [logoRows] = await query<RowDataPacket[]>("SELECT value FROM settings WHERE name = ?", [QUOTATION_LOGOS_SETTING]);
+  for (const row of logoRows) {
+    for (const logo of parseLogoLibrary(typeof row.value === "string" ? row.value : null).logos) {
+      refs.push({
+        url: logo.url,
+        kind: "quotationLogo",
+        sourceId: logo.id,
+        title: `โลโก้ ${displayText(logo.name) || logo.id}`,
+        where: "คลังโลโก้ใบเสนอราคา",
+        href: "/settings/quotation-logo",
+        hidden: false,
+      });
+    }
+  }
+
+  // 7. Quotations — what they print. A page at a
   // time: two years of quotes, up to 200 KB each, is too much to hold at once.
   const documents = [
     {

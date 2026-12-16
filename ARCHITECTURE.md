@@ -854,8 +854,8 @@ sub-folder, `SIGNATURE_FOLDER` = `samples/mycom/signatures` — a child of
 `UPLOAD_FOLDER`, so the orphan scan's prefix listing sees it too.
 `uploadFormData` takes a `purpose` field on the FormData and `/api/upload` and
 `/api/upload/sign` both read it through `uploadFolderFor` (`lib/uploadLimits.ts`):
-none / empty → `UPLOAD_FOLDER`; `"signature"` → `SIGNATURE_FOLDER`; any other word
-→ 400 (never quietly the usual folder); `"signature"` with a PDF (`isDocument` /
+none / empty → `UPLOAD_FOLDER`; `"signature"` → `SIGNATURE_FOLDER`; `"logo"` →
+`LOGO_FOLDER` (below); any other word → 400 (never quietly the usual folder); `"signature"` with a PDF (`isDocument` /
 `kind: "document"`) → 400 — a signature is an image only. It is judged before the
 file is read. `isSignatureUrl` is the strict SHAPE check for a stored value (any
 cloud name — it is pure and also runs in the browser); `salesStore` adds that the
@@ -872,6 +872,49 @@ quotations in `KIND_ORDER`), title "ลายเซ็น {name}", where "รู
 found by the same deep walk as every other address in `data` ("รูปในเอกสาร"), and
 protected from deletion by the same JSON search; they are never in
 `uploadedImages`.
+
+**The quotation logo library** (the owner, 2026-12-16) — the logo a quotation prints
+above our company's name; server side first (the settings page and the paper come
+later). The BUILT-IN PROFINLAB logo (`/images/profinlab-logo-wordmark.png`, id
+`"builtin"`) is always in the library, cannot be renamed or deleted and is **never
+stored**; uploaded logos go to `LOGO_FOLDER` = `samples/mycom/logos` (a child of
+`UPLOAD_FOLDER`, so the orphan scan lists it). `uploadFolderFor("logo")` →
+`LOGO_FOLDER`, and `"logo"` with a PDF (`isDocument` / `kind: "document"`) → 400
+`โลโก้ต้องเป็นไฟล์รูปเท่านั้น`, judged before the file is read, like a signature.
+`isLogoUrl` (`lib/uploadLimits.ts`) is the same strict SHAPE check as
+`isSignatureUrl` for the logos folder (a signature address is not a logo and the
+other way round); `isOurLogoUrl` (`lib/quotationLogoStore.ts`) adds that the
+address is on OUR cloud (`CLOUDINARY_CLOUD_NAME`, read at call time). The library
+is ONE row of the key-value `settings` table, `quotation_logos`
+(`QUOTATION_LOGOS_SETTING`), JSON `{"logos":[{"id","url","name","createdAt"}],
+"defaultId":"builtin"|"<logo id>"}` — up to 20 uploaded logos, a name of at most
+100 characters. [`lib/quotationLogo.ts`](./app/lib/quotationLogo.ts) is PURE (the
+browser uses it too): `parseLogoLibrary` never throws (empty, not JSON or the
+wrong shape reads as "no logos, built-in is the default" and keeps only entries it
+can print), `logoChoices` (built-in first), `defaultLogoUrl` (what a NEW quotation
+snapshots; `undefined` for the built-in), `quotationLogoSrc` (what the paper
+prints: the stored address if it passes `isLogoUrl`, else the built-in).
+`quotationLogoStore` changes the row only through one helper: `INSERT IGNORE` an
+empty row → `SELECT … FOR UPDATE` → pure change → `UPDATE`, inside `withTransaction`
+(which may run the body again, so a new id / time are made BEFORE it and a retry
+adds the same logo; the same address is never added twice). Routes (all
+`requireAuth`, all answer `{ logos: logoChoices(lib), defaultId }`):
+`GET` / `POST { url, name? }` (201, plus `addedId`) on `/api/settings/quotation-logos`,
+`PATCH { name?, isDefault?: true }` / `DELETE` on `/api/settings/quotation-logos/[id]`.
+**Removing a logo leaves its file on Cloudinary** — a quotation saved with it keeps
+printing it; the unused-picture cleanup deletes it later only when nothing uses it.
+A quotation keeps its logo as an optional `logoUrl` in `data`, ONLY for an uploaded
+logo (none = built-in); `POST /api/quotations` drops a `logoUrl` that is not
+`isOurLogoUrl`, like the signature pictures (`withoutForeignPictures`).
+`isCloudinaryImageInUse` (check 7, read leniently — every Cloudinary address
+anywhere in the value) and `getAllUsedImageUrls` (section 7; an unreadable value
+STOPS the scan with `UnreadableImageDataError("settings quotation_logos")`) count the
+library, and `listImageReferences` lists each uploaded logo — kind `"quotationLogo"`
+(`ImageSourceKind`; label "โลโก้ใบเสนอราคา"; between `"accountingDocument"` and
+`"quotation"` in `KIND_ORDER`), title "โลโก้ {name}", where "คลังโลโก้ใบเสนอราคา",
+href `/settings/quotation-logo`. Tests: `quotationLogo`, `quotationLogoStore`,
+`quotationLogos` (routes), plus `uploadLimits`, `upload`, `uploadSign`, `quotations`,
+`imageUsageHelper`, `imageReferences`, `missingImages`.
 
 **Image-deletion safety invariant:** deleting a quotation must never destroy a
 Cloudinary image still referenced by a product or content block. `quotationStore`

@@ -141,10 +141,34 @@ describe("pagesWithMissingImages", () => {
     expect(pages[2]).toMatchObject({ title: "ลายเซ็น ข · INV1", href: "/accounting/invoices/a", missing: [{ where: "รูปลายเซ็น" }] });
   });
 
-  it("every kind has a Thai label for the scanner, the signature ones too, in the order the pages are listed", () => {
-    expect(Object.keys(IMAGE_KIND_LABEL)).toEqual(["content", "product", "document", "salesperson", "accountingDocument", "quotation"]);
+  // The quotation logo library (the owner, 2026-12-16): an uploaded logo prints on every quotation, so it is scanned too —
+  // after the signature pictures, right before the quotations that print it.
+  it("an uploaded quotation logo is a kind of its own: after the accounting documents' signatures, before the quotations", () => {
+    const mixed = indexImageReferences([
+      ref({ url: `${CLD}y.jpg`, kind: "quotation", sourceId: "q", title: "ก" }),
+      ref({ url: `${CLD}y.jpg`, kind: "quotationLogo", sourceId: "l1", title: "โลโก้ ข", where: "คลังโลโก้ใบเสนอราคา", href: "/settings/quotation-logo" }),
+      ref({ url: `${CLD}y.jpg`, kind: "accountingDocument", sourceId: "a", title: "ลายเซ็น ค", where: "รูปลายเซ็น", href: "/accounting/invoices/a" }),
+      ref({ url: `${CLD}y.jpg`, kind: "salesperson", sourceId: "s", title: "ลายเซ็น ง", where: "รูปลายเซ็น", href: "/customers?tab=salespeople" }),
+      ref({ url: `${CLD}y.jpg`, kind: "document", sourceId: "d", title: "จ" }),
+    ]);
+    const pages = pagesWithMissingImages(mixed, new Map([result(`${CLD}y.jpg`, "missing")]));
+    expect(pages.map((p) => p.kind)).toEqual(["document", "salesperson", "accountingDocument", "quotationLogo", "quotation"]);
+    expect(pages[3]).toMatchObject({ title: "โลโก้ ข", href: "/settings/quotation-logo", missing: [{ where: "คลังโลโก้ใบเสนอราคา" }] });
+  });
+
+  it("every kind has a Thai label for the scanner, the signature ones and the logo too, in the order the pages are listed", () => {
+    expect(Object.keys(IMAGE_KIND_LABEL)).toEqual([
+      "content",
+      "product",
+      "document",
+      "salesperson",
+      "accountingDocument",
+      "quotationLogo",
+      "quotation",
+    ]);
     expect(IMAGE_KIND_LABEL.salesperson).toBe("ลายเซ็นพนักงานขาย");
     expect(IMAGE_KIND_LABEL.accountingDocument).toBe("ลายเซ็นในเอกสารบัญชี");
+    expect(IMAGE_KIND_LABEL.quotationLogo).toBe("โลโก้ใบเสนอราคา");
     for (const label of Object.values(IMAGE_KIND_LABEL)) expect(label.trim()).not.toBe("");
   });
 

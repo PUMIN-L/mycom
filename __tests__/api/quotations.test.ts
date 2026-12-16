@@ -288,6 +288,106 @@ describe('Quotations API', () => {
         expect(vi.mocked(saveQuotationAtomic).mock.calls[0][0].uploadedImages).toEqual([]);
       });
     });
+
+    // The quotation logo library (the owner, 2026-12-16): a quotation keeps the logo it was saved with as `logoUrl` in
+    // its data — ONLY for an uploaded logo (none = the built-in one). It is printed on a paper sent to a customer, so
+    // only an address in OUR logos folder on OUR cloud is stored; anything else is taken out and the save goes on.
+    describe('logo in the data (the quotation logo library)', () => {
+      const OURS_LOGO = 'https://res.cloudinary.com/demo/image/upload/v1700000000/samples/mycom/logos/acme.png';
+      const OURS_SIGNATURE = 'https://res.cloudinary.com/demo/image/upload/v1700000000/samples/mycom/signatures/wichai.png';
+
+      beforeEach(() => {
+        vi.stubEnv('CLOUDINARY_CLOUD_NAME', 'demo');
+        vi.mocked(getSession).mockResolvedValue(adminSession);
+        vi.mocked(saveQuotationAtomic).mockResolvedValue(undefined);
+      });
+      afterEach(() => {
+        vi.unstubAllEnvs();
+      });
+
+      async function savedData(data: Record<string, unknown>) {
+        const res = await savePOST(postReq({ id: 'q1', docNo: 'D-1', data }));
+        expect(res.status).toBe(200);
+        expect(await res.json()).toEqual({ id: 'q1' });
+        expect(saveQuotationAtomic).toHaveBeenCalledTimes(1);
+        return vi.mocked(saveQuotationAtomic).mock.calls[0][0].data as Record<string, unknown>;
+      }
+
+      it('keeps a logo that is ours, and everything else beside it', async () => {
+        const data = await savedData({ logoUrl: OURS_LOGO, customerCompany: 'บริษัท ก', items: [] });
+        expect(data.logoUrl).toBe(OURS_LOGO);
+        expect(data.customerCompany).toBe('บริษัท ก');
+        expect(data.items).toEqual([]);
+      });
+
+      it('drops a logo on somebody else\'s cloud, and still saves', async () => {
+        const data = await savedData({ logoUrl: OURS_LOGO.replace('/demo/', '/someone-else/'), customerCompany: 'บริษัท ก' });
+        expect(data).not.toHaveProperty('logoUrl');
+        expect(data.customerCompany).toBe('บริษัท ก');
+      });
+
+      it.each([
+        ['a signature picture (the signatures folder)', OURS_SIGNATURE],
+        ['a picture in the plain upload folder', 'https://res.cloudinary.com/demo/image/upload/v1/samples/mycom/x.png'],
+        ['a foreign host', 'https://evil.example.com/samples/mycom/logos/x.png'],
+        ['an address with a query string', `${OURS_LOGO}?x=1`],
+        ['the built-in logo\'s own path (the built-in is never stored)', '/images/profinlab-logo-wordmark.png'],
+        ['a script address', 'javascript:alert(1)'],
+        ['a data address', 'data:image/png;base64,AAAA'],
+        ['a plain word', 'not-a-url'],
+        ['an empty text', ''],
+      ])('drops a logo that is %s', async (_label, bad) => {
+        const data = await savedData({ logoUrl: bad, customerCompany: 'บริษัท ก' });
+        expect(data).not.toHaveProperty('logoUrl');
+        expect(data.customerCompany).toBe('บริษัท ก');
+      });
+
+      it.each([
+        ['a number', 42],
+        ['an object', { url: OURS_LOGO }],
+        ['a list', [OURS_LOGO]],
+        ['null', null],
+        ['true', true],
+      ])('drops a logo that is %s instead of text', async (_label, bad) => {
+        const data = await savedData({ logoUrl: bad });
+        expect(data).not.toHaveProperty('logoUrl');
+      });
+
+      it('accepts nothing when the cloud name is not set', async () => {
+        vi.stubEnv('CLOUDINARY_CLOUD_NAME', '');
+        const data = await savedData({ logoUrl: OURS_LOGO, customerCompany: 'บริษัท ก' });
+        expect(data).not.toHaveProperty('logoUrl');
+        expect(data.customerCompany).toBe('บริษัท ก');
+      });
+
+      it('leaves a quotation without a logo exactly as it came (no key added, not copied)', async () => {
+        const data = await savedData({ customerCompany: 'บริษัท ก', items: [] });
+        expect(data).toStrictEqual({ customerCompany: 'บริษัท ก', items: [] });
+      });
+
+      it('the logo and the signatures are judged each on their own: a bad one never removes a good one', async () => {
+        const data = await savedData({
+          logoUrl: OURS_LOGO,
+          sellerSignatureUrl: OURS_LOGO, // a logo is not a signature
+          approverSignatureUrl: OURS_SIGNATURE,
+        });
+        expect(data.logoUrl).toBe(OURS_LOGO);
+        expect(data).not.toHaveProperty('sellerSignatureUrl');
+        expect(data.approverSignatureUrl).toBe(OURS_SIGNATURE);
+
+        vi.clearAllMocks();
+        vi.mocked(saveQuotationAtomic).mockResolvedValue(undefined);
+        const swapped = await savedData({ logoUrl: OURS_SIGNATURE, sellerSignatureUrl: OURS_SIGNATURE });
+        expect(swapped).not.toHaveProperty('logoUrl'); // a signature is not a logo
+        expect(swapped.sellerSignatureUrl).toBe(OURS_SIGNATURE);
+      });
+
+      it('never lists a logo in the images to delete with the quotation', async () => {
+        const res = await savePOST(postReq({ id: 'q1', docNo: 'D-1', data: { logoUrl: OURS_LOGO }, uploadedImages: [] }));
+        expect(res.status).toBe(200);
+        expect(vi.mocked(saveQuotationAtomic).mock.calls[0][0].uploadedImages).toEqual([]);
+      });
+    });
   });
 
   describe('GET /api/quotations/docnos (reserved-number ledger)', () => {

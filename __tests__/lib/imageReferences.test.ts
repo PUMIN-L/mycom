@@ -16,7 +16,15 @@ import { getAllUsedImageUrls } from "@/app/lib/imageUsageHelper";
 const CLD = "https://res.cloudinary.com/demo/image/upload/v1/";
 
 type Rows = Record<string, unknown>[];
-let tables: { contents: Rows; products: Rows; documents: Rows; quotations: Rows; salespeople: Rows; accDocuments: Rows };
+let tables: { contents: Rows; products: Rows; documents: Rows; quotations: Rows; salespeople: Rows; accDocuments: Rows; settings: Rows };
+
+/** The quotation logo library as it sits in the settings table (`{ name, value }`). */
+const libraryRow = (logos: Record<string, unknown>[], defaultId = "builtin") => ({
+  name: "quotation_logos",
+  value: JSON.stringify({ logos, defaultId }),
+});
+const LOGO_DIR = `${CLD}samples/mycom/logos/`;
+const logoEntry = (id: string, name: string, file = `${id}.png`) => ({ id, url: `${LOGO_DIR}${file}`, name, createdAt: "2026-12-16T00:00:00.000Z" });
 
 /** Answers each query from `tables`, paging quotations like the store asks. Any
  *  other table — the old billing_documents among them — is an error. */
@@ -38,13 +46,15 @@ function fakeDb() {
     if (/FROM salespeople/.test(sql)) return [tables.salespeople, []];
     // The signature picture an accounting document prints over our sign line (v68): its own copy of the address.
     if (/FROM acc_documents/.test(sql)) return [tables.accDocuments, []];
+    // The quotation logo library (the owner, 2026-12-16): ONE settings row, asked for by its name.
+    if (/FROM settings/.test(sql)) return [tables.settings.filter((r) => r.name === params[0]), []];
     throw new Error(`unexpected SQL: ${sql}`);
   }) as never);
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
-  tables = { contents: [], products: [], documents: [], quotations: [], salespeople: [], accDocuments: [] };
+  tables = { contents: [], products: [], documents: [], quotations: [], salespeople: [], accDocuments: [], settings: [] };
   fakeDb();
 });
 
@@ -226,6 +236,79 @@ describe("listImageReferences", () => {
     });
   });
 
+  // The quotation logo library (the owner, 2026-12-16): an uploaded logo is a place the site SHOWS a file (it prints
+  // above our company's name on a quotation), so a missing one is found like a missing product picture — and fixed on
+  // the logo settings page, where it is uploaded again.
+  describe("the quotation logo library: every uploaded logo", () => {
+    it("is its own kind, titled by the logo's name, opened on the logo settings page", async () => {
+      tables.settings = [libraryRow([logoEntry("l1", "Acme"), logoEntry("l2", "Beta & Co")], "l2")];
+      expect(await listImageReferences()).toEqual([
+        { kind: "quotationLogo", sourceId: "l1", title: "โลโก้ Acme", where: "คลังโลโก้ใบเสนอราคา", href: "/settings/quotation-logo", hidden: false, url: `${LOGO_DIR}l1.png` },
+        { kind: "quotationLogo", sourceId: "l2", title: "โลโก้ Beta & Co", where: "คลังโลโก้ใบเสนอราคา", href: "/settings/quotation-logo", hidden: false, url: `${LOGO_DIR}l2.png` },
+      ]);
+    });
+
+    it("a logo with no name is titled by its id", async () => {
+      tables.settings = [libraryRow([logoEntry("l9", "")])];
+      expect((await listImageReferences())[0].title).toBe("โลโก้ l9");
+    });
+
+    it("asks for the one settings row, by its name", async () => {
+      await listImageReferences();
+      const asked = vi.mocked(query).mock.calls
+        .filter(([sql]) => /FROM settings/.test(String(sql)))
+        .map(([sql, params]) => [String(sql).replace(/\s+/g, " "), params]);
+      expect(asked).toEqual([["SELECT value FROM settings WHERE name = ?", ["quotation_logos"]]]);
+    });
+
+    it("lists nothing for no row, an empty value (a row only just created) or an empty library", async () => {
+      expect(await listImageReferences()).toEqual([]);
+      tables.settings = [{ name: "quotation_logos", value: "" }];
+      expect(await listImageReferences()).toEqual([]);
+      tables.settings = [libraryRow([])];
+      expect(await listImageReferences()).toEqual([]);
+    });
+
+    it("skips a value it cannot read, like every other source here (this scan deletes nothing)", async () => {
+      tables.settings = [{ name: "quotation_logos", value: "{not json" }];
+      expect(await listImageReferences()).toEqual([]);
+    });
+
+    it("skips an entry that is not one of our logo addresses", async () => {
+      tables.settings = [
+        libraryRow([
+          { id: "bad1", url: "https://example.com/logo.png", name: "ที่อื่น", createdAt: "" },
+          { id: "bad2", url: `${CLD}samples/mycom/signatures/s.png`, name: "ลายเซ็น", createdAt: "" },
+          logoEntry("ok", "ใช้ได้"),
+        ]),
+      ];
+      expect((await listImageReferences()).map((r) => r.sourceId)).toEqual(["ok"]);
+    });
+
+    it("does not list the built-in logo — it is a file of this site, not on Cloudinary", async () => {
+      tables.settings = [libraryRow([{ id: "builtin", url: "/images/profinlab-logo-wordmark.png", name: "x", createdAt: "" }])];
+      expect(await listImageReferences()).toEqual([]);
+    });
+
+    it("comes after the accounting documents and before the quotations", async () => {
+      tables.salespeople = [{ id: "s1", name: "ก", signatureUrl: `${CLD}samples/mycom/signatures/a.png` }];
+      tables.accDocuments = [{ id: "i1", docType: "INV", docNo: "INV1", signerName: "ก", signatureUrl: `${CLD}samples/mycom/signatures/b.png` }];
+      tables.settings = [libraryRow([logoEntry("l1", "Acme")])];
+      tables.quotations = [{ id: "q1", docNo: "QT1", data: { items: [{ imageUrl: `${CLD}q.jpg` }] } }];
+      expect((await listImageReferences()).map((r) => r.kind)).toEqual(["salesperson", "accountingDocument", "quotationLogo", "quotation"]);
+    });
+
+    it("the same logo kept inside a saved quotation (its own logoUrl) is a place of the quotation, found by the deep walk", async () => {
+      tables.settings = [libraryRow([logoEntry("l1", "Acme")])];
+      tables.quotations = [{ id: "q1", docNo: "QT1", data: JSON.stringify({ customerCompany: "บริษัท ก", logoUrl: `${LOGO_DIR}l1.png` }) }];
+      const refs = await listImageReferences();
+      expect(refs.map((r) => [r.kind, r.url, r.where])).toEqual([
+        ["quotationLogo", `${LOGO_DIR}l1.png`, "คลังโลโก้ใบเสนอราคา"],
+        ["quotation", `${LOGO_DIR}l1.png`, "รูปในเอกสาร"],
+      ]);
+    });
+  });
+
   it("a signature picture kept inside a saved quotation is a place of the quotation (the picture it was saved with)", async () => {
     tables.quotations = [
       {
@@ -275,6 +358,8 @@ describe("the scan covers what deletion protects", () => {
     tables.salespeople = [{ id: "s", name: "S", signatureUrl: `${CLD}samples/mycom/signatures/s.png` }];
     // A picture only an accounting document keeps (its person has since replaced theirs) is protected — and scanned.
     tables.accDocuments = [{ id: "a", docType: "INV", docNo: "INV1", signerName: "S", signatureUrl: `${CLD}samples/mycom/signatures/s-old.png` }];
+    // Every logo in the quotation logo library is protected — and scanned (it prints on the quotations).
+    tables.settings = [libraryRow([logoEntry("l1", "Acme"), logoEntry("l2", "Beta")], "l1")];
     tables.quotations = [
       {
         id: "q",
@@ -289,6 +374,9 @@ describe("the scan covers what deletion protects", () => {
     const notScanned = [...protectedUrls].filter((u) => !scanned.has(u));
     expect(protectedUrls.has(`${CLD}samples/mycom/signatures/s-old.png`)).toBe(true); // a document's own copy is protected…
     expect(protectedUrls.has(`${CLD}samples/mycom/signatures/s.png`)).toBe(true); // the signature is protected…
+    expect(protectedUrls.has(`${LOGO_DIR}l1.png`)).toBe(true); // a library logo is protected…
+    expect(protectedUrls.has(`${LOGO_DIR}l2.png`)).toBe(true);
+    expect(scanned.has(`${LOGO_DIR}l1.png`) && scanned.has(`${LOGO_DIR}l2.png`)).toBe(true); // …and scanned
     expect(notScanned).toEqual([`${CLD}q-dropped.jpg`]); // …and, now that a quotation prints it, scanned
   });
 });

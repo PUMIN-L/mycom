@@ -17,7 +17,7 @@ process.env.CLOUDINARY_API_KEY = "key-123";
 process.env.CLOUDINARY_API_SECRET = "secret-xyz";
 
 import { POST } from "@/app/api/upload/sign/route";
-import { SIGNATURE_FOLDER } from "@/app/lib/uploadLimits";
+import { LOGO_FOLDER, SIGNATURE_FOLDER } from "@/app/lib/uploadLimits";
 
 const req = (body: unknown) =>
   new NextRequest("http://localhost:3000/api/upload/sign", {
@@ -109,7 +109,7 @@ describe("POST /api/upload/sign", () => {
       expect(body.uploads).toBeUndefined();
     });
 
-    it.each(["logo", "Signature", 5, true, {}, ["signature"]])("an unknown purpose (%j) is 400 for an image, and for a document", async (purpose) => {
+    it.each(["banner", "Signature", "Logo", "logos", 5, true, {}, ["signature"], ["logo"]])("an unknown purpose (%j) is 400 for an image, and for a document", async (purpose) => {
       for (const kind of ["image", "document"]) {
         const res = await POST(req({ kind, purpose }));
         expect(res.status, `${kind} ${JSON.stringify(purpose)}`).toBe(400);
@@ -128,6 +128,38 @@ describe("POST /api/upload/sign", () => {
     it("an anonymous caller is still 401", async () => {
       vi.mocked(getSession).mockResolvedValue(null);
       expect((await POST(req({ kind: "image", purpose: "signature" }))).status).toBe(401);
+    });
+
+    // The quotation logo library (the owner, 2026-12-16): the same signed image upload, into the logos subfolder.
+    describe('"logo"', () => {
+      it('{ kind: "image", purpose: "logo" } signs an upload into the logos folder, and the signature covers that folder', async () => {
+        const res = await POST(req({ kind: "image", purpose: "logo" }));
+        expect(res.status).toBe(200);
+        const body = await res.json();
+        expect(body.uploads).toHaveLength(1);
+        const [u] = body.uploads;
+        expect(u.resourceType).toBe("image");
+        expect(u.params).toMatchObject({ folder: LOGO_FOLDER, allowed_formats: "jpg,jpeg,png,webp,gif" });
+        expect(u.params.folder).toBe("samples/mycom/logos");
+        // Signed over THESE params — change the folder after the fact and Cloudinary refuses it.
+        expect(u.signature).toBe(expectedSignature(u.params));
+        expect(u.signature).not.toBe(expectedSignature({ ...u.params, folder: "samples/mycom" }));
+        expect(u.signature).not.toBe(expectedSignature({ ...u.params, folder: SIGNATURE_FOLDER }));
+        expect(JSON.stringify(body)).not.toContain("secret-xyz");
+      });
+
+      it("a logo is a picture: a document with purpose logo is 400 with the logo message, nothing signed", async () => {
+        const res = await POST(req({ kind: "document", purpose: "logo" }));
+        expect(res.status).toBe(400);
+        const body = await res.json();
+        expect(body.error).toBe("โลโก้ต้องเป็นไฟล์รูปเท่านั้น");
+        expect(body.uploads).toBeUndefined();
+      });
+
+      it("an anonymous caller is still 401", async () => {
+        vi.mocked(getSession).mockResolvedValue(null);
+        expect((await POST(req({ kind: "image", purpose: "logo" }))).status).toBe(401);
+      });
     });
   });
 

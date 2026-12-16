@@ -7,18 +7,28 @@ import {
 } from "../../lib/quotationStore";
 import { computeQuoteTotals, hasNegativeLineItem } from "../../lib/quotationTotals";
 import { isOurSignatureUrl } from "../../lib/salesStore";
+import { isOurLogoUrl } from "../../lib/quotationLogoStore";
 
-// The two signature pictures a quotation keeps (step 5.2: the salesperson's and the approver's — snapshots of the address they
-// had when picked). They are printed on a paper that goes to a customer, so only a picture in OUR signatures folder on OUR cloud
-// is stored: anything else (another cloud, another folder, not an address at all, not even text) is taken out of the data and the
-// save goes on without it. The same check as the salesperson's own picture (salesStore).
-const SIGNATURE_KEYS = ["sellerSignatureUrl", "approverSignatureUrl"] as const;
+// The pictures a quotation keeps in its data and PRINTS on a paper that goes to a customer: the two signature pictures (step 5.2:
+// the salesperson's and the approver's — snapshots of the address they had when picked) and the logo above our company's name
+// (the quotation logo library, 2026-12-16 — `logoUrl`, present ONLY for an uploaded logo; none = the built-in logo). Only a
+// picture in OUR folder on OUR cloud is stored — a signature in the signatures folder, a logo in the logos folder: anything else
+// (another cloud, another folder, a signature where a logo belongs, not an address at all, not even text, the built-in logo's own
+// path) is taken out of the data and the save goes on without it. The same checks as the salesperson's own picture (salesStore)
+// and the library's own logos (quotationLogoStore).
+const PICTURE_CHECKS = {
+  sellerSignatureUrl: isOurSignatureUrl,
+  approverSignatureUrl: isOurSignatureUrl,
+  logoUrl: isOurLogoUrl,
+} as const;
 
-/** `data` with a signature picture that is not ours left out — the very same object when there is none to leave out. */
-function withoutForeignSignatures<T>(data: T): T {
+/** `data` with a signature picture or a logo that is not ours left out — the very same object when there is none to leave out. */
+function withoutForeignPictures<T>(data: T): T {
   if (!data || typeof data !== "object" || Array.isArray(data)) return data;
   const record = data as Record<string, unknown>;
-  const bad = SIGNATURE_KEYS.filter((key) => key in record && !isOurSignatureUrl(record[key]));
+  const bad = (Object.keys(PICTURE_CHECKS) as (keyof typeof PICTURE_CHECKS)[]).filter(
+    (key) => key in record && !PICTURE_CHECKS[key](record[key])
+  );
   if (bad.length === 0) return data;
   const clean = { ...record };
   for (const key of bad) delete clean[key];
@@ -66,7 +76,7 @@ export const POST = withRoute(
     }
 
     const docNo = String(body?.docNo ?? "").slice(0, 255);
-    const data = withoutForeignSignatures(body?.data ?? {});
+    const data = withoutForeignPictures(body?.data ?? {});
 
     // `data` is otherwise opaque client state, but the grand total feeds
     // real business documents — a negative one (from a negative qty/price
