@@ -7,6 +7,7 @@
 import { render, screen, fireEvent, within, waitFor, act } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import ProductSpecsPage from "@/app/product-specs/page";
+import { BILLING_PAPER_CSS, PAPER_FONT_FACE_CSS } from "@/app/accounting/billing-notes/billingPaperStyle";
 
 const replace = vi.fn();
 vi.mock("next/navigation", () => ({
@@ -354,7 +355,8 @@ describe("/product-specs — the specs of a product", () => {
     expect(within(specsCard()).getByText("สเปคที่เพิ่มจะเลือกเติมได้ในใบเสนอราคาของสินค้านี้")).toBeInTheDocument();
     fireEvent.click(within(specsCard()).getByRole("button", { name: "+ เพิ่มสเปคแรกให้สินค้านี้" }));
     expect(within(dialog()).getByRole("heading", { name: "เพิ่มสเปคใหม่" })).toBeInTheDocument();
-    expect(within(dialog()).getByText(OVEN_NAME)).toBeInTheDocument();
+    // The product is in the picker (it is also on the preview's paper, so not a bare getByText).
+    expect(within(dialog()).getByRole("button", { name: new RegExp(OVEN_NAME) })).toBeInTheDocument();
   });
 
   it("the right card's + เพิ่มสเปค starts a new spec for the product that is selected", async () => {
@@ -362,7 +364,7 @@ describe("/product-specs — the specs of a product", () => {
     await showUtm();
     fireEvent.click(within(specsCard()).getByRole("button", { name: "+ เพิ่มสเปค" }));
     expect(within(dialog()).getByRole("heading", { name: "เพิ่มสเปคใหม่" })).toBeInTheDocument();
-    expect(within(dialog()).getByText(UTM_NAME)).toBeInTheDocument();
+    expect(within(dialog()).getByRole("button", { name: new RegExp(UTM_NAME) })).toBeInTheDocument();
     expect(nameBox().value).toBe("");
   });
 
@@ -1344,6 +1346,231 @@ describe("/product-specs — the editor", () => {
     expect(detailBox()).toHaveAttribute("rows", "13");
     fireEvent.change(detailBox(), { target: { value: Array.from({ length: 40 }, (_, i) => `line ${i}`).join("\n") } });
     expect(detailBox()).toHaveAttribute("rows", "18");
+  });
+});
+
+describe("/product-specs — the preview on the quotation paper", () => {
+  const NOTE = "หัวข้อสเปคใช้สำหรับเลือกในใบเสนอราคา ไม่พิมพ์ลงกระดาษ";
+  const CAPTION = "ตัวอย่างบนใบเสนอราคา";
+  const NAME_PLACEHOLDER = "ชื่อสินค้า";
+  const DETAIL_PLACEHOLDER = "รายละเอียดสเปคจะแสดงที่นี่";
+  const preview = () => within(dialog()).getByTestId("spec-preview");
+  const paper = () => within(preview()).getByTestId("spec-preview-paper");
+  const previewName = () => within(paper()).getByTestId("spec-preview-name");
+  const previewDetail = () => within(paper()).getByTestId("spec-preview-detail");
+  /** The editor opened for a NEW spec of the oven (the product with no spec yet). */
+  async function openNewForOven() {
+    await loaded();
+    fireEvent.click(screen.getByRole("tab", { name: "ทั้งหมด 4" }));
+    fireEvent.click(entry(OVEN_NAME));
+    fireEvent.click(within(specsCard()).getByRole("button", { name: "+ เพิ่มสเปคแรกให้สินค้านี้" }));
+  }
+  /** A new spec with NO product chosen (no products at all): the picker is empty. */
+  async function openNewWithNothing() {
+    specs = [];
+    products = [];
+    render(<ProductSpecsPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "+ เพิ่มสเปคแรก" }));
+  }
+  const type = (box: HTMLElement, value: string) => fireEvent.change(box, { target: { value } });
+
+  it("the editor has a preview with a caption and a hint, in new, edit and copy alike", async () => {
+    render(<ProductSpecsPage />);
+    await showUtm();
+    const check = () => {
+      expect(preview()).toHaveAttribute("aria-label", CAPTION);
+      expect(within(preview()).getByText(CAPTION)).toBeInTheDocument();
+      expect(within(preview()).getByText("หน้าตาจริงเมื่อเลือกสเปคนี้ในใบเสนอราคา")).toBeInTheDocument();
+      fireEvent.keyDown(dialog(), { key: "Escape" });
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    };
+    fireEvent.click(within(specsCard()).getByRole("button", { name: "+ เพิ่มสเปค" }));
+    check();
+    fireEvent.click(screen.getByRole("button", { name: "แก้ไข สเปค 50kN" }));
+    check();
+    fireEvent.click(screen.getByRole("button", { name: "ทำสำเนา สเปค 50kN" }));
+    check();
+  });
+
+  it("there is no preview while no editor is open", async () => {
+    render(<ProductSpecsPage />);
+    await showUtm();
+    expect(screen.queryByTestId("spec-preview")).not.toBeInTheDocument();
+  });
+
+  it("shows the chosen product's name — HTML and 🐧 stripped — and the detail as typed, live", async () => {
+    render(<ProductSpecsPage />);
+    await openNewForOven();
+    expect(previewName().textContent).toBe(OVEN_NAME);
+    expect(within(paper()).getByText("1")).toBeInTheDocument();
+
+    type(detailBox(), "Temperature 250 °C");
+    expect(previewDetail().textContent).toBe("Temperature 250 °C");
+    type(detailBox(), "Temperature 250 °C\nVolume 100 L");
+    expect(previewDetail().textContent).toBe("Temperature 250 °C\nVolume 100 L");
+
+    // A new product in the picker is a new name on the paper.
+    fireEvent.click(within(dialog()).getByRole("button", { name: new RegExp(OVEN_NAME) }));
+    fireEvent.click(await screen.findByRole("button", { name: PX_NAME }));
+    expect(previewName().textContent).toBe(PX_NAME);
+    expect(previewDetail().textContent).toBe("Temperature 250 °C\nVolume 100 L");
+  });
+
+  it("with no product chosen and nothing typed, two grey placeholders stand in", async () => {
+    await openNewWithNothing();
+    expect(previewName().textContent).toBe(NAME_PLACEHOLDER);
+    expect(previewName().className).toContain("text-gray-400");
+    expect(previewDetail().textContent).toBe(DETAIL_PLACEHOLDER);
+    expect(previewDetail().className).toContain("text-gray-400");
+    // A detail of blanks and line breaks is still nothing to print.
+    type(detailBox(), "  \n \n");
+    expect(previewDetail().textContent).toBe(DETAIL_PLACEHOLDER);
+    // Real text takes the place of the placeholder, in the paper's black.
+    type(detailBox(), "Capacity: 5 kN");
+    expect(previewDetail().textContent).toBe("Capacity: 5 kN");
+    expect(previewDetail().className).not.toContain("text-gray-400");
+  });
+
+  it("the heading is not on the paper — a grey note under the box says why", async () => {
+    await openNewWithNothing();
+    type(nameBox(), "หัวข้อลับสุดยอด");
+    type(detailBox(), "รายละเอียดจริง");
+    expect(paper().textContent).not.toContain("หัวข้อลับสุดยอด");
+    expect(preview().textContent).not.toContain("หัวข้อลับสุดยอด");
+    expect(paper().textContent).toContain("รายละเอียดจริง");
+    const note = within(preview()).getByText(NOTE);
+    expect(note.className).toContain("text-gray-400");
+    // …under the paper box, not on it.
+    expect(paper().contains(note)).toBe(false);
+  });
+
+  it("the paper's head is # | รายละเอียด, between two light rules", async () => {
+    render(<ProductSpecsPage />);
+    await openNewForOven();
+    const heads = within(paper()).getAllByRole("columnheader").map((th) => th.textContent);
+    expect(heads).toEqual(["#", "รายละเอียด"]);
+    // The paper's own rule colour (BILLING_LINE, #d5d5d5), above and below the head.
+    const headRow = within(paper()).getAllByRole("columnheader")[0].closest("tr")!;
+    expect(headRow.getAttribute("style")).toMatch(/border-top:\s*1px solid rgb\(213, 213, 213\)/);
+    expect(headRow.getAttribute("style")).toMatch(/border-bottom:\s*1px solid rgb\(213, 213, 213\)/);
+  });
+
+  it("a detail that looks like HTML is text, never markup", async () => {
+    render(<ProductSpecsPage />);
+    await openNewForOven();
+    type(detailBox(), "<b>x</b> <img src=x onerror=alert(1)>");
+    expect(previewDetail().textContent).toBe("<b>x</b> <img src=x onerror=alert(1)>");
+    expect(paper().querySelector("b")).toBeNull();
+    expect(paper().querySelector("img")).toBeNull();
+  });
+
+  it("keeps the line breaks as typed, and wraps a long word instead of running out of the box", async () => {
+    render(<ProductSpecsPage />);
+    await openNewForOven();
+    const text = "บรรทัดหนึ่ง\n\nบรรทัดสาม  มีช่องว่าง\nVeryLongWordWithNoSpacesAtAll_0123456789";
+    type(detailBox(), text);
+    expect(previewDetail().textContent).toBe(text);
+    expect(previewDetail().className).toContain("whitespace-pre-line");
+    // overflow-wrap: anywhere, on the cell that holds the name and the detail.
+    expect(previewDetail().closest("td")!.className).toContain("wrap-anywhere");
+  });
+
+  it("the paper box is drawn in CS ChatThai at the paper's size, with its own scroll when the detail is long", async () => {
+    render(<ProductSpecsPage />);
+    await openNewForOven();
+    const box = paper();
+    expect(box.style.fontFamily).toContain("CS ChatThai");
+    expect(box.style.fontSize).toBe("15px");
+    expect(box.style.lineHeight).toBe("1.165");
+    expect(box.style.color).toBe("rgb(0, 0, 0)");
+    for (const token of ["bg-white", "border", "border-gray-200", "rounded-lg", "shadow-sm", "max-h-[60vh]", "overflow-y-auto"]) {
+      expect(tokens(box), token).toContain(token);
+    }
+  });
+
+  it("loads the paper's font once, while the editor is open", async () => {
+    render(<ProductSpecsPage />);
+    await showUtm();
+    const faces = () => Array.from(document.querySelectorAll("style")).filter((s) => (s.textContent || "").includes("@font-face"));
+    expect(faces()).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "แก้ไข สเปค 50kN" }));
+    expect(faces()).toHaveLength(1);
+    expect(faces()[0].textContent).toContain('font-family: "CS ChatThai"');
+    expect(faces()[0].textContent).toContain("/fonts/cs-chatthai/CSChatThai.ttf");
+    expect(faces()[0].textContent).toBe(PAPER_FONT_FACE_CSS);
+    // Typing re-renders it, and still it is one.
+    type(detailBox(), "x");
+    expect(faces()).toHaveLength(1);
+  });
+
+  it("in edit mode it starts with the spec's own product and detail", async () => {
+    render(<ProductSpecsPage />);
+    await showUtm();
+    fireEvent.click(screen.getByRole("button", { name: "แก้ไข สเปค 5kN" }));
+    expect(previewName().textContent).toBe(UTM_NAME);
+    expect(previewDetail().textContent).toBe(LONG);
+    // The heading is the card's, not the paper's.
+    expect(paper().textContent).not.toContain("สเปค 5kN");
+    type(detailBox(), "Capacity: 10 kN");
+    expect(previewDetail().textContent).toBe("Capacity: 10 kN");
+  });
+
+  it("in copy mode it starts with the copied detail, and follows the edits to the copy", async () => {
+    render(<ProductSpecsPage />);
+    await showUtm();
+    fireEvent.click(screen.getByRole("button", { name: "ทำสำเนา สเปค 50kN" }));
+    expect(previewName().textContent).toBe(UTM_NAME);
+    expect(previewDetail().textContent).toBe("Capacity: 50 kN");
+    type(detailBox(), "Capacity: 60 kN");
+    expect(previewDetail().textContent).toBe("Capacity: 60 kN");
+  });
+
+  it("a product that is gone (unknown to the picker) shows the name placeholder, not its id", async () => {
+    render(<ProductSpecsPage />);
+    await loaded();
+    fireEvent.click(entry(UNKNOWN_NAME));
+    fireEvent.click(within(specCard("สเปคเก่า")).getByRole("button", { name: "แก้ไข สเปคเก่า" }));
+    expect(previewName().textContent).toBe(NAME_PLACEHOLDER);
+    expect(paper().textContent).not.toContain("gone");
+    expect(previewDetail().textContent).toBe("เลิกขาย");
+  });
+
+  it("the modal grows to two columns on a wide screen: fields on the left, the preview on the right; one column below", async () => {
+    render(<ProductSpecsPage />);
+    await showUtm();
+    fireEvent.click(screen.getByRole("button", { name: "แก้ไข สเปค 50kN" }));
+    expect(tokens(dialog())).toEqual(expect.arrayContaining(["max-w-2xl", "lg:max-w-5xl"]));
+    const body = preview().parentElement!;
+    expect(tokens(body)).toEqual(expect.arrayContaining(["overflow-y-auto", "lg:grid", "lg:grid-cols-[minmax(0,1fr)_22rem]", "lg:gap-8"]));
+    // The fields are the first column, the preview the second (below the fields on a phone).
+    const [left, right] = Array.from(body.children);
+    expect(right).toBe(preview());
+    expect(left.contains(nameBox())).toBe(true);
+    expect(left.contains(detailBox())).toBe(true);
+    expect(left.contains(preview())).toBe(false);
+    expect(tokens(preview())).toEqual(expect.arrayContaining(["lg:sticky", "lg:top-0"]));
+  });
+
+  it("the API's refusal still shows at the top of the fields, with the preview beside them", async () => {
+    override = (url, init) => (init?.method === "PUT" ? json({ error: "กรุณากรอกชื่อสเปก" }, 400) : undefined);
+    render(<ProductSpecsPage />);
+    await showUtm();
+    fireEvent.click(screen.getByRole("button", { name: "แก้ไข สเปค 50kN" }));
+    fireEvent.click(within(dialog()).getByRole("button", { name: "บันทึก" }));
+    const alert = await within(dialog()).findByRole("alert");
+    expect(alert).toHaveTextContent("กรุณากรอกชื่อสเปก");
+    expect(preview().contains(alert)).toBe(false);
+    expect(previewName().textContent).toBe(UTM_NAME);
+  });
+});
+
+describe("billingPaperStyle — the paper's font face", () => {
+  it("PAPER_FONT_FACE_CSS holds the two font files, and the paper's stylesheet starts with it", () => {
+    expect(PAPER_FONT_FACE_CSS).toContain("/fonts/cs-chatthai/CSChatThai.ttf");
+    expect(PAPER_FONT_FACE_CSS).toContain("/fonts/cs-chatthai/CSChatThai-Bold.ttf");
+    expect(PAPER_FONT_FACE_CSS.match(/@font-face/g)).toHaveLength(2);
+    expect(PAPER_FONT_FACE_CSS).not.toMatch(/^\s|\s$/);
+    expect(BILLING_PAPER_CSS.startsWith(`\n${PAPER_FONT_FACE_CSS}\n.billing-paper {`)).toBe(true);
   });
 });
 

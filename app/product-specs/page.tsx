@@ -8,6 +8,7 @@ import SearchableDropdown from "../components/SearchableDropdown";
 import ConfirmDialog from "../components/ConfirmDialog";
 import RowActions, { openOnKey } from "../components/RowActions";
 import { thCompare } from "../lib/thCompare";
+import { BILLING_LINE, PAPER_FONT_FACE_CSS } from "../accounting/billing-notes/billingPaperStyle";
 import {
   SPEC_DETAIL_MAX,
   SPEC_NAME_MAX,
@@ -51,6 +52,22 @@ const TILE = "bg-white rounded-2xl shadow-sm border border-gray-100";
 const DETAIL_LINES = 8;
 /** The width from which the two cards sit side by side (Tailwind's `lg`). */
 const WIDE_SCREEN = "(min-width: 1024px)";
+
+// The editor's preview draws a small piece of the quotation paper (2026-12-16):
+// the paper's own font, size, line height and black, so a spec's lines break
+// where they will on the printed quotation. The font itself comes from
+// PAPER_FONT_FACE_CSS (the same two @font-face rules as the paper's stylesheet),
+// and the rules above and below the table head use the paper's rule colour.
+const PREVIEW_PAPER_STYLE: React.CSSProperties = {
+  fontFamily: '"CS ChatThai", var(--font-thai, system-ui), system-ui, sans-serif',
+  fontSize: 15,
+  lineHeight: 1.165,
+  color: "#000000",
+};
+const PREVIEW_HEAD_STYLE: React.CSSProperties = {
+  borderTop: `1px solid ${BILLING_LINE}`,
+  borderBottom: `1px solid ${BILLING_LINE}`,
+};
 
 const LIST_TABS: { key: ProductListTab; label: string }[] = [
   { key: "all", label: "ทั้งหมด" },
@@ -504,6 +521,12 @@ export default function ProductSpecsPage() {
   }
 
   const detailLines = (editor?.draft.detail || "").split("\n").length;
+  // What the editor's preview shows: the chosen product's name (as the picker
+  // and the list name it), and the detail exactly as typed — a detail of only
+  // blanks prints nothing, so it counts as empty.
+  const previewName = editor ? productNameOf(editor.draft.productId || "") : "";
+  const previewDetail = editor?.draft.detail || "";
+  const previewHasDetail = previewDetail.trim() !== "";
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] py-12 font-sans">
@@ -777,7 +800,7 @@ export default function ProductSpecsPage() {
             aria-modal="true"
             aria-labelledby="spec-editor-title"
             onKeyDown={onEditorKeyDown}
-            className="relative bg-white rounded-3xl shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden"
+            className="relative bg-white rounded-3xl shadow-2xl w-full max-w-2xl lg:max-w-5xl max-h-[90vh] flex flex-col overflow-hidden"
           >
             <div className="px-8 py-5 border-b border-gray-100 flex justify-between items-center">
               <h2 id="spec-editor-title" className="text-2xl font-bold text-gray-800">{EDITOR_TITLE[editor.mode]}</h2>
@@ -786,57 +809,97 @@ export default function ProductSpecsPage() {
               </button>
             </div>
 
-            <div ref={editorBodyRef} className="overflow-y-auto flex-1 px-8 py-6 space-y-5">
-              {saveError && (
-                <div role="alert" data-problem="" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{saveError}</div>
-              )}
-              <div>
-                <span className="block text-sm font-semibold text-gray-700 mb-1.5">สินค้า <span className="text-red-500">*</span></span>
-                <SearchableDropdown
-                  className="w-full"
-                  buttonClassName={`h-[46px] !px-4 !rounded-xl !shadow-none !text-base ${submitAttempted && errors.productId ? "!border-red-500 !bg-red-50" : "!border-gray-200 !bg-gray-50"}`}
-                  placeholder="-- เลือกสินค้า --"
-                  value={editor.draft.productId || ""}
-                  onChange={(val) => setDraft({ productId: val })}
-                  options={sortedProducts.map((p) => ({ value: p.id, label: productName(p) }))}
-                />
-                {submitAttempted && errors.productId && <p data-problem="" className="mt-1 text-sm text-red-600">{errors.productId}</p>}
-              </div>
-              <div>
-                <label htmlFor="spec-name" className="block text-sm font-semibold text-gray-700 mb-1.5">หัวข้อสเปค <span className="text-red-500">*</span></label>
-                <input
-                  id="spec-name"
-                  type="text"
-                  autoFocus
-                  maxLength={SPEC_NAME_MAX}
-                  placeholder="เช่น สเปค 5kN"
-                  className={`${FIELD} ${submitAttempted && errors.name ? "border-red-500 bg-red-50 focus:ring-red-500" : "border-gray-200 focus:ring-orange-500"}`}
-                  value={editor.draft.name || ""}
-                  onChange={(e) => setDraft({ name: e.target.value })}
-                />
-                <p className="mt-1 text-xs text-gray-400">ชื่อนี้คือสิ่งที่เห็นในช่องเลือกสเปคของใบเสนอราคา</p>
-                {submitAttempted && errors.name && <p data-problem="" className="mt-1 text-sm text-red-600">{errors.name}</p>}
-              </div>
-              <div>
-                <label htmlFor="spec-detail" className="block text-sm font-semibold text-gray-700 mb-1.5">รายละเอียด <span className="text-red-500">*</span></label>
-                <textarea
-                  id="spec-detail"
-                  // Grows with the text (8–18 rows): a spec is often a dozen
-                  // lines, and five rows meant scrolling inside the box.
-                  rows={Math.min(18, Math.max(8, detailLines + 1))}
-                  maxLength={SPEC_DETAIL_MAX}
-                  placeholder="กรอกรายละเอียดสเปค บรรทัดละหนึ่งรายการ..."
-                  className={`${FIELD} resize-y leading-relaxed ${submitAttempted && errors.detail ? "border-red-500 bg-red-50 focus:ring-red-500" : "border-gray-200 focus:ring-orange-500"}`}
-                  value={editor.draft.detail || ""}
-                  onChange={(e) => setDraft({ detail: e.target.value })}
-                />
-                <div className="mt-1 flex justify-between gap-3 text-xs">
-                  <span className="text-red-600 text-sm" data-problem={submitAttempted && errors.detail ? "" : undefined}>{submitAttempted && errors.detail ? errors.detail : ""}</span>
-                  <span className="text-gray-400 tabular-nums shrink-0" data-testid="spec-detail-count">
-                    {(editor.draft.detail || "").length.toLocaleString("th-TH")} / {SPEC_DETAIL_MAX.toLocaleString("th-TH")}
-                  </span>
+            {/* Below `lg` one column: the fields, then the preview. From `lg` two:
+                the fields on the left, the preview on the right (2026-12-16). */}
+            <div ref={editorBodyRef} className="overflow-y-auto flex-1 px-8 py-6 space-y-5 lg:space-y-0 lg:grid lg:grid-cols-[minmax(0,1fr)_22rem] lg:gap-8">
+              <div className="min-w-0 space-y-5">
+                {saveError && (
+                  <div role="alert" data-problem="" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{saveError}</div>
+                )}
+                <div>
+                  <span className="block text-sm font-semibold text-gray-700 mb-1.5">สินค้า <span className="text-red-500">*</span></span>
+                  <SearchableDropdown
+                    className="w-full"
+                    buttonClassName={`h-[46px] !px-4 !rounded-xl !shadow-none !text-base ${submitAttempted && errors.productId ? "!border-red-500 !bg-red-50" : "!border-gray-200 !bg-gray-50"}`}
+                    placeholder="-- เลือกสินค้า --"
+                    value={editor.draft.productId || ""}
+                    onChange={(val) => setDraft({ productId: val })}
+                    options={sortedProducts.map((p) => ({ value: p.id, label: productName(p) }))}
+                  />
+                  {submitAttempted && errors.productId && <p data-problem="" className="mt-1 text-sm text-red-600">{errors.productId}</p>}
+                </div>
+                <div>
+                  <label htmlFor="spec-name" className="block text-sm font-semibold text-gray-700 mb-1.5">หัวข้อสเปค <span className="text-red-500">*</span></label>
+                  <input
+                    id="spec-name"
+                    type="text"
+                    autoFocus
+                    maxLength={SPEC_NAME_MAX}
+                    placeholder="เช่น สเปค 5kN"
+                    className={`${FIELD} ${submitAttempted && errors.name ? "border-red-500 bg-red-50 focus:ring-red-500" : "border-gray-200 focus:ring-orange-500"}`}
+                    value={editor.draft.name || ""}
+                    onChange={(e) => setDraft({ name: e.target.value })}
+                  />
+                  <p className="mt-1 text-xs text-gray-400">ชื่อนี้คือสิ่งที่เห็นในช่องเลือกสเปคของใบเสนอราคา</p>
+                  {submitAttempted && errors.name && <p data-problem="" className="mt-1 text-sm text-red-600">{errors.name}</p>}
+                </div>
+                <div>
+                  <label htmlFor="spec-detail" className="block text-sm font-semibold text-gray-700 mb-1.5">รายละเอียด <span className="text-red-500">*</span></label>
+                  <textarea
+                    id="spec-detail"
+                    // Grows with the text (8–18 rows): a spec is often a dozen
+                    // lines, and five rows meant scrolling inside the box.
+                    rows={Math.min(18, Math.max(8, detailLines + 1))}
+                    maxLength={SPEC_DETAIL_MAX}
+                    placeholder="กรอกรายละเอียดสเปค บรรทัดละหนึ่งรายการ..."
+                    className={`${FIELD} resize-y leading-relaxed ${submitAttempted && errors.detail ? "border-red-500 bg-red-50 focus:ring-red-500" : "border-gray-200 focus:ring-orange-500"}`}
+                    value={editor.draft.detail || ""}
+                    onChange={(e) => setDraft({ detail: e.target.value })}
+                  />
+                  <div className="mt-1 flex justify-between gap-3 text-xs">
+                    <span className="text-red-600 text-sm" data-problem={submitAttempted && errors.detail ? "" : undefined}>{submitAttempted && errors.detail ? errors.detail : ""}</span>
+                    <span className="text-gray-400 tabular-nums shrink-0" data-testid="spec-detail-count">
+                      {(editor.draft.detail || "").length.toLocaleString("th-TH")} / {SPEC_DETAIL_MAX.toLocaleString("th-TH")}
+                    </span>
+                  </div>
                 </div>
               </div>
+              {/* The preview: how the spec will sit on the quotation paper, as it is
+                  typed. Only the detail is printed under the product's name — the
+                  heading is for picking the spec in the quotation builder. */}
+              <aside data-testid="spec-preview" aria-label="ตัวอย่างบนใบเสนอราคา" className="min-w-0 lg:sticky lg:top-0 lg:self-start">
+                <style>{PAPER_FONT_FACE_CSS}</style>
+                <p className="text-xs font-semibold text-gray-500">ตัวอย่างบนใบเสนอราคา</p>
+                <p className="mt-0.5 text-xs text-gray-400">หน้าตาจริงเมื่อเลือกสเปคนี้ในใบเสนอราคา</p>
+                <div
+                  data-testid="spec-preview-paper"
+                  style={PREVIEW_PAPER_STYLE}
+                  className="mt-3 max-h-[60vh] overflow-y-auto rounded-lg border border-gray-200 bg-white p-4 shadow-sm"
+                >
+                  <table className="w-full table-fixed border-collapse">
+                    <thead>
+                      <tr style={PREVIEW_HEAD_STYLE}>
+                        <th className="w-9 py-1 text-center font-normal">#</th>
+                        <th className="py-1 text-left font-normal">รายละเอียด</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td className="pt-1 text-center align-top">1</td>
+                        <td className="pt-1 align-top wrap-anywhere">
+                          <div data-testid="spec-preview-name" className={previewName ? "" : "text-gray-400"}>
+                            {previewName || "ชื่อสินค้า"}
+                          </div>
+                          <div data-testid="spec-preview-detail" className={`whitespace-pre-line ${previewHasDetail ? "" : "text-gray-400"}`}>
+                            {previewHasDetail ? previewDetail : "รายละเอียดสเปคจะแสดงที่นี่"}
+                          </div>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+                <p className="mt-2 text-xs text-gray-400">หัวข้อสเปคใช้สำหรับเลือกในใบเสนอราคา ไม่พิมพ์ลงกระดาษ</p>
+              </aside>
             </div>
 
             <div className="px-8 py-5 border-t border-gray-100 bg-gray-50/50 flex flex-wrap items-center justify-between gap-3">

@@ -149,6 +149,14 @@ const A4_HEIGHT_MM = 297;
 const SINGLE_DETAILS_GAP_PX = 2.73;
 
 /**
+ * The paper's two `@font-face` rules (CS ChatThai, regular and bold), on their own so that a page showing a small piece of the
+ * paper — the preview in the /product-specs editor (2026-12-16) — loads the very same font without taking the whole stylesheet.
+ * `BILLING_PAPER_CSS` below starts with this text, unchanged: the two lines are exactly what they were inside it.
+ */
+export const PAPER_FONT_FACE_CSS = `@font-face { font-family: "CS ChatThai"; src: url("/fonts/cs-chatthai/CSChatThai.ttf") format("truetype"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "CS ChatThai"; src: url("/fonts/cs-chatthai/CSChatThai-Bold.ttf") format("truetype"); font-weight: 700; font-style: normal; font-display: swap; }`;
+
+/**
  * The font is CS ChatThai (© 2014 Chanok Samiti, BoonUni — CC BY 4.0; the
  * attribution is public/fonts/cs-chatthai/CREDITS.txt). Used by this paper only.
  * Nothing on the paper is bold, so only the regular face is ever loaded; the
@@ -245,8 +253,7 @@ const SINGLE_DETAILS_GAP_PX = 2.73;
  * page number (1089.8 px) is what it was, and the sheet's foot (1118.7 px) is far below.
  */
 export const BILLING_PAPER_CSS = `
-@font-face { font-family: "CS ChatThai"; src: url("/fonts/cs-chatthai/CSChatThai.ttf") format("truetype"); font-weight: 400; font-style: normal; font-display: swap; }
-@font-face { font-family: "CS ChatThai"; src: url("/fonts/cs-chatthai/CSChatThai-Bold.ttf") format("truetype"); font-weight: 700; font-style: normal; font-display: swap; }
+${PAPER_FONT_FACE_CSS}
 .billing-paper { font-family: "CS ChatThai", var(--font-thai, system-ui), system-ui, sans-serif; font-size: 15px; line-height: 1.165; font-weight: 400; color: #000000; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 .billing-paper .bn-sheet { position: relative; width: 210mm; height: ${BILLING_SHEET.heightMm}mm; box-sizing: border-box; padding: ${BILLING_SHEET.sideMarginMm}mm ${BILLING_SHEET.sideMarginMm}mm 0; overflow: hidden; background: #ffffff; box-shadow: 0 0 0 1px #e5e7eb, 0 1px 3px rgba(0, 0, 0, 0.12); }
 .billing-paper .bn-sheet-flow { height: auto; min-height: ${BILLING_SHEET.heightMm}mm; overflow: visible; }
