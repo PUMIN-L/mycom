@@ -25,8 +25,15 @@ Under CC BY 4.0 the fonts may be used, including commercially, adapted and
 copied into a website, as long as the author is credited, the licence is linked
 and any change is indicated: this file is that credit.
 
-Where they are used: the billing note paper (ใบวางบิล) of the accounting module -
-app/accounting/billing-notes/BillingNotePaper.tsx, @font-face in
-app/accounting/billing-notes/billingPaperStyle.ts. Nowhere else.
+Where they are used (these two places, nowhere else):
+  1. The accounting and quotation papers (the billing note ใบวางบิล, the
+     invoice, receipt, credit and debit notes, the quotation), in full: every
+     letter and digit on the paper. The @font-face is in
+     app/accounting/billing-notes/billingPaperStyle.ts (PAPER_FONT_FACE_CSS).
+  2. Every page of the site, for THAI LETTERS ONLY (English letters and digits
+     keep their own fonts): the @font-face rules in app/globals.css, under the
+     family name "CS ChatThai Site" with unicode-range U+0E00-0E7F, first in
+     the font stack of the body, the headings and the font-sans / font-serif /
+     font-thai utilities. They load these same two files.
 
 The fonts are provided "as is", without warranty of any kind.

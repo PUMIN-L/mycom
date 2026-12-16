@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Cormorant_Garamond, Inter, IBM_Plex_Sans_Thai } from "next/font/google";
+import { preload } from "react-dom";
 import { LanguageProvider } from "./i18n/LanguageContext";
 import { NavProvider } from "./context/NavContext";
 import { AuthProvider } from "./context/AuthContext";
@@ -29,15 +30,22 @@ const inter = Inter({
 
 // Not preloaded. Five weights × two subsets made this ten of the twelve font
 // files every page fetched at high priority (~108 KB), ahead of the hero
-// image — yet a page only ever needs the few whose weight and character range
-// it actually renders (Thai glyphs in h1–h6 fall back to it from Cormorant,
-// see globals.css; the Navbar menu uses it directly). Without the preload the
-// @font-face rules are unchanged, so the browser fetches exactly those files
-// on demand; text shows in the size-adjusted fallback until they arrive
-// (display: swap and adjustFontFallback are next/font's defaults).
+// image. Without the preload the @font-face rules are unchanged, so the
+// browser fetches a file only when a rule reaches it (display: swap and
+// adjustFontFallback are next/font's defaults).
 //
-// Every weight is kept on purpose: headings across the site render Thai at
-// 300–700, and dropping one would make the browser fake it instead.
+// NO RULE REACHES IT TODAY. Thai letters on every page are CS ChatThai
+// (globals.css, "CS ChatThai Site", preloaded below), and the --font-thai
+// variable this call defines is dead: globals.css redefines it as itself on
+// :root, so on <html> it is invalid — likewise Inter's --font-sans and
+// Cormorant's --font-serif. All three fonts are loaded for nothing (Inter and
+// Cormorant are even preloaded) and English text is drawn in the system font.
+// Left as it was until the owner decides about them; the note on :root in
+// globals.css says how to switch them on. Its Latin is what the `font-thai`
+// utility would show then.
+//
+// Every weight is kept on purpose: if the variable is switched on, headings
+// render at 300–700 and dropping one would make the browser fake it instead.
 const ibmPlexThai = IBM_Plex_Sans_Thai({
   variable: "--font-thai",
   subsets: ["thai", "latin"],
@@ -104,6 +112,20 @@ export default async function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  // Every page has Thai text, and the Thai face is a plain @font-face rule
+  // (globals.css): the browser would learn of the file only once the CSS is
+  // parsed and a Thai character is laid out, so the text would show in the
+  // fallback first and jump when the file arrives. This starts the Regular file
+  // with the HTML. `crossOrigin` is required for a font, even from the same
+  // origin: a font request is CORS-mode, and a preload without it is fetched
+  // twice. Only Regular: Bold is fetched by the pages that show bold Thai. The
+  // @font-face rules still decide which face draws what; this is only a hint.
+  preload("/fonts/cs-chatthai/CSChatThai.ttf", {
+    as: "font",
+    type: "font/ttf",
+    crossOrigin: "anonymous",
+  });
+
   // Read here rather than fetched in the overlay on mount, so the maintenance
   // screen is part of the delivered HTML instead of appearing a round trip
   // later. The read is cached and tag-busted by the toggle (settingsStore.ts),

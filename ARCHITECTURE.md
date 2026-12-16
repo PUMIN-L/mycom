@@ -49,7 +49,8 @@ app/
 ├── layout.tsx            Root layout + <head> metadata. Wraps app in
 │                         LanguageProvider → AuthProvider → NavProvider.
 ├── page.tsx              Home. Streams <Products> via Suspense (force-dynamic).
-├── globals.css           Tailwind + CSS variables (--accent, --bg-*, fonts).
+├── globals.css           Tailwind + CSS variables (--accent, --bg-*) + the site-wide
+│                         Thai @font-face "CS ChatThai Site" (see "Page weight").
 ├── robots.ts / sitemap.ts   SEO route handlers (use lib/site.ts).
 ├── products/ services/  Public catalog + service pages (§14).
 │
@@ -148,12 +149,55 @@ scratch/                 One-off maintenance scripts (NOT part of the app).
   `page.tsx` now projects to `ShowcaseClient`'s exported `ProductItem` /
   `ProductCategory` with annotated `.map((p): ProductItem => …)` callbacks, so
   an extra field is a compile error (`__tests__/pages/showcasePayload.test.tsx`).
-- **`IBM_Plex_Sans_Thai` is `preload: false` in `app/layout.tsx`.** It is the
-  Thai fallback for every `h1`–`h6` (`globals.css`) and the Navbar's font, at
-  five weights × two subsets — preloading made it 10 of the 12 font files every
-  page fetched at high priority. Keep all five weights (headings render Thai
-  at 300–700; a missing one is faked by the browser); do not turn the preload
-  back on.
+- **`IBM_Plex_Sans_Thai` is `preload: false` in `app/layout.tsx`.** At five
+  weights × two subsets, preloading made it 10 of the 12 font files every page
+  fetched at high priority; do not turn the preload back on. No rule reaches it
+  today (next two bullets), so it loads nothing — it is kept, with all five
+  weights (a missing one is faked by the browser), for the day `--font-thai` is
+  switched on.
+- **The next/font variables are dead: English text is drawn in the system font,
+  not in Inter or Cormorant.** `:root` in `globals.css` redefines `--font-sans`,
+  `--font-serif` and `--font-thai` as themselves (`--font-sans: var(--font-sans)`,
+  a cycle), and that sheet loads after next/font's classes at the same
+  specificity, so on `<html>` all three are invalid. One invalid `var()` voids a
+  whole `font-family` declaration, so every stack that named them fell back to
+  inheriting (proved in headless Chrome on the live CSS, 2026-12-16; Inter and
+  Cormorant are even preloaded, for nothing). Never put these three in a stack
+  that has to work. Switching them on restyles every English letter on the site
+  — a visible redesign, the owner decides: rename the three `variable:` names in
+  `layout.tsx`, delete the three `:root` lines, put the new variable in front of
+  `--font-latin-stack`. The papers' stacks (`var(--font-thai, system-ui)`) count
+  on `--font-thai` being invalid.
+- **Thai letters on every page are CS ChatThai, the papers' font — Thai only
+  (owner, 2026-12-16).** `globals.css` has two `@font-face` rules (400, 700)
+  under the family **"CS ChatThai Site"**, `unicode-range: U+0E00-0E7F`,
+  `font-display: swap`. It is the FIRST family of every site stack — `body`,
+  `h1`–`h6`, the `font-sans` / `font-serif` / `font-thai` utilities (`@theme
+  inline`) and the maintenance overlay's inline style — each followed by
+  `var(--font-latin-stack)`, the system stack the pages already computed to, so
+  English letters and digits do not change (measured: same widths before and
+  after). Why it is built so: a **separate family name**, because a paper page
+  also carries the papers' full-range "CS ChatThai" (`PAPER_FONT_FACE_CSS`) and
+  under one name that rule would pull the page's English and digits in too; the
+  **same two `src` URLs** as the papers, so one cached copy of each file serves
+  both (`next/font/local` would copy them to `/_next/static/media` and a paper
+  page would download them twice); a **Thai-only range**, so a Latin-only page
+  never fetches the file; the Regular file **preloaded** from `layout.tsx`
+  (`preload()` from `react-dom`, `crossOrigin: "anonymous"` — a font request is
+  CORS-mode), Bold not. **Both rules carry `size-adjust: 135%`**: CS ChatThai
+  draws Thai about 1.37 times smaller than the system Thai fonts (Leelawadee UI,
+  Tahoma) at the same font-size — one Thai string measured 276.75 px in the
+  system font and 201.05 px in CS ChatThai in headless Chrome — so 135% keeps
+  Thai as large as it was and level with the Latin beside it. Line heights do
+  not move (the site's `line-height` is a number, 1.5 from Tailwind's preflight),
+  so no ascent/descent overrides. It is on the Site family only: the papers'
+  "CS ChatThai" must have none (a test pins it), or the printed documents would
+  change. Left alone: the papers, `app/tools/pdf-editor` (Sarabun
+  is the font of text written INTO the PDF), `opengraph-image.tsx`,
+  `global-error.tsx`, `InventoryLabelsPage.tsx` (printed labels), the e-mails'
+  inline fonts, and the monospace stack (`font-mono`, `code`, `pre`: serials and
+  codes). `__tests__/lib/siteThaiFont.test.ts` pins all of it, compiled CSS
+  included. The credit (CC BY 4.0) is `public/fonts/cs-chatthai/CREDITS.txt`.
 
 ### Mutations (admin)
 Client components call the `/api/**` Route Handlers with `fetch`. Handlers

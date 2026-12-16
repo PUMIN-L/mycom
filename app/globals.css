@@ -1,5 +1,46 @@
 @import "tailwindcss";
 
+/* THAI LETTERS on every page are CS ChatThai, the font of the accounting
+   papers (owner, 2026-12-16). English letters and digits are not touched.
+
+   Two rules under a family of their own, "CS ChatThai Site" — NOT "CS ChatThai".
+   A page that shows a paper also carries the papers' full-range "CS ChatThai"
+   rule (PAPER_FONT_FACE_CSS); under the same name that rule would pull the
+   page's English text and digits into the font too. `unicode-range` is the Thai
+   block (U+0E00-0E7F, which holds the baht sign): a Thai character is drawn by
+   this face and every other character falls through to the next family of the
+   stack, --font-latin-stack. The `src` URLs are the papers' own, so the browser
+   downloads and caches ONE copy of each file for both uses. app/layout.tsx
+   preloads the Regular file; Bold is fetched only by a page that shows bold
+   Thai. Licence (CC BY 4.0) and credit: public/fonts/cs-chatthai/CREDITS.txt.
+
+   `size-adjust: 135%`: CS ChatThai draws Thai about 1.37 times smaller than the
+   system Thai fonts (Leelawadee UI, Tahoma) at the same font-size (measured in
+   headless Chrome: one Thai string 276.75 px wide in the system font, 201.05 px
+   here). 135% makes Thai as large as it was, and level with the Latin beside
+   it. Line heights do not move (the site's line-height is a number), so no
+   ascent/descent overrides. It is on THIS family only: the papers' own
+   "CS ChatThai" rule has none, so the printed documents do not change. */
+@font-face {
+  font-family: "CS ChatThai Site";
+  src: url("/fonts/cs-chatthai/CSChatThai.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0E00-0E7F;
+  size-adjust: 135%;
+}
+
+@font-face {
+  font-family: "CS ChatThai Site";
+  src: url("/fonts/cs-chatthai/CSChatThai-Bold.ttf") format("truetype");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0E00-0E7F;
+  size-adjust: 135%;
+}
+
 :root {
   --bg-primary: #ffffff;
   --bg-secondary: #f9f7f4;
@@ -18,6 +59,28 @@
   --border-color: #e5e5e5;
   --border-color-hover: #87704d;
   --shadow-premium: 0 4px 20px rgba(0, 0, 0, 0.05);
+
+  /* What English letters and digits are drawn in: the system stack (Tailwind's
+     own default). Not a choice made here: it is what every page computes to
+     today — see the note on the three lines below. Every site stack is
+     `"CS ChatThai Site", var(--font-latin-stack)`: the Thai face first, then
+     this. Keep it free of var(--font-sans / --font-serif / --font-thai): one
+     invalid var() voids the whole font-family declaration, Thai face included. */
+  --font-latin-stack: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
+
+  /* DEAD, left as they were on purpose. Each of these three defines a property
+     as itself, a cycle, so on <html> --font-sans / --font-serif / --font-thai
+     are INVALID. This sheet loads after the next/font classes (which carry
+     Inter, Cormorant Garamond, IBM Plex Sans Thai) and the two have the same
+     specificity, so these lines win. Any `font-family: var(--font-sans), …`
+     then computes to nothing and the element inherits: English text has been
+     drawn in the system font, never in Inter or Cormorant (headless Chrome on
+     the live CSS, 2026-12-16). Making them real would restyle every English
+     letter on the site, a visible redesign nobody asked for, and would move the
+     papers' fallback (`var(--font-thai, system-ui)`, which counts on this
+     variable being invalid). To switch on the real fonts: rename the three
+     `variable:` names in app/layout.tsx, delete these lines, and put the
+     next/font variable in front of the system stack in --font-latin-stack. */
   --font-sans: var(--font-sans);
   --font-serif: var(--font-serif);
   --font-thai: var(--font-thai);
@@ -35,9 +98,12 @@
   --color-border: var(--border-color);
   --color-navy: var(--brand-navy);
   --color-footer: var(--footer-bg);
-  --font-sans: var(--font-sans);
-  --font-serif: var(--font-serif);
-  --font-thai: var(--font-thai);
+  /* The three Tailwind font utilities (font-sans, font-serif, font-thai): the
+     Thai face first, then the Latin stack. They are the same stack because the
+     three of them computed to the same thing before (see :root). */
+  --font-sans: "CS ChatThai Site", var(--font-latin-stack);
+  --font-serif: "CS ChatThai Site", var(--font-latin-stack);
+  --font-thai: "CS ChatThai Site", var(--font-latin-stack);
 }
 
 html {
@@ -47,7 +113,7 @@ html {
 body {
   background: var(--bg-primary);
   color: var(--text-primary);
-  font-family: var(--font-sans), system-ui, -apple-system, sans-serif;
+  font-family: "CS ChatThai Site", var(--font-latin-stack);
 }
 
 button {
@@ -59,7 +125,7 @@ button:disabled {
 }
 
 h1, h2, h3, h4, h5, h6 {
-  font-family: var(--font-serif), var(--font-thai), serif;
+  font-family: "CS ChatThai Site", var(--font-latin-stack);
   letter-spacing: -0.01em;
 }
 

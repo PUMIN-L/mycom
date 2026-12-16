@@ -69,7 +69,7 @@ export default function MaintenanceOverlay({
   return (
     <div
       className="fixed inset-0 z-[9999] flex items-center justify-center bg-white"
-      style={{ fontFamily: "var(--font-thai), var(--font-sans), sans-serif" }}
+      style={{ fontFamily: '"CS ChatThai Site", var(--font-latin-stack)' }}
     >
       <div className="max-w-lg mx-auto px-6 text-center">
         {/* Animated gear icon */}
