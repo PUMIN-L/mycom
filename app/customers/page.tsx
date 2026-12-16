@@ -3,7 +3,7 @@ import { useState, useEffect, useRef, useMemo, useCallback, Suspense } from "rea
 import AdminHomeButton from "../components/AdminHomeButton";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "../context/AuthContext";
-import Toast from "../components/Toast";
+import Toast, { useToastMessage } from "../components/Toast";
 import EquipmentTab from "./EquipmentTab";
 import DeleteDialog from "./DeleteDialog";
 import { CompanyForm, CustomerForm, SalespersonForm } from "./EntityForms";
@@ -331,7 +331,9 @@ function CustomersInner() {
   const [noteSearchVersion, setNoteSearchVersion] = useState(0);
   const refreshNoteSearch = () => setNoteSearchVersion((v) => v + 1);
 
-  const [toast, setToast] = useState<{ message: string; type: "success" | "error" } | null>(null);
+  // One timer at a time (a second toast, e.g. two copies in a row, is not cut
+  // short by the first's) and stable, so fetchData can be too.
+  const { toast, show: showToast, close: closeToast } = useToastMessage();
 
   useEffect(() => {
     if (!isLoading && !isLoggedIn) {
@@ -356,18 +358,6 @@ function CustomersInner() {
     setPendingCustomerId(null);
     stripDeepLinkParams(["customerId", "customer", "id"]);
   }, [pendingCustomerId, customers, customersLoaded, isLoadingData]);
-
-  // One timer at a time: a second toast (two copies in a row) used to be cut
-  // short by the FIRST one's timer. Stable, so fetchData can be too.
-  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const showToast = useCallback((message: string, type: "success" | "error") => {
-    setToast({ message, type });
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => setToast(null), 3000);
-  }, []);
-  useEffect(() => () => {
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-  }, []);
 
   // The router through a ref: fetchData must never change, or everything
   // holding it would see a new one on every render.
@@ -664,7 +654,7 @@ function CustomersInner() {
     // pb-32: the admin bell floats over the bottom-left corner, and it covered
     // the pager's "แสดง 1 ถึง 50 จาก …".
     <div className="min-h-screen bg-[#F8FAFC] pt-12 pb-32 font-sans">
-      {toast && <Toast message={toast.message} type={toast.type} />}
+      {toast && <Toast message={toast.message} type={toast.type} onClose={closeToast} />}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         
         {/* Header */}

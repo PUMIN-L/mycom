@@ -4785,7 +4785,8 @@ rules in [`lib/passwordRules.ts`](./app/lib/passwordRules.ts)):
 
 ### 11. Shared UI components — don't re-implement inline
 [`app/components/`](./app/components/): `ConfirmDialog`, `Toast` (success /
-error / warning), `PictureViewer` (the full-screen picture viewer of a content
+error / warning, a ✕ that closes it, 8 seconds for an error — see "The corner
+toast" below), `PictureViewer` (the full-screen picture viewer of a content
 page — see "A content picture opens full screen" below), `Spinner`,
 `ColorPickerDropdown`, `BlockRangeControl` (image-size / block-spacing slider with
 −/+ steps + live readout), `RichTextEditor`, `PasswordInput` (a password field
@@ -4808,6 +4809,39 @@ every admin page — `NavButton` with the home icon, "กลับหน้า�
 [`lib/dialogLayer.ts`](./app/lib/dialogLayer.ts)). Import the shared version
 instead of defining a local one. A client reading a failed response's message
 uses [`lib/apiErrorMessage.ts`](./app/lib/apiErrorMessage.ts)'s `errorMessageOf`.
+
+**The corner toast — one box, one hook, one set of times**
+([`Toast.tsx`](./app/components/Toast.tsx); the owner, 2026-12-16: a red toast now
+carries a real reason ("ไฟล์ขนาด 10.4 MB ใหญ่เกินไป …") and 3 seconds was too short
+to read it — "ยืดเวลาเป็นประมาณ 8 วินาที แต่ก็กดปิดได้เองด้วย"). Every page that
+shows a corner message uses **`useToastMessage(successMs = 3000)`** →
+`{ toast, show(message, type = "success"), close() }` and draws
+`<Toast message type onClose={close} />`; **no page keeps a timer of its own** (a
+test walks `app/` and fails on a `<Toast` without `onClose`, or a `setToast(null)`
+outside `Toast.tsx`). The times are in ONE place: `TOAST_LONG_MS = 8000` for an
+error and a warning, and `toastDuration(type, successMs)`; a success keeps the time
+its page gives it (3000, or 3500 on Products, /purchase-order and /assets + /stock,
+where `inventoryUi.tsx`'s `useToast(ms)` wraps the hook as `[toast, show, close]`).
+`show` replaces the toast and restarts the one timer (an old timer can never hide
+a newer toast); `close()` hides it at once and stops the timer; the timer is
+cleared on unmount; both keep their identity, so they may go in a dependency array
+or down as props (`onToast`, `EquipmentTab`'s `showToast`). A page keeps its own
+`showToast` name (`const { toast, show: showToast, close: closeToast } = …`).
+**The ✕**: `onClose` given → a `type="button"` "ปิดข้อความ" at the box's right end —
+white, a visible focus ring, a 28px target. It is an SVG, so the box's
+`textContent` is still exactly the message (tests read it); the message sits in
+its own `<span>`. **`placement="top"`** (default `"bottom"`) is for /dashboard and
+/expenses, which draw top right (`top-6 right-6 z-[110] animate-fade-in`, emerald
+for success, no icon in the words), after their dialogs so the z-order holds.
+/quotation keeps `showToast` as a hoisted `function` around the hook's `show`: as a
+plain const the React compiler lint starts reporting 4 old errors there (a ref read
+in render, `Date.now()`) that the hoisting had hidden. Tests: `Toast.test.tsx`
+(box, ✕, placement, `toastDuration`, the hook on fake timers),
+`toastEverywhere.test.ts` (the walk), `helpers/toastTimers.ts` (a fake clock
+without `waitFor`), the 7.9 s / 8.1 s / ✕ checks beside the upload-failure tests
+(create-content, create-product, edit-product, quotation, showcase),
+`catalogHidden.test.tsx` (/catalog + /documents), `expensesToast.test.tsx`,
+`dashboardToast.test.tsx`.
 
 **"กลับขึ้นด้านบน" — the back-to-top button**
 ([`BackToTopButton`](./app/components/BackToTopButton.tsx); the owner, 2026-12-15:

@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import AdminHomeButton from "../../components/AdminHomeButton";
 import { useAuth } from "../../context/AuthContext";
 import ConfirmDialog from "../../components/ConfirmDialog";
-import Toast from "../../components/Toast";
+import Toast, { useToastMessage } from "../../components/Toast";
 import SearchBox from "../../components/SearchBox";
 import DatePicker from "../../components/DatePicker";
 import ImageDeleteConfirmDialog, { type OrphanedImage } from "../../components/ImageDeleteConfirmDialog";
@@ -80,7 +80,7 @@ export default function SavedQuotationsPage() {
   const [dateTo, setDateTo] = useState("");
   const [pendingDelete, setPendingDelete] = useState<QuotationRow | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const [toast, setToast] = useState<{ message: string; type: "success" | "error" } | null>(null);
+  const { toast, show: showToast, close: closeToast } = useToastMessage();
   const [orphanedImages, setOrphanedImages] = useState<OrphanedImage[]>([]);
   /** Ticked ids. Kept across filter changes, but only the rows still on screen
    *  are ever deleted — see `selectedVisible`. */
@@ -129,11 +129,6 @@ export default function SavedQuotationsPage() {
     setStatus("loading");
     setReload((n) => n + 1);
   };
-
-  function showToast(message: string, type: "success" | "error") {
-    setToast({ message, type });
-    setTimeout(() => setToast(null), 3000);
-  }
 
   /** The server's own Thai reason for a refused delete, or ours. */
   async function refusal(res: Response): Promise<string> {
@@ -288,7 +283,7 @@ export default function SavedQuotationsPage() {
   return (
     <>
       <div className="min-h-screen bg-gray-50">
-        {toast && <Toast message={toast.message} type={toast.type} />}
+        {toast && <Toast message={toast.message} type={toast.type} onClose={closeToast} />}
 
         <div className="sticky top-0 z-20 bg-white border-b border-gray-200 shadow-sm">
           <div className="max-w-5xl mx-auto px-4 py-3 flex items-center justify-between gap-3 flex-wrap">

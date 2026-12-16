@@ -3,7 +3,7 @@ import { useState, useEffect, useRef, useCallback, useMemo, Suspense } from "rea
 import AdminHomeButton from "../components/AdminHomeButton";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "../context/AuthContext";
-import Toast from "../components/Toast";
+import Toast, { useToastMessage } from "../components/Toast";
 import ConfirmDialog from "../components/ConfirmDialog";
 import SortableTh from "../components/SortableTh";
 import CopyText from "../components/CopyText";
@@ -109,20 +109,8 @@ function SuppliersInner() {
   // null: the API's order, newest first — until a header is clicked.
   const [sort, setSort] = useState<SortState<SupplierSortKey> | null>(null);
 
-  const [toast, setToast] = useState<{ message: string; type: "success" | "error" } | null>(null);
-  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // One timer at a time, so a second toast is not cut short by the first's.
-  const showToast = useCallback((message: string, type: "success" | "error" = "success") => {
-    setToast({ message, type });
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => setToast(null), 3000);
-  }, []);
-  useEffect(
-    () => () => {
-      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    },
-    []
-  );
+  const { toast, show: showToast, close: closeToast } = useToastMessage();
 
   useEffect(() => {
     if (!isLoading && !isLoggedIn) {
@@ -357,7 +345,7 @@ function SuppliersInner() {
     // pb-32: the admin bell floats over the bottom-left corner, and it used to
     // cover the last row's company name.
     <div className="min-h-screen bg-[#F8FAFC] pt-12 pb-32 font-sans">
-      {toast && <Toast message={toast.message} type={toast.type} />}
+      {toast && <Toast message={toast.message} type={toast.type} onClose={closeToast} />}
       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
         {/* Header — the same as /customers and /product-specs. */}
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-10 gap-4">

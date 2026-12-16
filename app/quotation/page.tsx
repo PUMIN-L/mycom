@@ -4,7 +4,7 @@ import AdminHomeButton from "../components/AdminHomeButton";
 import { flushSync } from "react-dom";
 import { useRouter } from "next/navigation";
 import { useAuth } from "../context/AuthContext";
-import Toast from "../components/Toast";
+import Toast, { useToastMessage } from "../components/Toast";
 import {
   DOCNO_START,
   pad2,
@@ -556,7 +556,9 @@ export default function QuotationPage() {
   const [cloneSource, setCloneSource] = useState<{ id: string; docNo: string } | null>(null);
   const [startingNewVersion, setStartingNewVersion] = useState(false);
   const [showEditOriginalConfirm, setShowEditOriginalConfirm] = useState(false);
-  const [toast, setToast] = useState<{ message: string; type: "success" | "error" } | null>(null);
+  // One timer at a time: a second message (บันทึกแล้ว, then a number moved on) is
+  // not cut short by the FIRST one's timer. An error stays 8 s; the ✕ closes it.
+  const { toast, show: showToastMessage, close: closeToast } = useToastMessage();
   const [showLeaveConfirm, setShowLeaveConfirm] = useState(false); // unsaved-changes modal
   const [pendingNav, setPendingNav] = useState<string | null>(null); // URL to navigate after confirm
   const imageInputRef = useRef<HTMLInputElement>(null);
@@ -1251,17 +1253,11 @@ export default function QuotationPage() {
     }
   }
 
-  // One timer at a time: a second message (บันทึกแล้ว, then a number moved on)
-  // used to be cut short by the FIRST one's timer.
-  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The page's own `showToast`, as it always was (a function declaration the
+  // handlers above call); the hook's `show` does the work.
   function showToast(message: string, type: "success" | "error") {
-    setToast({ message, type });
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => setToast(null), 3000);
+    showToastMessage(message, type);
   }
-  useEffect(() => () => {
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-  }, []);
 
   const set = <K extends keyof QuoteState>(key: K, value: QuoteState[K]) =>
     setQ((prev) => ({ ...prev, [key]: value }));
@@ -2280,7 +2276,7 @@ export default function QuotationPage() {
   return (
     <>
     <div className="min-h-screen bg-[#F8FAFC]">
-      {toast && <Toast message={toast.message} type={toast.type} />}
+      {toast && <Toast message={toast.message} type={toast.type} onClose={closeToast} />}
 
       {showResetConfirm && (
         <ConfirmDialog

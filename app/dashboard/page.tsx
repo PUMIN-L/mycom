@@ -8,6 +8,7 @@ import { toLocalDateString } from "../lib/dateFormat";
 import { downloadExcel } from "../lib/xlsxExport";
 import { errorMessageOf } from "../lib/apiErrorMessage";
 import Spinner from "../components/Spinner";
+import Toast, { useToastMessage } from "../components/Toast";
 import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, ReferenceLine,
   Legend,
@@ -182,7 +183,10 @@ export default function DashboardPage() {
   const [recordScope, setRecordScope] = useState<RecordScope>("period");
   /** A Top 10 row the table is narrowed to. */
   const [recordFocus, setRecordFocus] = useState<SalesFocus | null>(null);
-  const [toast, setToast] = useState<{ msg: string; type: "success" | "error" } | null>(null);
+  // The corner toast (top right, drawn by the shared Toast with placement="top"
+  // at the foot of the page): an error stays 8 seconds, a success 3, and its ✕
+  // closes it.
+  const { toast, show: showToast, close: closeToast } = useToastMessage();
   const [costItems, setCostItems] = useState<CostItemLocal[]>([]);
   const [showCostCalc, setShowCostCalc] = useState(false);
   const [costLoading, setCostLoading] = useState(false);
@@ -267,11 +271,6 @@ export default function DashboardPage() {
       document.getElementById("sales-records-section")?.scrollIntoView({ behavior: "smooth", block: "start" });
     }, 50);
   };
-
-  const showToast = useCallback((msg: string, type: "success" | "error") => {
-    setToast({ msg, type });
-    setTimeout(() => setToast(null), 3000);
-  }, []);
 
   // Fetch dashboard data. Only the LATEST request may land: stepping through
   // periods with ◀ ▶ fires several, and a slow one for an earlier period must
@@ -2282,11 +2281,7 @@ export default function DashboardPage() {
           onCancel={() => setSerialConfirm(null)}
         />
       )}
-      {toast && (
-        <div className={`fixed top-6 right-6 z-110 px-5 py-3 rounded-xl shadow-lg text-white font-semibold animate-fade-in ${toast.type === "success" ? "bg-emerald-500" : "bg-red-500"}`}>
-          {toast.msg}
-        </div>
-      )}
+      {toast && <Toast message={toast.message} type={toast.type} placement="top" onClose={closeToast} />}
     </div>
   );
 }

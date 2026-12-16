@@ -47,7 +47,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import Toast from "./Toast";
+import Toast, { useToastMessage } from "./Toast";
 import ConfirmDialog from "./ConfirmDialog";
 import { bangkokDateString } from "../lib/dateFormat";
 import type { CrmTask, TaskStatus, TaskTopic } from "../lib/types";
@@ -238,11 +238,7 @@ export default function TaskBoardSection({
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
 
   // Only used when the parent did not pass `onToast`.
-  const [localToast, setLocalToast] = useState<{
-    message: string;
-    type: "success" | "error";
-  } | null>(null);
-  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const { toast: localToast, show: showLocalToast, close: closeLocalToast } = useToastMessage();
 
   const notify = useCallback(
     (message: string, type: "success" | "error") => {
@@ -250,18 +246,9 @@ export default function TaskBoardSection({
         onToast(message, type);
         return;
       }
-      setLocalToast({ message, type });
-      if (toastTimer.current) clearTimeout(toastTimer.current);
-      toastTimer.current = setTimeout(() => setLocalToast(null), 3000);
+      showLocalToast(message, type);
     },
-    [onToast]
-  );
-
-  useEffect(
-    () => () => {
-      if (toastTimer.current) clearTimeout(toastTimer.current);
-    },
-    []
+    [onToast, showLocalToast]
   );
 
   const reload = useCallback(() => setReloadToken((token) => token + 1), []);
@@ -906,7 +893,7 @@ export default function TaskBoardSection({
         />
       )}
 
-      {localToast && <Toast message={localToast.message} type={localToast.type} />}
+      {localToast && <Toast message={localToast.message} type={localToast.type} onClose={closeLocalToast} />}
     </section>
   );
 }

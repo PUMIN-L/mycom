@@ -8,7 +8,7 @@ import SearchableDropdown from "../components/SearchableDropdown";
 import type { SearchableDropdownOption } from "../components/SearchableDropdown";
 import RichTextEditor from "../components/RichTextEditor";
 import BlockRangeControl from "../components/BlockRangeControl";
-import Toast from "../components/Toast";
+import Toast, { useToastMessage } from "../components/Toast";
 import ErrorModal from "../components/ErrorModal";
 import { stripHtml } from "../lib/stripHtml";
 import { useLeaveGuard, LeaveGuardModal } from "../components/LeaveGuard";
@@ -83,7 +83,9 @@ function CreateContentInner() {
   const [galleryUploadingId, setGalleryUploadingId] = useState<string | null>(null);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadingBlockId, setUploadingBlockId] = useState<string | null>(null);
-  const [toast, setToast] = useState<{ message: string; type: "success" | "error" | "warning" } | null>(null);
+  // The corner toast: an error or a warning (a small picture) stays 8 seconds,
+  // a success 3, and its ✕ closes it by hand.
+  const { toast, show: showToast, close: closeToast } = useToastMessage();
   const [errorModal, setErrorModal] = useState<{ isOpen: boolean; title?: string; message: string }>({
     isOpen: false,
     message: ""
@@ -186,16 +188,6 @@ function CreateContentInner() {
       document.getElementById(`block-${id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
     }, 100);
   };
-
-  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  function showToast(message: string, type: "success" | "error" | "warning") {
-    setToast({ message, type });
-    // Clear the previous auto-dismiss so an earlier toast's timer can't hide a
-    // newer toast fired within the 3s window. A warning (a small picture) stays
-    // for 8 seconds: it is a sentence to read.
-    if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToast(null), type === "warning" ? 8000 : 3000);
-  }
 
   /** The amber warning for the pictures just uploaded (one entry per file), if any is small. */
   function warnIfSmall(sizes: (PictureSize | null)[]) {
@@ -440,7 +432,7 @@ function CreateContentInner() {
 
   return (
     <div className="min-h-screen bg-gray-50 py-12">
-      {toast && <Toast message={toast.message} type={toast.type} />}
+      {toast && <Toast message={toast.message} type={toast.type} onClose={closeToast} />}
       <LeaveGuardModal
         show={showModal}
         onSave={async () => { setShowModal(false); await handleSubmit(); }}

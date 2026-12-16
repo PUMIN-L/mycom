@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import AdminHomeButton from "../../components/AdminHomeButton";
 import { useRouter } from "next/navigation";
 import { useAuth } from "../../context/AuthContext";
-import Toast from "../../components/Toast";
+import Toast, { useToastMessage } from "../../components/Toast";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import ErrorModal from "../../components/ErrorModal";
 import { useLeaveGuard, LeaveGuardModal } from "../../components/LeaveGuard";
@@ -365,7 +365,9 @@ export default function PdfEditorPage() {
   const [isGuideOpen, setIsGuideOpen] = useState(false);
   const [isSignatureOpen, setIsSignatureOpen] = useState(false);
 
-  const [toast, setToast] = useState<{ message: string; type: "success" | "error" } | null>(null);
+  // The corner toast: its own timer (a new one restarts the clock), an error
+  // stays 8 seconds, and its ✕ closes it by hand.
+  const { toast, show: showToast, close: closeToast } = useToastMessage();
   const [errorMessage, setErrorMessage] = useState("");
   const [warning, setWarning] = useState("");
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
@@ -407,12 +409,6 @@ export default function PdfEditorPage() {
   useEffect(() => {
     if (!authLoading && !isLoggedIn) router.replace("/login");
   }, [isLoggedIn, authLoading, router]);
-
-  useEffect(() => {
-    if (!toast) return;
-    const timer = setTimeout(() => setToast(null), 3000);
-    return () => clearTimeout(timer);
-  }, [toast]);
 
   // Fetch Sarabun up front: a browser loads a web font only once text uses it,
   // and a snapped text is measured in it the moment it is placed.
@@ -538,7 +534,7 @@ export default function PdfEditorPage() {
         lastDownloadUrlRef.current = null;
         setWarning(verdict.warningTh ?? "");
         setSnapshot(dirtyKey(nextModel));
-        setToast({ message: `เปิดไฟล์แล้ว ${specs.length} หน้า`, type: "success" });
+        showToast(`เปิดไฟล์แล้ว ${specs.length} หน้า`, "success");
       } catch (error) {
         console.error("Failed to open PDF:", error);
         fail(
@@ -550,7 +546,7 @@ export default function PdfEditorPage() {
         setIsParsing(false);
       }
     },
-    [fail, loadDocument, setSnapshot]
+    [fail, loadDocument, setSnapshot, showToast]
   );
 
   const handleMergePdf = useCallback(
@@ -585,7 +581,7 @@ export default function PdfEditorPage() {
           cropOriginsRef.current.set(originKey(sourceId, index), origin)
         );
         apply((current) => mergeSource(current, sourceId, specs));
-        setToast({ message: `รวมไฟล์แล้ว เพิ่มมา ${specs.length} หน้า`, type: "success" });
+        showToast(`รวมไฟล์แล้ว เพิ่มมา ${specs.length} หน้า`, "success");
       } catch (error) {
         console.error("Failed to merge PDF:", error);
         fail(
@@ -596,7 +592,7 @@ export default function PdfEditorPage() {
         setIsParsing(false);
       }
     },
-    [addSource, apply, fail, model.pages.length]
+    [addSource, apply, fail, model.pages.length, showToast]
   );
 
   /** Shared by the image tool and the signature pad: register the bitmap as an
@@ -661,13 +657,12 @@ export default function PdfEditorPage() {
       setSelectedPageId(page.id);
       setSelectedAnnotationId(annotation.id);
       setTool("select");
-      setToast({
-        message:
-          purpose === "signature" ? "วางลายเซ็นแล้ว ลากย้ายได้เลย" : "วางรูปแล้ว ลากย้ายได้เลย",
-        type: "success",
-      });
+      showToast(
+        purpose === "signature" ? "วางลายเซ็นแล้ว ลากย้ายได้เลย" : "วางรูปแล้ว ลากย้ายได้เลย",
+        "success"
+      );
     },
-    [addAsset, apply, createTrackedUrl, fail, model.pages, releaseTrackedUrl, selectedPage]
+    [addAsset, apply, createTrackedUrl, fail, model.pages, releaseTrackedUrl, selectedPage, showToast]
   );
 
   const handleImageUpload = useCallback(
@@ -836,11 +831,8 @@ export default function PdfEditorPage() {
   const handleTextUnavailable = useCallback((pageId: PageId) => {
     if (scannedPagesRef.current.has(pageId)) return;
     scannedPagesRef.current.add(pageId);
-    setToast({
-      message: "หน้านี้เป็นภาพสแกน จึงคลิกดูดข้อความเดิมไม่ได้ — ลากกรอบเองได้ตามปกติ",
-      type: "error",
-    });
-  }, []);
+    showToast("หน้านี้เป็นภาพสแกน จึงคลิกดูดข้อความเดิมไม่ได้ — ลากกรอบเองได้ตามปกติ", "error");
+  }, [showToast]);
 
   // ── download ───────────────────────────────────────────────────────────
 
@@ -881,7 +873,7 @@ export default function PdfEditorPage() {
         anchor.click();
         anchor.remove();
 
-        setToast({ message: "สร้างไฟล์และดาวน์โหลดแล้ว", type: "success" });
+        showToast("สร้างไฟล์และดาวน์โหลดแล้ว", "success");
         return true;
       } catch (error) {
         console.error("Failed to export PDF:", error);
@@ -896,7 +888,7 @@ export default function PdfEditorPage() {
         setIsExporting(false);
       }
     },
-    [assets, createTrackedUrl, fail, fileName, releaseTrackedUrl, sources]
+    [assets, createTrackedUrl, fail, fileName, releaseTrackedUrl, showToast, sources]
   );
 
   const handleDownload = useCallback(async () => {
@@ -1440,7 +1432,7 @@ export default function PdfEditorPage() {
         />
       )}
 
-      {toast && <Toast message={toast.message} type={toast.type} />}
+      {toast && <Toast message={toast.message} type={toast.type} onClose={closeToast} />}
 
       {errorMessage && (
         <ErrorModal isOpen message={errorMessage} onClose={() => setErrorMessage("")} />

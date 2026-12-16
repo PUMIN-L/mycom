@@ -7,7 +7,7 @@ import { useAuth } from "../context/AuthContext";
 import { useT } from "../i18n/LanguageContext";
 import { translations } from "../i18n/translations";
 import SkeletonImage from "../components/SkeletonImage";
-import Toast from "../components/Toast";
+import Toast, { useToastMessage } from "../components/Toast";
 import Link from "next/link";
 
 interface CatalogClientProps {
@@ -23,7 +23,7 @@ export default function CatalogClient({ initialDocuments, adminView }: CatalogCl
   const { isLoggedIn, isLoading: authLoading } = useAuth();
   const [documents, setDocuments] = useState(initialDocuments);
   const [togglingId, setTogglingId] = useState<string | null>(null);
-  const [toast, setToast] = useState<{ message: string; type: "success" | "error" } | null>(null);
+  const { toast, show: showToast, close: closeToast } = useToastMessage();
 
   // A copy rendered for the other kind of viewer — the cached visitor's copy
   // in an admin's tab (prefetched before logging in), or an admin's copy kept
@@ -36,11 +36,6 @@ export default function CatalogClient({ initialDocuments, adminView }: CatalogCl
     checkedViewer.current = true;
     if (isLoggedIn !== adminView) router.refresh();
   }, [authLoading, isLoggedIn, adminView, router]);
-
-  const showToast = (message: string, type: "success" | "error") => {
-    setToast({ message, type });
-    setTimeout(() => setToast(null), 3000);
-  };
 
   async function togglePublished(doc: DocumentData) {
     if (togglingId) return;
@@ -178,7 +173,7 @@ export default function CatalogClient({ initialDocuments, adminView }: CatalogCl
         )}
       </div>
 
-      {toast && <Toast message={toast.message} type={toast.type} />}
+      {toast && <Toast message={toast.message} type={toast.type} onClose={closeToast} />}
     </div>
   );
 }

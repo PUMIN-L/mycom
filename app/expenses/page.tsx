@@ -5,6 +5,7 @@ import type { Expense, RecurringExpense } from "../lib/types";
 import ConfirmDialog from "../components/ConfirmDialog";
 import FormattedNumberInput from "../components/FormattedNumberInput";
 import SearchableDropdown from "../components/SearchableDropdown";
+import Toast, { useToastMessage } from "../components/Toast";
 import { PieChart, Pie, Cell, Tooltip as RechartsTooltip, ResponsiveContainer, Legend } from "recharts";
 import { bangkokCurrentMonth } from "../lib/dateFormat";
 import { displayText, htmlToText } from "../lib/stripHtml";
@@ -55,7 +56,7 @@ function currentMonthStr(): string {
 export default function ExpensesPage() {
   const [records, setRecords] = useState<Expense[]>([]);
   const [loading, setLoading] = useState(true);
-  const [toast, setToast] = useState<{ msg: string; type: "success" | "error" } | null>(null);
+  const { toast, show: showToast, close: closeToast } = useToastMessage();
 
   // Filter states
   const [periodType, setPeriodType] = useState<"month" | "quarter" | "year">("month");
@@ -86,11 +87,6 @@ export default function ExpensesPage() {
   const [recurringSubmitting, setRecurringSubmitting] = useState(false);
   const [deletingRecurringId, setDeletingRecurringId] = useState<string | null>(null);
   const [generating, setGenerating] = useState(false);
-
-  const showToast = (msg: string, type: "success" | "error" = "success") => {
-    setToast({ msg, type });
-    setTimeout(() => setToast(null), 3000);
-  };
 
   const fetchRecords = async () => {
     setLoading(true);
@@ -304,11 +300,7 @@ export default function ExpensesPage() {
   return (
     <div className="min-h-screen bg-gray-50/50 p-6 md:p-8 pt-32">
       {/* Toast */}
-      {toast && (
-        <div className={`fixed top-6 right-6 z-[100] px-5 py-3 rounded-xl shadow-lg text-white font-semibold animate-fade-in ${toast.type === "success" ? "bg-emerald-500" : "bg-red-500"}`}>
-          {toast.msg}
-        </div>
-      )}
+      {toast && <Toast message={toast.message} type={toast.type} placement="top" onClose={closeToast} />}
 
       <div className="max-w-6xl mx-auto">
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-8">

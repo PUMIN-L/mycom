@@ -28,6 +28,7 @@ vi.mock("jspdf", () => ({
 import QuotationPage from "@/app/quotation/page";
 import { SESSION_EXPIRED_MESSAGE } from "@/app/lib/apiErrorMessage";
 import { fileTooLargeMessage } from "@/app/lib/uploadLimits";
+import { settle, advance } from "../helpers/toastTimers";
 
 const TOO_BIG = fileTooLargeMessage(11 * 1024 * 1024, false);
 const NEW_URL = "https://res.cloudinary.com/demo/image/upload/v1/samples/mycom/line.jpg";
@@ -70,10 +71,12 @@ async function openNew() {
   render(<QuotationPage />);
   await waitFor(() => expect(screen.getAllByTestId("quote-item").length).toBeGreaterThan(0));
 }
-async function uploadAPicture() {
+/** `fakeClock`: the toast timer runs on a fake clock, installed once the page has loaded. */
+async function uploadAPicture(fakeClock = false) {
   await openNew();
   const card = screen.getAllByTestId("quote-item")[0];
   fireEvent.click(within(card).getByRole("button", { name: "อัปโหลดรูป" }));
+  if (fakeClock) vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   fireEvent.change(fileInput(), { target: { files: [new File(["x"], "big.jpg", { type: "image/jpeg" })] } });
   return card;
 }
@@ -89,6 +92,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   Element.prototype.scrollIntoView = realScrollIntoView;
   window.history.replaceState(null, "", "/");
@@ -131,6 +135,23 @@ describe("quotation — uploading a picture for a line", () => {
     await uploadAPicture();
     await waitFor(() => expect(toastText()).toContain("อัปโหลดรูปไม่สำเร็จ"));
     expect(toastText()).not.toContain("Failed to fetch");
+  });
+
+  it("the red toast stays 8 seconds: still there at 7.9, gone at 8.1", async () => {
+    await uploadAPicture(true);
+    await settle(() => toast() !== null);
+    expect(toastText()).toContain(TOO_BIG);
+    await advance(7900);
+    expect(toast()).not.toBeNull();
+    await advance(200);
+    expect(toast()).toBeNull();
+  });
+
+  it("the ✕ on the red toast removes it at once", async () => {
+    await uploadAPicture(true);
+    await settle(() => toast() !== null);
+    fireEvent.click(within(toast()!).getByRole("button", { name: "ปิดข้อความ" }));
+    expect(toast()).toBeNull();
   });
 
   it("a good upload gives the line its picture and shows no error", async () => {

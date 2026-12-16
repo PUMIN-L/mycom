@@ -3,7 +3,7 @@ import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import AdminHomeButton from "../components/AdminHomeButton";
 import { useRouter } from "next/navigation";
 import { useAuth } from "../context/AuthContext";
-import Toast from "../components/Toast";
+import Toast, { useToastMessage } from "../components/Toast";
 import ConfirmDialog from "../components/ConfirmDialog";
 import SearchableDropdown from "../components/SearchableDropdown";
 import DatePicker from "../components/DatePicker";
@@ -182,26 +182,12 @@ export default function ServiceJobPage() {
   const [confirmSwitchParty, setConfirmSwitchParty] = useState<
     { kind: "company"; value: string } | { kind: "customer"; value: string } | null
   >(null);
-  const [toast, setToast] = useState<{ message: string; type: "success" | "error" } | null>(null);
-  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const { toast, show: showToast, close: closeToast } = useToastMessage();
   // The hydrate effect below must run EXACTLY once. Its deps include `adopt`,
   // which is rebuilt on every keystroke (setSnapshot closes over the current
   // form), so without this flag every edit would re-run the whole hydration and
   // throw away what was just typed.
   const hydratedRef = useRef(false);
-
-  const showToast = useCallback((message: string, type: "success" | "error") => {
-    setToast({ message, type });
-    if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToast(null), 3000);
-  }, []);
-
-  useEffect(
-    () => () => {
-      if (toastTimer.current) clearTimeout(toastTimer.current);
-    },
-    []
-  );
 
   // Auth gate — copied verbatim from the other admin pages, INCLUDING the
   // early-return spinner below. Without that return the form paints for a frame
@@ -867,7 +853,7 @@ export default function ServiceJobPage() {
   return (
     <>
       <div className="min-h-screen bg-gray-100">
-        {toast && <Toast message={toast.message} type={toast.type} />}
+        {toast && <Toast message={toast.message} type={toast.type} onClose={closeToast} />}
 
         {confirmSwitchParty && (
           <ConfirmDialog

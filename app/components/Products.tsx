@@ -6,7 +6,7 @@ import { translations } from "../i18n/translations";
 import { useAuth } from "../context/AuthContext";
 import { localize } from "../lib/localize";
 import ConfirmDialog from "./ConfirmDialog";
-import Toast from "./Toast";
+import Toast, { useToastMessage } from "./Toast";
 import SkeletonImage from "./SkeletonImage";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -225,11 +225,7 @@ export default function Products({ dataPromise }: ProductsProps) {
 
   const [loadingId, setLoadingId] = useState<string | null>(null);
 
-  const [toast, setToast] = useState<{ message: string; type: "success" | "error" } | null>(null);
-  const showToast = (message: string, type: "success" | "error") => {
-    setToast({ message, type });
-    setTimeout(() => setToast(null), 3500);
-  };
+  const { toast, show: showToast, close: closeToast } = useToastMessage(3500);
 
   const ensureInputVisible = (target: HTMLInputElement) => {
     const rect = target.getBoundingClientRect();
@@ -686,7 +682,7 @@ export default function Products({ dataPromise }: ProductsProps) {
     <>
     <section id="products" className="py-16 md:py-32 lg:py-10 scroll-mt-20 md:scroll-mt-24 bg-[var(--bg-secondary)] relative overflow-hidden">
       {/* scroll-mt = the fixed menu bar: the menu links to /#products (see Services). */}
-      {toast && <Toast message={toast.message} type={toast.type} />}
+      {toast && <Toast message={toast.message} type={toast.type} onClose={closeToast} />}
       {/* Decorative background element */}
       <div className="absolute top-0 right-0 w-1/3 h-1/3 bg-[var(--accent)] opacity-[0.03] rounded-full blur-[120px] -translate-y-1/2 translate-x-1/2" />
 

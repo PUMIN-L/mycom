@@ -21,6 +21,7 @@ vi.mock("@/app/components/RichTextEditor", () => ({ default: () => <div data-tes
 import CreateContent from "@/app/create-content/page";
 import { SESSION_EXPIRED_MESSAGE } from "@/app/lib/apiErrorMessage";
 import { fileTooLargeMessage } from "@/app/lib/uploadLimits";
+import { settle, advance, closeButton } from "../helpers/toastTimers";
 
 const FALLBACK = "อัปโหลดรูปไม่สำเร็จ กรุณาลองใหม่อีกครั้ง";
 const TOO_BIG = fileTooLargeMessage(11 * 1024 * 1024, false);
@@ -68,6 +69,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -139,6 +141,32 @@ describe("create-content — replacing the picture of a text-and-image block", (
     renderPage();
     await pickPictureOfTextImageBlock(file("a.jpg"));
     await waitFor(() => expect(toastText()).toContain(FALLBACK));
+  });
+});
+
+describe("create-content — how long the red toast stays, and its ✕", () => {
+  /** A refused upload, with the clock faked from the moment the file is chosen. */
+  async function refusedUpload() {
+    renderPage();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    fireEvent.change(fileInputs()[0], { target: { files: [file("big.jpg")] } });
+    await settle(() => toast() !== null);
+  }
+
+  it("stays 8 seconds: still there at 7.9, gone at 8.1", async () => {
+    await refusedUpload();
+    expect(toastText()).toContain(TOO_BIG);
+    await advance(7900);
+    expect(toast()).not.toBeNull();
+    await advance(200);
+    expect(toast()).toBeNull();
+  });
+
+  it("the ✕ removes it at once", async () => {
+    await refusedUpload();
+    expect(closeButton(toast()!)).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "ปิดข้อความ" }));
+    expect(toast()).toBeNull();
   });
 });
 

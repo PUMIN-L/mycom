@@ -3,7 +3,7 @@ import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import AdminHomeButton from "../components/AdminHomeButton";
 import { useRouter } from "next/navigation";
 import { useAuth } from "../context/AuthContext";
-import Toast from "../components/Toast";
+import Toast, { useToastMessage } from "../components/Toast";
 import SearchableDropdown from "../components/SearchableDropdown";
 import ConfirmDialog from "../components/ConfirmDialog";
 import RowActions, { openOnKey } from "../components/RowActions";
@@ -81,8 +81,9 @@ export default function ProductSpecsPage() {
     routerRef.current = router;
   }, [router]);
 
-  const [toast, setToast] = useState<{ message: string; type: "success" | "error" } | null>(null);
-  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The toast clears itself (an error after 8 s, a success after 3 s) and has a
+  // ✕. One timer at a time, so a second toast is not cut short by the first's.
+  const { toast, show: showToast, close: closeToast } = useToastMessage();
 
   const [query, setQuery] = useState("");
   const [productFilter, setProductFilter] = useState("");
@@ -118,17 +119,6 @@ export default function ProductSpecsPage() {
       router.replace("/login");
     }
   }, [isLoggedIn, isLoading, router]);
-
-  // The toast clears itself — it used to stay on screen until the next one.
-  // One timer at a time, so a second toast is not cut short by the first's.
-  const showToast = useCallback((message: string, type: "success" | "error" = "success") => {
-    setToast({ message, type });
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => setToast(null), 3000);
-  }, []);
-  useEffect(() => () => {
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-  }, []);
 
   const loadData = useCallback(async () => {
     // Only the latest load is applied: a save and then a quick delete start
@@ -349,7 +339,7 @@ export default function ProductSpecsPage() {
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] py-12 font-sans">
-      {toast && <Toast message={toast.message} type={toast.type} />}
+      {toast && <Toast message={toast.message} type={toast.type} onClose={closeToast} />}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         {/* Header — the same as /customers. */}
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-10 gap-4">

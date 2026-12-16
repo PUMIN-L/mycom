@@ -4,7 +4,7 @@ import AdminHomeButton from "../components/AdminHomeButton";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useAuth } from "../context/AuthContext";
-import Toast from "../components/Toast";
+import Toast, { useToastMessage } from "../components/Toast";
 import ConfirmDialog from "../components/ConfirmDialog";
 import TwoFactorSettings from "../components/TwoFactorSettings";
 import PasswordSettings from "../components/PasswordSettings";
@@ -322,7 +322,7 @@ export default function SettingsPage() {
   // could silently overwrite the real recipient.
   const [loadFailed, setLoadFailed] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [toast, setToast] = useState<{ message: string; type: "success" | "error" } | null>(null);
+  const { toast, show: showToast, close: closeToast } = useToastMessage();
 
   // OTP State
   const [showOtpModal, setShowOtpModal] = useState(false);
@@ -636,11 +636,6 @@ export default function SettingsPage() {
     }
   }
 
-  function showToast(message: string, type: "success" | "error") {
-    setToast({ message, type });
-    setTimeout(() => setToast(null), 3000);
-  }
-
   async function handleRequestOtp(e: React.FormEvent) {
     e.preventDefault();
     setSaving(true);
@@ -706,7 +701,7 @@ export default function SettingsPage() {
 
   return (
     <div className="min-h-screen bg-gray-50 py-12 relative">
-      {toast && <Toast message={toast.message} type={toast.type} />}
+      {toast && <Toast message={toast.message} type={toast.type} onClose={closeToast} />}
       <div className="max-w-2xl mx-auto px-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-2">
           <h1 className="text-4xl font-bold text-gray-900">ตั้งค่าระบบ (CMS)</h1>

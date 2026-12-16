@@ -8,7 +8,7 @@
  * sentence when it has none, and never the old English words.
  */
 import { Suspense } from "react";
-import { render, fireEvent, waitFor, cleanup, configure, act } from "@testing-library/react";
+import { render, fireEvent, waitFor, cleanup, configure, act, within } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 configure({ asyncUtilTimeout: 10_000 });
@@ -35,6 +35,7 @@ import CreateProduct from "@/app/create-product/page";
 import EditProduct from "@/app/edit-product/[id]/page";
 import { SESSION_EXPIRED_MESSAGE } from "@/app/lib/apiErrorMessage";
 import { fileTooLargeMessage } from "@/app/lib/uploadLimits";
+import { settle, advance } from "../helpers/toastTimers";
 
 const FALLBACK = "อัปโหลดรูปไม่สำเร็จ กรุณาลองใหม่อีกครั้ง";
 const TOO_BIG = fileTooLargeMessage(11 * 1024 * 1024, false);
@@ -103,6 +104,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -149,6 +151,27 @@ describe.each([
     fireEvent.change(fileInput(), { target: { files: [picture()] } });
     await waitFor(() => expect(toastText()).toContain(FALLBACK));
     expect(toastText()).not.toContain("Failed to fetch");
+  });
+
+  it("the red toast stays 8 seconds: still there at 7.9, gone at 8.1", async () => {
+    await open();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    fireEvent.change(fileInput(), { target: { files: [picture()] } });
+    await settle(() => toast() !== null);
+    expect(toastText()).toContain(TOO_BIG);
+    await advance(7900);
+    expect(toast()).not.toBeNull();
+    await advance(200);
+    expect(toast()).toBeNull();
+  });
+
+  it("the ✕ on the red toast removes it at once", async () => {
+    await open();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    fireEvent.change(fileInput(), { target: { files: [picture()] } });
+    await settle(() => toast() !== null);
+    fireEvent.click(within(toast()!).getByRole("button", { name: "ปิดข้อความ" }));
+    expect(toast()).toBeNull();
   });
 
   it("a good upload still shows the picture and no error", async () => {

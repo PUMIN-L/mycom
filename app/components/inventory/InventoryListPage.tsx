@@ -93,7 +93,7 @@ export default function InventoryListPage({ kind }: { kind: InventoryKind }) {
   const [showFilters, setShowFilters] = useState(false);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [busy, setBusy] = useState(false);
-  const [toast, showToast] = useToast();
+  const [toast, showToast, closeToast] = useToast();
 
   useEffect(() => {
     if (!isLoading && !isLoggedIn) router.replace("/login");
@@ -267,7 +267,7 @@ export default function InventoryListPage({ kind }: { kind: InventoryKind }) {
   // (bottom-left) and, while pieces are chosen, of the action bar.
   return (
     <div className={`min-h-screen bg-gray-50/60 ${selected.size > 0 ? "pb-44" : "pb-28"}`}>
-      {toast && <Toast message={toast.message} type={toast.type} />}
+      {toast && <Toast message={toast.message} type={toast.type} onClose={closeToast} />}
 
       <header className="sticky top-0 z-30 border-b border-gray-200 bg-white/95 backdrop-blur">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">

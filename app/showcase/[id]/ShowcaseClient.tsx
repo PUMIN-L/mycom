@@ -13,7 +13,7 @@ import { showcasePageTitle } from "../../lib/showcaseSeo";
 import Navbar from "../../components/Navbar";
 import Footer from "../../components/Footer";
 import ColorPickerDropdown from "../../components/ColorPickerDropdown";
-import Toast from "../../components/Toast";
+import Toast, { useToastMessage } from "../../components/Toast";
 import type { OrphanedImage } from "../../components/ImageDeleteConfirmDialog";
 import { stripHtml, htmlToText } from "../../lib/stripHtml";
 import { escapeHtmlText, richTextHtml, richTextInline, htmlToTextLines } from "../../lib/richTextDisplay";
@@ -491,8 +491,10 @@ export default function ShowcaseClient({
   // Delete block confirm
   const [pendingDeleteBlock, setPendingDeleteBlock] = useState<ContentBlock | null>(null);
 
-  // Toast
-  const [toast, setToast] = useState<{ message: string; type: "success" | "error" | "warning" } | null>(null);
+  // Toast: one timer behind it (a new toast restarts the clock, so an older
+  // toast's timer cannot take a newer one away early); an error or a warning
+  // (a small picture) stays 8 seconds, a success 3; its ✕ closes it by hand.
+  const { toast, show: showToast, close: closeToast } = useToastMessage();
 
   // The full-screen viewer of an `image` / `text-image` block's picture (a
   // gallery opens its own, and remembers the picture last looked at). Rendered
@@ -508,22 +510,6 @@ export default function ShowcaseClient({
   const [replacingBlockId, setReplacingBlockId] = useState<string | null>(null);
   const [uploadingBlockId, setUploadingBlockId] = useState<string | null>(null);
   const [addingImage, setAddingImage] = useState(false);
-
-  // The timer is kept so the NEXT toast can clear it: otherwise an older toast's
-  // timer would take a newer one away early — a warning, kept for 8 seconds,
-  // would vanish at the 3 seconds of the success toast before it.
-  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  function showToast(message: string, type: "success" | "error" | "warning") {
-    setToast({ message, type });
-    if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToast(null), type === "warning" ? 8000 : 3000);
-  }
-  useEffect(
-    () => () => {
-      if (toastTimer.current) clearTimeout(toastTimer.current);
-    },
-    []
-  );
 
   /**
    * The toast after a picture upload was saved: the usual words in green — or,
@@ -1031,7 +1017,7 @@ export default function ShowcaseClient({
       <Navbar />
       <div className="min-h-screen bg-white pt-25">
         {/* ── Toast ── */}
-        {toast && <Toast message={toast.message} type={toast.type} />}
+        {toast && <Toast message={toast.message} type={toast.type} onClose={closeToast} />}
 
         {/* ── Confirm delete content ── */}
         {showDeleteContentConfirm && (

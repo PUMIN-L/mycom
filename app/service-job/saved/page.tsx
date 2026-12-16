@@ -1,10 +1,10 @@
 "use client";
-import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { useState, useEffect, useCallback, useMemo } from "react";
 import AdminHomeButton from "../../components/AdminHomeButton";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useAuth } from "../../context/AuthContext";
-import Toast from "../../components/Toast";
+import Toast, { useToastMessage } from "../../components/Toast";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import SearchableDropdown from "../../components/SearchableDropdown";
 import DatePicker from "../../components/DatePicker";
@@ -79,21 +79,7 @@ export default function SavedServiceJobsPage() {
 
   const [pending, setPending] = useState<PendingAction | null>(null);
   const [busy, setBusy] = useState(false);
-  const [toast, setToast] = useState<{ message: string; type: "success" | "error" } | null>(null);
-  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const showToast = useCallback((message: string, type: "success" | "error") => {
-    setToast({ message, type });
-    if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToast(null), 3000);
-  }, []);
-
-  useEffect(
-    () => () => {
-      if (toastTimer.current) clearTimeout(toastTimer.current);
-    },
-    []
-  );
+  const { toast, show: showToast, close: closeToast } = useToastMessage();
 
   // Same client auth gate as every other admin page, with the early-return
   // spinner below — without it the list paints customer names for a frame
@@ -214,7 +200,7 @@ export default function SavedServiceJobsPage() {
 
   return (
     <div className="min-h-screen bg-gray-50">
-      {toast && <Toast message={toast.message} type={toast.type} />}
+      {toast && <Toast message={toast.message} type={toast.type} onClose={closeToast} />}
 
       {/* Header */}
       <div className="sticky top-0 z-20 bg-white border-b border-gray-200 shadow-sm">

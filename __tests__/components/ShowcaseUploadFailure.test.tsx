@@ -8,7 +8,7 @@
  * is left when the answer carries none. Nothing is saved after a failed upload.
  */
 
-import { render, screen, fireEvent, waitFor, cleanup, configure } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, cleanup, configure, within } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 configure({ asyncUtilTimeout: 10_000 });
@@ -33,6 +33,7 @@ import ShowcaseClient from "@/app/showcase/[id]/ShowcaseClient";
 import type { ContentBlock } from "@/app/lib/types";
 import { SESSION_EXPIRED_MESSAGE } from "@/app/lib/apiErrorMessage";
 import { fileTooLargeMessage } from "@/app/lib/uploadLimits";
+import { settle, advance } from "../helpers/toastTimers";
 
 const OLD = "/images/old.jpg"; // not Cloudinary: replacing it raises no "delete the old file?" dialog
 const TOO_BIG = fileTooLargeMessage(11 * 1024 * 1024, false);
@@ -101,6 +102,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -160,6 +162,32 @@ describe("adding an image block", () => {
     await add();
     await waitFor(() => expect(toastText()).toContain("อัปโหลดรูปไม่สำเร็จ"));
     expect(putBodies).toHaveLength(0);
+  });
+});
+
+describe("how long the red toast stays, and its ✕", () => {
+  /** A refused picture, with the clock faked from the moment the file is chosen. */
+  async function refusedUpload() {
+    renderEditor([]);
+    await enterEditMode();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    fireEvent.change(fileInputs()[1], { target: { files: [file("big.jpg")] } });
+    await settle(() => toast() !== null);
+  }
+
+  it("stays 8 seconds: still there at 7.9, gone at 8.1", async () => {
+    await refusedUpload();
+    expect(toastText()).toContain(TOO_BIG);
+    await advance(7900);
+    expect(toast()).not.toBeNull();
+    await advance(200);
+    expect(toast()).toBeNull();
+  });
+
+  it("the ✕ removes it at once", async () => {
+    await refusedUpload();
+    fireEvent.click(within(toast()!).getByRole("button", { name: "ปิดข้อความ" }));
+    expect(toast()).toBeNull();
   });
 });
 

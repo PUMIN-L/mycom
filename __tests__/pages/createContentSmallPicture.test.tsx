@@ -186,13 +186,13 @@ describe("create-content — the toast's timer", () => {
   it("a warning replaces an earlier toast and its timer is cleared first", async () => {
     measuring({ "a4.jpg": { width: 595, height: 842 } });
     renderPage();
-    // An earlier toast: adding more pictures than a gallery holds.
+    // An earlier toast: adding more pictures than a gallery holds (a red one, so 8 seconds).
     fireEvent.click(screen.getByRole("button", { name: /เพิ่มแกลลอรี่/ }));
     fireEvent.click(await screen.findByRole("button", { name: /เพิ่มรูปภาพ \(0\/10\)/ }));
     fireEvent.change(fileInputs()[2], { target: { files: Array.from({ length: 11 }, (_, i) => file(`f${i}.jpg`)) } });
     await waitFor(() => expect(toastText()).toContain("10 รูป"));
     const earlier = timers.at(-1)!;
-    expect(earlier.ms).toBe(3000);
+    expect(earlier.ms).toBe(8000);
 
     fireEvent.change(fileInputs()[0], { target: { files: [file("a4.jpg")] } });
     await waitFor(() => expect(toastText()).toContain("ภาพนี้เล็ก"));

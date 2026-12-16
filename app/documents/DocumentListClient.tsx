@@ -4,7 +4,7 @@ import AdminHomeButton from "../components/AdminHomeButton";
 import Link from "next/link";
 import { useAuth } from "../context/AuthContext";
 import ConfirmDialog from "../components/ConfirmDialog";
-import Toast from "../components/Toast";
+import Toast, { useToastMessage } from "../components/Toast";
 import ErrorModal from "../components/ErrorModal";
 import ImageDeleteConfirmDialog, { type OrphanedImage } from "../components/ImageDeleteConfirmDialog";
 
@@ -54,7 +54,7 @@ export default function DocumentListClient({
   // The catalog whose show / hide is being saved.
   const [togglingDocId, setTogglingDocId] = useState<string | null>(null);
 
-  const [toast, setToast] = useState<{ message: string; type: "success" | "error" } | null>(null);
+  const { toast, show: showToast, close: closeToast } = useToastMessage();
   const [errorModal, setErrorModal] = useState<{ isOpen: boolean; title?: string; message: string }>({
     isOpen: false,
     message: ""
@@ -84,11 +84,6 @@ export default function DocumentListClient({
       document.body.style.cursor = "default";
     };
   }, [isProcessing]);
-
-  function showToast(message: string, type: "success" | "error") {
-    setToast({ message, type });
-    setTimeout(() => setToast(null), 3000);
-  }
 
 
 
@@ -277,7 +272,7 @@ export default function DocumentListClient({
 
   return (
     <div className="min-h-screen bg-gray-50 py-12">
-      {toast && <Toast message={toast.message} type={toast.type} />}
+      {toast && <Toast message={toast.message} type={toast.type} onClose={closeToast} />}
 
 
       <div className="max-w-6xl mx-auto px-4">

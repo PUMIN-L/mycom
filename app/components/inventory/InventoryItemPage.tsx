@@ -60,7 +60,7 @@ export default function InventoryItemPage({ kind, id }: { kind: InventoryKind; i
   const [suppliers, setSuppliers] = useState<SupplierOption[]>([]);
   const [dialog, setDialog] = useState<"edit" | "status" | "delete" | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const [toast, showToast] = useToast();
+  const [toast, showToast, closeToast] = useToast();
 
   useEffect(() => {
     if (!isLoading && !isLoggedIn) router.replace("/login");
@@ -173,7 +173,7 @@ export default function InventoryItemPage({ kind, id }: { kind: InventoryKind; i
 
   return (
     <div className="min-h-screen bg-gray-50/60 pb-28">
-      {toast && <Toast message={toast.message} type={toast.type} />}
+      {toast && <Toast message={toast.message} type={toast.type} onClose={closeToast} />}
       {header}
       <main className="mx-auto max-w-3xl space-y-4 px-4 py-4 sm:px-6">
         {loadError && <p className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">{loadError}</p>}

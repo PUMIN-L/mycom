@@ -3,7 +3,7 @@ import { useState, useEffect, useMemo, useRef } from "react";
 import AdminHomeButton from "../components/AdminHomeButton";
 import { useRouter } from "next/navigation";
 import { useAuth } from "../context/AuthContext";
-import Toast from "../components/Toast";
+import Toast, { useToastMessage } from "../components/Toast";
 import ConfirmDialog from "../components/ConfirmDialog";
 import SearchableDropdown from "../components/SearchableDropdown";
 import { poDocNoPrefix, nextPoDocNo } from "../lib/poNumber";
@@ -187,7 +187,7 @@ export default function PurchaseOrderPage() {
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
-  const [toast, setToast] = useState<{ message: string; type: "success" | "error" } | null>(null);
+  const { toast, show: showToast, close: closeToast } = useToastMessage(3500);
   const hydratedRef = useRef(false);
   // A new PO started from a supplier's window on /suppliers (สร้างใบสั่งซื้อ →
   // ?supplierId=) opens with that supplier picked. Applied once BOTH the fresh
@@ -200,11 +200,6 @@ export default function PurchaseOrderPage() {
   useEffect(() => {
     if (!isLoading && !isLoggedIn) router.replace("/login");
   }, [isLoggedIn, isLoading, router]);
-
-  const showToast = (message: string, type: "success" | "error") => {
-    setToast({ message, type });
-    setTimeout(() => setToast(null), 3500);
-  };
 
   function supplierFields(s: Supplier) {
     return {
@@ -674,7 +669,7 @@ export default function PurchaseOrderPage() {
     <div className="min-h-screen bg-gray-50/50">
       {toast && (
         <div className="fixed top-6 right-6 z-[100] animate-in slide-in-from-top-4 fade-in">
-          <Toast message={toast.message} type={toast.type} />
+          <Toast message={toast.message} type={toast.type} onClose={closeToast} />
         </div>
       )}
 

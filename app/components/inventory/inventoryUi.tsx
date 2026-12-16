@@ -1,30 +1,19 @@
 "use client";
 // Small shared pieces of the /assets and /stock pages.
 
-import { useCallback, useEffect, useRef, useState } from "react";
 import type { InventoryKind } from "../../lib/types";
 import { inventoryStatus, inventoryStatusLabel } from "../../lib/inventoryStatus";
 import { toLocalDateString } from "../../lib/dateFormat";
+import { useToastMessage, type ToastData } from "../Toast";
 
-export type ToastState = { message: string; type: "success" | "error" } | null;
+export type ToastState = ToastData | null;
 
-/** A toast that stays its full time: a new one replaces the old and restarts
- *  the clock (the old one's timer no longer cuts the new one short). */
-export function useToast(ms = 3500): [ToastState, (message: string, type?: "success" | "error") => void] {
-  const [toast, setToast] = useState<ToastState>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => {
-    if (timer.current) clearTimeout(timer.current);
-  }, []);
-  const show = useCallback(
-    (message: string, type: "success" | "error" = "success") => {
-      if (timer.current) clearTimeout(timer.current);
-      setToast({ message, type });
-      timer.current = setTimeout(() => setToast(null), ms);
-    },
-    [ms]
-  );
-  return [toast, show];
+/** The shared toast hook (Toast.tsx) as a tuple, with this register's success
+ *  time (3.5 s): [the toast, show(message, type?), close()]. A new toast
+ *  replaces the old and restarts the clock; an error stays 8 s. */
+export function useToast(ms = 3500): [ToastState, (message: string, type?: ToastData["type"]) => void, () => void] {
+  const { toast, show, close } = useToastMessage(ms);
+  return [toast, show, close];
 }
 
 /** "฿1,500" / "฿1,500.50" */

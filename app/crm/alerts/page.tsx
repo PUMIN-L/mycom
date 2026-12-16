@@ -4,7 +4,7 @@ import AdminHomeButton from "../../components/AdminHomeButton";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useAuth } from "../../context/AuthContext";
-import Toast from "../../components/Toast";
+import Toast, { useToastMessage } from "../../components/Toast";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import DatePicker from "../../components/DatePicker";
 import SearchableDropdown from "../../components/SearchableDropdown";
@@ -98,7 +98,10 @@ export default function AlertsPage() {
    *  set no tab renders a count — a 0 would read as "ไม่มีรายการ", which is a
    *  different fact from "โหลดไม่ได้" (tasks 11.16 / 11.17). */
   const [alertsError, setAlertsError] = useState<string | null>(null);
-  const [toast, setToast] = useState<{ message: string; type: "success" | "error" } | null>(null);
+  // Stable `show`: TaskBoardSection lists its callbacks in an effect's
+  // dependency array, so a fresh function on every render would restart its
+  // fetch in a loop.
+  const { toast, show: showToast, close: closeToast } = useToastMessage();
   const [isSaving, setIsSaving] = useState(false);
   const [activeTab, setActiveTab] = useState("all");
   /** The in-page guide. Deliberately plain local state and nothing else: it
@@ -148,14 +151,6 @@ export default function AlertsPage() {
   useEffect(() => {
     if (!authLoading && !isLoggedIn) router.replace("/login");
   }, [isLoggedIn, authLoading, router]);
-
-  // Stable identity: TaskBoardSection lists its callbacks in an effect's
-  // dependency array, so a fresh arrow on every render would restart its fetch
-  // in a loop.
-  const showToast = useCallback((message: string, type: "success" | "error") => {
-    setToast({ message, type });
-    setTimeout(() => setToast(null), 3000);
-  }, []);
 
   const handleUnauthorized = useCallback(() => {
     router.replace("/login");
@@ -576,7 +571,7 @@ export default function AlertsPage() {
       {/* Toast */}
       {toast && (
         <div className="fixed top-6 right-6 z-[100] animate-in slide-in-from-top-4 fade-in">
-          <Toast message={toast.message} type={toast.type} />
+          <Toast message={toast.message} type={toast.type} onClose={closeToast} />
         </div>
       )}
 

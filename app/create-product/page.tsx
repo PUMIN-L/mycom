@@ -3,7 +3,7 @@ import { useState, useRef, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "../context/AuthContext";
 import RichTextEditor from "../components/RichTextEditor";
-import Toast from "../components/Toast";
+import Toast, { useToastMessage } from "../components/Toast";
 import ErrorModal from "../components/ErrorModal";
 import MultiSelectDropdown from "../components/MultiSelectDropdown";
 import SearchableDropdown from "../components/SearchableDropdown";
@@ -53,7 +53,7 @@ export default function CreateProduct() {
   const [imagePreview, setImagePreview] = useState("");
   const [isUploading, setIsUploading] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [toast, setToast] = useState<{ message: string; type: "success" | "error" } | null>(null);
+  const { toast, show: showToast, close: closeToast } = useToastMessage();
   const [errorModal, setErrorModal] = useState<{ isOpen: boolean; title?: string; message: string }>({
     isOpen: false,
     message: ""
@@ -62,15 +62,6 @@ export default function CreateProduct() {
   // ── Unsaved-changes guard (beforeunload only — no nav Links on this page) ──
   const formData = { titleTh, titleEn, titleZh, descTh, descEn, descZh, imageUrl, selectedCategoryId, selectedSupplierIds, bestSellerRank };
   useLeaveGuard(formData);
-
-  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  function showToast(message: string, type: "success" | "error") {
-    setToast({ message, type });
-    // Clear the previous auto-dismiss so an earlier toast's timer can't hide a
-    // newer toast fired within the 3s window.
-    if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToast(null), 3000);
-  }
 
   // Redirect if not logged in
   useEffect(() => {
@@ -277,7 +268,7 @@ export default function CreateProduct() {
 
   return (
     <div className="min-h-screen bg-gray-50 py-12">
-      {toast && <Toast message={toast.message} type={toast.type} />}
+      {toast && <Toast message={toast.message} type={toast.type} onClose={closeToast} />}
       <div className="max-w-4xl mx-auto px-4">
         {/* A page load, so the unsaved-form warning (beforeunload) still asks. */}
         <AdminHomeButton guard={(href) => window.location.assign(href)} className="mb-4" />

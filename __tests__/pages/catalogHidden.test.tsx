@@ -9,7 +9,7 @@
  * (a logged-in browser) and the session is read only there — the cached copy
  * never depends on who asked. The same rule as /showcase/[id].
  */
-import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, cleanup, within } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { Children, type ReactElement, type ReactNode } from "react";
 
@@ -52,6 +52,7 @@ import CatalogClient from "@/app/catalog/CatalogClient";
 import DocumentPreviewPage, { generateMetadata } from "@/app/document/[id]/page";
 import sitemap from "@/app/sitemap";
 import type { DocumentData } from "@/app/lib/types";
+import { settle, advance } from "../helpers/toastTimers";
 
 const doc = (id: string, isPublished?: boolean): DocumentData => ({
   id,
@@ -222,6 +223,40 @@ describe("CatalogClient — the admin's hide / show button", () => {
     mockAuth = { isLoggedIn: false, isLoading: false };
     render(<CatalogClient initialDocuments={[doc("shown", true)]} adminView={false} />);
     expect(refresh).not.toHaveBeenCalled();
+  });
+});
+
+// The red toast of a failed hide / show: 8 seconds, and a ✕ — on both pages that carry the switch.
+describe.each([
+  ["/catalog", async () => (await import("@/app/catalog/CatalogClient")).default, { adminView: true }],
+  ["/documents", async () => (await import("@/app/documents/DocumentListClient")).default, {}],
+] as const)("%s — the toast of a failed hide / show", (_page, load, extra) => {
+  const toast = () => document.querySelector<HTMLElement>(".animate-slideUp.bg-red-500");
+
+  async function failedSave() {
+    mockAuth = { isLoggedIn: true, isLoading: false };
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 500, json: async () => ({ error: "พัง" }) })));
+    const Page = (await load()) as unknown as React.ComponentType<{ initialDocuments: DocumentData[] }>;
+    render(<Page initialDocuments={[doc("shown", true)]} {...extra} />);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    fireEvent.click(screen.getByRole("button", { name: "ซ่อน" }));
+    await settle(() => toast() !== null);
+  }
+
+  afterEach(() => vi.useRealTimers());
+
+  it("stays 8 seconds: still there at 7.9, gone at 8.1", async () => {
+    await failedSave();
+    await advance(7900);
+    expect(toast()).not.toBeNull();
+    await advance(200);
+    expect(toast()).toBeNull();
+  });
+
+  it("the ✕ removes it at once", async () => {
+    await failedSave();
+    fireEvent.click(within(toast()!).getByRole("button", { name: "ปิดข้อความ" }));
+    expect(toast()).toBeNull();
   });
 });
 

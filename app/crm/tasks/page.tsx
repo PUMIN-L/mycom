@@ -24,7 +24,7 @@ import NavButton from "../../components/NavButton";
 import AdminHomeButton from "../../components/AdminHomeButton";
 import { useRouter } from "next/navigation";
 import { useAuth } from "../../context/AuthContext";
-import Toast from "../../components/Toast";
+import Toast, { useToastMessage } from "../../components/Toast";
 import type { CrmTask, CustomerEquipment, TaskTopic } from "../../lib/types";
 import TaskBoardSection from "../../components/TaskBoardSection";
 import TaskFormModal from "../../components/TaskFormModal";
@@ -37,7 +37,7 @@ import { useCustomerEquipmentDetails } from "../../components/useCustomerEquipme
 export default function TasksPage() {
   const router = useRouter();
   const { isLoggedIn, isLoading: authLoading } = useAuth();
-  const [toast, setToast] = useState<{ message: string; type: "success" | "error" } | null>(null);
+  const { toast, show: showToast, close: closeToast } = useToastMessage();
 
   const [topics, setTopics] = useState<TaskTopic[]>([]);
   const [topicsLoading, setTopicsLoading] = useState(true);
@@ -52,11 +52,6 @@ export default function TasksPage() {
   useEffect(() => {
     if (!authLoading && !isLoggedIn) router.replace("/login");
   }, [isLoggedIn, authLoading, router]);
-
-  const showToast = useCallback((message: string, type: "success" | "error") => {
-    setToast({ message, type });
-    setTimeout(() => setToast(null), 3000);
-  }, []);
 
   const handleUnauthorized = useCallback(() => {
     router.replace("/login");
@@ -102,7 +97,7 @@ export default function TasksPage() {
     <div className="min-h-screen bg-gray-50/50">
       {toast && (
         <div className="fixed top-6 right-6 z-[100] animate-in slide-in-from-top-4 fade-in">
-          <Toast message={toast.message} type={toast.type} />
+          <Toast message={toast.message} type={toast.type} onClose={closeToast} />
         </div>
       )}
 
