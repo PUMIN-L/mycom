@@ -52,6 +52,9 @@ export const DEBIT_NOTE_NAVY = CREDIT_NOTE_NAVY;
  */
 export const QUOTATION_PURPLE = "#462279";
 
+/** The purchase order's pink, measured from the owner's FlowAccount purchase-order sample PDF (fill 0.906 0.129 0.408), 2026-12-17. */
+export const PURCHASE_ORDER_PINK = "#E72168";
+
 /** The sample's one rule colour: the right-hand block, the table, the totals, the signature lines. */
 export const BILLING_LINE = "#d5d5d5";
 

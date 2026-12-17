@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { NextRequest } from "next/server";
 import { GET as listGET, POST as createPOST } from "@/app/api/purchase-orders/route";
 import { GET as oneGET, DELETE as deleteDELETE } from "@/app/api/purchase-orders/[id]/route";
@@ -59,7 +59,26 @@ import { listRecentDocNos, listDocNosByBase } from "@/app/lib/quotationStore";
 vi.mock("@/app/lib/session", () => ({ getSession: vi.fn() }));
 import { getSession } from "@/app/lib/session";
 
+// The save routes check the approver's signature picture with salesStore (the REAL one, so the check under test is the production one);
+// its two imports that reach the database / next/cache are faked so nothing is touched — as __tests__/api/quotations.test.ts does.
+vi.mock("@/app/lib/db", () => ({ query: vi.fn(), withTransaction: vi.fn() }));
+vi.mock("@/app/lib/settingsStore", () => ({ getSetting: vi.fn(), setSetting: vi.fn() }));
+import { withoutForeignPoPictures } from "@/app/lib/poPictures";
+
 const adminSession = { userId: "1", username: "admin", expiresAt: new Date() } as any;
+
+// The approver's picture is printed on the purchase order a SUPPLIER receives (step D.1), so only a picture in OUR signatures folder on OUR
+// cloud may be stored: anything else is taken out of the data and the save goes on without it (the quotation's rule, api/quotations).
+const OURS_SIGNATURE = "https://res.cloudinary.com/demo/image/upload/v1700000001/samples/mycom/signatures/somsri.jpg";
+const FOREIGN_SIGNATURES: [string, unknown][] = [
+  ["another cloud", OURS_SIGNATURE.replace("/demo/", "/someone-else/")],
+  ["a foreign host", "https://evil.example.com/samples/mycom/signatures/x.png"],
+  ["a picture outside the signatures folder", "https://res.cloudinary.com/demo/image/upload/v1/samples/mycom/products/x.png"],
+  ["a script address", "javascript:alert(1)"],
+  ["not a string (a number)", 42],
+  ["not a string (an object)", { url: OURS_SIGNATURE }],
+  ["an empty string", ""],
+];
 
 const postReq = (url: string, body: any) =>
   new NextRequest(url, {
@@ -149,6 +168,54 @@ describe("POST /api/purchase-orders (create)", () => {
     expect(saved.id).toBe("po1");
     expect(saved.docNo).toBe("PO150926-22");
     expect(typeof saved.createdAt).toBe("string");
+  });
+
+  describe("the approver's signature picture in the data (step D.1)", () => {
+    beforeEach(() => {
+      vi.stubEnv("CLOUDINARY_CLOUD_NAME", "demo");
+      vi.mocked(getSession).mockResolvedValue(adminSession);
+      vi.mocked(createPurchaseOrder).mockResolvedValue(undefined);
+    });
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    async function savedData(data: Record<string, unknown>) {
+      const res = await createPOST(postReq("http://localhost/api/purchase-orders", { id: "po1", docNo: "PO150926-22", data }));
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ id: "po1" });
+      expect(createPurchaseOrder).toHaveBeenCalledTimes(1);
+      return vi.mocked(createPurchaseOrder).mock.calls[0][0].data as Record<string, unknown>;
+    }
+
+    it("keeps the picture when it is ours (with the approver's id and name)", async () => {
+      const data = await savedData({ supplierCompany: "บริษัท ก", approverId: "s2", approverName: "คุณสมศรี", approverSignatureUrl: OURS_SIGNATURE });
+      expect(data.approverSignatureUrl).toBe(OURS_SIGNATURE);
+      expect(data.approverName).toBe("คุณสมศรี");
+      expect(data.approverId).toBe("s2");
+      expect(data.supplierCompany).toBe("บริษัท ก");
+    });
+
+    it.each(FOREIGN_SIGNATURES)("drops a picture that is %s, keeps everything else, and still saves", async (_why, bad) => {
+      const data = await savedData({ supplierCompany: "บริษัท ก", approverId: "s2", approverName: "คุณสมศรี", approverSignatureUrl: bad });
+      expect(data).not.toHaveProperty("approverSignatureUrl");
+      expect(data.approverName).toBe("คุณสมศรี");
+      expect(data.approverId).toBe("s2");
+      expect(data.supplierCompany).toBe("บริษัท ก");
+    });
+
+    it("drops every picture when the cloud name is not set (nothing is accepted then)", async () => {
+      vi.stubEnv("CLOUDINARY_CLOUD_NAME", "");
+      const data = await savedData({ approverName: "คุณสมศรี", approverSignatureUrl: OURS_SIGNATURE });
+      expect(data).not.toHaveProperty("approverSignatureUrl");
+    });
+
+    it("leaves a PO without an approver exactly as it came (no key added)", async () => {
+      const sent = { supplierCompany: "บริษัท ก", items: [{ qty: 1, unitPrice: 10 }] };
+      const data = await savedData(sent);
+      expect(data).toEqual(sent);
+      expect(data).not.toHaveProperty("approverSignatureUrl");
+    });
   });
 });
 
@@ -340,6 +407,82 @@ describe("POST /api/purchase-orders/[id]/supersede", () => {
       "po1",
       expect.objectContaining({ id: "po2", docNo: "PO150926-23" })
     );
+  });
+
+  describe("the approver's signature picture in the data (step D.1)", () => {
+    beforeEach(() => {
+      vi.stubEnv("CLOUDINARY_CLOUD_NAME", "demo");
+      vi.mocked(getSession).mockResolvedValue(adminSession);
+      vi.mocked(supersedePurchaseOrder).mockResolvedValue(undefined);
+    });
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    async function savedData(data: Record<string, unknown>) {
+      const res = await supersedePOST(postReq("http://localhost/api/purchase-orders/po1/supersede", { id: "po2", docNo: "PO150926-23", data }), ctx("po1"));
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ id: "po2" });
+      expect(supersedePurchaseOrder).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(supersedePurchaseOrder).mock.calls[0][0]).toBe("po1");
+      return vi.mocked(supersedePurchaseOrder).mock.calls[0][1].data as Record<string, unknown>;
+    }
+
+    it("keeps the picture when it is ours (with the approver's id and name)", async () => {
+      const data = await savedData({ supplierCompany: "บริษัท ก", approverId: "s2", approverName: "คุณสมศรี", approverSignatureUrl: OURS_SIGNATURE });
+      expect(data.approverSignatureUrl).toBe(OURS_SIGNATURE);
+      expect(data.approverName).toBe("คุณสมศรี");
+      expect(data.approverId).toBe("s2");
+    });
+
+    it.each(FOREIGN_SIGNATURES)("drops a picture that is %s, keeps everything else, and still saves", async (_why, bad) => {
+      const data = await savedData({ supplierCompany: "บริษัท ก", approverId: "s2", approverName: "คุณสมศรี", approverSignatureUrl: bad });
+      expect(data).not.toHaveProperty("approverSignatureUrl");
+      expect(data.approverName).toBe("คุณสมศรี");
+      expect(data.approverId).toBe("s2");
+      expect(data.supplierCompany).toBe("บริษัท ก");
+    });
+
+    it("leaves a PO without an approver exactly as it came", async () => {
+      const sent = { supplierCompany: "บริษัท ก" };
+      expect(await savedData(sent)).toEqual(sent);
+    });
+  });
+});
+
+describe("withoutForeignPoPictures (app/lib/poPictures.ts)", () => {
+  beforeEach(() => {
+    vi.stubEnv("CLOUDINARY_CLOUD_NAME", "demo");
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("gives the very SAME object back when there is nothing to remove (ours, or no key at all)", () => {
+    const clean = { supplierCompany: "บริษัท ก", approverSignatureUrl: OURS_SIGNATURE };
+    expect(withoutForeignPoPictures(clean)).toBe(clean);
+    const none = { supplierCompany: "บริษัท ก" };
+    expect(withoutForeignPoPictures(none)).toBe(none);
+    const empty = {};
+    expect(withoutForeignPoPictures(empty)).toBe(empty);
+  });
+
+  it.each(FOREIGN_SIGNATURES)("takes out a picture that is %s — a new object, the rest untouched, the input not changed", (_why, bad) => {
+    const data = { supplierCompany: "บริษัท ก", approverName: "คุณสมศรี", approverSignatureUrl: bad };
+    const result = withoutForeignPoPictures(data);
+    expect(result).not.toBe(data);
+    expect(result).toEqual({ supplierCompany: "บริษัท ก", approverName: "คุณสมศรี" });
+    expect(result).not.toHaveProperty("approverSignatureUrl");
+    expect(data.approverSignatureUrl).toBe(bad);
+  });
+
+  it("returns what is not an object as it is: a string, a number, null, undefined, and an array", () => {
+    const list = [{ approverSignatureUrl: "https://evil.example.com/x.png" }];
+    expect(withoutForeignPoPictures(list)).toBe(list);
+    expect(withoutForeignPoPictures("text")).toBe("text");
+    expect(withoutForeignPoPictures(7)).toBe(7);
+    expect(withoutForeignPoPictures(null)).toBeNull();
+    expect(withoutForeignPoPictures(undefined)).toBeUndefined();
   });
 });
 

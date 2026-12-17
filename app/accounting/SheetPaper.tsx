@@ -179,7 +179,7 @@ export interface SheetPaperProps {
    * "billing-draft-mark" (a draft's); "invoice" gives "invoice-paper", …
    */
   idPrefix: string;
-  /** The colour of the title, the copy word, every label (details, ลูกค้า, totals, หมายเหตุ) and the copy's triangle. */
+  /** The colour of the title, the copy word, every label (details, ลูกค้า — or `buyerLabel` —, totals, หมายเหตุ) and the copy's triangle. */
   accent: string;
   title: string;
   /** "large" (the default) is the billing note's 21 pt; "small" 17 pt — for a long title such as the invoice's. */
@@ -191,6 +191,11 @@ export interface SheetPaperProps {
   /** Rows UNDER the ruled box, in the same label / value columns and with no rules (the invoice's ชื่องาน). */
   detailsAfter?: SheetPaperRow[];
   seller: SellerProfile;
+  /**
+   * The word over the customer's block, in the accent colour. Left out (every paper but one): "ลูกค้า". The purchase order's second party is its
+   * supplier, so it says "ผู้จำหน่าย". Only the word changes; a paper that leaves it out has exactly the markup it always had.
+   */
+  buyerLabel?: string;
   buyer: {
     name: string;
     address: string;
@@ -437,6 +442,8 @@ interface PaperContext {
   details: SheetPaperRow[];
   detailsAfter: SheetPaperRow[];
   seller: SellerProfile;
+  /** The word over the customer's block (`SheetPaperProps.buyerLabel`, ลูกค้า by default). */
+  buyerLabel: string;
   buyer: SheetPaperProps["buyer"];
   figures: BillingPaperFigures;
   units: TableUnit[];
@@ -615,6 +622,7 @@ export default function SheetPaper({
   details,
   detailsAfter,
   seller,
+  buyerLabel = "ลูกค้า",
   buyer,
   figures,
   table,
@@ -653,6 +661,7 @@ export default function SheetPaper({
     details,
     detailsAfter: after,
     seller,
+    buyerLabel,
     buyer,
     figures,
     units,
@@ -1033,7 +1042,7 @@ function extraLines(lines: string[] | undefined): ReactNode {
 
 /** The heading every sheet repeats: our company and the customer on the left, the title and the details on the right. */
 function Heading({ ctx, original, ids, jump }: { ctx: PaperContext; original: boolean; ids: boolean; jump: SheetPaperJump | undefined }) {
-  const { idPrefix, accentStyle, title, titleSize, copyWords, details, detailsAfter, seller, buyer, logoAbove } = ctx;
+  const { idPrefix, accentStyle, title, titleSize, copyWords, details, detailsAfter, seller, buyerLabel, buyer, logoAbove } = ctx;
   const sellerBranch = branchLabel(seller.branchCode);
   const buyerBranch = branchLabel(buyer.branch);
   const contact = [seller.phone && `โทร. ${seller.phone}`, seller.email].filter(Boolean).join(" · ");
@@ -1067,7 +1076,7 @@ function Heading({ ctx, original, ids, jump }: { ctx: PaperContext; original: bo
           </div>
         )}
         <div className="bn-customer min-w-0" data-jump={jump?.buyer}>
-          <p style={accentStyle}>ลูกค้า</p>
+          <p style={accentStyle}>{buyerLabel}</p>
           <p data-testid={id("buyer-name")}>
             {buyer.name || "—"}
             {buyerBranch && <> <span>({buyerBranch})</span></>}

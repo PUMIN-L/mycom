@@ -12,6 +12,7 @@ import { toLocalDateString } from "../lib/dateFormat";
 import { withKhun } from "../lib/personName";
 import { computeQuoteTotals, CURRENT_TOTALS_VERSION } from "../lib/quotationTotals";
 import type { Supplier } from "../lib/types";
+import type { PoItem, PoState } from "./poTypes";
 
 // ── ใบสั่งซื้อ (Purchase Order builder) ──────────────────────────────────────
 // Admin-only tool, same shape as app/quotation/page.tsx: fill the form on the
@@ -33,43 +34,6 @@ const COMPANY = {
   address:
     "93 ซอยงามวงศ์วาน 6 แยก 19 ถนนงามวงศ์วาน\nตำบลบางเขน อำเภอเมืองนนทบุรี จ.นนทบุรี 11000",
 };
-
-interface PoItem {
-  id: string;
-  name: string;
-  description: string;
-  qty: number;
-  unit: string;
-  unitPrice: number;
-  discount?: number;
-  discountType?: "amount" | "percent";
-}
-
-interface PoState {
-  id: string;
-  docNo: string;
-  docDate: string; // yyyy-mm-dd
-  deliveryDate: string; // วันที่ต้องการรับสินค้า
-  issuedBy: string; // ผู้จัดทำ/ผู้สั่งซื้อ
-  companyTaxId: string;
-  supplierId?: string;
-  supplierCompany: string;
-  supplierContact: string;
-  supplierPhone: string;
-  supplierAddress: string;
-  supplierTaxId: string;
-  items: PoItem[];
-  discount: number;
-  discountType: "amount" | "percent";
-  vatEnabled: boolean;
-  /** Which arithmetic this document was issued under (lib/quotationTotals.ts).
-   *  A FRESH document gets the current one (2026-10-07 on); a new version keeps
-   *  its source's, so a saved document without it keeps the original for good. */
-  totalsVersion?: number;
-  paymentTerms: string;
-  deliveryTerms: string;
-  note: string;
-}
 
 function randomId(): string {
   return typeof crypto !== "undefined" && crypto.randomUUID

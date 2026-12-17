@@ -5,6 +5,7 @@ import {
   PoDocNoConflictError,
   listPurchaseOrders,
 } from "../../lib/poStore";
+import { withoutForeignPoPictures } from "../../lib/poPictures";
 import { computeQuoteTotals, hasNegativeLineItem } from "../../lib/quotationTotals";
 
 // GET /api/purchase-orders (login required) — list saved purchase orders
@@ -43,7 +44,8 @@ export const POST = withRoute(
     }
 
     const docNo = String(body?.docNo ?? "").slice(0, 255);
-    const data = body?.data ?? {};
+    // The approver's signature picture is printed on a paper a supplier receives: only one of OURS is kept (the save goes on without a bad one).
+    const data = withoutForeignPoPictures(body?.data ?? {});
 
     // `data` is otherwise opaque client state, but the grand total feeds a
     // real procurement commitment — a negative one (from a negative
