@@ -159,6 +159,45 @@ export const translations = {
     phoneLabel: { th: "โทรศัพท์", en: "Phone", zh: "电话" },
     emailLabel: { th: "อีเมล", en: "Email", zh: "电子邮件" },
     lineLabel: { th: "LINE", en: "LINE", zh: "LINE" },
+
+    // The redesigned /contact page (2026-12-17): the trust chips, the channel
+    // cards, the company card, the form heading and the product photos' caption.
+    trustNationwide: { th: "ให้บริการถึงที่ทั่วประเทศ", en: "On-site service nationwide", zh: "全国上门服务" },
+    hoursLabel: { th: "เวลาทำการ", en: "Business hours", zh: "营业时间" },
+    hoursValue: { th: "จันทร์–ศุกร์ 08.30–17.00 น.", en: "Mon–Fri, 08:30–17:00", zh: "周一至周五 08:30–17:00" },
+    lineRecommended: { th: "แนะนำ", en: "Recommended", zh: "推荐" },
+    lineText: {
+      th: "สอบถามราคา ขอใบเสนอราคา หรือปรึกษาเรื่องเครื่องมือได้ทาง LINE",
+      en: "Ask for prices, request a quotation or get advice on instruments via LINE.",
+      zh: "通过 LINE 询价、索取报价或咨询仪器。",
+    },
+    lineScan: { th: "สแกน QR Code ด้วยแอป LINE", en: "Scan the QR code with the LINE app", zh: "使用 LINE 扫描二维码" },
+    lineAddFriend: { th: "เพิ่มเพื่อน LINE Official", en: "Add us on LINE", zh: "添加 LINE 好友" },
+    emailHint: {
+      th: "ส่งรายละเอียดหรือไฟล์แนบได้ทางอีเมล",
+      en: "Send details or attachments by email",
+      zh: "可通过电子邮件发送详情或附件",
+    },
+    companyTitle: { th: "ข้อมูลบริษัท", en: "Company information", zh: "公司信息" },
+    legalNameLabel: { th: "ชื่อนิติบุคคล", en: "Registered name", zh: "公司注册名称" },
+    taxIdLabel: { th: "เลขประจำตัวผู้เสียภาษี", en: "Tax ID", zh: "税号" },
+    nationwideText: {
+      th: "จัดส่ง ติดตั้ง สอนการใช้งาน และซ่อมบำรุงถึงสถานที่ของลูกค้าทั่วประเทศ",
+      en: "Delivery, installation, training and maintenance at your site, anywhere in Thailand.",
+      zh: "在泰国全国范围内提供送货、安装、培训和上门维修服务。",
+    },
+    formTitle: { th: "ส่งข้อความถึงเรา", en: "Send us a message", zh: "给我们留言" },
+    formHint: {
+      th: "กรอกข้อมูลด้านล่าง แล้วเราจะติดต่อกลับในเวลาทำการ",
+      en: "Fill in the form and we will get back to you during business hours.",
+      zh: "请填写下表，我们将在工作时间内回复您。",
+    },
+    photosCaption: {
+      th: "ตัวอย่างเครื่องมือที่เราจำหน่ายและให้บริการ",
+      en: "A few of the instruments we supply and service",
+      zh: "我们销售和服务的部分仪器",
+    },
+    photosAll: { th: "ดูสินค้าทั้งหมด", en: "View all products", zh: "查看全部产品" },
   },
 
   // About Page

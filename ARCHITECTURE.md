@@ -88,7 +88,8 @@ app/
 │   ├── mailer.ts         SMTP send (contact + recipient-change), isMailConfigured.
 │   ├── localize.ts       Pick `field_<lang>` with fallback.
 │   ├── pagination.ts     pageList() — first-3…last-3 page window.
-│   ├── contact.ts        LINE Official link + QR image + email (shared by Contact + product pages).
+│   ├── contact.ts        LINE Official link + QR image + email + the company's legal name & tax id (shared by Contact + product pages).
+│   ├── contactShowcase.ts  pickContactPhotos() — which product photos decorate /contact (public, best sellers first, 6 / 3 / 0).
 │   ├── getProductsData.ts   React.cache'd parallel fetch for the home page.
 │   └── site.ts           SITE_URL/NAME/etc. for metadata, robots, sitemap.
 │
@@ -4522,6 +4523,39 @@ fields go into structured `{name,address}` objects to prevent header injection.
   both in [`contact.ts`](./app/lib/contact.ts). The old personal LINE ID is gone
   from the site, and `__tests__/lib/lineOfficialOnly.test.ts` keeps it (and the
   `line://` link, and the online QR generator) out of `app/` and `next.config.ts`.
+- **The `/contact` page** (redesigned 2026-12-17,
+  [`Contact.tsx`](./app/components/Contact.tsx)). Top to bottom: a header band
+  (title, two "trust chips" — on-site service nationwide, business hours — and
+  product photos); the contact channels (the **LINE Official card** with the QR
+  and an add-friend link to `LINE_URL`, the phone card with `tel:` links, left
+  out when the phone is blank, and the email card); the navy **company card**
+  (legal name, formatted tax id, address when there is one, business hours, and
+  the nationwide-service note); and the form (every field has a visible label tied
+  by `htmlFor`; behaviour and the spam trap unchanged). The page uses no QR modal
+  (that stays for the Hero and Footer). **There is no map**, no `geo`/`hasMap` and
+  no "visit us" wording: this is a service-area business — customers never come to
+  the premises, the equipment is delivered and serviced at theirs, anywhere in
+  Thailand. The header's photos come from
+  [`pickContactPhotos`](./app/lib/contactShowcase.ts): public products with a
+  picture, best sellers first (then catalog order), no photo twice, and a whole
+  number of rows — 6, or 3, or **none** below 3 (one or two lonely frames look
+  broken); each links to its product page. They are rendered by
+  [`ContactProductPhotos`](./app/components/ContactProductPhotos.tsx), through
+  `SkeletonImage`, in identical white frames with `object-contain`. Because the page
+  now reads the catalog (`getProductsData`, which never throws — a database failure
+  is an empty catalog, so the photos just do not appear) it is cached like
+  `/products`: `export const revalidate = 60`. `COMPANY_LEGAL_NAME` and
+  `COMPANY_TAX_ID` in [`contact.ts`](./app/lib/contact.ts) mirror `COMPANY.name` /
+  `COMPANY.taxId` in `app/quotation/quoteCompany.ts` (repeated, not imported, so
+  the public contact details do not depend on the quotation feature), and
+  `__tests__/lib/contact.test.ts` keeps them equal. Layout gotcha:
+  `.section-wrapper` sets its own padding in **unlayered** CSS (`globals.css`),
+  which beats Tailwind's layered `py-*` on the same element — so the page puts
+  the vertical padding on an OUTER div and keeps `section-wrapper` alone on the
+  inner one (a test checks it). The channel row is four columns from `lg`: LINE
+  takes two, phone and email one each (email takes two when there is no phone). Tests:
+  `__tests__/components/ContactPage.test.tsx`,
+  `__tests__/lib/contactShowcase.test.ts`, `__tests__/pages/contactPageData.test.tsx`.
 
 **Designed system emails** ([`emailHtml.ts`](./app/lib/emailHtml.ts),
 `renderEmail` → `sendSystemHtmlEmail`): one look for the alerts the owner is

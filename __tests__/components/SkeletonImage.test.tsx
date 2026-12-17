@@ -113,6 +113,7 @@ describe("product and content photos use the skeleton", () => {
   it.each([
     "app/components/Products.tsx",
     "app/components/ProductCatalogView.tsx",
+    "app/components/ContactProductPhotos.tsx",
     "app/catalog/CatalogClient.tsx",
     "app/showcase/[id]/ShowcaseClient.tsx",
   ])("%s has no plain next/image", (file) => {

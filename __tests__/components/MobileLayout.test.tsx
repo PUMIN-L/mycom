@@ -88,11 +88,13 @@ describe("Contact page and footer — the phone number calls when tapped", () =>
   });
 
   // p-12 (48px a side) left ~216px of input on a 360px phone.
-  it("the contact form box keeps its padding small on a phone", () => {
+  it("the contact form card keeps its padding small on a phone", () => {
     const { container } = render(<Contact {...props} />);
     const box = container.querySelector("form")!.parentElement!;
-    expect(classesOf(box)).toEqual(expect.arrayContaining(["p-6", "sm:p-10", "md:p-16"]));
+    expect(classesOf(box)).toEqual(expect.arrayContaining(["p-6", "sm:p-10"]));
     expect(classesOf(box)).not.toContain("p-12");
+    // Nothing between the phone's p-6 and a roomy value that would swallow the inputs.
+    expect(classesOf(box).filter((c) => /^p-(1[0-9]|[2-9][0-9])$/.test(c))).toEqual([]);
   });
 });
 
@@ -173,15 +175,19 @@ describe("section spacing on a phone", () => {
     expect(classes.filter((c) => /^py-(2[0-9]|3[0-9])$/.test(c))).toEqual([]);
   });
 
-  // The header's -100px pull-up only from md: on a phone the heading sits
-  // under the menu bar by its own padding, not by a negative margin.
-  it("Contact: no negative margin on a phone, the same desktop layout from md", () => {
+  // The heading sits under the menu bar by the header band's own padding —
+  // never by a negative margin (the old -100px pull-up is gone), on a phone or
+  // anywhere else. The band is small on a phone and roomier from md.
+  it("Contact: no negative margin anywhere, a small header band on a phone and a roomier one from md", () => {
     const { container } = render(<Contact email="a@b.co" phone="02-123-4567" address="x" />);
     const section = container.querySelector("section#contact")!;
-    expect(classesOf(section)).toEqual(expect.arrayContaining(["pt-10", "pb-20", "md:py-48"]));
-    const header = section.querySelector("div > div")!;
-    expect(classesOf(header)).toEqual(expect.arrayContaining(["mb-12", "md:mb-24", "md:mt-[-100px]"]));
-    expect(classesOf(header)).not.toContain("mt-[-100px]");
+    const band = section.firstElementChild!;
+    expect(classesOf(band)).toEqual(expect.arrayContaining(["py-12", "md:py-20"]));
+    expect(classesOf(band).filter((c) => /^(md:)?py-(4[0-9]|[5-9][0-9])$/.test(c))).toEqual([]);
+    const pulledUp = [section, ...Array.from(section.querySelectorAll("*"))].filter((el) =>
+      classesOf(el).some((c) => /(^|:)-mt-|mt-\[-/.test(c))
+    );
+    expect(pulledUp).toEqual([]);
   });
 });
 

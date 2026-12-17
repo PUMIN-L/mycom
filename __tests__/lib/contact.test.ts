@@ -3,7 +3,15 @@ import { describe, it, expect } from 'vitest';
 import fs from 'fs';
 import path from 'path';
 import * as contact from '@/app/lib/contact';
-import { LINE_URL, LINE_QR_IMAGE, LINE_QR_SIZE, CONTACT_EMAIL } from '@/app/lib/contact';
+import {
+  LINE_URL,
+  LINE_QR_IMAGE,
+  LINE_QR_SIZE,
+  CONTACT_EMAIL,
+  COMPANY_LEGAL_NAME,
+  COMPANY_TAX_ID,
+} from '@/app/lib/contact';
+import { COMPANY } from '@/app/quotation/quoteCompany';
 
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
@@ -15,6 +23,23 @@ describe('contact', () => {
 
     it('CONTACT_EMAIL is unchanged', () => {
       expect(CONTACT_EMAIL).toBe('ampumin@gmail.com');
+    });
+  });
+
+  // The /contact page prints the company's name and tax id from contact.ts, the
+  // quotation paper prints them from quoteCompany.ts. They are one company, so
+  // one test keeps the two copies equal (contact.ts does not import quoteCompany.ts,
+  // so the public site's contact details do not depend on the quotation feature).
+  describe('the company identity mirrors the quotation paper', () => {
+    it('COMPANY_LEGAL_NAME is the quotation seller name', () => {
+      expect(COMPANY_LEGAL_NAME).toBe(COMPANY.name);
+      expect(COMPANY_LEGAL_NAME).toBe('บริษัท โปรฟิน แล็บสเกล จำกัด');
+    });
+
+    it('COMPANY_TAX_ID is the quotation seller tax id: 13 digits, no dashes', () => {
+      expect(COMPANY_TAX_ID).toBe(COMPANY.taxId);
+      expect(COMPANY_TAX_ID).toBe('0125569024424');
+      expect(COMPANY_TAX_ID).toMatch(/^\d{13}$/);
     });
   });
 

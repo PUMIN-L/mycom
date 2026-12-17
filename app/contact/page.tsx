@@ -6,6 +6,12 @@ import { SITE_URL } from "../lib/site";
 import { pageMetadata } from "../lib/pageMetadata";
 import { getCompanyInfo } from "../lib/companyInfo";
 import { isMaintenanceMode } from "../lib/settingsStore";
+import { getProductsData } from "../lib/getProductsData";
+import { pickContactPhotos } from "../lib/contactShowcase";
+
+// The header shows product photos, so the page now reads the catalog: cached
+// like /products and the home page, rebuilt at most once a minute.
+export const revalidate = 60;
 
 export const metadata: Metadata = pageMetadata({
   title: "ติดต่อเรา",
@@ -23,9 +29,11 @@ const breadcrumbLd = {
 };
 
 export default async function ContactPage() {
-  const [info, maintenanceOn] = await Promise.all([
+  const [info, maintenanceOn, data] = await Promise.all([
     getCompanyInfo(),
     isMaintenanceMode(),
+    // Never throws: on a database failure it is an empty catalog, so the photos just do not appear.
+    getProductsData(),
   ]);
   return (
     <>
@@ -39,6 +47,7 @@ export default async function ContactPage() {
           email={info.email}
           phone={info.phone}
           address={info.address}
+          photos={pickContactPhotos(data.products, data.contentIdByProduct)}
         />
       </main>
       <Footer email={info.email} phone={info.phone} address={info.address} maintenanceOn={maintenanceOn} />

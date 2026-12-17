@@ -20,6 +20,21 @@ export const LINE_QR_IMAGE = "/images/line-oa-qr.png";
 /** LINE_QR_IMAGE's own pixel size (it is square) — the file is 540 x 540. */
 export const LINE_QR_SIZE = 540;
 
+/**
+ * The company's registered (legal) name, as the /contact page's company card
+ * shows it. It is the same name as `COMPANY.name` in app/quotation/quoteCompany.ts
+ * (the seller on every quotation); __tests__/lib/contact.test.ts keeps the two equal.
+ * It is repeated here, not imported, so the public site's contact details do not depend on the quotation feature.
+ */
+export const COMPANY_LEGAL_NAME = "บริษัท โปรฟิน แล็บสเกล จำกัด";
+
+/**
+ * The company's tax id, 13 digits with no dashes (show it with `formatTaxId`).
+ * The same number as `COMPANY.taxId` in app/quotation/quoteCompany.ts, the one fixed
+ * id on every quotation; __tests__/lib/contact.test.ts keeps the two equal.
+ */
+export const COMPANY_TAX_ID = "0125569024424";
+
 // Fallback default only — the live, admin-editable value is
 // settingsStore.getContactEmail(). Company address/phone used to live here
 // too (COMPANY_ADDRESS/COMPANY_ADDRESS_QUERY) but are now fully owned by
