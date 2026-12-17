@@ -923,8 +923,8 @@ protected from deletion by the same JSON search; they are never in
 `uploadedImages`.
 
 **The quotation logo library** (the owner, 2026-12-16) — the logo a quotation prints
-above our company's name; the server side and the settings page are built (the paper
-and the quotation's picker come later). The BUILT-IN PROFINLAB logo (`/images/profinlab-logo-wordmark.png`, id
+above our company's name; the server side, the settings page and the quotation's own
+picker and paper (step E.3) are built. The BUILT-IN PROFINLAB logo (`/images/profinlab-logo-wordmark.png`, id
 `"builtin"`) is always in the library, cannot be renamed or deleted and is **never
 stored**; uploaded logos go to `LOGO_FOLDER` = `samples/mycom/logos` (a child of
 `UPLOAD_FOLDER`, so the orphan scan lists it). `uploadFolderFor("logo")` →
@@ -995,6 +995,42 @@ room for the widest 280 px logo) with `LOGO_PRINT_HEIGHT_PX` = 59.1 and
 `accounting/billing-notes/billingPaperStyle.ts`) must use the same two numbers**, or the
 preview lies. Tests: `svgToPng`, `quotationLogoSettingsPage`,
 `settingsQuotationLogoLink`, plus the print numbers in `quotationLogo`.
+
+**The logo on the quotation** (step E.3, the owner, 2026-12-16) — a quotation picks
+and prints its own logo. `QuoteState.logoUrl` (optional,
+[`quoteTypes.ts`](./app/quotation/quoteTypes.ts)) is a SNAPSHOT of an uploaded
+logo's address, written ONLY when it passes `isLogoUrl` and REMOVED otherwise (never
+`undefined` / `null` / `""`), so a quotation saved before opens, compares and saves
+unchanged; no key = the built-in logo; changing the library later touches no saved
+quotation. [`quoteLogo.ts`](./app/quotation/quoteLogo.ts) is pure (test
+`quotationLogoChoice`): `withLogo` (the SAME object back when nothing changes),
+`parseLogoLibraryAnswer` (the browser's tolerant reader of
+`GET /api/settings/quotation-logos`: null unless `{logos: [], defaultId: string}`;
+drops foreign / signature addresses, repeated ids or addresses and look-alike
+built-ins; the built-in is always first; `defaultId` falls back to `"builtin"`),
+`defaultLogoOf` / `withDefaultLogo`, and `logoPickerChoices` (the answer's entries,
+plus an extra "โลโก้ที่ใช้อยู่ (ลบออกจากคลังแล้ว)" choice at the end when the
+quotation's own logo is no longer in the library; a stored value that is not an
+uploaded logo's address reads as the built-in, as the paper does). On the page, the
+library is fetched once logged in and AGAIN on window `focus` / `visibilitychange`
+(visible): the newest request wins, a failure is silent and keeps the list — the
+settings page opens in a NEW tab (`?from=quotation`), so unsaved work is never lost.
+A NEW quotation takes the library's default as the page's own change (`setQAuto`:
+not "unsaved", no draft) while `isFreshRef` is set and `logoLockedRef` is not;
+`logoLockedRef` is cleared where `signaturesLockedRef` is (seedFresh, the reset) and
+set by `restoreDraft` and by any pick (including a click on the radio already
+selected). So a saved, reopened or new-version quotation, a restored draft and a
+picked one are never touched, and a fresh unpicked one follows the current default
+after each refetch. Section 1 has the picker "โลโก้บนใบเสนอราคา": a `radiogroup` of
+thumbnails (a real sr-only radio `name="quote-logo"` inside each label; the first has
+`id="quote-logo"`; the selected one has an orange ring) and the link
+"แก้ไขโลโก้ / อัปโหลดโลโก้ใหม่" (`target="_blank"`). The paper: `QuotationPaper` prints
+`quotationLogoSrc(quote.logoUrl)` — an uploaded logo through
+`cloudinaryResized(src, 1000)` (enough for the PDF at scale 3), the built-in as its
+plain path. `quotePaperJump.logo = "logo"` → `SheetPaperJump.logo` → `data-jump` on
+`img.bn-logo-above`; `jumpTo("logo")` focuses `#quote-logo`. Tests:
+`quotationLogoChoice`, `quotationPaper`, `accountingSheetPaper`, `quotePaper`,
+`quotationLogoPicker`.
 
 **Image-deletion safety invariant:** deleting a quotation must never destroy a
 Cloudinary image still referenced by a product or content block. `quotationStore`
@@ -1789,7 +1825,8 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
       bottom rule is one row lower than the sample's. (The logo sat BESIDE the
       company's name, as on every accounting paper, until the owner's new
       PROFINLAB logo went ABOVE the name on 2026-12-16 — the quotation only,
-      `SheetPaper`'s `logoAbove` / `.bn-logo-above`, placed as in the sample, so
+      `SheetPaper`'s `logoAbove` / `.bn-logo-above` (the quotation's OWN logo since
+      step E.3 — see "The logo on the quotation"), placed as in the sample, so
       everything under the heading now starts where the sample has it; it used
       to be about 55 pt higher.) Check again whenever the print CSS changes.
   - **K — the signatures (the owner, 2026-12-13; step 5.2).** The paper's foot
@@ -1857,7 +1894,9 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
       none (`withDefaultSignatures`). `signaturesLockedRef` stops it for good once
       the admin has picked an approver (even ไม่ใส่ลายเซ็น) or a draft was
       restored, so a late answer never undoes a choice; a saved, reopened or
-      New-Ver. quotation is never filled. View-only has no form, so no picker.
+      New-Ver. quotation is never filled. View-only has no form, so no picker. The
+      logo of a NEW quotation works the same way (the library's default,
+      `logoLockedRef`) — see "The logo on the quotation".
     - **The paper** ([`quotePaper.ts`](./app/quotation/quotePaper.ts)): the three
       `SheetPaperSignature`s (§8g). Only an address that passes `isSignatureUrl` is
       printed (a saved document is client data; the paper goes to a customer). A
@@ -3546,10 +3585,14 @@ see "The old /billing is removed" below). Files:
     (§8, step I: only when no line has a discount, and only from what goes out). **`logoAbove`** (an address, 2026-12-16; absent on every
     accounting paper) draws a plain `<img class="bn-logo-above">` straight in the heading's left column, ABOVE our company's lines, in place
     of the website's `SellerLogo` beside them (the lines are one variable, used by both branches, so they are the same either way); the
-    quotation passes `QUOTATION_LOGO_SRC` (`/images/profinlab-logo-wordmark.png`, 1008 x 480, cropped to the logo). It is on every sheet and
-    in the measuring copy, has no `data-jump` and no `data-bn-picture` (so the print never waits for it), is part of `dataKey`, and the
-    stylesheet gives it a FIXED height (59.1 px) so the heading measures the same before the picture has loaded. The quotation's page also passes `jump` (a `SheetPaperJump`:
-    `buyer`, `details[]`, `items`, `rows` by row number, `totals`, `note`, and `signatures[]` by block (three blocks only) — each a target string or
+    quotation passes ITS OWN logo (`quotationLogoSrc(quote.logoUrl)`: an uploaded logo as Cloudinary's `cloudinaryResized(src, 1000)` copy, else
+    the built-in `QUOTATION_LOGO_SRC` = `BUILTIN_LOGO_URL`, `/images/profinlab-logo-wordmark.png`, 5232 x 1530); the job sheet's and the
+    purchase order's papers pass `BUILTIN_LOGO_URL`. It is on every sheet and in the measuring copy, carries `data-jump={jump.logo}` on the
+    sheets only (never the measuring copy) and no `data-bn-picture` (so the print never waits for it), is part of `dataKey`, and the
+    stylesheet gives it a box exactly 59.1 px tall and at most 280 px wide (`LOGO_PRINT_HEIGHT_PX` / `LOGO_PRINT_MAX_WIDTH_PX` of
+    `lib/quotationLogo.ts`; `object-fit: contain; object-position: left center`), so the heading measures the same before the picture has
+    loaded and a wide or tall upload keeps its proportions. The quotation's page also passes `jump` (a `SheetPaperJump`:
+    `buyer`, `logo`, `details[]`, `items`, `rows` by row number, `totals`, `note`, and `signatures[]` by block (three blocks only) — each a target string or
     undefined): it becomes a `data-jump` attribute on the customer block, each details row's `dt` and `dd`,
     the table's `thead`, each item row and its picture row (every piece of a split row), the totals and the note
     of the ORIGINAL's sheets — never the measuring copy, and never nested. It is not part of `dataKey` (an
@@ -3661,7 +3704,7 @@ see "The old /billing is removed" below). Files:
     absolutely placed (`right`, from the 210 mm sheet's edge), so it takes no room
     and moves nothing; not drawn in the measurer. **The heading**: seller (our logo BESIDE our name, as before — on the
     quotation's paper alone the owner's new PROFINLAB logo sits ABOVE the name instead, `logoAbove` /
-    `.bn-logo-above`, a fixed 59.1 px tall, 2026-12-16) and
+    `.bn-logo-above`, in a box 59.1 px tall and at most 280 px wide, the quotation's own logo since step E.3, 2026-12-16) and
     customer on the left, the title block 79.7 mm wide on the right (its edge 7.3 mm
     inside the margin) with rules above and below its five rows; no rule under the
     heading. **Round 3 (2026-12-08)**: the seller block (logo, name, address, tax ID,
