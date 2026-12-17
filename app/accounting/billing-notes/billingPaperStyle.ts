@@ -352,3 +352,27 @@ ${PAPER_FONT_FACE_CSS}
   .billing-paper .bn-measure { display: none !important; }
 }
 `;
+
+/**
+ * The job sheet's rules (ใบบันทึกงานบริการ, step C.1). The job sheet is a paper the technician fills in BY HAND, on site, so its blank areas are
+ * the product — and every one is a real box with a BORDER: the owner prints with "Background graphics" off, and a background or a gradient
+ * vanishes then, while a border never does.
+ *
+ *  · `.bn-rule-line` — one ruled line of the handwriting area (`SheetPaper`'s `ruledNote`) that stands where หมายเหตุ is on the other papers:
+ *    8.5 mm tall, its rule at the foot.
+ *  · `.bn-blank` — a blank value drawn as a line to write on (a details row with `blank`): the technician's name when the office leaves it
+ *    empty. 140 px wide at the most, a text line high, standing on the baseline as the text it stands for would.
+ *  · `.bn-job` — the machine table's class (`bn-docs bn-job`): its rows are 17 mm tall, so the blank งานที่ทำ column holds two lines of
+ *    handwriting, and a rule on the LEFT of the last column marks where to write (the one vertical rule of the paper stylesheets).
+ *
+ * Kept OUT of `BILLING_PAPER_CSS` on purpose: that text is what every other paper prints with, guarded byte for byte, and it must not change
+ * for a paper that never writes by hand. `SheetPaper` renders this in its own `<style>` right after `BILLING_PAPER_CSS`, and only when the paper
+ * uses a handwriting option (`ruledNote`, a `blank` row, a `bn-job` table) — see `usesHandwriting` there. Every rule is scoped to its own class,
+ * which no other paper's markup ever carries.
+ */
+export const SHEET_HANDWRITING_CSS = `
+.billing-paper .bn-blank { display: inline-block; width: 140px; max-width: 100%; height: 1.15em; border-bottom: 1px solid ${BILLING_LINE}; vertical-align: bottom; }
+.billing-paper .bn-note-ruled .bn-rule-line { height: 8.5mm; border-bottom: 1px solid ${BILLING_LINE}; }
+.billing-paper .bn-docs.bn-job .bn-docrow td { height: 17mm; }
+.billing-paper .bn-docs.bn-job th:last-child, .billing-paper .bn-docs.bn-job td:last-child { border-left: 1px solid ${BILLING_LINE}; }
+`;

@@ -15,7 +15,7 @@ import SellerLogo from "./SellerLogo";
 import FitToWidth from "../quotation/FitToWidth";
 import { PAPER_PRINT_CSS } from "./paperPrint";
 import { spaceAddressLabels } from "../lib/thaiAddressSpacing";
-import { BILLING_PAPER_CSS, BILLING_SCREEN_MAX_SCALE } from "./billing-notes/billingPaperStyle";
+import { BILLING_PAPER_CSS, BILLING_SCREEN_MAX_SCALE, SHEET_HANDWRITING_CSS } from "./billing-notes/billingPaperStyle";
 import { measureBillingPaper, type BillingPaperMeasure, type TallRow } from "./billing-notes/measureBillingPaper";
 
 /** What the page's print button asks of the paper before `window.print()`. */
@@ -37,6 +37,13 @@ export interface SheetPaperHandle {
 export interface SheetPaperRow {
   label: string;
   value: string;
+  /**
+   * true: when the value is empty (or only spaces) the row draws a LINE TO WRITE ON in its place (`<span class="bn-blank">`, a rule at
+   * the foot of the value's cell) instead of nothing — the job sheet's technician name, left empty by the office, is written by hand
+   * (the sheet is a paper the technician fills in). A value that is there is printed as it is, whatever this says. Works in `details` and
+   * in `detailsAfter`. Left out (every other paper): the value is printed as it always was, an empty one an empty cell.
+   */
+  blank?: boolean;
 }
 
 /**
@@ -69,8 +76,24 @@ export interface SheetPaperSignature {
   nameRow?: boolean;
 }
 
-/** The foot: two blocks (the customer's left, ours right) or three in one row — the quotation's. */
-export type SheetPaperSignatures = readonly [SheetPaperSignature, SheetPaperSignature] | readonly [SheetPaperSignature, SheetPaperSignature, SheetPaperSignature];
+/**
+ * The foot: two blocks (the customer's left, ours right), three in one row — the quotation's — or ONE block: the sole signer's block (the
+ * job sheet's: the customer who received the service, who signs by hand), drawn flush right in the place our block has on the two-block foot.
+ */
+export type SheetPaperSignatures =
+  | readonly [SheetPaperSignature]
+  | readonly [SheetPaperSignature, SheetPaperSignature]
+  | readonly [SheetPaperSignature, SheetPaperSignature, SheetPaperSignature];
+
+/**
+ * The handwriting area that stands in the closing sheet's note block (the job sheet's): a label in the accent colour over `lines` ruled
+ * lines to write on — real bordered boxes, not a gradient, so they still print with "Background graphics" off.
+ */
+export interface SheetPaperRuledNote {
+  label: string;
+  /** How many ruled lines, 8.5 mm each: a whole number from 1 to 30 (anything else is rounded, then clamped). */
+  lines: number;
+}
 
 /**
  * Another table than the items' — the documents a receipt pays (the owner's FlowAccount receipt sample, 2026-12-10).
@@ -179,14 +202,32 @@ export interface SheetPaperProps {
   figures: BillingPaperFigures;
   /** Another table in place of the items' (the receipt's documents); `figures.groups` is then not used. */
   table?: SheetPaperTable;
+  /**
+   * true (the default): the totals box (the rows, the amount in words, "prices include VAT") closes the table — every paper but one.
+   * false: no totals box on any real sheet — the job sheet has no money on it. The MEASURING copy keeps an EMPTY `<div data-bn-totals>`
+   * (no height): `measureBillingPaper` gives no measure at all without that element, so without it the paper could not be paginated, and
+   * the empty one makes the totals take no room. Part of what is measured, so a switch measures again.
+   */
+  totals?: boolean;
   note: string;
+  /**
+   * The job sheet's handwriting area, in place of the note block on the closing sheet: `label` in the accent colour over `lines` ruled lines
+   * (each a `<div class="bn-rule-line">`, 8.5 mm tall with a rule at its foot — real boxes with a border, because the owner prints with
+   * "Background graphics" off and a gradient would vanish; the job sheet is a paper the technician fills in BY HAND). The block carries
+   * `data-bn-note` on the measuring copy like the note, so the paginator keeps its room on the closing sheet. The `note` text is not drawn
+   * when this is given, and the block is drawn even with no `note`. `lines` is a whole number from 1 to 30. Absent (every other paper): the
+   * note block is what it always was. Part of what is measured.
+   */
+  ruledNote?: SheetPaperRuledNote;
   /** Something pinned above the signatures on the closing sheet only (not on the measuring copy). */
   closingBlock?: SheetPaperClosingBlock;
   /**
    * Two blocks — [the customer's (left), ours (right)], "ในนาม …" over the role / วันที่ lines — or three in ONE row (the quotation's:
    * ผู้สั่งซื้อสินค้า, ผู้เสนอราคา, ผู้อนุมัติ), each a sign box and — unless its `dateBox` is false — a date box, with the optional
    * picture and name of the block. The two-block foot also draws a block's `imageUrl` (on its sign line) and `dateText` (on its วันที่
-   * line) when given — the accounting papers give them to OURS (the owner, 2026-12-16), never to the customer's.
+   * line) when given — the accounting papers give them to OURS (the owner, 2026-12-16), never to the customer's. ONE block is the sole
+   * signer's (the job sheet's: the customer who received the service, who signs by hand), drawn flush right in the place our block has on the
+   * two-block foot — the very same markup — with its `party`, `role`, `imageUrl` and `dateText` as that block has them.
    */
   signatures: SheetPaperSignatures;
   voided: boolean;
@@ -386,7 +427,11 @@ interface PaperContext {
   /** How many units the paginator moves: the items', or the documents' table's rows. */
   unitCount: number;
   closingBlock: SheetPaperClosingBlock | undefined;
+  /** The totals box is drawn (every paper but the job sheet) — or not: the real sheets have none and the measuring copy an empty marker. */
+  totals: boolean;
   note: string;
+  /** The job sheet's handwriting area in place of the note block — or none. The measuring copy has the same. */
+  ruledNote: SheetPaperRuledNote | undefined;
   signatures: SheetPaperSignatures;
   voided: boolean;
   draft: boolean;
@@ -400,6 +445,31 @@ interface PaperContext {
   logoAbove: string | undefined;
   /** The click-to-jump regions, when the paper has any (the sheets only — see `SheetPaperJump`). */
   jump: SheetPaperJump | undefined;
+}
+
+/**
+ * Does the paper use a handwriting option — a `ruledNote`, a details row with `blank: true`, or a table with the `bn-job` class (a whole word of
+ * `table.className`)? Only then does it bring `SHEET_HANDWRITING_CSS` (a second `<style>`, right after the paper's own): every other paper's
+ * markup, its style text included, is exactly what it was.
+ */
+function usesHandwriting(ruledNote: SheetPaperRuledNote | undefined, rows: readonly SheetPaperRow[], rowsAfter: readonly SheetPaperRow[], table: SheetPaperTable | undefined): boolean {
+  return (
+    ruledNote !== undefined ||
+    rows.some((row) => row.blank === true) ||
+    rowsAfter.some((row) => row.blank === true) ||
+    (table !== undefined && table.className.split(/\s+/).includes("bn-job"))
+  );
+}
+
+/**
+ * How many ruled lines the job sheet's handwriting area draws (`ruledNote.lines`): a whole number from 1 to 30. A fraction is rounded to
+ * the nearest, a number past either end is held there, and anything that is no number at all (NaN) is one line — so a bad figure can never
+ * draw no area, or a page of rules.
+ */
+const RULED_LINES_MAX = 30;
+function ruledLineCount(lines: number): number {
+  const whole = Math.round(lines);
+  return Number.isNaN(whole) ? 1 : Math.min(RULED_LINES_MAX, Math.max(1, whole));
 }
 
 const near = (x: number, y: number) => Math.abs(x - y) < 0.01;
@@ -507,6 +577,13 @@ function piecesOf(page: PaperPage, tall: Record<number, TallRow> | undefined): R
  * clicked. It is drawn on the sheets only — never on the measuring copy — and it changes no size, so it is not part of what is
  * measured; without it nothing carries the attribute.
  *
+ * The job sheet (ใบบันทึกงานบริการ — a paper the technician fills in BY HAND) asks four more, which no other paper uses: `totals` false (no
+ * totals box — it has no money on it), `ruledNote` (the handwriting area in place of the note), `blank` on a details row (a line to write the
+ * technician's name on when the office leaves it empty) and a ONE-block signature foot (the sole signer's block — the customer who received
+ * the service, who signs by hand — flush right, where our block sits on the two-block foot). Each left out, the markup is byte for byte what
+ * it was; the three that need a rule of their own (`ruledNote`, `blank`, a `bn-job` table) bring it in a second `<style>`
+ * (`SHEET_HANDWRITING_CSS`), which a paper that uses none of them does not have.
+ *
  * The CSS classes (`billing-paper`, `bn-…`) and the `data-bn-…` markers are the
  * billing note's, kept for every paper that stands on this one; only the
  * data-testids take the `idPrefix` of the paper.
@@ -523,7 +600,9 @@ export default function SheetPaper({
   buyer,
   figures,
   table,
+  totals = true,
   note,
+  ruledNote,
   closingBlock,
   signatures,
   voided,
@@ -561,7 +640,9 @@ export default function SheetPaper({
     table,
     unitCount,
     closingBlock,
+    totals,
     note,
+    ruledNote,
     signatures,
     voided,
     draft,
@@ -617,8 +698,8 @@ export default function SheetPaper({
   // the same note does not measure again. (The figures come from the invoices and the rate, so they change
   // exactly when those do.)
   const dataKey = useMemo(
-    () => JSON.stringify([title, titleSize, copyWords, details, after, seller, buyer, figures, note, signatures, table, single, taxColumns, discountColumn, logoAbove]),
-    [title, titleSize, copyWords, details, after, seller, buyer, figures, note, signatures, table, single, taxColumns, discountColumn, logoAbove],
+    () => JSON.stringify([title, titleSize, copyWords, details, after, seller, buyer, figures, note, signatures, table, single, taxColumns, discountColumn, logoAbove, totals, ruledNote]),
+    [title, titleSize, copyWords, details, after, seller, buyer, figures, note, signatures, table, single, taxColumns, discountColumn, logoAbove, totals, ruledNote],
   );
   useLayoutEffect(() => {
     measureNow();
@@ -720,6 +801,8 @@ export default function SheetPaper({
     >
       {printable && <style>{PAPER_PRINT_CSS}</style>}
       <style>{BILLING_PAPER_CSS}</style>
+      {/* The job sheet's rules (ruled lines, a line to write on, the machine table's 17 mm rows) — only for a paper that uses one of them. */}
+      {usesHandwriting(ruledNote, details, after, table) && <style>{SHEET_HANDWRITING_CSS}</style>}
       <section data-testid={`${idPrefix}-copy-original`} className="bn-copy">
         {pages.map((page, i) => (
           <FitToWidth key={i} className="bn-fit" maxScale={BILLING_SCREEN_MAX_SCALE}>
@@ -767,7 +850,7 @@ function Sheet({
   /** The measuring copy: no test ids, no stamp, no signatures. */
   measuring?: boolean;
 }) {
-  const { idPrefix, accent, accentStyle, figures, units, table, closingBlock, note, signatures, voided, draft, single, taxColumns, discountColumn, jump } = ctx;
+  const { idPrefix, accent, accentStyle, figures, units, table, closingBlock, totals, note, ruledNote, signatures, voided, draft, single, taxColumns, discountColumn, jump } = ctx;
   const ids = !measuring;
   // The click-to-jump regions are drawn on the real sheets only; the measuring copy never carries one.
   const jumpTo = ids ? jump : undefined;
@@ -823,15 +906,33 @@ function Sheet({
               jump={jumpTo}
             />
           ))}
-        {page.totals && (
-          <Totals figures={figures} accentStyle={accentStyle} idPrefix={idPrefix} measuring={measuring} ids={ids} withTable={!!table} jump={jumpTo?.totals} />
-        )}
-        {page.closing && note && (
-          <div className="bn-note" data-jump={jumpTo?.note} {...mark("data-bn-note")}>
-            <p style={accentStyle}>หมายเหตุ</p>
-            <p className="whitespace-pre-line">{note}</p>
-          </div>
-        )}
+        {page.totals &&
+          (totals ? (
+            <Totals figures={figures} accentStyle={accentStyle} idPrefix={idPrefix} measuring={measuring} ids={ids} withTable={!!table} jump={jumpTo?.totals} />
+          ) : (
+            // No totals box (the job sheet's): nothing on a real sheet. The measuring copy keeps an EMPTY marker — `measureBillingPaper` gives no measure at all
+            // without `[data-bn-totals]` — which has no height, so the totals take no room.
+            measuring && <div data-bn-totals="" />
+          ))}
+        {page.closing &&
+          (ruledNote || note) &&
+          (ruledNote ? (
+            // The job sheet's handwriting area (the technician writes on it BY HAND): the label, then ruled lines — real boxes with a border, since a gradient
+            // would vanish with "Background graphics" off. The `note` text is not drawn. The measuring copy has it too (`data-bn-note`: the room it takes).
+            <div className="bn-note bn-note-ruled" data-jump={jumpTo?.note} {...mark("data-bn-note")}>
+              <p style={accentStyle}>{ruledNote.label}</p>
+              <div className="bn-rule-lines">
+                {Array.from({ length: ruledLineCount(ruledNote.lines) }, (_, i) => (
+                  <div key={i} className="bn-rule-line" />
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="bn-note" data-jump={jumpTo?.note} {...mark("data-bn-note")}>
+              <p style={accentStyle}>หมายเหตุ</p>
+              <p className="whitespace-pre-line">{note}</p>
+            </div>
+          ))}
       </div>
 
       {page.closing && closingBlock && !measuring && (
@@ -847,6 +948,11 @@ function Sheet({
             {signatures.map((signature, i) => (
               <SignatureBlock key={i} signature={signature} jump={jumpTo?.signatures?.[i]} />
             ))}
+          </div>
+        ) : signatures.length === 1 ? (
+          // ONE block: the sole signer's (the job sheet's — the customer who received the service, who signs by hand), drawn flush right in the place our block has on the two-block foot.
+          <div data-testid={`${idPrefix}-signatures`} className="bn-sign">
+            <Signature party={signatures[0].party} role={signatures[0].role} imageUrl={signatures[0].imageUrl} dateText={signatures[0].dateText} ours />
           </div>
         ) : (
           <div data-testid={`${idPrefix}-signatures`} className="bn-sign">
@@ -953,7 +1059,8 @@ function DetailRows({ rows, accentStyle, jump }: { rows: SheetPaperRow[]; accent
       {rows.map((row, i) => (
         <Fragment key={i}>
           <dt style={accentStyle} data-jump={jump?.[i]}>{row.label}</dt>
-          <dd data-jump={jump?.[i]}>{row.value}</dd>
+          {/* A blank value of a `blank` row is a line to write on (the job sheet's technician, written by hand); any other value prints as it is. */}
+          <dd data-jump={jump?.[i]}>{row.blank && row.value.trim() === "" ? <span className="bn-blank" aria-hidden="true" /> : row.value}</dd>
         </Fragment>
       ))}
     </>
@@ -1283,7 +1390,7 @@ function SignatureBlock({ signature, jump }: { signature: SheetPaperSignature; j
 /**
  * "ในนาม …" over a pair of lines — one to sign on for the role, one for the
  * date — as the sample has it. The customer's side is flush left, ours flush
- * right (`ours`).
+ * right (`ours` is that placement: the ONE-block foot's sole signer — the job sheet's customer — takes it too).
  *
  * The accounting papers may stand a signature PICTURE on the sign line and write a DATE on the วันที่ line (the owner, 2026-12-16): each
  * is a holder that is the box's first child, taken out of the flow (`position: absolute; bottom: 100%` — its bottom edge is the line) in
