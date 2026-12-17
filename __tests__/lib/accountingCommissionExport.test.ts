@@ -10,7 +10,7 @@
  */
 import { describe, it, expect } from "vitest";
 import { commissionMonthFilename, commissionMonthSheets } from "@/app/lib/accounting/commissionExport";
-import type { CommissionMonth, CommissionMonthRow, PoCosts } from "@/app/lib/accounting/commissionTypes";
+import { COMMISSION_STATUS_LABELS, type CommissionMonth, type CommissionMonthRow, type PoCosts } from "@/app/lib/accounting/commissionTypes";
 import { DEFAULT_COMMISSION_RULES } from "@/app/lib/accounting/commission";
 
 const baht = (n: number) => Math.round(n * 100);
@@ -77,6 +77,7 @@ const MONTH: CommissionMonth = {
     companySatang: baht(165_000),
     profitSatang: baht(330_000),
     unassigned: 1,
+    costMissing: 0,
   },
   invoicesWithoutPo: 2,
 };
@@ -171,6 +172,24 @@ describe("commissionMonthSheets", () => {
     });
     expect(rows).toHaveLength(6);
     expect(sheet("สรุปรายเดือน").moneyColumns).toEqual(["กำไร", "ฟอร์ด", "พี่ต่อ", "บริษัท", "ฟอร์ดที่จ่าย", "พี่ต่อที่จ่าย", "ส่วนต่างฟอร์ด", "ส่วนต่างพี่ต่อ"]);
+  });
+
+  // The owner, 2026-12-17: no commission of the month is paid until every PO of the month has its cost typed.
+  it("สรุปรายเดือน: the title says how many POs still lack a cost — only when some do", () => {
+    const withMissing = { ...MONTH, totals: { ...MONTH.totals, costMissing: 2 } };
+    const title = commissionMonthSheets(withMissing, null)[0].title as string[];
+    const line = "ยังกรอกต้นทุนไม่ครบ 2 ใบ — ยังจ่ายค่าคอมของเดือนนี้ไม่ได้จนกว่าจะกรอกครบ";
+    expect(title).toContain(line);
+    // It follows the "not chosen yet" line and comes before the invoices-without-a-PO line.
+    expect(title.indexOf(line)).toBe(title.findIndex((t) => t.startsWith("ยังไม่เลือกค่าคอมของใคร")) + 1);
+    expect(title.indexOf(line)).toBe(title.findIndex((t) => t.startsWith("ใบแจ้งหนี้ที่ไม่ได้ออกจาก PO")) - 1);
+    expect((sheets[0].title as string[]).some((t) => t.includes("ยังกรอกต้นทุนไม่ครบ"))).toBe(false);
+  });
+
+  it("a PO held back by the month's missing cost reads its label in the status cell", () => {
+    expect(COMMISSION_STATUS_LABELS["month-cost-missing"]).toBe("รอต้นทุน PO อื่นในเดือนนี้");
+    const held = { ...MONTH, rows: [{ ...MONTH.rows[1], commissionStatus: "month-cost-missing" as const }] };
+    expect(commissionMonthSheets(held, null)[0].rows[0]["สถานะ"]).toBe("รอต้นทุน PO อื่นในเดือนนี้");
   });
 
   it("a PO paid that could not be paid as it stands now says so in its status", () => {

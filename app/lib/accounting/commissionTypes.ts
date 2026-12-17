@@ -6,12 +6,18 @@ import type { CommissionPoResult, RateRules } from "./commission";
 import type { OrderStatus } from "./orderRules";
 import type { SellerProfile } from "./types";
 
-export type CommissionStatus = "unassigned" | "not-delivered" | "cost-missing" | "awaiting-payment" | "payable" | "paid";
+/**
+ * Where a PO stands. "month-cost-missing" (the owner, 2026-12-17) is a PO that would be "payable" but another PO of its
+ * month has no cost typed — the ladder counts the month's running profit, so nothing of the month is paid until every
+ * PO has its cost.
+ */
+export type CommissionStatus = "unassigned" | "not-delivered" | "cost-missing" | "awaiting-payment" | "payable" | "month-cost-missing" | "paid";
 
 /** Where a PO stands, as the owner reads it. */
 export const COMMISSION_STATUS_LABELS: Record<CommissionStatus, string> = {
   paid: "จ่ายแล้ว",
   payable: "จ่ายได้",
+  "month-cost-missing": "รอต้นทุน PO อื่นในเดือนนี้",
   "awaiting-payment": "รอลูกค้าจ่าย",
   "not-delivered": "ยังส่งของไม่ครบ",
   "cost-missing": "ยังไม่กรอกต้นทุน",
@@ -52,8 +58,11 @@ export interface CommissionMonthRow extends CommissionPoResult {
   /** Worked out now less what was paid — a change since (0 when not paid). */
   differenceFordSatang: number;
   differenceTorSatang: number;
-  /** Paid, but as it stands now it could not be (a refund, a cost taken away…) — why; else null. */
-  paidButNot: Exclude<CommissionStatus, "payable" | "paid"> | null;
+  /**
+   * Paid, but as it stands now it could not be (a refund, a cost taken away…) — why, by the PO's OWN status; else null.
+   * Another PO of the month lacking its cost is not a reason: a payout made earlier is never flagged for it.
+   */
+  paidButNot: Exclude<CommissionStatus, "payable" | "month-cost-missing" | "paid"> | null;
 }
 
 export interface PersonTotals {
@@ -77,6 +86,8 @@ export interface CommissionTotals {
   profitSatang: number;
   /** POs nobody chose yet. */
   unassigned: number;
+  /** POs of the month whose cost is not all typed — no commission of the month is paid until this is 0. */
+  costMissing: number;
 }
 
 export interface CommissionMonth {

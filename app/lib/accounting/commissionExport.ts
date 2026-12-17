@@ -49,6 +49,7 @@ function summarySheet(data: CommissionMonth, label: string): ExcelSheet {
     `บริษัท: ${formatSatang(totals.companySatang)} · กำไรที่นับ ${formatSatang(totals.profitSatang)}`,
   ];
   if (totals.unassigned > 0) title.push(`ยังไม่เลือกค่าคอมของใคร ${totals.unassigned} ใบ — ยังไม่นับ`);
+  if (totals.costMissing > 0) title.push(`ยังกรอกต้นทุนไม่ครบ ${totals.costMissing} ใบ — ยังจ่ายค่าคอมของเดือนนี้ไม่ได้จนกว่าจะกรอกครบ`);
   if (data.invoicesWithoutPo > 0) title.push(`ใบแจ้งหนี้ที่ไม่ได้ออกจาก PO ${data.invoicesWithoutPo} ใบ — ไม่นับค่าคอม (ค่าคอมอิงตาม PO)`);
 
   const sum = { profit: 0, ford: 0, tor: 0, company: 0, paidFord: 0, paidTor: 0, diffFord: 0, diffTor: 0 };

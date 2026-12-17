@@ -43,7 +43,14 @@ export type {
 // owner 2026-12-11): it sits in the PO's deal, counts in its profit at once, and
 // its cost starts at 0 and is typed later, so it is never "waiting for cost". The
 // ladder runs over the month with the month's rate set, unpaid POs too; a PO may
-// be PAID once it is chosen, delivered in full, paid in full and every cost is typed.
+// be PAID once it is chosen, delivered in full, paid in full and every cost is typed
+// — and (the owner 2026-12-17: "ต้องบันทึกต้นทุนให้ครบก่อนจ่ายค่าคอม") the cost of
+// EVERY PO of the month is typed, chosen or not, delivered in full or in part: the
+// ladder counts the month's running profit, so one PO with an unknown cost can
+// change the others' amounts. Until then a PO that would be payable reads
+// "month-cost-missing". A paid-out mark stays "paid", and its `paidButNot` keeps
+// to the PO's OWN status — an earlier payout is not flagged because another PO
+// of the month lacks cost now.
 //
 // Every joined column carries its table: companies has a salespersonId too.
 // The shapes are in commissionTypes.ts (the browser draws them too).
@@ -89,13 +96,21 @@ interface PoFacts {
   owedSatang: number;
 }
 
-/** Where it stands as it is now — leaving any paid-out mark aside. */
-function statusOf(f: PoFacts): Exclude<CommissionStatus, "paid"> {
+/** Where the PO itself stands as it is now — leaving any paid-out mark, and the rest of the month, aside. */
+function statusOf(f: PoFacts): Exclude<CommissionStatus, "paid" | "month-cost-missing"> {
   if (!f.kind) return "unassigned";
   if (!f.complete) return "not-delivered";
-  if (f.costMissing || f.saleCount === 0) return "cost-missing";
+  if (lacksCost(f)) return "cost-missing";
   if (!f.paidInFull) return "awaiting-payment";
   return "payable";
+}
+
+/**
+ * The PO's cost is not all typed: a delivered sale with something to charge has none, or it was delivered in full and
+ * no sale was recorded at all. Counted for every PO of the month — chosen or not, delivered in full or in part.
+ */
+function lacksCost(f: PoFacts): boolean {
+  return f.costMissing || (f.complete && f.saleCount === 0);
 }
 
 /** The month ("YYYY-MM") by PO date — null for anything that is not a month. */
@@ -113,7 +128,7 @@ export async function commissionMonth(month: string): Promise<CommissionMonth | 
     [range.from, range.to]
   );
   const invoicesWithoutPo = num(count?.n);
-  const totals: CommissionTotals = { ford: person(), tor: person(), companySatang: 0, profitSatang: 0, unassigned: 0 };
+  const totals: CommissionTotals = { ford: person(), tor: person(), companySatang: 0, profitSatang: 0, unassigned: 0, costMissing: 0 };
   if (poRows.length === 0) return { month, rateSet, rows: [], totals, invoicesWithoutPo };
 
   const ids = poRows.map((r) => String(r.id));
@@ -208,6 +223,11 @@ export async function commissionMonth(month: string): Promise<CommissionMonth | 
     });
   }
 
+  // How many POs of the month lack a cost — EVERY row of `facts`: chosen or not, delivered in full or only in part, paid
+  // out or not. While any does, no commission of the month is paid (a PO that would be payable waits, below).
+  const lacking = facts.filter(lacksCost).length;
+  totals.costMissing = lacking;
+
   const factOf = new Map(facts.map((f) => [f.id, f]));
   const results = monthCommission(
     facts.map((f) => ({ id: f.id, issueDate: f.issueDate, createdAt: f.createdAt, kind: f.kind, profitSatang: f.profitSatang })),
@@ -215,7 +235,9 @@ export async function commissionMonth(month: string): Promise<CommissionMonth | 
   );
   const out: CommissionMonthRow[] = results.map((r) => {
     const f = factOf.get(r.id)!;
-    const now = statusOf(f);
+    // The PO's own status — a payable one never lacks cost itself, so `lacking` counts the others.
+    const own = statusOf(f);
+    const shown = own === "payable" && lacking > 0 ? "month-cost-missing" : own;
     const payout = payoutOf.get(r.id) ?? null;
     return {
       ...r,
@@ -230,11 +252,12 @@ export async function commissionMonth(month: string): Promise<CommissionMonth | 
       costMissing: f.costMissing,
       paidInFull: f.paidInFull,
       owedSatang: f.owedSatang,
-      commissionStatus: payout ? "paid" : now,
+      commissionStatus: payout ? "paid" : shown,
       payout,
       differenceFordSatang: payout ? r.fordSatang - payout.fordSatang : 0,
       differenceTorSatang: payout ? r.torSatang - payout.torSatang : 0,
-      paidButNot: payout && now !== "payable" ? now : null,
+      // By the PO's own status: a payout made earlier is not flagged because another PO of the month lacks cost now.
+      paidButNot: payout && own !== "payable" ? own : null,
     };
   });
 

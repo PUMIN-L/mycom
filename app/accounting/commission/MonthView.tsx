@@ -24,9 +24,10 @@ import CostEditor from "./CostEditor";
 // for a PO nobody chose yet, and each PO's costs on a click (loaded once). A
 // PO that may be paid is marked paid here (its amounts locked), and a mark is
 // undone here with a reason; a change after the mark shows as a difference.
+// While any PO of the month lacks its cost a banner says so and none is payable.
 
-type Status = "unassigned" | "not-delivered" | "cost-missing" | "awaiting-payment" | "payable" | "paid";
-type NowStatus = Exclude<Status, "payable" | "paid">;
+type Status = "unassigned" | "not-delivered" | "cost-missing" | "awaiting-payment" | "payable" | "month-cost-missing" | "paid";
+type NowStatus = Exclude<Status, "payable" | "month-cost-missing" | "paid">;
 
 interface Payout {
   id: string;
@@ -64,7 +65,7 @@ interface MonthAnswer {
   month: string;
   rateSet: { id: string | null; effectiveMonth: string };
   rows: MonthRow[];
-  totals: { ford: PersonTotals; tor: PersonTotals; companySatang: number; profitSatang: number; unassigned: number };
+  totals: { ford: PersonTotals; tor: PersonTotals; companySatang: number; profitSatang: number; unassigned: number; costMissing: number };
   invoicesWithoutPo: number;
 }
 type CostsAnswer = PoCosts;
@@ -78,6 +79,7 @@ const isCosts = (v: unknown): v is CostsAnswer => !!v && typeof v === "object" &
 const TONES: Record<Status, string> = {
   paid: "border-sky-200 bg-sky-50 text-sky-800",
   payable: "border-green-200 bg-green-50 text-green-800",
+  "month-cost-missing": "border-orange-200 bg-orange-50 text-orange-800",
   "awaiting-payment": "border-amber-200 bg-amber-50 text-amber-800",
   "not-delivered": "border-gray-200 bg-gray-50 text-gray-700",
   "cost-missing": "border-amber-200 bg-amber-50 text-amber-800",
@@ -378,11 +380,16 @@ function MonthBody({
       </div>
 
       <p className="text-xs text-gray-500">
-        คิดตามตารางอัตรา {effectiveMonthLabel(data.rateSet.effectiveMonth)} · ขั้นบันไดนับกำไรสะสมของเดือนตามวันที่ PO รวม PO ที่ลูกค้ายังไม่จ่าย · จ่ายค่าคอมได้เมื่อส่งของครบ ลูกค้าจ่ายครบ และกรอกต้นทุนแล้ว
+        คิดตามตารางอัตรา {effectiveMonthLabel(data.rateSet.effectiveMonth)} · ขั้นบันไดนับกำไรสะสมของเดือนตามวันที่ PO รวม PO ที่ลูกค้ายังไม่จ่าย · จ่ายค่าคอมได้เมื่อส่งของครบ ลูกค้าจ่ายครบ และกรอกต้นทุนครบทุก PO ในเดือน
       </p>
       {totals.unassigned > 0 && (
         <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">
           มี PO ที่ยังไม่เลือกค่าคอมของใคร {totals.unassigned} ใบ — เลือกได้ในตารางด้านล่าง ยังไม่นับจนกว่าจะเลือก
+        </p>
+      )}
+      {totals.costMissing > 0 && (
+        <p data-testid="banner-cost-missing" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-800">
+          {`มี PO ในเดือนนี้ที่ยังกรอกต้นทุนไม่ครบ ${totals.costMissing} ใบ — จ่ายค่าคอมของเดือนนี้ได้เมื่อกรอกต้นทุนครบทุกใบ (กดดูต้นทุนในตารางด้านล่าง)`}
         </p>
       )}
       {data.invoicesWithoutPo > 0 && (

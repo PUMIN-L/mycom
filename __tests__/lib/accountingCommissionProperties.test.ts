@@ -219,7 +219,7 @@ describe("the Excel's รวม rows equal the month's sums", () => {
         month: "2026-11",
         rateSet: { id: null, effectiveMonth: "0000-00", rules: DEFAULT_COMMISSION_RULES },
         rows,
-        totals: { ford: person, tor: person, companySatang: 0, profitSatang: 0, unassigned: 0 },
+        totals: { ford: person, tor: person, companySatang: 0, profitSatang: 0, unassigned: 0, costMissing: 0 },
         invoicesWithoutPo: 0,
       };
       const [summary, ladder] = commissionMonthSheets(month, null);

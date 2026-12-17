@@ -10,11 +10,13 @@ import { commissionMonth, type CommissionStatus } from "./commissionData";
 
 // Marking a PO's commission paid (ARCHITECTURE.md §8h), schema v60.
 //
-// Only a PO that may be paid (chosen, delivered in full, paid in full, every
-// cost typed) and only once. The amounts as worked out now are LOCKED in the
-// mark: a later change (a back-dated PO, a cost fixed, a credit note) shows as
-// a difference on the screen and never rewrites what was paid. Undone with a
-// reason, never deleted.
+// Only a PO that may be paid (chosen, delivered in full, paid in full, and
+// every PO of its month has its cost typed — the ladder counts the month's
+// running profit, so one PO with an unknown cost can change the others'
+// amounts; the owner, 2026-12-17) and only once. The amounts as worked out now
+// are LOCKED in the mark: a later change (a back-dated PO, a cost fixed, a
+// credit note) shows as a difference on the screen and never rewrites what
+// was paid. Undone with a reason, never deleted.
 //
 // Locks: the PO only — never an invoice (the module's order is invoice → PO,
 // so this cannot deadlock an issue) — then the PO's marks with a LOCKING read
@@ -31,6 +33,7 @@ const NOT_PAYABLE: Record<Exclude<CommissionStatus, "payable" | "paid">, string>
   "not-delivered": "PO นี้ยังส่งของไม่ครบ",
   "cost-missing": "ยังกรอกต้นทุนของ PO นี้ไม่ครบ",
   "awaiting-payment": "ลูกค้ายังจ่ายเงิน PO นี้ไม่ครบ",
+  "month-cost-missing": "ยังกรอกต้นทุนของ PO อื่นในเดือนนี้ไม่ครบ — กรอกให้ครบทั้งเดือนก่อนจ่ายค่าคอม",
 };
 const ALREADY_PAID = "บันทึกจ่ายค่าคอมของ PO นี้ไปแล้ว";
 

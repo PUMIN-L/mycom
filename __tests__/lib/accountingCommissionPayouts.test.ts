@@ -2,7 +2,7 @@
 /**
  * Marking a PO's commission paid (lib/accounting/commissionPayouts.ts):
  *  • only a PO that may be paid — chosen, delivered in full, paid in full, every
- *    cost typed — and only once: the PO is locked, and "no live mark yet" is a
+ *    cost of the PO AND of the month typed — and only once: the PO is locked, and "no live mark yet" is a
  *    LOCKING read (TiDB's plain SELECT reads the transaction's start snapshot);
  *  • the amounts as worked out now are LOCKED in the mark; a later change shows
  *    as a difference, never rewrites it;
@@ -120,6 +120,8 @@ describe("recordPayout", () => {
       ["not-delivered", "PO นี้ยังส่งของไม่ครบ"],
       ["cost-missing", "ยังกรอกต้นทุนของ PO นี้ไม่ครบ"],
       ["awaiting-payment", "ลูกค้ายังจ่ายเงิน PO นี้ไม่ครบ"],
+      // The owner, 2026-12-17: every PO of the month must have its cost typed before any commission of the month is paid.
+      ["month-cost-missing", "ยังกรอกต้นทุนของ PO อื่นในเดือนนี้ไม่ครบ — กรอกให้ครบทั้งเดือนก่อนจ่ายค่าคอม"],
     ];
     for (const [status, message] of cases) {
       month({ commissionStatus: status });

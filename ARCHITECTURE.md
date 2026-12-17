@@ -4381,12 +4381,25 @@ once the customer has paid the whole PO.
   minus sign kept). The month's set (`rateSetForMonth`) and `monthCommission`
   give each its place and shares; its status, in this order: ยังไม่เลือก
   (`unassigned`) → ยังส่งของไม่ครบ → ยังไม่กรอกต้นทุน → รอลูกค้าจ่าย (every
-  issued invoice owes 0 by `owedSatang`) → จ่ายได้. Totals per person split into
-  payable now and waiting; invoices of the month not from a PO are counted
-  and said (no commission).
+  issued invoice owes 0 by `owedSatang`) → จ่ายได้. **A PO that would be จ่ายได้
+  shows "รอต้นทุน PO อื่นในเดือนนี้" (`month-cost-missing`) while any PO of the
+  month lacks its cost** (the owner, 2026-12-17: "ต้องบันทึกต้นทุนให้ครบก่อนจ่าย
+  ค่าคอม" — the ladder counts the month's running profit, so one unknown cost can
+  change the others' amounts). `lacksCost` counts EVERY PO of the month — chosen
+  or not, delivered in full or only in part, paid out or not: a delivered sale
+  with something to charge and no cost (`costMissing`), or a PO delivered in
+  full with no sale at all — as `totals.costMissing`. A held-back PO's amounts go
+  to waiting, `recordPayout` refuses it the same way (409), and a paid-out mark
+  is NOT flagged by it (`paidButNot` keeps to the PO's OWN status, so an earlier
+  payout is not marked because another PO lacks its cost now). Credit notes
+  change nothing (a negative sale already lowers the profit). Totals per person
+  split into payable now and waiting; invoices of the month not from a PO are
+  counted and said (no commission).
 - **The month's screen** — sub-tab "สรุปรายเดือน", the page's first
   ([`MonthView.tsx`](./app/accounting/commission/MonthView.tsx)): a month
-  picker (by PO date), cards per person, the rows in the ladder's order with a
+  picker (by PO date), cards per person, a banner (`banner-cost-missing`) while
+  any PO of the month lacks its cost (`totals.costMissing`; no pay button on any
+  PO of the month until it is 0), the rows in the ladder's order with a
   link to each PO, a chooser in the row of a PO nobody chose yet, and each
   PO's costs on a click — `GET /api/accounting/commission/orders/[id]/costs`
   (`commissionCosts`), loaded the first time only: by delivery, each product's

@@ -7,7 +7,11 @@
  *  • each PO's profit = its sales (every delivery, credit notes negative) less
  *    the costs typed on them — except "ค่าคอมมิชชั่น" rows; a sale with no cost
  *    typed is not known yet;
- *  • payable = chosen + delivered in full + paid in full + every cost typed;
+ *  • payable = chosen + delivered in full + paid in full + every cost typed —
+ *    and EVERY PO of the month has its cost typed (the owner, 2026-12-17: the
+ *    ladder counts the month's running profit, so one PO with an unknown cost
+ *    can change the others' amounts): until then a PO that would be payable
+ *    reads "month-cost-missing" (a paid-out mark stays "paid");
  *  • the ladder over the month (unpaid POs too), with the month's rate set.
  * The figures are the owner's worked example: A 80,000 / B 150,000 (unpaid) /
  * C 400,000, plus a ลูกค้าพี่ต่อ deal, one nobody chose, and the rest.
@@ -70,19 +74,28 @@ const route = (handlers: Handler[]) => async (sql: string, params: unknown[] = [
   return [[], []];
 };
 
-beforeEach(() => {
-  vi.clearAllMocks();
-  calls = [];
+/** The main month, any part of it swapped — the sales, the lines, the POs, the invoices, the live paid-out marks. */
+const install = (m: { pos?: unknown[]; lines?: unknown[]; invoices?: unknown[]; sales?: unknown[]; payouts?: unknown[] } = {}) =>
   vi.mocked(query).mockImplementation(
     route([
       [/FROM acc_commission_rates/, () => []],
-      [/FROM acc_documents WHERE docType = 'SO' AND issueDate >= \?/, () => PO_ROWS],
-      [/FROM acc_document_lines/, () => LINES],
-      [/docType = 'INV' AND status = 'issued' AND salesOrderId IN/, () => INVOICES],
-      [/FROM sales_records sr/, () => SALES],
+      [/FROM acc_documents WHERE docType = 'SO' AND issueDate >= \?/, () => m.pos ?? PO_ROWS],
+      [/FROM acc_document_lines/, () => m.lines ?? LINES],
+      [/docType = 'INV' AND status = 'issued' AND salesOrderId IN/, () => m.invoices ?? INVOICES],
+      [/FROM sales_records sr/, () => m.sales ?? SALES],
       [/salesOrderId IS NULL/, () => [{ n: 2 }]],
+      [/FROM acc_commission_payouts WHERE salesOrderId IN .* AND voidedAt IS NULL/, () => m.payouts ?? []],
     ]) as never
   );
+/** G's cost typed (฿30,000 of its ฿50,000): every PO of the month has its cost. */
+const TYPED_SALES = SALES.map((s) => (s.id === "g1" ? { ...s, costAmount: "30000.00" } : s));
+/** G's cost typed as the whole sale: no profit, so the ladder and every figure stay as in the main month — but nothing lacks cost. */
+const TYPED_NO_PROFIT_SALES = SALES.map((s) => (s.id === "g1" ? { ...s, costAmount: "50000.00" } : s));
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  calls = [];
+  install();
 });
 
 describe("commissionMonth", () => {
@@ -106,23 +119,28 @@ describe("commissionMonth", () => {
     // V was cancelled before anything went: not part of the month.
     expect([...r.keys()]).toEqual(["A", "T", "N", "B", "C", "G", "H", "W"]);
 
-    expect(r.get("A")).toMatchObject({ profitSatang: baht(80_000), fordSatang: baht(21_600), torSatang: baht(18_400), companySatang: baht(40_000), commissionStatus: "payable" });
+    // G has no cost typed, so no PO of the month that would be payable may be paid yet:
+    // A, T, C and W read "month-cost-missing" (their amounts are as they were).
+    expect(r.get("A")).toMatchObject({ profitSatang: baht(80_000), fordSatang: baht(21_600), torSatang: baht(18_400), companySatang: baht(40_000), commissionStatus: "month-cost-missing" });
     expect(r.get("B")).toMatchObject({ profitSatang: baht(150_000), ladderFromSatang: baht(80_000), ladderToSatang: baht(230_000), fordSatang: baht(47_000), commissionStatus: "awaiting-payment" });
     // C's commission row (฿10,000) is not deducted: 1,000,000 − 600,000.
-    expect(r.get("C")).toMatchObject({ salesSatang: baht(1_000_000), costSatang: baht(600_000), profitSatang: baht(400_000), fordSatang: baht(138_500), torSatang: baht(61_500), commissionStatus: "payable" });
+    expect(r.get("C")).toMatchObject({ salesSatang: baht(1_000_000), costSatang: baht(600_000), profitSatang: baht(400_000), fordSatang: baht(138_500), torSatang: baht(61_500), commissionStatus: "month-cost-missing" });
     // A credit note lowers the profit: 110,000 − 5,000 − 5,000.
-    expect(r.get("T")).toMatchObject({ kind: "tor", profitSatang: baht(100_000), fordSatang: baht(15_000), torSatang: baht(35_000), commissionStatus: "payable" });
+    expect(r.get("T")).toMatchObject({ kind: "tor", profitSatang: baht(100_000), fordSatang: baht(15_000), torSatang: baht(35_000), commissionStatus: "month-cost-missing" });
     expect(r.get("N")).toMatchObject({ kind: null, fordSatang: 0, torSatang: 0, commissionStatus: "unassigned" });
+    // The PO that lacks the cost keeps its own status.
     expect(r.get("G")).toMatchObject({ costMissing: true, profitSatang: null, fordSatang: 0, commissionStatus: "cost-missing" });
     expect(r.get("H")).toMatchObject({ profitSatang: null, fordSatang: 0, commissionStatus: "not-delivered" });
     // Cancelled after one went: it counts for what it delivered.
-    expect(r.get("W")).toMatchObject({ profitSatang: baht(10_000), ladderFromSatang: baht(630_000), fordSatang: baht(3_700), torSatang: baht(1_300), commissionStatus: "payable" });
+    expect(r.get("W")).toMatchObject({ profitSatang: baht(10_000), ladderFromSatang: baht(630_000), fordSatang: baht(3_700), torSatang: baht(1_300), commissionStatus: "month-cost-missing" });
   });
 
   it("the month's totals for ฟอร์ด and พี่ต่อ — payable now and waiting — the company's, and what is not counted", async () => {
     const m = (await commissionMonth("2026-11"))!;
-    expect(m.totals.ford).toEqual({ totalSatang: baht(225_800), paidSatang: 0, payableSatang: baht(178_800), waitingSatang: baht(47_000), differenceSatang: 0 });
-    expect(m.totals.tor).toEqual({ totalSatang: baht(144_200), paidSatang: 0, payableSatang: baht(116_200), waitingSatang: baht(28_000), differenceSatang: 0 });
+    // G's cost is not typed: nothing of the month is payable yet — the whole total waits.
+    expect(m.totals.ford).toEqual({ totalSatang: baht(225_800), paidSatang: 0, payableSatang: 0, waitingSatang: baht(225_800), differenceSatang: 0 });
+    expect(m.totals.tor).toEqual({ totalSatang: baht(144_200), paidSatang: 0, payableSatang: 0, waitingSatang: baht(144_200), differenceSatang: 0 });
+    expect(m.totals.costMissing).toBe(1);
     expect(m.totals.companySatang).toBe(baht(370_000));
     expect(m.totals.profitSatang).toBe(baht(740_000));
     expect(m.totals.unassigned).toBe(1);
@@ -135,6 +153,118 @@ describe("commissionMonth", () => {
     const m = (await commissionMonth("2026-10"))!;
     expect(m.rows).toEqual([]);
     expect(calls.some((c) => /FROM sales_records/.test(c.sql))).toBe(false);
+    // No PO, no PO lacks a cost.
+    expect(m.totals.costMissing).toBe(0);
+  });
+});
+
+// The owner, 2026-12-17: "ต้องบันทึกต้นทุนให้ครบก่อนจ่ายค่าคอม". The ladder counts the month's running profit, so one PO with
+// an unknown cost can change the others' amounts: no commission of the month is paid until EVERY PO of the month has its
+// cost typed — chosen or not, delivered in full or in part, paid out or not. A PO that would be payable reads
+// "month-cost-missing" meanwhile; every other status is as it was.
+describe("commissionMonth — every cost of the month typed before any commission is paid", () => {
+  const rowsOf = async () => {
+    const m = (await commissionMonth("2026-11"))!;
+    return { m, r: new Map(m.rows.map((x) => [x.id, x])) };
+  };
+
+  it("with G's cost typed too, nothing lacks cost: A, T, C, W and G are payable again", async () => {
+    install({ sales: TYPED_SALES });
+    const { m, r } = await rowsOf();
+    expect(m.totals.costMissing).toBe(0);
+    for (const id of ["A", "T", "C", "G", "W"]) expect(r.get(id)!.commissionStatus, id).toBe("payable");
+    // The rest are as they were — H (nothing delivered, no sale) and V (cancelled before anything went) lack nothing.
+    expect(r.get("B")!.commissionStatus).toBe("awaiting-payment");
+    expect(r.get("N")!.commissionStatus).toBe("unassigned");
+    expect(r.get("H")!.commissionStatus).toBe("not-delivered");
+    // G now takes ฿20,000 of the ladder (630,000 – 650,000 at 37% / 13%) and W follows it.
+    expect(r.get("G")).toMatchObject({ profitSatang: baht(20_000), ladderFromSatang: baht(630_000), ladderToSatang: baht(650_000), fordSatang: baht(7_400), torSatang: baht(2_600) });
+    expect(m.totals.ford).toEqual({ totalSatang: baht(233_200), paidSatang: 0, payableSatang: baht(186_200), waitingSatang: baht(47_000), differenceSatang: 0 });
+    expect(m.totals.tor).toEqual({ totalSatang: baht(146_800), paidSatang: 0, payableSatang: baht(118_800), waitingSatang: baht(28_000), differenceSatang: 0 });
+  });
+
+  it("a PO delivered only in part whose delivered sale has no cost still blocks the others — its own status stays not-delivered", async () => {
+    install({
+      sales: [...TYPED_SALES, sale("h1", "H", "20000.00", "0.00")],
+      lines: LINES.map((l) => (l.documentId === "H" ? line("H", 2, 1) : l)),
+    });
+    const { m, r } = await rowsOf();
+    expect(r.get("H")).toMatchObject({ orderStatus: "partial", costMissing: true, profitSatang: null, commissionStatus: "not-delivered" });
+    expect(m.totals.costMissing).toBe(1);
+    for (const id of ["A", "T", "C", "G", "W"]) expect(r.get(id)!.commissionStatus, id).toBe("month-cost-missing");
+    expect(m.totals.ford.payableSatang).toBe(0);
+    expect(m.totals.tor.payableSatang).toBe(0);
+  });
+
+  it("a PO nobody chose whose sale has no cost blocks the others — it stays 'unassigned'", async () => {
+    install({ sales: TYPED_SALES.map((s) => (s.id === "n1" ? { ...s, costAmount: "0.00" } : s)) });
+    const { m, r } = await rowsOf();
+    expect(r.get("N")).toMatchObject({ kind: null, costMissing: true, commissionStatus: "unassigned" });
+    expect(m.totals.unassigned).toBe(1);
+    expect(m.totals.costMissing).toBe(1);
+    for (const id of ["A", "T", "C", "G", "W"]) expect(r.get(id)!.commissionStatus, id).toBe("month-cost-missing");
+  });
+
+  it("a PO delivered in full with no sale at all counts as lacking cost", async () => {
+    // G delivered everything, but no sale was ever recorded for it.
+    install({ sales: TYPED_SALES.filter((s) => s.dealId !== "G") });
+    const { m, r } = await rowsOf();
+    expect(r.get("G")).toMatchObject({ orderStatus: "complete", costMissing: false, profitSatang: null, commissionStatus: "cost-missing" });
+    expect(m.totals.costMissing).toBe(1);
+    for (const id of ["A", "T", "C", "W"]) expect(r.get(id)!.commissionStatus, id).toBe("month-cost-missing");
+  });
+
+  it("a PO that delivered nothing and has no sale lacks nothing — it is simply not delivered yet", async () => {
+    install({ sales: TYPED_SALES });
+    const { m, r } = await rowsOf();
+    expect(r.get("H")).toMatchObject({ orderStatus: "open", commissionStatus: "not-delivered" });
+    expect(m.totals.costMissing).toBe(0);
+  });
+
+  it("the count is of POs, however many of their sales lack a cost", async () => {
+    install({ sales: [...TYPED_SALES.filter((s) => s.dealId !== "G"), sale("g1", "G", "50000.00", "0.00"), sale("g2", "G", "10000.00", "0.00"), sale("n1x", "N", "1000.00", "0.00")] });
+    const { m } = await rowsOf();
+    expect(m.totals.costMissing).toBe(2);
+  });
+
+  it("a PO already paid out stays paid — not flagged — in a month where another PO lacks cost; the others wait", async () => {
+    // A was paid 21,000 / 19,000 before G's cost went missing (or was never typed).
+    install({
+      payouts: [{ id: "pay-A", salesOrderId: "A", kind: "ford", profitSatang: baht(80_000), fordSatang: baht(21_000), torSatang: baht(19_000), companySatang: baht(40_000), paidDate: "2026-11-24", createdBy: "admin" }],
+    });
+    const { m, r } = await rowsOf();
+    expect(r.get("A")).toMatchObject({ commissionStatus: "paid", paidButNot: null });
+    expect([r.get("A")!.differenceFordSatang, r.get("A")!.differenceTorSatang]).toEqual([baht(600), baht(-600)]);
+    // The unpaid ones wait for G's cost.
+    expect(r.get("C")!.commissionStatus).toBe("month-cost-missing");
+    expect(m.totals.costMissing).toBe(1);
+    expect(m.totals.ford).toEqual({ totalSatang: baht(225_800), paidSatang: baht(21_000), payableSatang: 0, waitingSatang: baht(204_200), differenceSatang: baht(600) });
+    expect(m.totals.tor).toEqual({ totalSatang: baht(144_200), paidSatang: baht(19_000), payableSatang: 0, waitingSatang: baht(125_800), differenceSatang: baht(-600) });
+  });
+
+  it("a paid PO that could not be paid on its own still reports its OWN reason — not the month's missing cost", async () => {
+    // B's customer has not paid in full; its mark stands while G lacks cost.
+    install({
+      payouts: [{ id: "pay-B", salesOrderId: "B", kind: "ford", profitSatang: baht(150_000), fordSatang: baht(47_000), torSatang: baht(28_000), companySatang: baht(75_000), paidDate: "2026-11-24", createdBy: "admin" }],
+    });
+    const { r } = await rowsOf();
+    expect(r.get("B")).toMatchObject({ commissionStatus: "paid", paidButNot: "awaiting-payment" });
+  });
+
+  it("a PO's own status comes first: only one that would be payable is held back", async () => {
+    // Main month, G lacking: B waits for its customer, N is not chosen, H is not delivered, G lacks its own cost.
+    const { r } = await rowsOf();
+    expect(r.get("B")!.commissionStatus).toBe("awaiting-payment");
+    expect(r.get("N")!.commissionStatus).toBe("unassigned");
+    expect(r.get("H")!.commissionStatus).toBe("not-delivered");
+    expect(r.get("G")!.commissionStatus).toBe("cost-missing");
+  });
+
+  it("a month with no POs has nothing lacking", async () => {
+    install({ pos: [] });
+    const m = (await commissionMonth("2026-11"))!;
+    expect(m.rows).toEqual([]);
+    expect(m.totals.costMissing).toBe(0);
   });
 });
 
@@ -150,18 +280,9 @@ describe("commissionMonth — POs whose commission was marked paid", () => {
     paidDate: "2026-11-24",
     createdBy: "admin",
   });
-  const withPayouts = (rows: unknown[]) =>
-    vi.mocked(query).mockImplementation(
-      route([
-        [/FROM acc_commission_rates/, () => []],
-        [/FROM acc_documents WHERE docType = 'SO' AND issueDate >= \?/, () => PO_ROWS],
-        [/FROM acc_document_lines/, () => LINES],
-        [/docType = 'INV' AND status = 'issued' AND salesOrderId IN/, () => INVOICES],
-        [/FROM sales_records sr/, () => SALES],
-        [/salesOrderId IS NULL/, () => [{ n: 2 }]],
-        [/FROM acc_commission_payouts WHERE salesOrderId IN .* AND voidedAt IS NULL/, () => rows],
-      ]) as never
-    );
+  // Every cost of the month is typed here (G's as its whole sale, so it adds no profit and every figure is as in the main
+  // month) — what these tests are about is the paid / payable split, not the month's missing cost (that is tested above).
+  const withPayouts = (rows: unknown[]) => install({ sales: TYPED_NO_PROFIT_SALES, payouts: rows });
 
   it("paid: what was locked, when, and the difference since — the totals split paid from payable", async () => {
     // A was paid 21,000 / 19,000; as it stands now it comes to 21,600 / 18,400.

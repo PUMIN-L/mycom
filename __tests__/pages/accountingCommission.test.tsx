@@ -3,7 +3,8 @@
  * The tab "สรุปรายเดือน" (the default):
  *  • the month's POs (by PO date) in the ladder's order — whose, profit, place
  *    on the ladder, ฟอร์ด / พี่ต่อ / บริษัท, and where each stands;
- *  • the month's totals per person — payable now and waiting;
+ *  • the month's totals per person — payable now and waiting; a banner while
+ *    any PO of the month lacks its cost (none is payable until all are typed);
  *  • a PO nobody chose yet can be chosen right there;
  *  • each PO's costs open and close, loaded once;
  *  • the month as an Excel workbook (with every PO's costs).
@@ -97,6 +98,8 @@ const MONTH = {
     companySatang: 36_500_000,
     profitSatang: 73_000_000,
     unassigned: 1,
+    // The page draws what the server says; a month with POs lacking a cost has its own tests ("the month's missing costs").
+    costMissing: 0,
   },
   invoicesWithoutPo: 2,
 };
@@ -430,6 +433,50 @@ describe("the month (the tab that opens)", () => {
     for (const id of ["B", "N", "G", "H", "P"]) {
       expect(within(poRow(id)).queryByRole("button", { name: "จ่ายค่าคอมแล้ว" })).not.toBeInTheDocument();
     }
+  });
+
+  // The owner, 2026-12-17: no commission of the month is paid until every PO of the month has its cost typed.
+  describe("the month's missing costs", () => {
+    /** The month as the server answers while two POs lack a cost: C, which would be payable, is held back. */
+    const heldBack = () => {
+      override = (path, init) =>
+        path === "/api/accounting/commission" && (init?.method ?? "GET") === "GET"
+          ? json({
+              ...MONTH,
+              totals: { ...MONTH.totals, costMissing: 2 },
+              rows: MONTH.rows.map((r) => ("commissionStatus" in r && r.commissionStatus === "payable" ? { ...r, commissionStatus: "month-cost-missing" } : r)),
+            })
+          : undefined;
+    };
+
+    it("a banner says how many POs still lack a cost, and what it holds back", async () => {
+      heldBack();
+      await monthLoaded();
+      const banner = screen.getByTestId("banner-cost-missing");
+      expect(banner).toHaveTextContent("มี PO ในเดือนนี้ที่ยังกรอกต้นทุนไม่ครบ 2 ใบ — จ่ายค่าคอมของเดือนนี้ได้เมื่อกรอกต้นทุนครบทุกใบ (กดดูต้นทุนในตารางด้านล่าง)");
+    });
+
+    it("no banner when every cost of the month is typed", async () => {
+      await monthLoaded();
+      expect(screen.queryByTestId("banner-cost-missing")).not.toBeInTheDocument();
+    });
+
+    it("a PO held back reads its own label and has no pay button; a paid one keeps its mark and its undo", async () => {
+      heldBack();
+      await monthLoaded();
+      for (const id of ["A", "T", "C"]) {
+        expect(poRow(id)).toHaveTextContent("รอต้นทุน PO อื่นในเดือนนี้");
+        expect(within(poRow(id)).queryByRole("button", { name: "จ่ายค่าคอมแล้ว" })).not.toBeInTheDocument();
+      }
+      expect(poRow("P")).toHaveTextContent("จ่ายแล้ว 24 Nov 2026");
+      expect(poRow("P")).not.toHaveTextContent("รอต้นทุน PO อื่นในเดือนนี้");
+      expect(within(poRow("P")).getByRole("button", { name: "ยกเลิกการบันทึกจ่าย" })).toBeInTheDocument();
+    });
+
+    it("the small explanation asks for every PO's cost of the month", async () => {
+      await monthLoaded();
+      expect(screen.getByText(/จ่ายค่าคอมได้เมื่อส่งของครบ ลูกค้าจ่ายครบ และกรอกต้นทุนครบทุก PO ในเดือน/)).toBeInTheDocument();
+    });
   });
 
   it("a paid PO says when and the difference since; the mark is undone only with a reason", async () => {
