@@ -67,7 +67,8 @@ vi.mock('@/app/quotation/paperPdf', () => ({
 
 const COMPANY = { id: 'co-1', name: 'บจก. ตัวอย่าง' };
 const OTHER_COMPANY = { id: 'co-2', name: 'บจก. อื่น' };
-const CONTACT = { id: 'cust-1', companyId: 'co-1', name: 'คุณสมชาย' };
+/** WITH a phone since step S.1: the main contact with no phone is a warning, and a save would ask about it ("ยังขาดข้อมูลบางอย่าง"), which is not what the save tests here are about. */
+const CONTACT = { id: 'cust-1', companyId: 'co-1', name: 'คุณสมชาย', phone: '081-111-2222' };
 const OTHER_CONTACT = { id: 'cust-2', companyId: 'co-2', name: 'คุณสมหญิง' };
 /** Two more contacts of the first company, for the คุณ tests (2026-12-16): one typed with no title, one with a title of its own. */
 const PLAIN_CONTACT = { id: 'cust-3', companyId: 'co-1', name: 'พาคุเยน ชังกุ', phone: '081-234-5678' };
@@ -454,7 +455,7 @@ describe('the printed sheet', () => {
     await waitFor(() => expect(detailValue('เลขที่').textContent).toBe('120926-22'));
     expect(detailValue('วันที่เข้าบริการ').textContent).toBe('12/09/2026');
     await waitFor(() => expect(screen.getByTestId('job-buyer-name').textContent).toBe('บจก. ตัวอย่าง'));
-    await waitFor(() => expect(contactLines()).toEqual(['ผู้ติดต่อ คุณสมชาย']));
+    await waitFor(() => expect(contactLines()).toEqual(['ผู้ติดต่อ คุณสมชาย โทร. 081-111-2222']));
     expect(machineRows()).toEqual([['1', 'เครื่องชั่ง XYZ', 'SN-001', '']]);
   });
 
@@ -754,14 +755,19 @@ describe('พิมพ์', () => {
     expect(printSpy).not.toHaveBeenCalled();
   });
 
-  it('a validation problem (no machine picked) is told and prints nothing — as for the download', async () => {
+  it('a blocker (no company, no machine…) is told by a pop-up (it was a toast) and prints nothing — as for the download', async () => {
     render(<ServiceJobPage />);
     await screen.findByText('เครื่องในใบงานนี้');
 
     fireEvent.click(printButton());
-    expect(await screen.findByText(literal('กรุณาเลือกบริษัทลูกค้า'))).toBeInTheDocument();
+    const dialog = await screen.findByRole('alertdialog', { name: 'กรอกข้อมูลให้ครบก่อน' });
+    expect(within(dialog).getByText('ยังไม่ได้เลือกบริษัทลูกค้า')).toBeInTheDocument();
+    expect(within(dialog).getByText('ยังไม่ได้เลือกเครื่อง')).toBeInTheDocument();
+    // The old toast's words are gone.
+    expect(screen.queryByText(literal('กรุณาเลือกบริษัทลูกค้า'))).toBeNull();
     await settle();
     expect(events).toEqual([]);
+    expect(printSpy).not.toHaveBeenCalled();
   });
 });
 
@@ -902,7 +908,7 @@ describe('คุณ before the contacts on the sheet', () => {
     pick('เลือกผู้ติดต่อ...', 'คุณสมชาย');
     pick('เลือกผู้ติดต่อเพิ่ม...', 'นายวิชัย');
 
-    expect(contactLines()).toEqual(['ผู้ติดต่อ คุณสมชาย', 'ผู้ติดต่อ นายวิชัย']);
+    expect(contactLines()).toEqual(['ผู้ติดต่อ คุณสมชาย โทร. 081-111-2222', 'ผู้ติดต่อ นายวิชัย']);
     expect(customerBlock()).not.toContain('คุณคุณ');
     expect(customerBlock()).not.toContain('คุณนาย');
   });
@@ -916,7 +922,7 @@ describe('คุณ before the contacts on the sheet', () => {
     pick('เลือกผู้ติดต่อเพิ่ม...', 'พาคุเยน ชังกุ');
 
     expect(contactLines()).toEqual([
-      'ผู้ติดต่อ คุณสมชาย',
+      'ผู้ติดต่อ คุณสมชาย โทร. 081-111-2222',
       'ผู้ติดต่อ คุณพาคุเยน ชังกุ โทร. 081-234-5678',
     ]);
 

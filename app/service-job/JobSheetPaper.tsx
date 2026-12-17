@@ -5,7 +5,7 @@ import SheetPaper, { type SheetPaperHandle } from "../accounting/SheetPaper";
 import { QUOTATION_PURPLE } from "../accounting/billing-notes/billingPaperStyle";
 import type { BillingPaperFigures } from "../lib/accounting/billingPaperTotals";
 import { BUILTIN_LOGO_URL } from "../lib/quotationLogo";
-import { jobSheetParts, type JobSheetInput } from "./jobSheetParts";
+import { jobSheetJump, jobSheetParts, type JobSheetInput } from "./jobSheetParts";
 
 /** What the page's print button asks of the paper before `window.print()`. */
 export type JobSheetPaperHandle = SheetPaperHandle;
@@ -54,6 +54,11 @@ const NO_FIGURES: BillingPaperFigures = {
  *
  * The totals box is switched off (`totals={false}`: no money on a job sheet). A cancelled sheet carries the "ยกเลิก" stamp. `printable` false is a
  * paper that is only looked at: no print root, no print stylesheet.
+ *
+ * `jumps` (step S.1, default false — as `QuotationPaper` and `PurchaseOrderPaper` have it): the page's editing view asks for the click-to-jump regions
+ * (`jobSheetJump`: the customer's block, the rows of the ruled box, the machine table's head and rows, the signature) and the paper draws them as
+ * `data-jump` on the sheets — never on the measuring copy, never on the ruled area or the logo. A paper that is only looked at, or a sheet that is
+ * locked, has none, and its markup is exactly what it was.
  */
 export default function JobSheetPaper({
   jobNo,
@@ -65,10 +70,13 @@ export default function JobSheetPaper({
   profile,
   status,
   printable = true,
+  jumps = false,
   ref,
 }: JobSheetInput & {
   /** The print root (the default). false: only looked at, no print root. */
   printable?: boolean;
+  /** Draw the click-to-jump regions (the editing view; default false). */
+  jumps?: boolean;
   ref?: Ref<JobSheetPaperHandle>;
 }) {
   // The parts are worked out again only when the sheet's data changes; the sheets re-measure on their CONTENT, not on identity.
@@ -76,6 +84,8 @@ export default function JobSheetPaper({
     () => jobSheetParts({ jobNo, jobDate, technicianName, companyName, contacts, machines, profile, status }),
     [jobNo, jobDate, technicianName, companyName, contacts, machines, profile, status],
   );
+  // The click-to-jump regions are worked out again only when the machines change (and are not part of what the sheets measure).
+  const jump = useMemo(() => (jumps ? jobSheetJump({ machines }) : undefined), [jumps, machines]);
 
   return (
     <SheetPaper
@@ -99,6 +109,7 @@ export default function JobSheetPaper({
       single
       printable={printable}
       logoAbove={BUILTIN_LOGO_URL}
+      jump={jump}
       ref={ref}
     />
   );

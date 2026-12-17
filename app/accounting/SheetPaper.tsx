@@ -149,6 +149,9 @@ export interface SheetPaperClosingBlock {
  * carries `data-jump="<value>"` on the sheets (never on the measuring copy). Absent — every accounting paper — nothing carries
  * it, so their markup is exactly what it was. No part is inside another, so a hover outline never lights two at once — except the one-
  * and two-block feet's date box (`signatureDates`), which lies inside its signature block's (the page's click handler reads `closest()`).
+ *
+ * The items' table has `items` (its head) and `rows` (each item); the CUSTOM table (`table` — the job sheet's machine table, the receipt's list of
+ * documents) has `tableHead` and `tableRows` (step S.1). With no jump, or a jump that names none of them, the markup is byte for byte what it was.
  */
 export interface SheetPaperJump {
   /** The customer's block (`.bn-customer`). */
@@ -159,6 +162,16 @@ export interface SheetPaperJump {
   detailsAfter?: readonly (string | undefined)[];
   /** The items' table head (`thead` of `.bn-items`) — with no items, the table is only its head. */
   items?: string;
+  /**
+   * The head (`thead`) of the CUSTOM table (`table`, drawn by `DocsTable`: the job sheet's machine table) — its own, because the items' table's is `items`.
+   * Drawn on every sheet the heading repeats on. Ignored by a paper with no `table`.
+   */
+  tableHead?: string;
+  /**
+   * The rows of the custom table, by `SheetPaperTableRow.key`: each named one carries `data-jump` on its `<tr>` — a document's row and a detail row alike.
+   * A row whose key is not here (and a key only the object's prototype has) carries none. Ignored by a paper with no `table`.
+   */
+  tableRows?: Readonly<Record<string, string>>;
   /** An item by its row's `number`: its row (`tr.bn-row`, every piece of it on a later sheet too) and its picture's row (`tr.bn-pic`). */
   rows?: Readonly<Record<number, string>>;
   /** The totals (the `.bn-totals` box, `data-testid="{prefix}-paper-totals"`). */
@@ -968,7 +981,7 @@ function Sheet({
       >
         {page.tableHead &&
           (table ? (
-            <DocsTable table={table} rows={table.rows.slice(page.from, page.to)} idPrefix={idPrefix} ids={ids} measuring={measuring} />
+            <DocsTable table={table} rows={table.rows.slice(page.from, page.to)} idPrefix={idPrefix} ids={ids} measuring={measuring} jump={jumpTo} />
           ) : (
             <ItemsTable
               units={units.slice(page.from, page.to)}
@@ -1231,10 +1244,29 @@ function ItemsTable({
 /**
  * The documents' table (the receipt's): its head, and the rows given — each row is one unit of the measuring copy.
  * A document's row has a cell per column; a detail line has an empty first cell and ONE cell from the second column to the end.
+ * `jump` (the real sheets only — undefined on the measuring copy and on every paper with no jump): the head carries `jump.tableHead` and each row
+ * the entry of `jump.tableRows` under its key, document rows and detail rows alike.
  */
-function DocsTable({ table, rows, idPrefix, ids, measuring }: { table: SheetPaperTable; rows: SheetPaperTableRow[]; idPrefix: string; ids: boolean; measuring: boolean }) {
+function DocsTable({
+  table,
+  rows,
+  idPrefix,
+  ids,
+  measuring,
+  jump,
+}: {
+  table: SheetPaperTable;
+  rows: SheetPaperTableRow[];
+  idPrefix: string;
+  ids: boolean;
+  measuring: boolean;
+  jump?: SheetPaperJump;
+}) {
   const unitMark: Record<string, string> = measuring ? { "data-bn-unit": "" } : {};
   const { columns } = table;
+  // Looked up by OWN key: a row keyed "constructor" must not read Object's.
+  const rowJump = (key: string): string | undefined =>
+    jump?.tableRows && Object.prototype.hasOwnProperty.call(jump.tableRows, key) ? jump.tableRows[key] : undefined;
   return (
     <table className={table.className} data-testid={ids ? `${idPrefix}-paper-docs` : undefined} {...(measuring ? { "data-bn-table": "" } : {})}>
       <colgroup>
@@ -1242,7 +1274,7 @@ function DocsTable({ table, rows, idPrefix, ids, measuring }: { table: SheetPape
           <col key={i} style={{ width: `${c.width}%` }} />
         ))}
       </colgroup>
-      <thead>
+      <thead data-jump={jump?.tableHead}>
         <tr>
           {columns.map((c, i) => (
             <th key={i} className={`text-${c.headAlign}`}>
@@ -1254,7 +1286,7 @@ function DocsTable({ table, rows, idPrefix, ids, measuring }: { table: SheetPape
       <tbody>
         {rows.map((r) =>
           r.cells ? (
-            <tr key={r.key} className={`bn-docrow${r.ruleAfter ? " bn-ruled" : ""}`} {...unitMark}>
+            <tr key={r.key} className={`bn-docrow${r.ruleAfter ? " bn-ruled" : ""}`} data-jump={rowJump(r.key)} {...unitMark}>
               {columns.map((c, i) => (
                 <td key={i} className={`text-${c.cellAlign}`}>
                   {r.cells?.[i] ?? ""}
@@ -1262,7 +1294,7 @@ function DocsTable({ table, rows, idPrefix, ids, measuring }: { table: SheetPape
               ))}
             </tr>
           ) : (
-            <tr key={r.key} className={`bn-detailrow${r.ruleAfter ? " bn-ruled" : ""}`} {...unitMark}>
+            <tr key={r.key} className={`bn-detailrow${r.ruleAfter ? " bn-ruled" : ""}`} data-jump={rowJump(r.key)} {...unitMark}>
               <td />
               <td colSpan={Math.max(1, columns.length - 1)} className="text-left">
                 {r.detail ?? ""}

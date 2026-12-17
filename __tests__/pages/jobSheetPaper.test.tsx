@@ -277,6 +277,72 @@ describe("JobSheetPaper — a cancelled sheet", () => {
   });
 });
 
+describe("JobSheetPaper — `jumps` (step S.1): where a click on each part of the paper leads", () => {
+  const withIds = [
+    { ...machine(1), equipmentId: "eq-1" },
+    { ...machine(2), equipmentId: "eq-2" },
+  ];
+  const jumped = (el: Element | null) => el?.getAttribute("data-jump") ?? null;
+  const jumpPaper = (over: Partial<JobSheetInput> = {}) => <JobSheetPaper {...INPUT} machines={withIds} {...over} jumps />;
+
+  it("with `jumps` the paper's parts carry a data-jump: the customer, the three rows, the table's head and rows, the signature", () => {
+    render(jumpPaper());
+    expect(jumped(sheet().querySelector(".bn-customer"))).toBe("customer");
+    // Each row of the ruled box, on its label AND its value.
+    expect(["เลขที่", "วันที่เข้าบริการ", "ช่างผู้ปฏิบัติงาน"].map((l) => jumped(valueOf(l)))).toEqual(["jobNo", "jobDate", "technician"]);
+    expect([...detailsBox().querySelectorAll("dt")].map(jumped)).toEqual(["jobNo", "jobDate", "technician"]);
+    expect(jumped(sheet().querySelector("thead"))).toBe("machines");
+    expect([...sheet().querySelectorAll("tbody tr")].map(jumped)).toEqual(["machine:eq-1", "machine:eq-2"]);
+    expect(jumped(original().getByTestId("job-signatures").firstElementChild)).toBe("customer");
+  });
+
+  it("nothing on the ruled handwriting area or on the logo", () => {
+    render(jumpPaper());
+    expect(sheet().querySelector(".bn-note-ruled")!.hasAttribute("data-jump")).toBe(false);
+    expect(sheet().querySelector(".bn-note-ruled [data-jump]")).toBeNull();
+    expect(sheet().querySelector("img.bn-logo-above")!.hasAttribute("data-jump")).toBe(false);
+  });
+
+  it("no machine yet: the row that says so leads to the machines", () => {
+    render(jumpPaper({ machines: [] }));
+    expect([...sheet().querySelectorAll("tbody tr")].map(jumped)).toEqual(["machines"]);
+  });
+
+  it("a machine given with no id leads to the machines", () => {
+    render(jumpPaper({ machines: [machine(1), { ...machine(2), equipmentId: "eq-2" }] }));
+    expect([...sheet().querySelectorAll("tbody tr")].map(jumped)).toEqual(["machines", "machine:eq-2"]);
+  });
+
+  it("the measuring copy never carries one", () => {
+    render(jumpPaper());
+    const measurer = document.querySelector('[data-testid="job-measurer"]') as HTMLElement;
+    expect(measurer).not.toBeNull();
+    expect(measurer.querySelectorAll("[data-jump]")).toHaveLength(0);
+  });
+
+  it("without `jumps` (the default) there is no data-jump anywhere — a paper that is only looked at", () => {
+    render(paper({ machines: withIds }));
+    expect(root().querySelectorAll("[data-jump]")).toHaveLength(0);
+    expect(root().innerHTML).not.toContain("data-jump");
+    cleanup();
+    render(<JobSheetPaper {...INPUT} machines={withIds} jumps={false} />);
+    expect(root().innerHTML).not.toContain("data-jump");
+  });
+
+  it("`jumps` adds data-jump and nothing else to the markup", () => {
+    render(paper({ machines: withIds }));
+    const plain = root().innerHTML;
+    cleanup();
+    render(jumpPaper());
+    expect(root().innerHTML.replace(/ data-jump="[^"]*"/g, "")).toBe(plain);
+  });
+
+  it("a machine's id is never printed", () => {
+    render(jumpPaper());
+    expect(sheet().textContent).not.toContain("eq-1");
+  });
+});
+
 describe("JobSheetPaper — the ref", () => {
   it("forwards a handle the page's print button can ask to prepare the sheets", () => {
     const ref = createRef<JobSheetPaperHandle>();

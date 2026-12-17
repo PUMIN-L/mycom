@@ -8,9 +8,13 @@ import ConfirmDialog from "../components/ConfirmDialog";
 import SearchableDropdown from "../components/SearchableDropdown";
 import DatePicker from "../components/DatePicker";
 import { useLeaveGuard, LeaveGuardModal } from "../components/LeaveGuard";
+import MissingListBar from "../components/MissingListBar";
+import RequiredDialog from "../components/RequiredDialog";
+import { FOCUS_RING, PROBLEM_BOX, PROBLEM_TEXT } from "../quotation/formStyles";
 import { paperToPdf } from "../quotation/paperPdf";
 import { usePrintFileTitle } from "../accounting/usePrintFileTitle";
 import JobSheetPaper, { type JobSheetPaperHandle } from "./JobSheetPaper";
+import { jobBlockers, jobProblems, type JobProblem } from "./jobChecks";
 import { toLocalDateString, isValidDateString } from "../lib/dateFormat";
 import { displayText } from "../lib/stripHtml";
 import type { ServiceJob, ServiceJobStatus } from "../lib/types";
@@ -55,6 +59,22 @@ import type { ServiceJob, ServiceJobStatus } from "../lib/types";
 // placeholder until the first save comes back — a number two browsers could
 // both choose is not a document number. For the same reason BOTH buttons that
 // put the sheet on paper (พิมพ์ and ดาวน์โหลด PDF) save first.
+//
+// Step S.1 (2026-12-17), "ใบงานบริการให้ใช้งานง่ายเหมือนใบเสนอราคา" — the
+// purchase order page's wiring (steps P.1–P.2), none of the rules above moved:
+//   • a click on a part of the paper jumps to the box that makes it (`jumpTo`,
+//     `onSheetClick`; `jobSheetJump` gives the paper its `data-jump`s);
+//   • a bar under the form lists what is missing (`jobProblems`), each a jump,
+//     and the boxes that still lack something are drawn red once the admin was
+//     sent to one;
+//   • FOUR things hold a save, a print and a PDF back (`jobBlockers`: no
+//     company, no contact, no valid date, no machine) — a pop-up says which
+//     (`RequiredDialog`; it was a toast) and nothing is saved;
+//   • the two warnings (a machine with no serial number in the register, the
+//     MAIN contact with no phone) only ASK first, "ยังขาดข้อมูลบางอย่าง", and
+//     only when the press WILL SAVE: the save button always, print and PDF when
+//     the sheet is new or changed (`requestAction`). A locked sheet (closed or
+//     cancelled) never asks and never blocks.
 
 // Our ADDRESS and PHONE as the sheet prints them are the admin-editable ones
 // from the company profile in /settings (GET /api/settings/company-profile);
@@ -80,6 +100,42 @@ function nextPaint(): Promise<void> {
   return new Promise<void>((resolve) =>
     requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
   );
+}
+
+/** What the admin pressed: the save, the print dialog or the image PDF. Each asks first when the press will save and something is missing (`requestAction`). */
+type JobAction = "save" | "print" | "pdf";
+/** What the question says it is about to do ("จะ…ต่อเลยก็ได้"). */
+const ACTION_WORD: Record<JobAction, string> = { save: "บันทึก", print: "พิมพ์", pdf: "ดาวน์โหลด" };
+/** The "go on" button of the question. */
+const ACTION_GO_ON: Record<JobAction, string> = { save: "บันทึกต่อ", print: "พิมพ์ต่อ", pdf: "ดาวน์โหลดต่อ" };
+
+/** How many problems the "ยังขาดข้อมูลบางอย่าง" question spells out — it has no scroll, and a sheet of many machines with no serial would run off the screen. */
+const MAX_PROBLEMS_IN_DIALOG = 8;
+
+/** The question's text: what is lacking (the first few), then the choice — the purchase order's `incompleteMessage`, for a job sheet. */
+function incompleteMessage(problems: JobProblem[], action: JobAction): string {
+  const lines = problems.slice(0, MAX_PROBLEMS_IN_DIALOG).map((p) => `• ${p.text}`);
+  const more = problems.length - lines.length;
+  if (more > 0) lines.push(`…และอีก ${more} อย่าง`);
+  return `ใบงานนี้ยังขาด ${problems.length} อย่าง\n${lines.join("\n")}\n\nจะ${ACTION_WORD[action]}ต่อเลยก็ได้ หรือกลับไปแก้ก่อน`;
+}
+
+/** What a box says under itself when it is marked red: the problem as it is — except a machine's, without "เครื่องที่ N:" (the card it is in already says which). */
+function shortProblemText(p: JobProblem): string {
+  return p.key.startsWith("serial:") ? p.text.replace(/^เครื่องที่ \d+: /, "") : p.text;
+}
+
+/** The BOX a problem is about, from its key (its target only names the section): the company, the contact (a missing phone is fixed on the customer page, so
+ *  the contact's box is where to look), the date, the add-machine box and a machine's card. */
+function boxOfProblem(p: JobProblem): string | undefined {
+  switch (p.key) {
+    case "company": return "job-company";
+    case "contact":
+    case "contactPhone": return "job-contact";
+    case "jobDate": return "job-date";
+    case "machines": return "job-add-machine";
+  }
+  return p.key.startsWith("serial:") ? `job-machine-${p.key.slice("serial:".length)}` : undefined;
 }
 
 interface CompanyRow {
@@ -165,6 +221,17 @@ export default function ServiceJobPage() {
   /** The paper's handle: `prepareForPrint` — the font in, the sheets measured and dealt — before a print or a PDF. */
   const paperRef = useRef<JobSheetPaperHandle>(null);
 
+  // ── Jumps, red marks and the two gates (step S.1) ─────────────────────────
+  /** A jump asked for a box: the box's id, and the section that holds it (scrolled to when the box is not on the page). A FRESH object every time, so the same
+   *  jump twice in a row still runs the focus effect. */
+  const [focusRequest, setFocusRequest] = useState<{ id: string; section: string } | null>(null);
+  /** Which sheet's boxes are drawn red — `docKey` of the sheet on screen, set once the admin was sent to a problem (กลับไปแก้, ไปกรอก, or the bar's list). "" = none. */
+  const [marksFor, setMarksFor] = useState("");
+  /** The question "ยังขาดข้อมูลบางอย่าง" is open, for this action. */
+  const [askFor, setAskFor] = useState<JobAction | null>(null);
+  /** The pop-up of the four blockers (no company, contact, date or machine) is open. */
+  const [showRequired, setShowRequired] = useState(false);
+
   const [confirmSwitchParty, setConfirmSwitchParty] = useState<
     { kind: "company"; value: string } | { kind: "customer"; value: string } | null
   >(null);
@@ -202,6 +269,9 @@ export default function ServiceJobPage() {
     useLeaveGuard(formData);
 
   const locked = status !== "issued";
+  /** Whether putting the sheet on paper SAVES it first: a sheet not saved yet, or one changed since it was saved. A locked sheet is never saved. The ONE condition
+   *  behind both `saveBeforePaper` and the question "ยังขาดข้อมูลบางอย่าง" (a press that will not save never asks). */
+  const savesBeforePaper = !locked && (isDirty || !jobId);
 
   // ── The file name "Save as PDF" suggests ──────────────────────────────────
   // Chrome names that file after document.title. For the time of a print the
@@ -418,6 +488,16 @@ export default function ServiceJobPage() {
     })();
   }, [isLoggedIn, adopt, showToast, setSnapshot]);
 
+  // The bar's list (or a click on the paper, or a pop-up's ไปกรอก) sent the admin to a box: bring it into view and focus it. A section stands in when the box
+  // itself is not on the page. (jsdom has no scrollIntoView.)
+  useEffect(() => {
+    if (!focusRequest) return;
+    const el = document.getElementById(focusRequest.id) ?? document.getElementById(focusRequest.section);
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    if (typeof el.scrollIntoView === "function") el.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [focusRequest]);
+
   // ── Dropdown options ──────────────────────────────────────────────────────
   const companyOptions = useMemo(
     () => companies.map((c) => ({ value: c.id, label: c.name || "(ไม่มีชื่อบริษัท)" })),
@@ -502,9 +582,46 @@ export default function ServiceJobPage() {
    *  (The paper itself takes back what the machine table does not use for its ruled
    *  writing area — `descriptionLines`, in jobSheetParts.ts.) */
   const sheetMachines = useMemo(
-    () => picked.map((p) => ({ productName: p.productName, serialNumber: p.serialNumber })),
+    () => picked.map((p) => ({ productName: p.productName, serialNumber: p.serialNumber, equipmentId: p.equipmentId })),
     [picked]
   );
+
+  // ── What the sheet still lacks (step S.1) ─────────────────────────────────
+  // Listed in the bar under the form, and asked about before a save, a print and a PDF. Only the four blockers (no company, contact, valid date or machine)
+  // hold anything back; a machine with no serial number in the register and the MAIN contact with no phone only warn. The contact's name and phone are the
+  // customer list's, which is why the checks are handed them (and none while the list has not arrived: nothing is asked about a phone that cannot be seen).
+  const mainContactFound = customerId !== "" && customers.some((c) => c.id === customerId);
+  const checkInput = {
+    companyId,
+    customerId,
+    jobDate,
+    machines: picked.map((p) => ({ equipmentId: p.equipmentId, serialNumber: p.serialNumber })),
+    mainContact: mainContactFound ? { name: customerName, phone: customerPhone } : undefined,
+  };
+  const problems = jobProblems(checkInput);
+  const blockers = jobBlockers(checkInput);
+  // Nothing to say any more (the sheet is locked, or all four are there): the pop-up is forgotten, so it cannot spring open by itself the next time one goes missing.
+  if (showRequired && (locked || blockers.length === 0)) setShowRequired(false);
+
+  // The red marks: once the admin has been sent to a problem every box that still lacks something is drawn red with a line under it. Read from the problems
+  // RIGHT NOW, never a copy — a box goes back to normal the moment its problem is gone, and a lack that appears meanwhile shows at once. Everything fixed, a
+  // locked sheet, or another sheet on screen (a save gives a new sheet its id) ends the marking, so a problem that comes back later is not red until the admin is
+  // sent to it again. key → the line.
+  const docKey = jobId || "new";
+  const markText = new Map<string, string>();
+  if (marksFor !== "" && marksFor === docKey && !locked) {
+    for (const p of problems) markText.set(p.key, shortProblemText(p));
+  }
+  if (marksFor !== "" && (marksFor !== docKey || locked || problems.length === 0)) setMarksFor("");
+  /** A marked box's red border. */
+  const redBox = (key: string) => (markText.has(key) ? PROBLEM_BOX : "");
+  /** The red line under a marked box. */
+  const redLine = (key: string) =>
+    markText.has(key) ? (
+      <p className={PROBLEM_TEXT} data-testid={`problem-${key}`}>
+        {markText.get(key)}
+      </p>
+    ) : null;
 
   // ── Machine list edits ────────────────────────────────────────────────────
 
@@ -584,26 +701,19 @@ export default function ServiceJobPage() {
 
   // ── Save ──────────────────────────────────────────────────────────────────
 
-  /** The same Thai messages the store would answer with, asked here so the
-   * admin does not have to round-trip to find out he forgot the date. Returns
-   * null when the form is good. */
-  function validationError(): string | null {
-    if (!companyId) return "กรุณาเลือกบริษัทลูกค้า";
-    if (!customerId) return "กรุณาเลือกผู้ติดต่อ";
-    if (!jobDate || !isValidDateString(jobDate)) return "กรุณาระบุวันที่ให้ถูกต้อง";
-    if (picked.length === 0) return "กรุณาเลือกเครื่องอย่างน้อย 1 เครื่อง";
-    return null;
-  }
-
   /** Persist, and hand back the SAVED sheet (null if nothing was written). The
    * caller needs the returned row, not just a boolean: the job NUMBER is minted
    * by the server and only exists on that response — reading it back out of
-   * component state would race the render that puts it there. */
+   * component state would race the render that puts it there.
+   *
+   * It never ASKS about what is missing (that is `requestAction`, in front of
+   * every button). The four blockers hold it back all the same — the same
+   * rules the old toast had, now the pop-up — because this is also the
+   * save-first gate of the print and the PDF, and the leave guard's save. */
   async function save(): Promise<ServiceJob | null> {
     if (saving || locked) return null;
-    const problem = validationError();
-    if (problem) {
-      showToast(problem, "error");
+    if (blockers.length > 0) {
+      setShowRequired(true);
       return null;
     }
     setSaving(true);
@@ -649,6 +759,92 @@ export default function ServiceJobPage() {
     }
   }
 
+  // ── Jumps: from a click on the paper, and from the missing-list ───────────
+
+  /**
+   * Take the admin to a box of the form: set a FRESH `focusRequest` (the focus effect focuses the box, or scrolls to its section when the box is not on the
+   * page). The one helper behind a click on the paper, the bar's list and the pop-ups — the purchase order's `jumpTo`. `target` is a `jobChecks` target
+   * (customer, jobDate, machines, `machine:<id>`) or what only the paper asks for (`jobSheetJump`: jobNo, technician). `fieldId` names another box than the usual
+   * one. An unknown target does nothing.
+   */
+  function jumpTo(target: string, fieldId?: string) {
+    let id: string;
+    let section: string;
+    if (target === "customer") {
+      // The company first; the contact once the company is chosen and the contact is not.
+      id = fieldId ?? (companyId && !customerId ? "job-contact" : "job-company");
+      section = "job-section-customer";
+    } else if (target === "jobNo") {
+      // The number is the server's — there is nothing to type: the section is scrolled to and nothing editable is focused.
+      id = "job-section-info";
+      section = "job-section-info";
+    } else if (target === "jobDate") {
+      id = fieldId ?? "job-date";
+      section = "job-section-info";
+    } else if (target === "technician") {
+      id = fieldId ?? "job-technician";
+      section = "job-section-info";
+    } else if (target === "machines") {
+      id = fieldId ?? "job-add-machine";
+      section = "job-section-machines";
+    } else if (target.startsWith("machine:")) {
+      id = fieldId ?? `job-machine-${target.slice("machine:".length)}`;
+      section = "job-section-machines";
+    } else {
+      return;
+    }
+    setFocusRequest({ id, section });
+  }
+
+  /** The admin picked a problem in the bar's list — or pressed กลับไปแก้ / ไปกรอก: take them to its box, and mark every box that lacks something. */
+  function jumpToProblem(p: JobProblem) {
+    jumpTo(p.target, boxOfProblem(p));
+    setMarksFor(docKey);
+  }
+
+  /** A click anywhere on the paper (a sheet that is not locked): the nearest part marked `data-jump` says where to go. */
+  function onSheetClick(e: { target: EventTarget }) {
+    // Selecting text on the paper to copy it ends in a click as well.
+    if (window.getSelection()?.toString()) return;
+    const target = (e.target as Element).closest("[data-jump]")?.getAttribute("data-jump");
+    if (!target) return;
+    jumpTo(target);
+  }
+
+  // ── The gates in front of บันทึก, พิมพ์ and ดาวน์โหลด PDF ─────────────────
+
+  /** Do what was pressed — with no more questions: the save, the print dialog (it saves first) or the image PDF (it saves first). */
+  function runAction(action: JobAction) {
+    if (action === "save") void save();
+    else if (action === "print") void handlePrint();
+    else void handleDownload();
+  }
+
+  /**
+   * Every press of 💾 บันทึก, 🖨️ พิมพ์ and ⬇️ ดาวน์โหลด PDF on a sheet that is not locked comes here first:
+   *  - a blocker missing (no company, contact, valid date or machine) → the pop-up, and NOTHING is saved, printed or made;
+   *  - else, a warning (a machine with no serial number, the main contact with no phone) AND this press will save → the question "ยังขาดข้อมูลบางอย่าง"
+   *    (กลับไปแก้, or go on). The save button always saves; พิมพ์ and ดาวน์โหลด PDF save only a sheet that is new or changed (`savesBeforePaper`) — printing
+   *    a saved sheet again writes nothing, so it never asks;
+   *  - nothing to ask → straight on.
+   * A locked sheet (closed or cancelled) prints as it did: no pop-up, no question. Going on runs `runAction` directly, so the save inside the print and the PDF does
+   * not ask a second time.
+   */
+  function requestAction(action: JobAction) {
+    if (saving || generating || printing) return;
+    if (!locked) {
+      if (blockers.length > 0) {
+        setShowRequired(true);
+        return;
+      }
+      if (problems.length > 0 && (action === "save" || savesBeforePaper)) {
+        setAskFor(action);
+        return;
+      }
+    }
+    runAction(action);
+  }
+
   // ── On paper: save first, then print or download ──────────────────────────
   //
   // BOTH buttons that put the sheet on paper go through `saveBeforePaper`, so a
@@ -665,7 +861,7 @@ export default function ServiceJobPage() {
   async function saveBeforePaper(what: string): Promise<string | null> {
     let docNo = jobNo;
     let savedId = jobId;
-    if (!locked && (isDirty || !jobId)) {
+    if (savesBeforePaper) {
       const saved = await save();
       if (!saved) return null;
       // Straight off the response, not out of state: the number is minted by
@@ -790,6 +986,39 @@ export default function ServiceJobPage() {
           />
         )}
 
+        {/* บันทึก / พิมพ์ / ดาวน์โหลด PDF that will save, with something lacking: ask before going on. */}
+        {askFor && (
+          <ConfirmDialog
+            title="ยังขาดข้อมูลบางอย่าง"
+            message={incompleteMessage(problems, askFor)}
+            confirmText={ACTION_GO_ON[askFor]}
+            cancelText="กลับไปแก้"
+            onConfirm={() => {
+              const goOn = askFor;
+              setAskFor(null);
+              runAction(goOn);
+            }}
+            onCancel={() => {
+              // กลับไปแก้: nothing saved, nothing printed — and straight to the first thing lacking.
+              setAskFor(null);
+              if (problems[0]) jumpToProblem(problems[0]);
+            }}
+          />
+        )}
+
+        {/* No company, contact, valid date or machine: nothing is done, and this says which and takes the admin to the first. No "go on anyway". */}
+        {showRequired && (
+          <RequiredDialog
+            intro="ก่อนบันทึก พิมพ์ หรือดาวน์โหลดใบงาน ต้องมี"
+            problems={blockers}
+            onClose={() => setShowRequired(false)}
+            onGo={(first) => {
+              setShowRequired(false);
+              jumpToProblem(first);
+            }}
+          />
+        )}
+
         {/* ── Toolbar ── */}
         <div className="sticky top-0 z-20 bg-white border-b border-gray-200 shadow-sm">
           <div className="max-w-[1400px] mx-auto px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
@@ -825,7 +1054,7 @@ export default function ServiceJobPage() {
               </button>
               {!locked && (
                 <button
-                  onClick={save}
+                  onClick={() => requestAction("save")}
                   disabled={saving}
                   className="px-5 py-2 rounded-lg border border-green-500 text-green-600 text-sm font-bold hover:bg-green-50 transition disabled:opacity-50 disabled:cursor-not-allowed"
                 >
@@ -839,7 +1068,7 @@ export default function ServiceJobPage() {
                   Secondary (white, orange border): the download stays the
                   orange one. */}
               <button
-                onClick={handlePrint}
+                onClick={() => requestAction("print")}
                 disabled={generating || printing || saving}
                 title="บันทึกใบนี้ก่อน (ถ้ายังไม่ได้บันทึก) แล้วเปิดหน้าต่างพิมพ์ — เลือก «บันทึกเป็น PDF» ได้ ตัวหนังสือคมชัด คัดลอกได้"
                 className="px-5 py-2 rounded-lg bg-white border border-orange-500 text-orange-600 text-sm font-bold hover:bg-orange-50 transition disabled:opacity-50 disabled:cursor-not-allowed"
@@ -847,7 +1076,7 @@ export default function ServiceJobPage() {
                 {printing ? "กำลังเตรียมพิมพ์..." : "🖨️ พิมพ์"}
               </button>
               <button
-                onClick={handleDownload}
+                onClick={() => requestAction("pdf")}
                 disabled={generating || printing || saving}
                 className="px-5 py-2 rounded-lg bg-orange-500 text-white text-sm font-bold hover:bg-orange-600 transition shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
               >
@@ -907,30 +1136,35 @@ export default function ServiceJobPage() {
                 middle of this white form. The disabled state is a
                 <fieldset disabled> wrapper — the component has no `disabled`
                 prop. */}
-            <section className="bg-white rounded-xl shadow-sm border border-gray-200 p-5 space-y-3">
+            <section id="job-section-customer" className="bg-white rounded-xl shadow-sm border border-gray-200 p-5 space-y-3">
               <h2 className="font-bold text-gray-800">ลูกค้า</h2>
               <fieldset disabled={locked} className="space-y-3 disabled:opacity-60">
                 <div>
                   <label className={labelCls}>บริษัทลูกค้า *</label>
                   <SearchableDropdown
+                    id="job-company"
                     options={companyOptions}
                     value={companyId}
                     onChange={requestCompany}
                     placeholder="เลือกบริษัท..."
-                    buttonClassName={`${inputCls} h-[38px]`}
+                    buttonClassName={`${inputCls} h-[38px] ${redBox("company")}`}
                   />
+                  {redLine("company")}
                 </div>
                 <div>
                   <label className={labelCls}>ผู้ติดต่อ *</label>
                   <fieldset disabled={!companyId} className="disabled:opacity-60">
                     <SearchableDropdown
+                      id="job-contact"
                       options={customerOptions}
                       value={customerId}
                       onChange={requestCustomer}
                       placeholder={companyId ? "เลือกผู้ติดต่อ..." : "เลือกบริษัทก่อน"}
-                      buttonClassName={`${inputCls} h-[38px]`}
+                      buttonClassName={`${inputCls} h-[38px] ${redBox("contact")} ${redBox("contactPhone")}`}
                     />
                   </fieldset>
+                  {redLine("contact")}
+                  {redLine("contactPhone")}
                   {companyId && customerOptions.length === 0 && (
                     <p className="text-xs text-amber-600 mt-1">
                       บริษัทนี้ยังไม่มีผู้ติดต่อในระบบ
@@ -983,7 +1217,7 @@ export default function ServiceJobPage() {
             </section>
 
             {/* ── วันที่ + ช่าง ───────────────────────────────────────────── */}
-            <section className="bg-white rounded-xl shadow-sm border border-gray-200 p-5 space-y-3">
+            <section id="job-section-info" className="bg-white rounded-xl shadow-sm border border-gray-200 p-5 space-y-3">
               <h2 className="font-bold text-gray-800">ข้อมูลใบงาน</h2>
               <fieldset disabled={locked} className="space-y-3 disabled:opacity-60">
                 {/* เลขที่ใบงาน — READ-ONLY, on purpose.
@@ -1013,15 +1247,21 @@ export default function ServiceJobPage() {
                 </div>
                 <div>
                   <label className={labelCls}>วันที่เข้าบริการ *</label>
-                  <DatePicker
-                    selected={jobDate ? new Date(`${jobDate}T00:00:00`) : null}
-                    onChange={(date) => setJobDate(date ? toLocalDateString(date) : "")}
-                    placeholderText="เลือกวันที่"
-                  />
+                  {/* The red ring is on this wrapper: the DatePicker's own box has its classes inside the component. */}
+                  <div data-testid="job-date-box" className={markText.has("jobDate") ? "rounded-xl ring-2 ring-red-300" : ""}>
+                    <DatePicker
+                      id="job-date"
+                      selected={jobDate ? new Date(`${jobDate}T00:00:00`) : null}
+                      onChange={(date) => setJobDate(date ? toLocalDateString(date) : "")}
+                      placeholderText="เลือกวันที่"
+                    />
+                  </div>
+                  {redLine("jobDate")}
                 </div>
                 <div>
                   <label className={labelCls}>ชื่อช่างผู้ปฏิบัติงาน (ไม่บังคับ)</label>
                   <input
+                    id="job-technician"
                     className={inputCls}
                     value={technicianName}
                     onChange={(e) => setTechnicianName(e.target.value)}
@@ -1037,7 +1277,7 @@ export default function ServiceJobPage() {
             </section>
 
             {/* ── เครื่อง ─────────────────────────────────────────────────── */}
-            <section className="bg-white rounded-xl shadow-sm border border-gray-200 p-5 space-y-3">
+            <section id="job-section-machines" className="bg-white rounded-xl shadow-sm border border-gray-200 p-5 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="font-bold text-gray-800">เครื่องในใบงานนี้</h2>
                 <span className="text-xs text-gray-500">{picked.length} เครื่อง</span>
@@ -1047,6 +1287,7 @@ export default function ServiceJobPage() {
                   <label className={labelCls}>เพิ่มเครื่อง</label>
                   <fieldset disabled={!customerId || equipmentsLoading} className="disabled:opacity-60">
                     <SearchableDropdown
+                      id="job-add-machine"
                       options={equipmentOptions}
                       value=""
                       onChange={addEquipment}
@@ -1057,9 +1298,10 @@ export default function ServiceJobPage() {
                             ? "กำลังโหลดเครื่อง..."
                             : "เลือกเครื่องเพื่อเพิ่มลงในใบ..."
                       }
-                      buttonClassName={`${inputCls} h-[38px]`}
+                      buttonClassName={`${inputCls} h-[38px] ${redBox("machines")}`}
                     />
                   </fieldset>
+                  {redLine("machines")}
                   {customerId && !equipmentsLoading && equipments.length === 0 && (
                     <p className="text-xs text-amber-600 mt-1">
                       ลูกค้ารายนี้ยังไม่มีเครื่องในระบบ — เพิ่มเครื่องได้ที่หน้าจัดการลูกค้า
@@ -1076,7 +1318,9 @@ export default function ServiceJobPage() {
                     {picked.map((p, idx) => (
                       <li
                         key={p.equipmentId}
-                        className="flex items-start gap-2 border border-gray-200 rounded-lg p-3 bg-gray-50/60"
+                        id={`job-machine-${p.equipmentId}`}
+                        tabIndex={-1}
+                        className={`flex items-start gap-2 border border-gray-200 rounded-lg p-3 bg-gray-50/60 ${FOCUS_RING} ${redBox(`serial:${p.equipmentId}`)}`}
                       >
                         <span className="w-6 h-6 shrink-0 rounded-full bg-white border border-gray-300 text-xs font-bold text-gray-600 flex items-center justify-center">
                           {idx + 1}
@@ -1090,6 +1334,7 @@ export default function ServiceJobPage() {
                           <div className="text-xs text-gray-500 font-mono mt-0.5">
                             หมายเลขเครื่อง: {p.serialNumber || "—"}
                           </div>
+                          {redLine(`serial:${p.equipmentId}`)}
                         </div>
                         <div className="flex items-center gap-1 shrink-0">
                           <button
@@ -1129,6 +1374,10 @@ export default function ServiceJobPage() {
                 </p>
               </fieldset>
             </section>
+
+            {/* What is still missing, each a jump to its box (step S.1). Part of the FORM, never of the paper (which is what the print and the PDF are made
+                from); a locked sheet has nothing to fill in. */}
+            {!locked && <MissingListBar idPrefix="job" problems={problems} onJump={jumpToProblem} />}
           </div>
 
           {/* ══ RIGHT: the A4 sheet — this is what gets printed ══
@@ -1137,26 +1386,42 @@ export default function ServiceJobPage() {
               round it here. It is the print root: พิมพ์ and Ctrl+P print it and
               nothing else, and ดาวน์โหลด PDF makes its image PDF. */}
           <div className="overflow-x-auto xl:sticky xl:top-[90px] xl:max-h-[calc(100vh-100px)] xl:overflow-y-auto rounded-sm">
-            <JobSheetPaper
-              ref={paperRef}
-              jobNo={jobNo}
-              jobDate={jobDate}
-              technicianName={technicianName}
-              companyName={companyName}
-              contacts={allContacts}
-              machines={sheetMachines}
-              profile={profile}
-              status={status}
-            />
+            {/* The click-to-jump and its hover hint are for a sheet that can still be edited: the paper carries the data-jump parts (`jumps`) and this wrapper reads
+                them. A locked sheet (closed or cancelled) has neither. */}
+            <div id="job-paper-live" className={locked ? "" : "job-preview-live"} onClick={locked ? undefined : onSheetClick}>
+              <JobSheetPaper
+                ref={paperRef}
+                jobNo={jobNo}
+                jobDate={jobDate}
+                technicianName={technicianName}
+                companyName={companyName}
+                contacts={allContacts}
+                machines={sheetMachines}
+                profile={profile}
+                status={status}
+                jumps={!locked}
+              />
+            </div>
           </div>
         </div>
+
+        <style>{`
+          /* The parts of the paper that a click jumps from (a sheet that is not locked). Only under the live wrapper: a locked sheet and the PDF's own pictures never carry the hint. */
+          .job-preview-live [data-jump] {
+            cursor: pointer;
+          }
+          .job-preview-live [data-jump]:hover {
+            outline: 2px dashed rgb(251 146 60 / 0.6);
+            outline-offset: 2px;
+          }
+        `}</style>
       </div>
 
       <LeaveGuardModal
         show={showModal}
         documentLabel="ใบงานบริการ"
         saving={saving}
-        saveDisabled={locked || validationError() !== null}
+        saveDisabled={locked || blockers.length > 0}
         onSave={async () => {
           if (await save()) confirmLeave();
         }}

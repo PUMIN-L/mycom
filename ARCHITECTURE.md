@@ -3619,17 +3619,22 @@ see "The old /billing is removed" below). Files:
     stylesheet gives it a box exactly 59.1 px tall and at most 280 px wide (`LOGO_PRINT_HEIGHT_PX` / `LOGO_PRINT_MAX_WIDTH_PX` of
     `lib/quotationLogo.ts`; `object-fit: contain; object-position: left center`), so the heading measures the same before the picture has
     loaded and a wide or tall upload keeps its proportions. The quotation's page also passes `jump` (a `SheetPaperJump`:
-    `buyer`, `logo`, `details[]`, `detailsAfter[]`, `items`, `rows` by row number, `totals`, `note`, `signatures[]` by block and
-    `signatureDates[]` by block — each a target string or
+    `buyer`, `logo`, `details[]`, `detailsAfter[]`, `items`, `rows` by row number, `totals`, `note`, `signatures[]` by block,
+    `signatureDates[]` by block, and — for the CUSTOM table (`table`, drawn by `DocsTable`: the job sheet's machine table, the
+    receipt's list of documents; step S.1) — `tableHead` and `tableRows`, a map keyed by `SheetPaperTableRow.key` — each a target string or
     undefined): it becomes a `data-jump` attribute on the customer block, each details row's `dt` and `dd` (and each row
     under the box, `detailsAfter`, the same way),
-    the table's `thead`, each item row and its picture row (every piece of a split row), the totals and the note
+    the table's `thead`, each item row and its picture row (every piece of a split row), the custom table's `thead` (`tableHead`, on every sheet the
+    heading repeats on) and each of its rows' `tr` (`tableRows`: a document's row and a detail row alike; a row whose key is not an OWN key of the map
+    carries none — `constructor` is not a hit; the items' table ignores both and the custom table ignores `items` / `rows`), the totals and the note
     of the ORIGINAL's sheets — never the measuring copy, and never nested (one exception below). `signatures[]` puts it on the
     block's outer `div` on EVERY foot (`.bn-sig-3` on the three-block one; since step P.1 also the block's own `div` on the one- and
     two-block feet, which used to ignore it; a one-block foot reads entry 0), and `signatureDates[]` on the DATE box (the second
     `.bn-sig-box` of the pair) of the one- and two-block feet — the three-block foot ignores it. The date box lies INSIDE its block, so
     a click on it finds its own value first through `closest()` and the rest of the block finds the block's: the one part inside
-    another, on purpose (the purchase order's approver date, §8i). Tests: `pages/sheetPaperFootJump.test.tsx`. It is not part of `dataKey` (an
+    another, on purpose (the purchase order's approver date, §8i). Tests: `pages/sheetPaperFootJump.test.tsx` (the foot and `detailsAfter`),
+    `pages/sheetPaperTableJump.test.tsx` (`tableHead` / `tableRows`: head and rows, an unlisted key, none given → the markup unchanged, never the measuring copy, a table
+    split over sheets). It is not part of `dataKey` (an
     attribute changes no size, so nothing is measured again), and where it is absent — every accounting paper —
     no attribute is written and the markup is byte for byte what it was (the hash tests). The paper is
     [`QuotationPaper.tsx`](./app/quotation/QuotationPaper.tsx) in the owner's purple (`QUOTATION_PURPLE` = #462279, 2026-12-13; it was the sample's orange #f49739; §8, step I). What
@@ -4622,7 +4627,9 @@ and e-mail like every other field). A `page.tsx` exports only its page, so the p
 [`poPaper.ts`](./app/purchase-order/poPaper.ts) (what the paper prints),
 [`PurchaseOrderPaper.tsx`](./app/purchase-order/PurchaseOrderPaper.tsx) (the paper) and
 [`poApprover.ts`](./app/purchase-order/poApprover.ts) (the approver picker's rules), [`poChecks.ts`](./app/purchase-order/poChecks.ts) (what is missing) and
-[`PoRequiredDialog.tsx`](./app/purchase-order/PoRequiredDialog.tsx) (the pop-up of the two blockers) and
+[`PoRequiredDialog.tsx`](./app/purchase-order/PoRequiredDialog.tsx) (the pop-up of the two blockers — since step S.1 a thin wrapper that gives the PO's sentence,
+"ก่อนบันทึก พิมพ์ หรือดาวน์โหลดใบสั่งซื้อ ต้องมี", to the shared [`components/RequiredDialog.tsx`](./app/components/RequiredDialog.tsx): generic over the problem, `intro` is the one
+prop that differs, and the service job sheet uses it too, §13) and
 [`poSupplierSync.ts`](./app/purchase-order/poSupplierSync.ts) (what a save does to the supplier list, P.3) and
 [`poSavedFilter.ts`](./app/purchase-order/poSavedFilter.ts) (the saved list's rules, P.4) and
 [`poProducts.ts`](./app/purchase-order/poProducts.ts) (the catalog picker's rules, P.5) and
@@ -4828,6 +4835,7 @@ and e-mail like every other field). A `page.tsx` exports only its page, so the p
   centred viewed PO), `pages/purchaseOrderGuard.test.tsx` (P.5: what counts as unsaved — page fills do not —, the modal on the saved-list button, AdminHomeButton and "+ สร้างใบใหม่",
   never on a viewed PO), `pages/purchaseOrderProducts.test.tsx` (P.5: the one fetch, the order, fill-or-append, the cursor in the price, name only), `pages/purchaseOrderDraft.test.tsx`
   (P.5: the autosave, the offer, กู้คืน incl. the new number, ทิ้ง, removal on save and on leaving, per user, apart from the quotation's drafts, stale and malformed drafts),
+  `components/RequiredDialog.test.tsx` (S.1: the shared dialog behind `PoRequiredDialog`, and the wrapper's own sentence),
   `lib/poProducts.test.ts` and `lib/poDraft.test.ts` (P.5: the pure rules), `lib/quoteDraft.test.ts` (the second bucket) and `components/AuthLogoutDrafts.test.tsx` (logout clears both),
   `pages/purchaseOrderSaved.test.tsx` (P.4: the saved page — the list and its states, the search, the status filter and its counts, the range on `docDate` with the
   `createdAt` fallback, opening a row, single delete, bulk delete: only rows on screen, one refusal named, the cap), `lib/poSavedFilter.test.ts` (P.4: its rules, odd JSON),
@@ -5446,6 +5454,7 @@ owner's explicit decision.
 | Piece | Where |
 | --- | --- |
 | Builder + A4 sheet + PDF download | `app/service-job/page.tsx` (the form, and the save-first พิมพ์ / ดาวน์โหลด PDF buttons); the A4 sheet itself is `app/service-job/JobSheetPaper.tsx` + `jobSheetParts.ts` (the pure parts) on the shared `SheetPaper` (§8g) |
+| What is missing, the bar and the pop-up (S.1) | `app/service-job/jobChecks.ts` (pure), `app/components/MissingListBar.tsx`, `app/components/RequiredDialog.tsx` |
 | Register of issued sheets, and the **only** ปิดงาน button | `app/service-job/saved/page.tsx` |
 | Store | `app/lib/serviceJobStore.ts` |
 | Number (`JOB<DDMMYY>-NN`, shared `used_docnos` ledger) | `app/lib/serviceJobNumber.ts` |
@@ -5531,6 +5540,45 @@ serialNumber }`, the serial always the machine row's own).
   *unsaved* sheet prints with the "— ออกเลขที่เมื่อบันทึก —" placeholder — accepted;
   the buttons are the saved route. Tests: `serviceJobSheet.test.tsx` (the page),
   `jobSheetPaper.test.tsx` (the paper), `lib/jobSheetParts.test.ts` (the parts).
+
+**As easy as the quotation (step S.1, 2026-12-17; the owner: "ใบงานบริการด้วยทำให้ใช้งานง่ายเหมือนใบเสนอราคา").** The purchase order's wiring (§8i, P.1–P.2) on this
+page; every rule above — the serial never typed, the งานที่ทำ column blank, the ruled area, issuing writes no history, the server's number, save-first — is untouched.
+- **A click on the paper jumps to the box that makes it.** `jobSheetJump(input)` (`jobSheetParts.ts`, pure) is the paper's `jump`; `JobSheetPaper` takes `jumps` (default
+  false) and passes it (memoised) only when true. `buyer` → "customer"; the three rows of the ruled box (`details`, label and value) → "jobNo", "jobDate", "technician";
+  `tableHead` → "machines"; `tableRows` — each machine's row key `m<i>` → `machine:<equipmentId>`, the row "ยังไม่ได้เลือกเครื่อง" (key `none`) and a machine with no
+  `equipmentId` → "machines"; `signatures` → ["customer"]. Nothing on the ruled area or the logo. The machine input gained an OPTIONAL `equipmentId` (the page passes it; it
+  is never printed). `SheetPaper` learned `tableHead` / `tableRows` for this (§8g, `SheetPaperJump`).
+- **The page** (`page.tsx`; ids `job-section-customer|info|machines`, `job-company`, `job-contact`, `job-date` (the DatePicker's `id`), `job-technician`, `job-add-machine`, and per
+  machine `<li id="job-machine-<equipmentId>" tabIndex={-1}>`). `jumpTo(target, fieldId?)` sets a FRESH `focusRequest`; the focus effect (the PO's) focuses
+  `getElementById(id) ?? getElementById(section)` and scrolls it to the centre. "customer" → the company box, or the contact box once the company is chosen and the
+  contact is not; "jobNo" → the info SECTION only (the number is the server's: nothing editable is focused); "jobDate", "technician", "machines" (the add-machine dropdown, which
+  is `disabled` until a contact is chosen — the scroll still lands), `machine:<id>` → that card. `onSheetClick` (not while text is selected) reads `closest("[data-jump]")`;
+  the paper sits in `#job-paper-live` (class `job-preview-live` with the PO's hover hint under `.job-preview-live [data-jump]`) and gets `jumps={!locked}` — a closed or cancelled
+  sheet has no `data-jump` at all.
+- **What is missing** — [`jobChecks.ts`](./app/service-job/jobChecks.ts) (pure, never throws on odd values; `JobProblem` IS `QuoteProblem`; the input is structural
+  `{ companyId, customerId, jobDate, machines: { equipmentId, serialNumber }[], mainContact?: { name, phone } }` — the page hands it the contact's name and phone from the customer
+  list, and none while that list has not arrived). `jobBlockers` is what holds a save, a print and a PDF back — exactly the four rules of the old toast: no company
+  (key `company`, target "customer"), no contact (`contact`, "customer"), no date or one that is not a real yyyy-mm-dd (`jobDate`, "jobDate"), no machine (`machines`, "machines").
+  `jobProblems` = the blockers, then each picked machine whose register row has no serial (`serial:<equipmentId>`, target `machine:<equipmentId>`, "เครื่องที่ N: ไม่มีหมายเลขเครื่องในทะเบียน
+  (แก้ได้ที่หน้าจัดการลูกค้า)"; a machine with no usable id is keyed `#<n>`), then the MAIN contact with no phone (`contactPhone`, "customer", "ผู้ติดต่อ <name>: ไม่มีเบอร์โทร (แก้ได้ที่หน้าจัดการลูกค้า)").
+  Those two only WARN. The technician is NEVER a problem (blank is on purpose: the paper prints a line to write on); an ADDITIONAL contact's phone is not asked about.
+- **The bar** — [`MissingListBar`](./app/components/MissingListBar.tsx), generic and with NO money (`QuoteSummaryBar` without its figures; that one is untouched): sticky at the bottom of the form column,
+  `idPrefix="job"` → `job-missing-bar`, `job-missing-list`, `job-missing-complete`; "ข้อมูลครบแล้ว", or one button "ยังขาด N อย่าง" that opens the list, each entry a jump
+  (`jumpToProblem(p)`: the box from the problem's KEY — `boxOfProblem` — plus the red marks). Not shown while locked. **Red marks** are the PO's scheme: `marksFor` = `docKey` (`jobId || "new"`) once the
+  admin was sent to a problem; while it is the sheet on screen, every box whose key is in the CURRENT problems wears `PROBLEM_BOX` (the company, contact, add-machine dropdowns' buttons, the machine
+  card; the date's wrapper `job-date-box` gets a red ring) and a `PROBLEM_TEXT` line `data-testid="problem-<key>"`. Everything fixed, a locked sheet, or a save (the sheet then has an id) ends the marking.
+- **The pop-up** — [`RequiredDialog`](./app/components/RequiredDialog.tsx) (the PO's `PoRequiredDialog` generalised, §8i; `intro` here "ก่อนบันทึก พิมพ์ หรือดาวน์โหลดใบงาน ต้องมี"): the blockers
+  with ไปกรอก (→ `jumpToProblem` of the first) and ปิด, no "go on anyway". It replaced the toast ("กรุณาเลือกบริษัทลูกค้า"…).
+- **When it asks** — `requestAction("save" | "print" | "pdf")` stands in front of the three buttons (the save button's text is unchanged), on a sheet that is NOT locked:
+  a blocker → the pop-up and nothing happens; else a warning AND this press WILL SAVE → the ConfirmDialog "ยังขาดข้อมูลบางอย่าง" ("ใบงานนี้ยังขาด N อย่าง", the first 8 as "• …",
+  "…และอีก M อย่าง", "จะ<บันทึก|พิมพ์|ดาวน์โหลด>ต่อเลยก็ได้ หรือกลับไปแก้ก่อน"; บันทึกต่อ / พิมพ์ต่อ / ดาวน์โหลดต่อ, or กลับไปแก้ → nothing saved + `jumpToProblem` of the first); else straight on.
+  "Will save" is `savesBeforePaper` — `!locked && (isDirty || !jobId)`, the very condition of `saveBeforePaper` — or the save button, which always saves. So **reprinting a saved,
+  unchanged sheet never asks**, and a **locked sheet (closed / cancelled) never asks and never blocks**. Going on calls `runAction` directly, so the save inside print and PDF does not ask twice;
+  `save()` itself keeps a defensive blocker check (it opens the pop-up instead of the old toast), which also covers the leave guard's save (its button is disabled with a blocker).
+- Tests: `lib/jobChecks.test.ts`, `lib/jobSheetParts.test.ts` (`jobSheetJump`), `pages/jobSheetPaper.test.tsx` (`jumps`), `pages/sheetPaperTableJump.test.tsx`,
+  `components/MissingListBar.test.tsx`, `components/RequiredDialog.test.tsx`, `pages/serviceJobJump.test.tsx` (the ids, the clicks on the paper, the bar and the red marks, the pop-up on
+  save / print / PDF, the question on a new or changed sheet and never on a reprint, a locked sheet). `serviceJobSheet.test.tsx`: the contact fixture now has a phone (a save with the
+  main contact's phone missing asks), and the "validation problem" test reads the pop-up.
 
 ### 14. SEO — public pages, links and metadata
 

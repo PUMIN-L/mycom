@@ -13,7 +13,7 @@
  * pages/jobSheetPaper.test.tsx.
  */
 import { describe, it, expect } from "vitest";
-import { MAX_DESCRIPTION_LINES, MIN_DESCRIPTION_LINES, descriptionLines, jobSheetParts, type JobSheetInput } from "@/app/service-job/jobSheetParts";
+import { MAX_DESCRIPTION_LINES, MIN_DESCRIPTION_LINES, descriptionLines, jobSheetJump, jobSheetParts, type JobSheetInput } from "@/app/service-job/jobSheetParts";
 import { COMPANY } from "@/app/quotation/quoteCompany";
 
 const input = (over: Partial<JobSheetInput> = {}): JobSheetInput => ({
@@ -302,5 +302,78 @@ describe("jobSheetParts — a cancelled sheet", () => {
     expect(jobSheetParts(input({ status: "cancelled" })).voided).toBe(true);
     expect(jobSheetParts(input({ status: "issued" })).voided).toBe(false);
     expect(jobSheetParts(input({ status: "completed" })).voided).toBe(false);
+  });
+});
+
+describe("jobSheetParts — a machine's id is only for the page's jumps, never printed", () => {
+  it("a machine with an `equipmentId` prints exactly as one without", () => {
+    const plain = jobSheetParts(input({ machines: [machine(1), machine(2)] }));
+    const withIds = jobSheetParts(input({ machines: [{ ...machine(1), equipmentId: "eq-1" }, { ...machine(2), equipmentId: "eq-2" }] }));
+    expect(withIds).toEqual(plain);
+    expect(JSON.stringify(withIds)).not.toContain("eq-1");
+  });
+});
+
+describe("jobSheetJump — where a click on each part of the paper leads (step S.1)", () => {
+  const ids = (n: number) => Array.from({ length: n }, (_, i) => ({ ...machine(i + 1), equipmentId: `eq-${i + 1}` }));
+
+  it("the customer's block leads to the customer", () => {
+    expect(jobSheetJump({ machines: ids(1) }).buyer).toBe("customer");
+  });
+
+  it("the three rows of the ruled box: the number, the date and the technician — by their place", () => {
+    const jump = jobSheetJump({ machines: ids(1) });
+    expect(jump.details).toEqual(["jobNo", "jobDate", "technician"]);
+    // One entry per row the paper prints, so the two lists cannot drift apart.
+    expect(jump.details).toHaveLength(jobSheetParts(input()).details.length);
+  });
+
+  it("the table's head leads to the machines", () => {
+    expect(jobSheetJump({ machines: ids(2) }).tableHead).toBe("machines");
+    expect(jobSheetJump({ machines: [] }).tableHead).toBe("machines");
+  });
+
+  it("each machine's row (`m<i>`, the key the paper gives it) leads to that machine's card", () => {
+    expect(jobSheetJump({ machines: ids(3) }).tableRows).toEqual({ m0: "machine:eq-1", m1: "machine:eq-2", m2: "machine:eq-3" });
+  });
+
+  it("its keys are exactly the paper's row keys", () => {
+    const machines = ids(4);
+    const rowKeys = jobSheetParts(input({ machines })).table.rows.map((r) => r.key);
+    expect(Object.keys(jobSheetJump({ machines }).tableRows ?? {})).toEqual(rowKeys);
+  });
+
+  it("the row that says no machine is picked leads to the machines", () => {
+    const rowKeys = jobSheetParts(input({ machines: [] })).table.rows.map((r) => r.key);
+    expect(rowKeys).toEqual(["none"]);
+    expect(jobSheetJump({ machines: [] }).tableRows).toEqual({ none: "machines" });
+  });
+
+  it("a machine with no `equipmentId` (or an empty one) leads to the machines, not to a card that is not there", () => {
+    const jump = jobSheetJump({ machines: [{ ...machine(1), equipmentId: "eq-1" }, machine(2), { ...machine(3), equipmentId: "" }] });
+    expect(jump.tableRows).toEqual({ m0: "machine:eq-1", m1: "machines", m2: "machines" });
+  });
+
+  it("the signature block leads to the customer — it is the customer who signs", () => {
+    expect(jobSheetJump({ machines: ids(1) }).signatures).toEqual(["customer"]);
+    expect(jobSheetJump({ machines: ids(1) }).signatures).toHaveLength(jobSheetParts(input()).signatures.length);
+  });
+
+  it("nothing on the ruled handwriting area, the logo or the date line of the signature", () => {
+    const jump = jobSheetJump({ machines: ids(2) });
+    expect(jump.note).toBeUndefined();
+    expect(jump.logo).toBeUndefined();
+    expect(jump.signatureDates).toBeUndefined();
+    expect(jump.items).toBeUndefined();
+    expect(jump.totals).toBeUndefined();
+    expect(jump.rows).toBeUndefined();
+    expect(jump.detailsAfter).toBeUndefined();
+  });
+
+  it("is pure: the same machines give an equal jump, and the input is not changed", () => {
+    const machines = ids(2);
+    const before = JSON.stringify(machines);
+    expect(jobSheetJump({ machines })).toEqual(jobSheetJump({ machines }));
+    expect(JSON.stringify(machines)).toBe(before);
   });
 });

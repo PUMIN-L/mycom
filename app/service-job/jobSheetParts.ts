@@ -6,7 +6,7 @@
 // handwriting area is RULED, a blank technician is a LINE to write on, the serial number is the machine row's own (it is never typed on the
 // sheet), and the foot has ONE signature block — the customer's (the technician's block was removed on purpose, 2026-09). The number shows
 // only once it is minted. Nothing is in English (the owner dropped "SERVICE REPORT" and the English company name, 2026-12-17).
-import type { SheetPaperRow, SheetPaperRuledNote, SheetPaperSignature, SheetPaperTable } from "../accounting/SheetPaper";
+import type { SheetPaperJump, SheetPaperRow, SheetPaperRuledNote, SheetPaperSignature, SheetPaperTable } from "../accounting/SheetPaper";
 import type { SellerProfile } from "../lib/accounting/types";
 import { formatSlashDate, isValidDateString } from "../lib/dateFormat";
 import { withKhun } from "../lib/personName";
@@ -50,8 +50,11 @@ export interface JobSheetInput {
   technicianName: string;
   companyName: string;
   contacts: { name: string; phone: string }[];
-  /** `serialNumber` is read off the machine's own row; the sheet never types one. */
-  machines: { productName: string; serialNumber: string }[];
+  /**
+   * `serialNumber` is read off the machine's own row; the sheet never types one. `equipmentId` (OPTIONAL — the page passes it) is the machine's
+   * registry id: it is never printed, it only tells a click on the machine's row which card of the form to go to (`jobSheetJump`).
+   */
+  machines: { productName: string; serialNumber: string; equipmentId?: string }[];
   /** Our address and phone, as /settings holds them (the page passes its `profile`). */
   profile: { address: string; phone: string };
   status: "issued" | "completed" | "cancelled";
@@ -160,5 +163,35 @@ export function jobSheetParts(input: JobSheetInput): JobSheetParts {
     // ONE block: the customer who received the service signs (and dates) by hand.
     signatures: [{ party: companyName ? `ในนาม ${companyName}` : "", role: "ผู้รับบริการ" }],
     voided: status === "cancelled",
+  };
+}
+
+/**
+ * Where a click on each part of the paper leads (step S.1; the `jump` of SheetPaper — the quotation's and the purchase order's editors do the same,
+ * `quotePaperJump` / `poPaperJump`). Pure. The targets are the page's `jumpTo` vocabulary:
+ *  · the customer's block → "customer" (the company box, or the contact box once the company is chosen);
+ *  · the rows of the ruled box, by their place in `details` → "jobNo", "jobDate", "technician";
+ *  · the machine table's head → "machines" (the add-machine dropdown), and each machine's row (its key `m<i>`, as `jobSheetParts` gives it) →
+ *    `machine:<equipmentId>` (that machine's card); a machine with no `equipmentId` and the row that says no machine is picked → "machines";
+ *  · the signature block → "customer" — the customer is who signs;
+ *  · NOTHING on the ruled handwriting area or the logo: they are for the technician's pen and the owner's logo, not for a field.
+ */
+export function jobSheetJump(input: Pick<JobSheetInput, "machines">): SheetPaperJump {
+  const { machines } = input;
+  const tableRows: Record<string, string> = {};
+  if (machines.length === 0) {
+    tableRows.none = "machines";
+  } else {
+    machines.forEach((m, i) => {
+      tableRows[`m${i}`] = typeof m.equipmentId === "string" && m.equipmentId !== "" ? `machine:${m.equipmentId}` : "machines";
+    });
+  }
+  return {
+    buyer: "customer",
+    // One entry per row of the ruled box (`details` in jobSheetParts): the number, the date, the technician.
+    details: ["jobNo", "jobDate", "technician"],
+    tableHead: "machines",
+    tableRows,
+    signatures: ["customer"],
   };
 }
