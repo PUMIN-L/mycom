@@ -9,17 +9,26 @@ import SearchableDropdown from "../components/SearchableDropdown";
 import { poDocNoPrefix, nextPoDocNo } from "../lib/poNumber";
 import { DOCNO_START, pad2 } from "../lib/quotationNumber";
 import { toLocalDateString } from "../lib/dateFormat";
-import { withKhun } from "../lib/personName";
-import { computeQuoteTotals, CURRENT_TOTALS_VERSION } from "../lib/quotationTotals";
+import { CURRENT_TOTALS_VERSION } from "../lib/quotationTotals";
+import { formatTaxId } from "../lib/thaiTaxId";
 import type { Supplier } from "../lib/types";
+import { paperToPdf } from "../quotation/paperPdf";
+import { COMPANY } from "../quotation/quoteCompany";
+import type { SignaturePerson } from "../quotation/signatures";
+import { usePrintFileTitle } from "../accounting/usePrintFileTitle";
+import PurchaseOrderPaper, { type PurchaseOrderPaperHandle } from "./PurchaseOrderPaper";
+import { poApproverOptions, withPoApprover } from "./poApprover";
 import type { PoItem, PoState } from "./poTypes";
 
 // ── ใบสั่งซื้อ (Purchase Order builder) ──────────────────────────────────────
 // Admin-only tool, same shape as app/quotation/page.tsx: fill the form on the
-// left, see a live A4 sheet on the right, "ดาวน์โหลด PDF" prints ONLY the
-// sheet client-side (html2canvas + jsPDF — no server-side PDF dependency,
-// same reason quotations avoid one: it has already broken this app on
-// Vercel once).
+// left, see the live A4 paper on the right. The paper is `PurchaseOrderPaper`
+// (the shared SheetPaper, drawn from the owner's FlowAccount sample — step D.1);
+// WHAT it prints is `poPaperParts`. This page only feeds it the form's data and
+// puts it on paper: "ดาวน์โหลด PDF" is `paperToPdf` of the paper (client-side
+// html2canvas + jsPDF, the quotation's exporter — no server-side PDF
+// dependency, same reason quotations avoid one: it has already broken this app
+// on Vercel once) and "พิมพ์" opens the browser's print dialog on the paper.
 //
 // UNLIKE quotations, a PO is never edited in place once saved (spec:
 // add-purchase-order) — reopening one (`?id=`) is always view-only. The only
@@ -28,12 +37,33 @@ import type { PoItem, PoState } from "./poTypes";
 // PO, brand-new number, linked back to the old one), so there is no
 // versioning/draft-autosave machinery here the way the quotation builder has.
 
-const COMPANY = {
-  name: "บริษัท โปรฟิน แล็บสเกล จำกัด",
-  nameEn: "PROFIN LAB SCALE CO., LTD.",
+// Our ADDRESS and PHONE as the paper prints them are the admin-editable ones
+// from the company profile in /settings (GET /api/settings/company-profile);
+// these are the fallback for the seconds before that fetch lands or if it
+// fails — a purchase order must print with an address either way. (Our NAME,
+// tax id and logo are fixed, and live with the paper: poPaperParts /
+// quoteCompany.) The same fallback the job-sheet page has.
+const PROFILE_FALLBACK = {
   address:
-    "93 ซอยงามวงศ์วาน 6 แยก 19 ถนนงามวงศ์วาน\nตำบลบางเขน อำเภอเมืองนนทบุรี จ.นนทบุรี 11000",
+    "93 ซอยงามวงศ์วาน 6 แยก 19 ถนนงามวงศ์วาน ตำบลบางเขน อำเภอเมืองนนทบุรี จ.นนทบุรี 11000",
+  phone: "062-012-9895",
 };
+
+/** Our tax id as the form shows it, grouped (0-1255-69024-42-4) — the very number the paper prints (poPaper.ts), just not grouped there. */
+const OUR_TAX_ID = formatTaxId(COMPANY.taxId);
+
+/** The name the PO goes by as a file — `PO-<number>`, made safe for a file system. The PDF is saved as `<it>.pdf`, and the print dialog's "Save as
+ *  PDF" suggests the same name (usePrintFileTitle below). */
+function poFileBase(docNo: string): string {
+  return `PO-${(docNo || "document").replace(/[^\w.-]/g, "_")}`;
+}
+
+/** Two animation frames: a state change made just before has been committed AND painted by the time this resolves. */
+function nextPaint(): Promise<void> {
+  return new Promise<void>((resolve) =>
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+  );
+}
 
 function randomId(): string {
   return typeof crypto !== "undefined" && crypto.randomUUID
@@ -66,6 +96,15 @@ function emptyState(): PoState {
     deliveryTerms: "30-45 วัน หลังยืนยันคำสั่งซื้อ",
     note: "",
   };
+}
+
+/** The salespeople the approver is picked from — the rows of GET /api/salespeople. It is client-side JSON, so a row that is not a person is left out. */
+function salespeopleOf(list: unknown): SignaturePerson[] {
+  if (!Array.isArray(list)) return [];
+  return list.filter(
+    (p): p is SignaturePerson =>
+      p !== null && typeof p === "object" && typeof (p as SignaturePerson).id === "string" && typeof (p as SignaturePerson).name === "string"
+  );
 }
 
 const fmt = (n: number) =>
@@ -145,7 +184,16 @@ export default function PurchaseOrderPage() {
   const [recentSearch, setRecentSearch] = useState("");
   const [loadingRecord, setLoadingRecord] = useState(false);
   const [saving, setSaving] = useState(false);
+  /** The PDF is being made (ดาวน์โหลด PDF), from the save to the file. */
   const [generating, setGenerating] = useState(false);
+  /** The paper is being got ready for the print dialog (พิมพ์), from the save to the dialog opening. */
+  const [printing, setPrinting] = useState(false);
+  /** Our address and phone as the paper prints them: the company profile's once it has arrived, the fixed ones until then (or if it never does). */
+  const [profile, setProfile] = useState(PROFILE_FALLBACK);
+  /** The people the approver is picked from. Empty until the list arrives — and when it cannot: the picker is then just "เซ็นมือ". */
+  const [salespeople, setSalespeople] = useState<SignaturePerson[]>([]);
+  /** The paper's handle: `prepareForPrint` — the font in, the sheets measured and dealt — before a print or a PDF. */
+  const paperRef = useRef<PurchaseOrderPaperHandle>(null);
 
   const [cancelling, setCancelling] = useState(false);
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
@@ -164,6 +212,38 @@ export default function PurchaseOrderPage() {
   useEffect(() => {
     if (!isLoading && !isLoggedIn) router.replace("/login");
   }, [isLoggedIn, isLoading, router]);
+
+  // The company profile (our address and phone, for the paper) and the salespeople (the approver picker), once logged in. A failure of either is
+  // silent: the paper keeps the fixed address and phone, and the picker offers only "เซ็นมือ" (a blank line to sign on).
+  useEffect(() => {
+    if (!isLoggedIn) return;
+    let cancelled = false;
+    fetch("/api/settings/company-profile")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((p) => {
+        if (cancelled || !p) return;
+        setProfile({
+          address: p.addressDisplay || PROFILE_FALLBACK.address,
+          phone: p.phone || PROFILE_FALLBACK.phone,
+        });
+      })
+      .catch(() => {});
+    fetch("/api/salespeople")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((list) => {
+        if (!cancelled) setSalespeople(salespeopleOf(list));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isLoggedIn]);
+
+  // ── The file name "Save as PDF" suggests ──────────────────────────────────
+  // Chrome names that file after document.title. For the time of a print the title reads `PO-<number>` — the PDF download's name minus .pdf — and
+  // `afterprint` puts it back. The shared hook registers its listeners once, for the page's life, so Ctrl+P is covered as well as the พิมพ์ button. A
+  // PO with no number has no name: the title is then left alone.
+  const markPrintTitle = usePrintFileTitle(po.docNo ? poFileBase(po.docNo) : "");
 
   function supplierFields(s: Supplier) {
     return {
@@ -320,10 +400,31 @@ export default function PurchaseOrderPage() {
   function pickSupplier(id: string) {
     const s = suppliers.find((x) => x.id === id);
     if (!s) return;
+    // `supplierFields` has no e-mail (suppliers keep none), so the one typed on the PO is neither filled in nor cleared by a pick.
     setPo((prev) => ({ ...prev, ...supplierFields(s) }));
   }
 
-  const totals = useMemo(() => computeQuoteTotals(po), [po]);
+  /** The supplier contact's e-mail is OPTIONAL and a PO is one JSON blob: the key is written only when something is typed, and REMOVED when the
+   *  box is emptied (or holds only blanks) — never an empty string left behind, so a PO saved without one looks just like it did before the box. */
+  function setSupplierEmail(value: string) {
+    setPo((prev) => {
+      if (value.trim() === "") {
+        if (!("supplierEmail" in prev)) return prev;
+        const next = { ...prev };
+        delete next.supplierEmail;
+        return next;
+      }
+      return prev.supplierEmail === value ? prev : { ...prev, supplierEmail: value };
+    });
+  }
+
+  /** ผู้อนุมัติ was picked: "" is เซ็นมือ (no keys at all), anything else a person of the list. */
+  function pickApprover(id: string) {
+    const person = id === "" ? null : salespeople.find((p) => p.id === id);
+    if (person === undefined) return; // the stored row of a person who has left the list: nothing to change to
+    setPo((prev) => withPoApprover(prev, person));
+  }
+
   const filteredRecent = useMemo(() => {
     const term = recentSearch.trim().toLowerCase();
     if (!term) return recent;
@@ -331,8 +432,6 @@ export default function PurchaseOrderPage() {
       (r) => r.docNo.toLowerCase().includes(term) || r.supplier.toLowerCase().includes(term)
     );
   }, [recent, recentSearch]);
-  const { subtotal, lines, lineDiscountTotal, afterLineDiscounts, discountValue, afterDiscount, vat, grandTotal } = totals;
-  const hasLineDiscounts = lines.some((l) => l.discountValue > 0);
 
   const isCancelled = Boolean(loadedMeta?.cancelledAt);
   const isSuperseded = Boolean(loadedMeta?.supersededById);
@@ -461,151 +560,44 @@ export default function PurchaseOrderPage() {
     showToast(`สร้างใบสั่งซื้อใหม่ ${docNo} แทนใบเดิม — แก้ไขแล้วกดบันทึก`, "success");
   }
 
-  // ── PDF — client-side html2canvas + jsPDF, paginated to A4. Same algorithm
-  // app/quotation/page.tsx's generatePdf() uses, with the PO sheet's element
-  // ids substituted in. ──────────────────────────────────────────────────────
-  async function generatePdf() {
-    const originalSheet = document.getElementById("po-sheet");
-    if (!originalSheet) return;
+  // ── On paper: save first, then print or download ──────────────────────────
+  //
+  // BOTH buttons that put the paper on paper (ดาวน์โหลด PDF and พิมพ์) go through `saveBeforePaper`, so a purchase order is never printed — and never
+  // downloaded — without being a real record.
 
-    const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
-      import("html2canvas-pro"),
-      import("jspdf"),
-    ]);
+  /** A PO that hasn't been saved yet (or is being superseded) is saved first — the paper is the copy a supplier keeps, so it must correspond to a
+   *  real record. A PO already saved (reopened, view-only) is not saved again. Answers whether the paper may go: false when the save did not land
+   *  (the toast has said why), and then nothing is made or printed. */
+  async function saveBeforePaper(): Promise<boolean> {
+    if (!viewMode || supersedeOf) return handleSave();
+    return true;
+  }
 
-    const container = document.createElement("div");
-    container.style.position = "absolute";
-    container.style.left = "-9999px";
-    container.style.top = "0";
-    container.style.width = originalSheet.style.width;
-    document.body.appendChild(container);
-
-    const A4_HEIGHT_PX = originalSheet.offsetWidth * (297 / 210);
-    const paddingBottomPx = originalSheet.offsetWidth * (14 / 210);
-    const PAGE_MAX_HEIGHT = A4_HEIGHT_PX - paddingBottomPx;
-
-    const tbody = document.getElementById("po-tbody");
-    const rows = Array.from(tbody?.querySelectorAll("tr") || []);
-    const rowHeights = rows.map((r) => (r as HTMLElement).offsetHeight);
-
-    const headerHeightFirstPage = document.getElementById("po-header")?.offsetHeight || 0;
-    const supplierInfoHeight = document.getElementById("po-supplier-info")?.offsetHeight || 0;
-    const headerHeightSubsequentPages = headerHeightFirstPage - supplierInfoHeight;
-
-    const tableHeaderHeight = document.getElementById("po-table")?.querySelector("thead")?.offsetHeight || 0;
-    const footerHeight = document.getElementById("po-footer")?.offsetHeight || 0;
-    const signaturesHeight = document.getElementById("po-signatures")?.offsetHeight || 0;
-    const extraFooterHeight = footerHeight + signaturesHeight + 80;
-
-    const pages: HTMLElement[] = [];
-
-    const hideFooter = (clone: HTMLElement) => {
-      const f = clone.querySelector("#po-footer") as HTMLElement;
-      const s = clone.querySelector("#po-signatures") as HTMLElement;
-      if (f) f.style.display = "none";
-      if (s) s.style.display = "none";
-    };
-    const hideSupplierInfo = (clone: HTMLElement) => {
-      const c = clone.querySelector("#po-supplier-info") as HTMLElement;
-      if (c) c.style.display = "none";
-    };
-
-    let currentClone = originalSheet.cloneNode(true) as HTMLElement;
-    currentClone.style.height = "297mm";
-    currentClone.style.minHeight = "297mm";
-    currentClone.style.overflow = "hidden";
-    currentClone.style.backgroundColor = "white";
-    currentClone.id = "";
-
-    let currentTbody = currentClone.querySelector("#po-tbody") as HTMLElement;
-    currentTbody.innerHTML = "";
-
-    const paddingTopPx = originalSheet.offsetWidth * (12 / 210);
-    let currentHeight = headerHeightFirstPage + tableHeaderHeight + paddingTopPx;
-
-    let i = 0;
-    while (i < rows.length) {
-      const rh = rowHeights[i];
-      if (currentHeight + rh > PAGE_MAX_HEIGHT && currentTbody.children.length > 0) {
-        hideFooter(currentClone);
-        pages.push(currentClone);
-
-        currentClone = originalSheet.cloneNode(true) as HTMLElement;
-        currentClone.style.height = "297mm";
-        currentClone.style.minHeight = "297mm";
-        currentClone.style.overflow = "hidden";
-        currentClone.style.backgroundColor = "white";
-        currentClone.id = "";
-        hideSupplierInfo(currentClone);
-        currentTbody = currentClone.querySelector("#po-tbody") as HTMLElement;
-        currentTbody.innerHTML = "";
-        currentHeight = headerHeightSubsequentPages + tableHeaderHeight + paddingTopPx;
-      } else {
-        currentTbody.appendChild(rows[i].cloneNode(true));
-        currentHeight += rh;
-        i++;
-      }
-    }
-
-    if (currentHeight + extraFooterHeight > PAGE_MAX_HEIGHT && currentTbody.children.length > 0) {
-      hideFooter(currentClone);
-      pages.push(currentClone);
-
-      currentClone = originalSheet.cloneNode(true) as HTMLElement;
-      currentClone.style.height = "297mm";
-      currentClone.style.minHeight = "297mm";
-      currentClone.style.overflow = "hidden";
-      currentClone.style.backgroundColor = "white";
-      currentClone.id = "";
-      hideSupplierInfo(currentClone);
-      currentTbody = currentClone.querySelector("#po-tbody") as HTMLElement;
-      currentTbody.innerHTML = "";
-      pages.push(currentClone);
-    } else {
-      pages.push(currentClone);
-    }
-
-    if (pages.length > 1) {
-      pages.forEach((page, idx) => {
-        const topRightDiv = page.querySelector(".text-right.shrink-0");
-        if (topRightDiv) {
-          const pageNum = document.createElement("div");
-          pageNum.className = "text-[11px] text-gray-500 mt-2 font-bold text-right";
-          pageNum.innerText = `หน้า ${idx + 1}/${pages.length}`;
-          topRightDiv.appendChild(pageNum);
-        }
-      });
-    }
-
-    for (const p of pages) container.appendChild(p);
-
-    const pdf = new jsPDF({ unit: "mm", format: "a4", orientation: "portrait" });
-    const pageW = pdf.internal.pageSize.getWidth();
-    const pageH = pdf.internal.pageSize.getHeight();
-
-    for (let pIdx = 0; pIdx < pages.length; pIdx++) {
-      const canvas = await html2canvas(pages[pIdx], { scale: 2, useCORS: true, backgroundColor: "#ffffff" });
-      const imgData = canvas.toDataURL("image/jpeg", 0.95);
-      if (pIdx > 0) pdf.addPage();
-      pdf.addImage(imgData, "JPEG", 0, 0, pageW, pageH);
-    }
-
-    pdf.save(`PO-${(po.docNo || "document").replace(/[^\w.-]/g, "_")}.pdf`);
-    document.body.removeChild(container);
+  // ── PDF ───────────────────────────────────────────────────────────────────
+  //
+  // The SAME exporter /quotation uses (`paperToPdf`: jspdf + html2canvas-pro rasterising the paper's own sheets, both dynamically imported so they
+  // load on click and never run on the server — heavy PDF/DOM libraries have broken this app on Vercel before). There is deliberately no second
+  // exporter in this project, and no hand-made pagination here any more: the paper measures its own parts in the real layout and deals them over
+  // fixed A4 sheets, so the PDF is one image page per sheet, cut exactly where the paper cuts.
+  async function generatePdf(docNo: string) {
+    // A save immediately before this one has just turned the page to its read-only layout: wait for React to actually paint it before measuring.
+    await nextPaint();
+    // The font in, the parts measured, the sheets dealt (returns at once when that is already so).
+    await paperRef.current?.prepareForPrint();
+    const paper = document.querySelector<HTMLElement>('[data-testid="po-paper"]');
+    if (!paper) throw new Error("The purchase order's paper is not on the page.");
+    const pdf = await paperToPdf(paper);
+    pdf.save(`${poFileBase(docNo)}.pdf`);
   }
 
   async function handleDownloadPdf() {
-    if (generating) return;
+    if (generating || printing) return;
     setGenerating(true);
     try {
-      // A PO that hasn't been saved yet (or is being superseded) is saved
-      // first — a PDF is the copy a supplier keeps, so it must correspond to
-      // a real record.
-      if (!viewMode || supersedeOf) {
-        const saved = await handleSave();
-        if (!saved) return;
-      }
-      await generatePdf();
+      // The number that is on the form when the button is pressed is the one that is saved, and the one the file carries.
+      const docNo = po.docNo;
+      if (!(await saveBeforePaper())) return;
+      await generatePdf(docNo);
     } catch {
       showToast("สร้าง PDF ไม่สำเร็จ กรุณาลองใหม่", "error");
     } finally {
@@ -613,13 +605,42 @@ export default function PurchaseOrderPage() {
     }
   }
 
-
+  // ── Print ─────────────────────────────────────────────────────────────────
+  //
+  // The PDF above is a picture of the paper; this is the paper itself, so the text stays sharp and copyable. The paper is the PRINT ROOT (its own
+  // stylesheet shows nothing but it), so this button only has to get it ready: save first (the same gate as the download), the title carrying the
+  // file name (some browsers read it before `beforeprint` has run), the paper's own sheets measured — and then the browser's dialog.
+  //
+  // Ctrl+P needs none of this and prints the paper too, but straight off the screen: a PO not saved yet then prints with the number it has on the
+  // form. That is accepted — the buttons are the saved route.
+  async function handlePrint() {
+    if (generating || printing) return;
+    setPrinting(true);
+    try {
+      if (!(await saveBeforePaper())) return;
+      // The same wait as the PDF's: the read-only layout must be painted before the sheets are measured and printed.
+      await nextPaint();
+      markPrintTitle();
+      // Synchronous when the sheets are already dealt (the usual case), a promise while the font or a picture is still on its way. A failed
+      // preparation still prints what is on screen, as the quotation does.
+      const ready = paperRef.current?.prepareForPrint();
+      if (ready) await ready.then(undefined, () => undefined);
+      window.print();
+    } catch {
+      showToast("เปิดหน้าต่างพิมพ์ไม่สำเร็จ กรุณาลองใหม่", "error");
+    } finally {
+      setPrinting(false);
+    }
+  }
 
   const supplierOptions = suppliers.map((s) => ({
     value: s.id,
     label: s.companyName,
     subLabel: s.contactName || undefined,
   }));
+
+  // The ผู้อนุมัติ picker's rows: nobody (to sign by hand) first, then the salespeople, and the stored approver if the list no longer has them.
+  const approverOptions = poApproverOptions(salespeople, po);
 
   if (isLoading || !isLoggedIn) {
     return (
@@ -676,9 +697,21 @@ export default function PurchaseOrderPage() {
               </button>
             )}
 
+            {/* พิมพ์ — the paper prints itself (it is the print root); the button
+                saves first, exactly as the download does, so a PO is never
+                printed without being a real record. Secondary (white, orange
+                border): the download stays the orange one. */}
+            <button
+              onClick={handlePrint}
+              disabled={generating || printing || saving}
+              title="บันทึกใบนี้ก่อน (ถ้ายังไม่ได้บันทึก) แล้วเปิดหน้าต่างพิมพ์ — เลือก «บันทึกเป็น PDF» ได้ ตัวหนังสือคมชัด คัดลอกได้"
+              className="px-4 py-2 bg-white border border-orange-500 text-orange-600 hover:bg-orange-50 font-semibold rounded-xl text-sm shadow-sm disabled:opacity-50"
+            >
+              {printing ? "กำลังเตรียมพิมพ์..." : "🖨️ พิมพ์"}
+            </button>
             <button
               onClick={handleDownloadPdf}
-              disabled={generating}
+              disabled={generating || printing || saving}
               className="px-4 py-2 bg-orange-500 hover:bg-orange-600 text-white font-semibold rounded-xl text-sm shadow-sm disabled:opacity-50"
             >
               {generating ? "กำลังสร้าง..." : "⬇️ ดาวน์โหลด PDF"}
@@ -723,9 +756,12 @@ export default function PurchaseOrderPage() {
                   <label className={labelCls}>ผู้จัดทำ/ผู้สั่งซื้อ</label>
                   <input className={inputCls} value={po.issuedBy} onChange={(e) => set("issuedBy", e.target.value)} placeholder="ชื่อผู้สั่งซื้อ" />
                 </div>
+                {/* Our tax id is ONE fixed number on every purchase order (COMPANY.taxId, as on the quotation): shown, never typed. The PO's own
+                    `companyTaxId` key stays in the data (old POs have it, and what is saved and sent is unchanged) but the paper no longer reads it. */}
                 <div className="col-span-2">
-                  <label className={labelCls}>เลขประจำตัวผู้เสียภาษี (ผู้ซื้อ)</label>
-                  <input className={inputCls} value={po.companyTaxId} onChange={(e) => set("companyTaxId", e.target.value)} placeholder="0-0000-00000-00-0" />
+                  <p className={labelCls}>เลขผู้เสียภาษี (บริษัทเรา)</p>
+                  <p className="text-sm text-gray-900 tabular-nums" data-testid="po-company-tax-id">{OUR_TAX_ID}</p>
+                  <p className="mt-0.5 text-xs text-gray-500">เลขนี้ใช้กับใบสั่งซื้อทุกใบ</p>
                 </div>
               </div>
             </section>
@@ -759,6 +795,18 @@ export default function PurchaseOrderPage() {
                   <label className={labelCls}>เบอร์โทร</label>
                   <input className={inputCls} value={po.supplierPhone} onChange={(e) => set("supplierPhone", e.target.value)} />
                 </div>
+              </div>
+              <div>
+                <label className={labelCls}>อีเมลผู้ติดต่อ (ไม่บังคับ)</label>
+                <input
+                  type="text"
+                  inputMode="email"
+                  aria-label="อีเมลผู้ติดต่อ"
+                  className={inputCls}
+                  value={po.supplierEmail ?? ""}
+                  onChange={(e) => setSupplierEmail(e.target.value)}
+                  placeholder="name@company.com"
+                />
               </div>
               <div>
                 <label className={labelCls}>ที่อยู่</label>
@@ -880,199 +928,35 @@ export default function PurchaseOrderPage() {
                 <textarea className={inputCls} rows={2} value={po.note} onChange={(e) => set("note", e.target.value)} />
               </div>
             </section>
+
+            {/* ผู้อนุมัติ — a section of its own: it is a signature on the paper, not a term of the order. The same picker as the quotation's
+                (SearchableDropdown, never a native <select>). A NEW PO starts with nobody: a blank line to sign by hand. */}
+            <section className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 space-y-3">
+              <h2 className="font-bold text-gray-800">ผู้อนุมัติ</h2>
+              <div>
+                <label htmlFor="po-approver" className={labelCls}>เลือกจากรายชื่อพนักงานขาย</label>
+                <SearchableDropdown
+                  id="po-approver"
+                  className="w-full"
+                  placeholder="ไม่ใส่ลายเซ็น (เซ็นมือ)"
+                  value={po.approverId || ""}
+                  options={approverOptions}
+                  onChange={pickApprover}
+                />
+                <p className="mt-1 text-xs text-gray-500">
+                  ลายเซ็นจะพิมพ์บนใบสั่งซื้อเหนือเส้นผู้อนุมัติ — เลือก &quot;ไม่ใส่ลายเซ็น&quot; เพื่อเซ็นด้วยมือ
+                </p>
+              </div>
+            </section>
           </div>
         )}
 
-        {/* ══ RIGHT: A4 sheet + recent list (view mode uses the full width) ══ */}
+        {/* ══ RIGHT: the A4 paper + recent list (view mode uses the full width) ══
+            The paper (PurchaseOrderPaper, on the shared SheetPaper) draws its own A4 sheets, scaled to fit this column, so there is no white box
+            round it here. It is the print root: พิมพ์ and Ctrl+P print it and nothing else, and ดาวน์โหลด PDF makes its image PDF. */}
         <div className={isReadOnly ? "w-full max-w-[210mm]" : "min-w-0 w-full"}>
           <div className="overflow-x-auto rounded-sm pb-2">
-            <div
-              id="po-sheet"
-              className="bg-white shadow-lg border border-gray-200 rounded-sm mx-auto text-gray-900"
-              style={{ width: "210mm", minHeight: "297mm", padding: "12mm 14mm", fontSize: "13px", lineHeight: 1.55 }}
-            >
-              <div id="po-header">
-                <div className="flex justify-between items-start gap-4 pb-3 border-b-2 border-gray-800">
-                  <div className="flex items-start gap-3">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src="/images/profin-logo-3.png"
-                      alt="Profin Lab Scale"
-                      className="shrink-0 object-contain"
-                      style={{ width: "11mm", height: "auto" }}
-                    />
-                    <div>
-                      <div className="text-lg font-bold">{COMPANY.name}</div>
-                      <div className="text-xs text-gray-600">{COMPANY.nameEn}</div>
-                      <div className="text-xs mt-1 max-w-[95mm] whitespace-pre-line">{COMPANY.address}</div>
-                      {po.companyTaxId && <div className="text-xs mt-0.5">เลขประจำตัวผู้เสียภาษี {po.companyTaxId}</div>}
-                    </div>
-                  </div>
-                  <div className="text-right shrink-0">
-                    <div className="text-2xl font-bold tracking-wide">ใบสั่งซื้อ</div>
-                    <div className="text-sm text-gray-500 tracking-widest">PURCHASE ORDER</div>
-                  </div>
-                </div>
-
-                <div id="po-supplier-info" className="flex justify-between gap-6 mt-3 text-[12.5px]">
-                  <div className="flex-1">
-                    <div className="font-bold text-gray-700 mb-1">ผู้ขาย (Supplier)</div>
-                    <div className="font-semibold">{po.supplierCompany || "-"}</div>
-                    {po.supplierContact && <div>ผู้ติดต่อ: {withKhun(po.supplierContact)}</div>}
-                    {po.supplierAddress && <div className="whitespace-pre-line text-gray-700">{po.supplierAddress}</div>}
-                    {po.supplierPhone && <div className="text-gray-700">โทร {po.supplierPhone}</div>}
-                    {po.supplierTaxId && <div className="text-gray-700">เลขผู้เสียภาษี {po.supplierTaxId}</div>}
-                  </div>
-                  <table className="shrink-0 self-start text-[12.5px]">
-                    <tbody>
-                      <tr>
-                        <td className="pr-3 py-0.5 font-bold text-gray-700 text-right">เลขที่ (No.)</td>
-                        <td className="py-0.5 text-right">{po.docNo || "-"}</td>
-                      </tr>
-                      <tr>
-                        <td className="pr-3 py-0.5 font-bold text-gray-700 text-right">วันที่ (Date)</td>
-                        <td className="py-0.5 text-right">{thaiDate(po.docDate)}</td>
-                      </tr>
-                      <tr>
-                        <td className="pr-3 py-0.5 font-bold text-gray-700 text-right">กำหนดรับสินค้า</td>
-                        <td className="py-0.5 text-right">{po.deliveryDate ? thaiDate(po.deliveryDate) : "-"}</td>
-                      </tr>
-                      {po.issuedBy && (
-                        <tr>
-                          <td className="pr-3 py-0.5 font-bold text-gray-700 text-right">ผู้สั่งซื้อ</td>
-                          <td className="py-0.5 text-right">{po.issuedBy}</td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-
-              <table id="po-table" className="w-full mt-4 border-collapse text-[12.5px]">
-                <thead>
-                  <tr className="bg-gray-800 text-white">
-                    <th className="border border-gray-800 px-2 py-1.5 w-[8mm]">ลำดับ</th>
-                    <th className="border border-gray-800 px-2 py-1.5 text-left">รายการ</th>
-                    <th className="border border-gray-800 px-2 py-1.5 w-[14mm]">จำนวน</th>
-                    <th className="border border-gray-800 px-2 py-1.5 w-[14mm]">หน่วย</th>
-                    <th className="border border-gray-800 px-2 py-1.5 w-[24mm]">ราคา/หน่วย</th>
-                    {hasLineDiscounts && <th className="border border-gray-800 px-2 py-1.5 w-[22mm]">ส่วนลด</th>}
-                    <th className="border border-gray-800 px-2 py-1.5 w-[26mm]">จำนวนเงิน (บาท)</th>
-                  </tr>
-                </thead>
-                <tbody id="po-tbody">
-                  {po.items.length === 0 && (
-                    <tr>
-                      <td colSpan={hasLineDiscounts ? 7 : 6} className="border border-gray-300 px-2 py-6 text-center text-gray-400">
-                        — ยังไม่มีรายการสินค้า —
-                      </td>
-                    </tr>
-                  )}
-                  {po.items.map((it, idx) => (
-                    <tr key={it.id} className="align-top">
-                      <td className="border border-gray-300 px-2 py-1.5 text-center">{idx + 1}</td>
-                      <td className="border border-gray-300 px-2 py-1.5">
-                        <div className="font-semibold">{it.name || "-"}</div>
-                        {it.description && <div className="mt-1 text-gray-600 whitespace-pre-line text-[11.5px]">{it.description}</div>}
-                      </td>
-                      <td className="border border-gray-300 px-2 py-1.5 text-center">{it.qty}</td>
-                      <td className="border border-gray-300 px-2 py-1.5 text-center">{it.unit}</td>
-                      <td className="border border-gray-300 px-2 py-1.5 text-right">{fmt(it.unitPrice)}</td>
-                      {hasLineDiscounts && (
-                        <td className="border border-gray-300 px-2 py-1.5 text-right">
-                          {(lines[idx]?.discountValue ?? 0) > 0 ? (
-                            <>
-                              -{fmt(lines[idx].discountValue)}
-                              {it.discountType === "percent" && <div className="text-[11px] text-gray-500">({it.discount}%)</div>}
-                            </>
-                          ) : (
-                            "-"
-                          )}
-                        </td>
-                      )}
-                      <td className="border border-gray-300 px-2 py-1.5 text-right">
-                        {fmt(hasLineDiscounts ? lines[idx].netAmount : lines[idx]?.amount ?? 0)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-
-              <div id="po-footer" className="flex justify-between gap-6 mt-3">
-                <div className="flex-1 text-[12px]">
-                  {po.note && (
-                    <div className="mt-3 space-y-0.5 text-gray-700">
-                      <div className="font-bold text-gray-800">หมายเหตุ</div>
-                      <div className="whitespace-pre-line">{po.note}</div>
-                    </div>
-                  )}
-                </div>
-                <table className="shrink-0 self-start w-[70mm] text-[12.5px]">
-                  <tbody>
-                    {hasLineDiscounts ? (
-                      <>
-                        <tr>
-                          <td className="py-1 pr-2">รวมราคาก่อนหักส่วนลด</td>
-                          <td className="py-1 text-right">{fmt(subtotal)}</td>
-                        </tr>
-                        <tr>
-                          <td className="py-1 pr-2">ส่วนลดรายรายการ</td>
-                          <td className="py-1 text-right">-{fmt(lineDiscountTotal)}</td>
-                        </tr>
-                        <tr>
-                          <td className="py-1 pr-2">รวมเป็นเงิน</td>
-                          <td className="py-1 text-right">{fmt(afterLineDiscounts)}</td>
-                        </tr>
-                      </>
-                    ) : (
-                      <tr>
-                        <td className="py-1 pr-2">รวมเป็นเงิน</td>
-                        <td className="py-1 text-right">{fmt(subtotal)}</td>
-                      </tr>
-                    )}
-                    {discountValue > 0 && (
-                      <>
-                        <tr>
-                          <td className="py-1 pr-2">
-                            {hasLineDiscounts ? "ส่วนลดท้ายใบ" : "ส่วนลด"}
-                            {po.discountType === "percent" ? ` ${po.discount}%` : ""}
-                          </td>
-                          <td className="py-1 text-right">-{fmt(discountValue)}</td>
-                        </tr>
-                        <tr>
-                          <td className="py-1 pr-2">ยอดหลังหักส่วนลด</td>
-                          <td className="py-1 text-right">{fmt(afterDiscount)}</td>
-                        </tr>
-                      </>
-                    )}
-                    {po.vatEnabled && (
-                      <tr>
-                        <td className="py-1 pr-2">ภาษีมูลค่าเพิ่ม 7%</td>
-                        <td className="py-1 text-right">{fmt(vat)}</td>
-                      </tr>
-                    )}
-                    <tr className="font-bold text-[14px] border-t-2 border-gray-800">
-                      <td className="py-1.5 pr-2">จำนวนเงินรวมทั้งสิ้น</td>
-                      <td className="py-1.5 text-right">{fmt(grandTotal)}</td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-
-              <div id="po-signatures" className="grid grid-cols-2 gap-16 mt-10 text-center text-[12px] max-w-[75%] mx-auto">
-                {[
-                  { title: "ผู้สั่งซื้อ", name: po.issuedBy },
-                  { title: "ผู้อนุมัติ", name: "" },
-                ].map((s) => (
-                  <div key={s.title}>
-                    <div className="border-b border-gray-400 h-12 mb-2" />
-                    <div className="min-h-[18px] mt-2 text-gray-800">{s.name}</div>
-                    <div className="font-bold mt-2">{s.title}</div>
-                    <div className="text-gray-500 mt-2">วันที่ ______ / ______ / ______</div>
-                  </div>
-                ))}
-              </div>
-            </div>
+            <PurchaseOrderPaper ref={paperRef} po={po} profile={profile} cancelled={isCancelled} />
           </div>
 
           {/* Recent POs — click to open in place */}

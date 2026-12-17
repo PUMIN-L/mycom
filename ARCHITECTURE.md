@@ -1632,8 +1632,8 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
       (`data-testid="quote-company-tax-id"`, grouped 0-1255-69024-42-4 by
       `formatTaxId`, with the gray hint "เลขนี้ใช้กับใบเสนอราคาทุกใบ" — no
       `<input>`), and the folded seller summary always ends "เลขภาษี …" from
-      `COMPANY.taxId`; the purchase-order page, a different document, keeps its
-      own box. The phone and e-mail come from the quotation — never the
+      `COMPANY.taxId`; the purchase order's paper prints that fixed number too (§8i).
+      The phone and e-mail come from the quotation — never the
       English name. The customer: the
       COMPANY, or the contact when there is none (nothing typed, or the
       "ไม่มีบริษัท" tick even with a company still typed behind it); "ผู้ติดต่อ …"
@@ -1647,8 +1647,8 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
       Mr …; see `PERSON_TITLES` / `ENGLISH_PERSON_TITLES`) is left as it is; blank stays
       blank. It is used in THREE places on THREE documents: here (the "ผู้ติดต่อ …"
       line, the customer's name when there is no company, and the first signature's
-      "ในนาม …"), the purchase order's "ผู้ติดต่อ:" line (`po-sheet`, the supplier's
-      contact) and the service job sheet's "ผู้ติดต่อ:" line (`allContacts`, the
+      "ในนาม …"), the purchase order's "ผู้ติดต่อ" row (under the details box of its
+      paper, the supplier's contact; §8i) and the service job sheet's "ผู้ติดต่อ:" line (`allContacts`, the
       main contact and the additional ones). Never in an input, a picker, a list,
       what is saved, an e-mail, the file name, a company's name or the accounting
       papers (they print the company). The figures are the
@@ -3093,9 +3093,9 @@ see "The old /billing is removed" below). Files:
     no copy, so Ctrl+P there prints the page as it is. Every paper of the module (invoice,
     receipt, billing note, credit note) puts the website's own logo in front of
     our company's name ([`SellerLogo.tsx`](./app/accounting/SellerLogo.tsx) — a
-    plain `<img>`, 11 mm wide); the quotation's paper is the one exception — the owner's
-    new PROFINLAB logo sits ABOVE the name there (`SheetPaper`'s `logoAbove`, 2026-12-16,
-    see below). All four print with
+    plain `<img>`, 11 mm wide); the quotation's, the job sheet's and the purchase order's
+    papers are the exceptions — the owner's new PROFINLAB logo sits ABOVE the name there
+    (`SheetPaper`'s `logoAbove`, 2026-12-16 / 17, see below). All four print with
     ONE stylesheet, [`paperPrint.ts`](./app/accounting/paperPrint.ts) (the invoice, the receipt and the billing
     note add their sheet rules after it, `BILLING_PAPER_CSS`): the PAGE has
     no margin, so the browser has nowhere to print its date, time and page title
@@ -4577,6 +4577,64 @@ once the customer has paid the whole PO.
   range under the customer), รวม, อัตราที่ใช้คิด, the notes, three signatures,
   and "หน้า x/y · ส่งออกโดย … · when" on every page. File
   `commission-payout_<from>_<to>.pdf`.
+
+### 8i. ใบสั่งซื้อ — the purchase order (`/purchase-order`, steps D.1–D.2, 2026-12-17)
+Admin-only builder ([`page.tsx`](./app/purchase-order/page.tsx)), the same shape as /quotation (§8): the form on
+the left, the live A4 paper on the right. **A PO is never edited in place once saved** — `?id=` is always
+view-only; an issued one changes only by ยกเลิกใบนี้ (cancel: it stops counting, the row stays) or ออกใบใหม่แทนใบนี้
+(supersede: a brand-new PO and number, linked back — it STARTS FROM the old one's data, so it keeps its approver
+and e-mail like every other field). A `page.tsx` exports only its page, so the pieces sit beside it:
+[`poTypes.ts`](./app/purchase-order/poTypes.ts) (`PoItem`, `PoState`),
+[`poPaper.ts`](./app/purchase-order/poPaper.ts) (what the paper prints),
+[`PurchaseOrderPaper.tsx`](./app/purchase-order/PurchaseOrderPaper.tsx) (the paper) and
+[`poApprover.ts`](./app/purchase-order/poApprover.ts) (the approver picker's rules).
+- **The paper (the owner's FlowAccount sample).** `PurchaseOrderPaper` on the shared `SheetPaper` (§8g): the
+  sample's pink `PURCHASE_ORDER_PINK` (#E72168), the new PROFINLAB logo ABOVE our name (`logoAbove` =
+  `BUILTIN_LOGO_URL`), no triangle, ONE paper (no copy word), nothing in English, the second party labelled
+  ผู้จำหน่าย (`buyerLabel`), the accounting papers' eight columns and totals (with หักภาษี ณ ที่จ่าย 0 and ยอดจ่าย)
+  and a foot of TWO blocks — ผู้ขาย (the supplier signs by hand) and ผู้อนุมัติ (ours, with the approver's picture
+  over the line, only with an approver NAME). *What* is printed is `poPaperParts` (pure,
+  `lib/poPaper.test.ts`): our tax id is the fixed `COMPANY.taxId`, **never the PO's own `companyTaxId`**. The form
+  therefore has NO box for it: in the "ข้อมูลเอกสาร" section a read-only line "เลขผู้เสียภาษี (บริษัทเรา)"
+  (`data-testid="po-company-tax-id"`, `formatTaxId(COMPANY.taxId)`, grouped 0-1255-69024-42-4, with the hint "เลขนี้ใช้กับ
+  ใบสั่งซื้อทุกใบ") stands in its place, as on the quotation (§8). The `companyTaxId` key stays in `PoState` and in
+  `emptyState()` ("" for a new PO; an old PO has its own value): it is still stored and POSTed exactly as before, the
+  paper just never reads it. The supplier contact's name prints with
+  คุณ (`withKhun`, display only); the terms are not printed. The page hands the paper `po`, `profile` and
+  `cancelled` (a cancelled PO carries the ยกเลิก stamp, `po-void-mark`; a superseded one has none — the page has
+  its banner). The old hand-made `#po-sheet` with its html2canvas clones, measuring and page numbers is gone;
+  `SheetPaper` measures and deals the sheets itself.
+- **Our address and phone**: `GET /api/settings/company-profile` once logged in (`addressDisplay`, `phone`), with
+  the job-sheet page's fixed fallback until it arrives or when it fails — the paper prints an address either way.
+- **On paper — ONE save-first gate for both buttons** (`saveBeforePaper`): a PO not saved yet, or being
+  superseded, is saved first (a PO already saved is not saved again); a save that does not land — an error, a
+  taken number (409), no connection, no item — stops there with its toast, and nothing is made or printed.
+  - **⬇️ ดาวน์โหลด PDF**: the gate, two animation frames, `paperRef.prepareForPrint()` (the font in, the sheets
+    dealt), `paperToPdf` of `[data-testid="po-paper"]` (the quotation's exporter), `PO-<number>.pdf` (the number
+    made safe for a file system: `[^\w.-]` → `_`). A failure shows "สร้าง PDF ไม่สำเร็จ กรุณาลองใหม่".
+  - **🖨️ พิมพ์** (white, orange border): the same gate and two frames, then the title `PO-<number>`
+    (`usePrintFileTitle`, so "Save as PDF" suggests the PDF's name; Ctrl+P is covered by the hook's own
+    `beforeprint`), `prepareForPrint`, `window.print()`. The paper is the print root, so only it prints. Ctrl+P
+    prints the paper straight off the screen.
+  - Both buttons are shut while either one (or a save) runs.
+- **อีเมลผู้ติดต่อ** (`supplierEmail`, optional): a text box in the supplier's section. Written only when filled,
+  and **REMOVED when emptied** (or blank) — never `""` left behind, so a PO looks as it did before the box. The
+  paper prints it as the อีเมล row under the details box, only when filled. Picking a supplier neither fills it
+  (suppliers keep no e-mail) nor clears one already typed.
+- **ผู้อนุมัติ** — a section of its own in the form: a `SearchableDropdown` (`id="po-approver"`) of the
+  salespeople (`GET /api/salespeople` once logged in; a failure leaves just the "เซ็นมือ" row). A **NEW PO starts
+  with nobody** — เซ็นมือ, a blank line to sign on (the quotation's *default approver* setting is not applied to
+  POs, and the page never asks for it). `withPoApprover(po, person | null)` writes `approverId`, `approverName` and
+  `approverSignatureUrl` (a SNAPSHOT of the picture's address, only if `signatureOf` accepts it), or removes ALL
+  THREE for เซ็นมือ; a person with no picture leaves the picture key out; the same object comes back when nothing
+  changes. `poApproverOptions` builds the rows like the quotation's picker (เซ็นมือ first; the stored approver who
+  has left the list as one more row by the name saved, "ไม่อยู่ในรายชื่อพนักงานขายแล้ว"; then ก→ฮ, each saying
+  whether there is a picture); choosing that stored row again changes nothing. A reopened PO is read-only, so it
+  has no picker — its paper shows what was saved. The server drops a picture that is not ours
+  (`withoutForeignPoPictures`, `app/lib/poPictures.ts`), since the paper goes to a supplier.
+- Tests: `pages/purchaseOrder.test.tsx` (the page — paper, profile, both buttons and their order, e-mail,
+  approver), `pages/purchaseOrderPaper.test.tsx` (the paper), `lib/poPaper.test.ts` (the parts),
+  `lib/poApprover.test.ts` (the picker's rules), `api/purchase-orders.test.ts` (the routes).
 
 ### 9. Email (contact form) + lead persistence
 [`app/lib/mailer.ts`](./app/lib/mailer.ts) sends via SMTP (`nodemailer`, Gmail by
