@@ -3557,6 +3557,32 @@ see "The old /billing is removed" below). Files:
     no attribute is written and the markup is byte for byte what it was (the hash tests). The paper is
     [`QuotationPaper.tsx`](./app/quotation/QuotationPaper.tsx) in the owner's purple (`QUOTATION_PURPLE` = #462279, 2026-12-13; it was the sample's orange #f49739; §8, step I). What
     follows describes the billing note's paper itself.
+  - **The job sheet's options (§13, steps C.1–C.3, 2026-12-17)** — the printed service job sheet,
+    [`JobSheetPaper.tsx`](./app/service-job/JobSheetPaper.tsx), stands on `SheetPaper` too and asks
+    four things of it, each **opt-in**, so every other paper is dealt and drawn exactly as before:
+    `totals={false}` (no totals box on any real sheet — the measuring copy keeps an EMPTY
+    `<div data-bn-totals>`, because `measureBillingPaper` gives no measure at all without that
+    marker; with it, the totals take no room), `ruledNote` (`{ label, lines, fillTo? }`: the handwriting
+    area in place of the note block on the closing sheet — a label over `lines` ruled lines, each a
+    `div.bn-rule-line` 8.5 mm tall with a real `border-bottom`, because "Background graphics" is off
+    and a gradient would vanish when printed), `SheetPaperRow.blank` (an empty value of a `details` /
+    `detailsAfter` row draws a LINE to write on, `<span class="bn-blank">`, instead of an empty cell)
+    and the **one-block foot** (`signatures` with ONE block: the sole signer's, flush right in the
+    place OUR block has on the two-block foot — the very same markup). The class names these use have
+    their rules in `SHEET_HANDWRITING_CSS` (`billingPaperStyle.ts`: `.bn-blank`, `.bn-rule-line`, and
+    `.bn-docs.bn-job`'s 17 mm rows with a left rule on the last column), which is rendered as a
+    **second `<style>`, only when the paper uses one of them** (`usesHandwriting`: a `ruledNote`, a
+    `blank` row or a `bn-job` table) — so `BILLING_PAPER_CSS` stays byte-identical and every other
+    paper's markup, style text included, is what it was (the hash tests). Two more, from C.2:
+    **`closingWithLastRow`** (→ `closingTakesLastUnit` in `billingPages.ts`: when the closing part —
+    the ruled area and the signature — does not fit under the last rows, the LAST row, with the rows
+    glued to it, moves down to the closing sheet, so the signature never sits on a sheet with no row;
+    only when one row on a sheet leaves no room does the closing part stay alone) and
+    **`ruledNote.fillTo`** (on the REAL closing sheet the ruled area grows into the room left above
+    the signature, up to `fillTo` lines — `closingRuledLines` in `billingPages.ts`; `lines` stays the
+    MINIMUM, what the paginator reserves and what the measuring copy always draws, so measuring and
+    filling never chase each other; not measured yet, as in jsdom, it is exactly `lines`). Both are
+    opt-in: absent, the paginator is given nothing new. The job sheet passes `fillTo = 12`.
   - **The two-block foot draws OUR picture and date (step 2 of the signature work, the owner, 2026-12-16).** The picture and the
     date go in the 75.3 px room (`.bn-sig-pair { margin-top: 75.3px }`) the pair already has above its lines, **taken out of the
     flow** — so nothing on the sheet moves, the sheet's height is the same and the paginator measures nothing new. `Signature`
@@ -5114,7 +5140,7 @@ owner's explicit decision.
 
 | Piece | Where |
 | --- | --- |
-| Builder + A4 sheet + PDF download | `app/service-job/page.tsx` |
+| Builder + A4 sheet + PDF download | `app/service-job/page.tsx` (the form, and the save-first พิมพ์ / ดาวน์โหลด PDF buttons); the A4 sheet itself is `app/service-job/JobSheetPaper.tsx` + `jobSheetParts.ts` (the pure parts) on the shared `SheetPaper` (§8g) |
 | Register of issued sheets, and the **only** ปิดงาน button | `app/service-job/saved/page.tsx` |
 | Store | `app/lib/serviceJobStore.ts` |
 | Number (`JOB<DDMMYY>-NN`, shared `used_docnos` ledger) | `app/lib/serviceJobNumber.ts` |
@@ -5147,12 +5173,59 @@ a walk-in repair is a real visit with no appointment behind it.
 Two more rules that look like styling and are not: **the serial number is never
 typed** (it is read off the chosen `customer_equipments` row; there is no input
 for it anywhere), and **the sheet's blank areas are the product** — the งานที่ทำ
-column stays empty, the description block is *ruled* (unlined paper makes
-handwriting drift), and the number of ruled lines grows as the machine table
-shrinks so a one-machine sheet does not print a third of an A4 page as unusable
-white. `scheduleId` is a plain id + index, **never an FK**: deleting the
-appointment must leave the sheet whole (`getJob` LEFT JOINs it and reports
+column stays empty, the description block is *ruled* — real bordered lines, not
+a gradient, because "Background graphics" is off when the owner prints (unlined
+paper makes handwriting drift) — and the number of ruled lines grows as the
+machine table shrinks so a one-machine sheet does not print a third of an A4 page
+as unusable white. `scheduleId` is a plain id + index, **never an FK**: deleting
+the appointment must leave the sheet whole (`getJob` LEFT JOINs it and reports
 `scheduleExists: false`).
+
+**The paper (2026-12-17, the owner: "ออกแบบใบจ๊อบใหม่ทั้งหมด ให้ใช้ฟอนต์และหน้าตา
+คล้ายๆ กับใบเสนอราคา แต่เป็น function ใบจ๊อบ").** The sheet is
+[`JobSheetPaper.tsx`](./app/service-job/JobSheetPaper.tsx) on the shared
+`SheetPaper` (§8g, "The sheet machinery is shared"); *what* it prints is the pure,
+unit-tested [`jobSheetParts.ts`](./app/service-job/jobSheetParts.ts), and
+`service-job/page.tsx` no longer draws or paginates anything — it hands the form's
+data to `<JobSheetPaper ref={paperRef} … />` (the machines as `{ productName,
+serialNumber }`, the serial always the machine row's own).
+- **Look.** CS ChatThai, the quotation's purple `#462279`, the new PROFINLAB logo
+  ABOVE our name, the title ใบบันทึกงานบริการ, **nothing in English** (no "SERVICE
+  REPORT", no English company name), **one paper** (no copy, no ต้นฉบับ / สำเนา
+  word) and **no totals box** (no money on a job sheet).
+- **Details** (the ruled box): เลขที่ — the number the server minted, or
+  "— ออกเลขที่เมื่อบันทึก —" until the first save (the ledger's *preview* is never
+  printed) —, วันที่เข้าบริการ (dd/mm/yyyy) and ช่างผู้ปฏิบัติงาน. The date and the
+  technician are `blank` rows: left empty, each prints as a **line to write on**
+  (`.bn-blank`), never an empty gap.
+- **Customer:** the company, then ONE "ผู้ติดต่อ คุณ… โทร. …" line per contact
+  (the คุณ is display only).
+- **Machine table** (`bn-docs bn-job`): ลำดับ / ชื่อเครื่อง / หมายเลขเครื่อง / งานที่ทำ,
+  one row per machine in the picked order, each **17 mm tall**, the งานที่ทำ cell
+  **blank** with a rule down its left edge. With many machines the table runs
+  over a second sheet, the heading repeated; the signature always goes with a
+  listed machine (§8g, `closingWithLastRow`).
+- **Ruled area** under the table — "รายละเอียดงานที่ทำ / หมายเหตุ": **at least
+  `descriptionLines(n)` lines** (12 down to 3 as machines are added, 8.5 mm each),
+  and on the *closing* sheet grown into the room above the signature, **up to
+  12** (`ruledNote.fillTo`). In jsdom nothing is measured, so a test sees exactly
+  `descriptionLines(n)`.
+- **ONE signature block**, the customer's — ในนาม <company>, ผู้รับบริการ, a วันที่
+  line — signed and dated by hand (no picture, no date printed). The technician's
+  block was removed on purpose (2026-09).
+- **A cancelled sheet** is stamped ยกเลิก (`job-void-mark`); an issued or a closed
+  one is not.
+- **On paper.** The paper is the print root. **พิมพ์** and **ดาวน์โหลด PDF** both
+  go through ONE gate (`saveBeforePaper`) — save first, refuse in Thai with no
+  number — so a sheet is never printed or downloaded under a number the ledger
+  never minted. พิมพ์ then waits for the paper (`prepareForPrint`) and calls
+  `window.print()`, the title reading `ServiceJob-<number>` so "Save as PDF"
+  suggests the PDF's name. The PDF is `paperToPdf` of `[data-testid="job-paper"]`
+  (the quotation's exporter; no hand-made pagination any more), saved as
+  `ServiceJob-<number>.pdf`. Ctrl+P prints the paper straight off the screen, so an
+  *unsaved* sheet prints with the "— ออกเลขที่เมื่อบันทึก —" placeholder — accepted;
+  the buttons are the saved route. Tests: `serviceJobSheet.test.tsx` (the page),
+  `jobSheetPaper.test.tsx` (the paper), `lib/jobSheetParts.test.ts` (the parts).
 
 ### 14. SEO — public pages, links and metadata
 

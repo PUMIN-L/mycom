@@ -8,19 +8,25 @@ import ConfirmDialog from "../components/ConfirmDialog";
 import SearchableDropdown from "../components/SearchableDropdown";
 import DatePicker from "../components/DatePicker";
 import { useLeaveGuard, LeaveGuardModal } from "../components/LeaveGuard";
-import { toLocalDateString, formatDisplayDate, isValidDateString } from "../lib/dateFormat";
-import { withKhun } from "../lib/personName";
+import { paperToPdf } from "../quotation/paperPdf";
+import { usePrintFileTitle } from "../accounting/usePrintFileTitle";
+import JobSheetPaper, { type JobSheetPaperHandle } from "./JobSheetPaper";
+import { toLocalDateString, isValidDateString } from "../lib/dateFormat";
 import { displayText } from "../lib/stripHtml";
 import type { ServiceJob, ServiceJobStatus } from "../lib/types";
 
 // ── ใบ Job — สร้าง/แก้ไขใบบันทึกงานบริการ (the printed job sheet) ─────────────
 //
 // WHAT THIS PAGE IS FOR. It produces ONE piece of paper. The office fills the
-// left-hand form from data the system already holds, downloads the A4 sheet on
-// the right as a PDF, and prints it. The technician carries that paper to the
+// left-hand form from data the system already holds, prints the A4 sheet on the
+// right (or downloads it as a PDF). The technician carries that paper to the
 // site, writes what he did on it BY HAND, and the customer signs it with a pen.
 // The signed paper comes back and is filed in a folder — nothing is scanned,
 // uploaded or signed on a screen.
+//
+// The sheet itself is `JobSheetPaper` (the shared SheetPaper, drawn like the
+// quotation — the owner, 2026-12-17); WHAT it prints is `jobSheetParts`. This
+// page only feeds it the form's data and puts it on paper.
 //
 // Three rules the layout exists to serve, and which are easy to "tidy away":
 //
@@ -32,10 +38,12 @@ import type { ServiceJob, ServiceJobStatus } from "../lib/types";
 //     the chosen customer: one sheet is one visit to one site.
 //
 //  2. THE "งานที่ทำ" COLUMN IS DELIBERATELY EMPTY, and the description area
-//     below it is DELIBERATELY RULED. The owner asked for room to write, not a
-//     checklist to tick ("แค่เว้นช่องไว้ให้ช่างไปเขียนเองหน้างาน"). Blank white
+//     below it is DELIBERATELY RULED (real bordered lines — the owner prints
+//     with "Background graphics" off). The owner asked for room to write, not
+//     a checklist to tick ("แค่เว้นช่องไว้ให้ช่างไปเขียนเองหน้างาน"). Blank white
 //     space makes handwriting drift and scans back badly; the lines are the
-//     difference between a form and a sheet of paper.
+//     difference between a form and a sheet of paper. How many lines
+//     (`descriptionLines`) is the paper's business, in jobSheetParts.ts.
 //
 //  3. ISSUING WRITES NO SERVICE HISTORY. Saving here only produces the paper.
 //     The visit is recorded when the signed paper comes back and someone presses
@@ -45,47 +53,32 @@ import type { ServiceJob, ServiceJobStatus } from "../lib/types";
 // row (INSERT into the shared `used_docnos` ledger, `ER_DUP_ENTRY` → next free
 // number). This page therefore never invents one, and the sheet shows a
 // placeholder until the first save comes back — a number two browsers could
-// both choose is not a document number.
+// both choose is not a document number. For the same reason BOTH buttons that
+// put the sheet on paper (พิมพ์ and ดาวน์โหลด PDF) save first.
 
-// Seller identity. The NAME/logo are the same fixed pair the quotation and
-// billing sheets print, so all three documents read as coming from one company;
-// the ADDRESS and PHONE are the admin-editable ones from the company profile in
-// /settings (GET /api/settings/company-profile), with these as the fallback for
-// the seconds before that fetch lands or if it fails — a job sheet must print
-// with an address either way.
+// Our ADDRESS and PHONE as the sheet prints them are the admin-editable ones
+// from the company profile in /settings (GET /api/settings/company-profile);
+// these are the fallback for the seconds before that fetch lands or if it
+// fails — a job sheet must print with an address either way. (Our NAME, tax id
+// and logo are fixed, and live with the paper: jobSheetParts / quoteCompany.)
 const COMPANY = {
-  name: "บริษัท โปรฟิน แล็บสเกล จำกัด",
-  nameEn: "PROFIN LAB SCALE CO., LTD.",
   address:
     "93 ซอยงามวงศ์วาน 6 แยก 19 ถนนงามวงศ์วาน ตำบลบางเขน อำเภอเมืองนนทบุรี จ.นนทบุรี 11000",
   phone: "062-012-9895",
 };
 
-// How many ruled 8.5mm lines the general description area carries.
-//
-// IT ADAPTS TO THE MACHINE COUNT, AND THAT IS THE WHOLE POINT. A fixed six
-// lines was six lines whether the sheet listed one machine or eight: the
-// one-machine sheet — the commonest one — then printed six lines and left
-// roughly a THIRD OF THE A4 PAGE blank below the signatures, i.e. paper the
-// technician is carrying and cannot write on, which is precisely the failure
-// this document exists to avoid ("แค่เว้นช่องไว้ให้ช่างไปเขียนเองหน้างาน").
-//
-// So the note area takes back what the machine table does not use: a machine
-// row costs about 20mm of page, a ruled line 8.5mm, hence ~2 lines returned per
-// machine dropped. Bounded at both ends — never fewer than 3 (a note area
-// smaller than that is decoration), never more than 12 (a nearly empty sheet
-// must not print a page of stripes, and the signature block has to stay on the
-// same page as the table).
-//
-// generatePdf() MEASURES the live block rather than assuming a height, so the
-// page-break rule follows this automatically; do not hardcode a height there.
-const MIN_DESCRIPTION_LINES = 3;
-const MAX_DESCRIPTION_LINES = 12;
-function descriptionLines(machineCount: number): number {
-  const forMachines = MAX_DESCRIPTION_LINES - 2 * Math.max(0, machineCount - 1);
-  return Math.min(
-    MAX_DESCRIPTION_LINES,
-    Math.max(MIN_DESCRIPTION_LINES, forMachines)
+/** The name the sheet goes by as a file — `ServiceJob-<number>`, made safe for a
+ *  file system. The PDF is saved as `<it>.pdf`, and the print dialog's "Save as
+ *  PDF" suggests the same name (usePrintFileTitle below). */
+function jobFileBase(docNo: string): string {
+  return `ServiceJob-${(docNo || "document").replace(/[^\w.-]/g, "_")}`;
+}
+
+/** Two animation frames: a state change made just before has been committed
+ *  AND painted by the time this resolves. */
+function nextPaint(): Promise<void> {
+  return new Promise<void>((resolve) =>
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
   );
 }
 
@@ -122,18 +115,6 @@ const STATUS_LABELS: Record<ServiceJobStatus, string> = {
   completed: "ปิดงานแล้ว",
   cancelled: "ยกเลิกแล้ว",
 };
-
-/** A blank ruled line to write on with a pen — NOT an empty gap. Used wherever
- * an optional value was left blank on purpose (the technician's name above all:
- * "ถ้าไม่พิมก็เว้นไว้ให้ช่างไปเขียนเอง"). */
-function RuledBlank({ width = "48mm" }: { width?: string }) {
-  return (
-    <span
-      className="inline-block border-b border-gray-500 align-bottom"
-      style={{ width, height: "1.15em" }}
-    />
-  );
-}
 
 export default function ServiceJobPage() {
   const router = useRouter();
@@ -177,7 +158,12 @@ export default function ServiceJobPage() {
   // ── UI ────────────────────────────────────────────────────────────────────
   const [hydrating, setHydrating] = useState(false);
   const [saving, setSaving] = useState(false);
+  /** The PDF is being made (ดาวน์โหลด PDF), from the save to the file. */
   const [generating, setGenerating] = useState(false);
+  /** The sheet is being got ready for the print dialog (พิมพ์), from the save to the dialog opening. */
+  const [printing, setPrinting] = useState(false);
+  /** The paper's handle: `prepareForPrint` — the font in, the sheets measured and dealt — before a print or a PDF. */
+  const paperRef = useRef<JobSheetPaperHandle>(null);
 
   const [confirmSwitchParty, setConfirmSwitchParty] = useState<
     { kind: "company"; value: string } | { kind: "customer"; value: string } | null
@@ -216,6 +202,14 @@ export default function ServiceJobPage() {
     useLeaveGuard(formData);
 
   const locked = status !== "issued";
+
+  // ── The file name "Save as PDF" suggests ──────────────────────────────────
+  // Chrome names that file after document.title. For the time of a print the
+  // title reads `ServiceJob-<number>` — the PDF download's name minus .pdf —
+  // and `afterprint` puts it back. The shared hook registers its listeners once,
+  // for the page's life, so Ctrl+P is covered as well as the พิมพ์ button. A
+  // sheet with no number yet has no name: the title is then left alone.
+  const markPrintTitle = usePrintFileTitle(jobNo ? jobFileBase(jobNo) : "");
 
   // ── The number the sheet is going to carry ────────────────────────────────
   // For a sheet that has not been saved yet, ask the ledger what the next free
@@ -503,9 +497,14 @@ export default function ServiceJobPage() {
     return result;
   }, [customerId, additionalContacts, customers]);
 
-  // The ruled note area grows into whatever the machine table leaves free, so a
-  // one-machine sheet does not print a third of an A4 page as unusable white.
-  const noteLines = useMemo(() => descriptionLines(picked.length), [picked.length]);
+  /** The machines as the paper wants them: the name and the serial number, in the
+   *  order picked. The serial is the machine row's own — the paper never types one.
+   *  (The paper itself takes back what the machine table does not use for its ruled
+   *  writing area — `descriptionLines`, in jobSheetParts.ts.) */
+  const sheetMachines = useMemo(
+    () => picked.map((p) => ({ productName: p.productName, serialNumber: p.serialNumber })),
+    [picked]
+  );
 
   // ── Machine list edits ────────────────────────────────────────────────────
 
@@ -650,183 +649,74 @@ export default function ServiceJobPage() {
     }
   }
 
-  // ── PDF ───────────────────────────────────────────────────────────────────
+  // ── On paper: save first, then print or download ──────────────────────────
   //
-  // The SAME machinery /quotation uses: jspdf + html2canvas-pro rasterising the
-  // sheet's own DOM, both dynamically imported so they load on click and never
-  // run on the server (heavy PDF/DOM libraries have broken this app on Vercel
-  // before). There is deliberately no second exporter in this project.
-  //
-  // What is different here, and why: a quotation's footer is a totals table
-  // that may sit alone on a last page without anybody minding. This document's
-  // footer is the RULED DESCRIPTION AREA and the two SIGNATURE BLOCKS — the
-  // part a human writes on. A page break that leaves them alone on a blank
-  // second page produces a sheet whose signatures belong to no listed machine.
-  // So when the footer does not fit under the last machine row, ONE machine row
-  // moves down with it (see the page-break rule below) instead of the footer
-  // being orphaned.
-  async function generatePdf(docNo: string) {
-    const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
-      import("html2canvas-pro"),
-      import("jspdf"),
-    ]);
+  // BOTH buttons that put the sheet on paper go through `saveBeforePaper`, so a
+  // sheet is never printed — and never downloaded — under a number the ledger
+  // never minted.
 
-    // A save immediately before this one puts the freshly-minted job number
-    // into state; wait for React to actually paint it before measuring or
-    // cloning, or the first sheet a new job ever prints carries the
-    // "— ออกเลขที่เมื่อบันทึก —" placeholder where its number should be.
-    await new Promise<void>((resolve) =>
-      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
-    );
-
-    const sheet = document.getElementById("job-sheet");
-    if (!sheet) return;
-
-    const widthPx = sheet.offsetWidth;
-    const mm = (value: number) => widthPx * (value / 210);
-    const PAGE_MAX_HEIGHT = mm(297) - mm(14); // A4 height less a bottom margin
-    const paddingTopPx = mm(12);
-
-    // Measure the LIVE sheet before any clone is in the document.
-    const rows = Array.from(
-      document.getElementById("job-tbody")?.querySelectorAll("tr") ?? []
-    ) as HTMLElement[];
-    const rowHeights = rows.map((r) => r.offsetHeight);
-    const headerFirst = document.getElementById("job-header")?.offsetHeight ?? 0;
-    const customerInfoH = document.getElementById("job-customer-info")?.offsetHeight ?? 0;
-    const headerRest = headerFirst - customerInfoH; // continuation pages drop it
-    const tableHeadH =
-      document.getElementById("job-table")?.querySelector("thead")?.offsetHeight ?? 0;
-    const footerH =
-      (document.getElementById("job-notes")?.offsetHeight ?? 0) +
-      (document.getElementById("job-signatures")?.offsetHeight ?? 0) +
-      mm(10);
-
-    const capacity = (pageIndex: number) =>
-      PAGE_MAX_HEIGHT -
-      paddingTopPx -
-      tableHeadH -
-      (pageIndex === 0 ? headerFirst : headerRest);
-
-    // 1. Fill pages with machine rows, greedily.
-    const plan: number[][] = [[]];
-    let used = 0;
-    for (let i = 0; i < rows.length; i++) {
-      const page = plan[plan.length - 1];
-      if (page.length > 0 && used + rowHeights[i] > capacity(plan.length - 1)) {
-        plan.push([]);
-        used = 0;
-      }
-      plan[plan.length - 1].push(i);
-      used += rowHeights[i];
+  /** Save first (so the paper's number exists in the ledger and the sheet can be
+   * found when it comes back), and hand back the number the paper carries — or
+   * null when it must not go to paper, and the toast has said why. `what` is
+   * the action's name in the refusal ("ดาวน์โหลด PDF" / "พิมพ์").
+   *
+   * A sheet printed under a number the database has never heard of is a sheet
+   * nobody can close. */
+  async function saveBeforePaper(what: string): Promise<string | null> {
+    let docNo = jobNo;
+    let savedId = jobId;
+    if (!locked && (isDirty || !jobId)) {
+      const saved = await save();
+      if (!saved) return null;
+      // Straight off the response, not out of state: the number is minted by
+      // the server and `setJobNo` has not rendered yet.
+      docNo = saved.jobNo;
+      savedId = saved.id;
     }
-
-    // 2. The page-break rule (task 5.8). The table is never cut off by the
-    //    signature block — the block only ever renders on the LAST page — and
-    //    the block never lands alone on an empty page: the last machine row
-    //    moves down to keep it company. Only if even one row plus the footer
-    //    cannot share a page does the footer get a page of its own, and only
-    //    when moving a row would leave a page with no rows at all.
-    const lastIdx = plan.length - 1;
-    const lastPage = plan[lastIdx];
-    const lastUsed = lastPage.reduce((sum, i) => sum + rowHeights[i], 0);
-    if (lastPage.length > 0 && lastUsed + footerH > capacity(lastIdx)) {
-      const tail = lastPage[lastPage.length - 1];
-      if (lastPage.length > 1 && rowHeights[tail] + footerH <= capacity(lastIdx + 1)) {
-        plan[lastIdx] = lastPage.slice(0, -1);
-        plan.push([tail]);
-      } else {
-        plan.push([]);
-      }
+    // The last gate before paper. A number reaches this line ONLY by having
+    // come back from a save, so anything missing here means the sheet in
+    // front of the admin is not in the database — and a sheet printed under
+    // a number the ledger never minted is a sheet nobody can close. Refuse,
+    // in Thai, instead of printing something that cannot be trusted.
+    if (!savedId || !docNo) {
+      showToast(`ยังไม่มีเลขที่ใบงาน กรุณากดบันทึกก่อน${what}`, "error");
+      return null;
     }
-
-    const container = document.createElement("div");
-    container.style.position = "absolute";
-    container.style.left = "-9999px";
-    container.style.top = "0";
-    container.style.width = `${widthPx}px`;
-    document.body.appendChild(container);
-
-    try {
-      const pages = plan.map((rowIdxs, pageIndex) => {
-        const clone = sheet.cloneNode(true) as HTMLElement;
-        clone.id = "";
-        clone.style.height = "297mm";
-        clone.style.minHeight = "297mm";
-        clone.style.overflow = "hidden";
-        clone.style.backgroundColor = "#ffffff";
-
-        const hide = (selector: string) => {
-          const el = clone.querySelector(selector) as HTMLElement | null;
-          if (el) el.style.display = "none";
-        };
-        if (pageIndex > 0) hide("#job-customer-info");
-        if (pageIndex < plan.length - 1) {
-          hide("#job-notes");
-          hide("#job-signatures");
-        }
-
-        const tbody = clone.querySelector("#job-tbody") as HTMLElement | null;
-        if (tbody) {
-          tbody.innerHTML = "";
-          for (const i of rowIdxs) tbody.appendChild(rows[i].cloneNode(true));
-        }
-        // A footer-only page carries no machine table at all — an empty grid
-        // above a signature block reads as "no machines were serviced".
-        if (rowIdxs.length === 0 && rows.length > 0) hide("#job-table");
-
-        if (plan.length > 1) {
-          const slot = clone.querySelector("#job-page-number") as HTMLElement | null;
-          if (slot) slot.textContent = `หน้า ${pageIndex + 1}/${plan.length}`;
-        }
-        container.appendChild(clone);
-        return clone;
-      });
-
-      const pdf = new jsPDF({ unit: "mm", format: "a4", orientation: "portrait" });
-      const pageW = pdf.internal.pageSize.getWidth();
-      const pageH = pdf.internal.pageSize.getHeight();
-      for (let i = 0; i < pages.length; i++) {
-        const canvas = await html2canvas(pages[i], {
-          scale: 2,
-          useCORS: true,
-          backgroundColor: "#ffffff",
-        });
-        if (i > 0) pdf.addPage();
-        pdf.addImage(canvas.toDataURL("image/jpeg", 0.95), "JPEG", 0, 0, pageW, pageH);
-      }
-      pdf.save(`ServiceJob-${(docNo || "document").replace(/[^\w.-]/g, "_")}.pdf`);
-    } finally {
-      document.body.removeChild(container);
-    }
+    return docNo;
   }
 
-  /** Save first (so the paper's number exists in the ledger and the sheet can
-   * be found when it comes back), then download. A sheet printed under a number
-   * the database has never heard of is a sheet nobody can close. */
+  // ── PDF ───────────────────────────────────────────────────────────────────
+  //
+  // The SAME exporter /quotation uses (`paperToPdf`: jspdf + html2canvas-pro
+  // rasterising the paper's own sheets, both dynamically imported so they load
+  // on click and never run on the server — heavy PDF/DOM libraries have broken
+  // this app on Vercel before). There is deliberately no second exporter in
+  // this project, and no hand-made pagination here any more: the paper measures
+  // its own parts in the real layout and deals them over fixed A4 sheets (the
+  // machine table runs on to a second sheet when there are many machines, and
+  // the signature always goes with a listed machine — `closingWithLastRow`), so
+  // the PDF is one image page per sheet, cut exactly where the paper cuts.
+  async function generatePdf(docNo: string) {
+    // A save immediately before this one puts the freshly-minted job number
+    // into state; wait for React to actually paint it before measuring, or the
+    // first sheet a new job ever prints carries the "— ออกเลขที่เมื่อบันทึก —"
+    // placeholder where its number should be.
+    await nextPaint();
+    // The font in, the parts measured, the sheets dealt (returns at once when
+    // that is already so).
+    await paperRef.current?.prepareForPrint();
+    const paper = document.querySelector<HTMLElement>('[data-testid="job-paper"]');
+    if (!paper) throw new Error("The job sheet's paper is not on the page.");
+    const pdf = await paperToPdf(paper);
+    pdf.save(`${jobFileBase(docNo)}.pdf`);
+  }
+
   async function handleDownload() {
-    if (generating) return;
+    if (generating || printing) return;
     setGenerating(true);
     try {
-      let docNo = jobNo;
-      let savedId = jobId;
-      if (!locked && (isDirty || !jobId)) {
-        const saved = await save();
-        if (!saved) return;
-        // Straight off the response, not out of state: the number is minted by
-        // the server and `setJobNo` has not rendered yet.
-        docNo = saved.jobNo;
-        savedId = saved.id;
-      }
-      // The last gate before paper. A number reaches this line ONLY by having
-      // come back from a save, so anything missing here means the sheet in
-      // front of the admin is not in the database — and a sheet printed under
-      // a number the ledger never minted is a sheet nobody can close. Refuse,
-      // in Thai, instead of printing something that cannot be trusted.
-      if (!savedId || !docNo) {
-        showToast("ยังไม่มีเลขที่ใบงาน กรุณากดบันทึกก่อนดาวน์โหลด PDF", "error");
-        return;
-      }
+      const docNo = await saveBeforePaper("ดาวน์โหลด PDF");
+      if (!docNo) return;
       await generatePdf(docNo);
     } catch {
       showToast("สร้าง PDF ไม่สำเร็จ กรุณาลองใหม่", "error");
@@ -835,7 +725,41 @@ export default function ServiceJobPage() {
     }
   }
 
-
+  // ── Print ─────────────────────────────────────────────────────────────────
+  //
+  // The PDF above is a picture of the paper; this is the paper itself, so the
+  // text stays sharp and copyable. The paper is the PRINT ROOT (its own
+  // stylesheet shows nothing but it), so this button only has to get it ready:
+  // save first (the same gate as the download), the title carrying the file
+  // name (some browsers read it before `beforeprint` has run), the paper's own
+  // sheets measured — and then the browser's dialog.
+  //
+  // Ctrl+P needs none of this and prints the paper too, but straight off the
+  // screen: an UNSAVED sheet then prints with its "— ออกเลขที่เมื่อบันทึก —"
+  // placeholder where the number will be. That is accepted — the buttons are
+  // the saved route.
+  async function handlePrint() {
+    if (generating || printing) return;
+    setPrinting(true);
+    try {
+      const docNo = await saveBeforePaper("พิมพ์");
+      if (!docNo) return;
+      // The same wait as the PDF's: the number the save minted must be painted
+      // on the sheets before they are measured and printed.
+      await nextPaint();
+      markPrintTitle();
+      // Synchronous when the sheets are already dealt (the usual case), a
+      // promise while the font or a picture is still on its way. A failed
+      // preparation still prints what is on screen, as the quotation does.
+      const ready = paperRef.current?.prepareForPrint();
+      if (ready) await ready.then(undefined, () => undefined);
+      window.print();
+    } catch {
+      showToast("เปิดหน้าต่างพิมพ์ไม่สำเร็จ กรุณาลองใหม่", "error");
+    } finally {
+      setPrinting(false);
+    }
+  }
 
 
   if (isLoading || !isLoggedIn) {
@@ -909,9 +833,22 @@ export default function ServiceJobPage() {
                 </button>
               )}
 
+              {/* พิมพ์ — the paper prints itself (it is the print root); the
+                  button saves first, exactly as the download does, so a sheet
+                  is never printed under a number the ledger never minted.
+                  Secondary (white, orange border): the download stays the
+                  orange one. */}
+              <button
+                onClick={handlePrint}
+                disabled={generating || printing || saving}
+                title="บันทึกใบนี้ก่อน (ถ้ายังไม่ได้บันทึก) แล้วเปิดหน้าต่างพิมพ์ — เลือก «บันทึกเป็น PDF» ได้ ตัวหนังสือคมชัด คัดลอกได้"
+                className="px-5 py-2 rounded-lg bg-white border border-orange-500 text-orange-600 text-sm font-bold hover:bg-orange-50 transition disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {printing ? "กำลังเตรียมพิมพ์..." : "🖨️ พิมพ์"}
+              </button>
               <button
                 onClick={handleDownload}
-                disabled={generating || saving}
+                disabled={generating || printing || saving}
                 className="px-5 py-2 rounded-lg bg-orange-500 text-white text-sm font-bold hover:bg-orange-600 transition shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {generating ? "กำลังสร้าง PDF..." : "⬇️ ดาวน์โหลด PDF"}
@@ -1194,194 +1131,23 @@ export default function ServiceJobPage() {
             </section>
           </div>
 
-          {/* ══ RIGHT: the A4 sheet — this is what gets printed ══ */}
+          {/* ══ RIGHT: the A4 sheet — this is what gets printed ══
+              The paper (JobSheetPaper, on the shared SheetPaper) draws its own
+              A4 sheets, scaled to fit this column, so there is no white box
+              round it here. It is the print root: พิมพ์ and Ctrl+P print it and
+              nothing else, and ดาวน์โหลด PDF makes its image PDF. */}
           <div className="overflow-x-auto xl:sticky xl:top-[90px] xl:max-h-[calc(100vh-100px)] xl:overflow-y-auto rounded-sm">
-            <div
-              id="job-sheet"
-              className="bg-white shadow-lg border border-gray-200 rounded-sm mx-auto text-gray-900"
-              style={{
-                width: "210mm",
-                minHeight: "297mm",
-                padding: "12mm 14mm",
-                fontSize: "13px",
-                lineHeight: 1.55,
-              }}
-            >
-              {/* ── Header: who we are, and THE JOB NUMBER ──────────────────
-                  The number is boxed and large because it is the reference the
-                  office quotes when the signed paper comes back through the
-                  door — on a stack of twenty sheets it has to be findable at
-                  arm's length. */}
-              <div id="job-header">
-                <div className="flex justify-between items-start gap-4 pb-3 border-b-2 border-gray-800">
-                  <div className="flex items-start gap-3">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src="/images/profin-logo-3.png"
-                      alt="Profin Lab Scale"
-                      className="shrink-0 object-contain"
-                      style={{ width: "11mm", height: "auto" }}
-                    />
-                    <div>
-                      <div className="text-lg font-bold">{COMPANY.name}</div>
-                      <div className="text-xs text-gray-600">{COMPANY.nameEn}</div>
-                      <div className="text-xs mt-1 max-w-[95mm] whitespace-pre-line">
-                        {profile.address}
-                      </div>
-                      {profile.phone && <div className="text-xs mt-0.5">โทร {profile.phone}</div>}
-                    </div>
-                  </div>
-                  <div className="text-right shrink-0">
-                    <div className="text-2xl font-bold tracking-wide">ใบบันทึกงานบริการ</div>
-                    <div className="text-[11px] text-gray-500 tracking-widest">
-                      SERVICE REPORT
-                    </div>
-                    <div
-                      className="mt-2 inline-block rounded-lg overflow-hidden text-right"
-                      style={{ minWidth: "38mm" }}
-                    >
-                      <div
-                        className="bg-gray-800 text-white text-[8px] tracking-wider px-2.5 py-0.5 text-center font-semibold"
-                      >
-                        เลขที่เอกสาร / DOC NO.
-                      </div>
-                      <div
-                        className="border-2 border-gray-800 border-t-0 rounded-b-lg px-2.5 py-1 text-center"
-                      >
-                        {/* The PAPER shows a minted number or nothing at all.
-                            The preview above is never printed here: it is not
-                            this sheet's number until the save comes back. */}
-                        <div className="text-lg font-black tracking-widest leading-tight text-gray-900">
-                          {jobNo || (
-                            <span className="text-[9px] font-semibold tracking-normal text-gray-500">
-                              — ออกเลขที่เมื่อบันทึก —
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                    <div id="job-page-number" className="text-[11px] text-gray-500 mt-2 font-bold" />
-                  </div>
-                </div>
-
-                {/* Customer block — dropped on continuation pages, so a long
-                    machine list does not reprint the address block. */}
-                <div id="job-customer-info" className="mt-3 grid grid-cols-2 gap-x-6 gap-y-1.5 text-[12.5px]">
-                  <div>
-                    <span className="font-bold text-gray-700">บริษัทลูกค้า: </span>
-                    {companyName || <RuledBlank width="52mm" />}
-                  </div>
-                  <div>
-                    <span className="font-bold text-gray-700">วันที่เข้าบริการ: </span>
-                    {jobDate ? formatDisplayDate(jobDate) : <RuledBlank width="38mm" />}
-                  </div>
-                  <div className="col-span-2">
-                    <span className="font-bold text-gray-700">ผู้ติดต่อ: </span>
-                    {allContacts.length > 0 ? (
-                      <span>
-                        {allContacts.map((c, i) => (
-                          <span key={i}>
-                            {i > 0 && <span className="text-gray-400">, </span>}
-                            {withKhun(c.name)}
-                            {c.phone && (
-                              <span className="text-gray-500 text-[11px]"> (โทร {c.phone})</span>
-                            )}
-                          </span>
-                        ))}
-                      </span>
-                    ) : (
-                      <RuledBlank width="52mm" />
-                    )}
-                  </div>
-                  <div>
-                    {/* Task 5.7 — a blank technician field prints as a LINE to
-                        write on, never as an empty gap. */}
-                    <span className="font-bold text-gray-700">ช่างผู้ปฏิบัติงาน: </span>
-                    {technicianName || <RuledBlank width="38mm" />}
-                  </div>
-                </div>
-              </div>
-
-              {/* ── Machine table ───────────────────────────────────────────
-                  "งานที่ทำ" is EMPTY and tall on purpose: that column is where
-                  the technician writes, with a pen, at the customer's site. Do
-                  not fill it in from the system and do not shrink it. */}
-              <table id="job-table" className="w-full mt-4 border-collapse text-[12.5px]">
-                <thead>
-                  <tr className="bg-gray-800 text-white">
-                    <th className="border border-gray-800 px-2 py-1.5 w-[11mm]">ลำดับ</th>
-                    <th className="border border-gray-800 px-2 py-1.5 text-left">ชื่อเครื่อง</th>
-                    <th className="border border-gray-800 px-2 py-1.5 w-[34mm]">หมายเลขเครื่อง</th>
-                    <th className="border border-gray-800 px-2 py-1.5 w-[68mm] text-left">
-                      งานที่ทำ
-                    </th>
-                  </tr>
-                </thead>
-                <tbody id="job-tbody">
-                  {picked.length === 0 ? (
-                    <tr>
-                      <td
-                        colSpan={4}
-                        className="border border-gray-300 px-2 py-8 text-center text-gray-400"
-                      >
-                        — ยังไม่ได้เลือกเครื่อง —
-                      </td>
-                    </tr>
-                  ) : (
-                    picked.map((p, idx) => (
-                      <tr key={p.equipmentId} className="align-top">
-                        <td className="border border-gray-300 px-2 py-1.5 text-center">
-                          {idx + 1}
-                        </td>
-                        <td className="border border-gray-300 px-2 py-1.5">
-                          {p.productName || "-"}
-                        </td>
-                        <td className="border border-gray-300 px-2 py-1.5 text-center font-mono">
-                          {p.serialNumber || "-"}
-                        </td>
-                        {/* Left empty for handwriting. 17mm ≈ two lines of
-                            Thai handwriting with a ballpoint. */}
-                        <td className="border border-gray-300 px-2 py-1.5">
-                          <div style={{ minHeight: "17mm" }} />
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-
-              {/* ── General description — RULED ─────────────────────────────
-                  Ruled, not blank: unlined paper makes handwriting drift and
-                  scans back badly, and this is the part of the document the
-                  customer later reads to see what we did. */}
-              <div id="job-notes" className="mt-4">
-                <div className="font-bold text-gray-800 text-[12.5px] mb-1">
-                  รายละเอียดงานที่ทำ / หมายเหตุ
-                </div>
-                <div className="border border-gray-400" style={{ height: `${noteLines * 8.5}mm` }} />
-              </div>
-
-              {/* ── Signatures ─────────────────────────────────────────────
-                  Two blocks, because the sheet is signed ON PAPER by two
-                  people: the technician who did the work and the customer who
-                  received it. Each gets a signature line, a printed-name line
-                  and a date line. There is no signature pad in this system and
-                  the signed sheet is never uploaded — the paper goes into a
-                  folder ("เอากระดาษกลับมาส่ง ไม่ต้องแนบใบ"). */}
-              <div id="job-signatures" className="flex justify-end mt-8 text-[12px]">
-                <div className="text-center w-1/2">
-                  <div className="border-b border-gray-500 h-12 mb-1.5" />
-                  <div className="text-gray-500 text-[11px]">ลงชื่อ</div>
-                  <div className="mt-3">
-                    <RuledBlank width="42mm" />
-                  </div>
-                  <div className="font-bold mt-3">ลูกค้าผู้รับบริการ</div>
-                  <div className="text-gray-500 mt-2">
-                    วันที่ ______ / ______ / ______
-                  </div>
-                </div>
-              </div>
-            </div>
+            <JobSheetPaper
+              ref={paperRef}
+              jobNo={jobNo}
+              jobDate={jobDate}
+              technicianName={technicianName}
+              companyName={companyName}
+              contacts={allContacts}
+              machines={sheetMachines}
+              profile={profile}
+              status={status}
+            />
           </div>
         </div>
       </div>
