@@ -410,6 +410,8 @@ describe("/purchase-order — a supplier in the list whose details on the PO dif
     expect(updateBox()!.checked).toBe(false);
 
     fireEvent.click(screen.getByRole("button", { name: "+ สร้างใบใหม่" }));
+    // P.5: the PO in the form has unsaved work, so the leave guard asks before it is thrown away.
+    fireEvent.click(await screen.findByRole("button", { name: /ออกโดยไม่บันทึก/ }));
     await waitFor(() => expect(box("po-supplier-company").value).toBe(""));
     await pickSupplier("บริษัท เอ จำกัด");
     fillSupplier({ address: "ที่อยู่ใหม่" });

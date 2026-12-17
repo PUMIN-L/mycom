@@ -1559,6 +1559,8 @@ describe("ผู้อนุมัติ — the approver picked from the salesp
     expect(approverPicture()).not.toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "+ สร้างใบใหม่" }));
+    // P.5: the PO in the form has unsaved work, so the leave guard asks before it is thrown away.
+    fireEvent.click(await screen.findByRole("button", { name: /ออกโดยไม่บันทึก/ }));
     await waitFor(() => expect(approverButton()!.textContent).toBe("ไม่ใส่ลายเซ็น (เซ็นมือ)"));
     expect(approverPicture()).toBeNull();
     expect((screen.getByLabelText("อีเมลผู้ติดต่อ") as HTMLInputElement).value).toBe("");

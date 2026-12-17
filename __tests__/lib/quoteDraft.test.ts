@@ -142,3 +142,94 @@ describe("browserStorage", () => {
     expect(browserStorage()).toBe(window.localStorage);
   });
 });
+
+// Step P.5: the purchase order keeps its drafts under its OWN key, through the same functions — each takes an optional last `bucket` (default: the
+// quotation's DRAFTS_STORAGE_KEY, so every call above is unchanged).
+describe("a second bucket (the purchase order's drafts)", () => {
+  const PO_BUCKET = "purchase-order-drafts-v1";
+
+  it("the default bucket is still the quotation's key: a call without one reads and writes it", () => {
+    const s = memory();
+    saveDraft(s, "new", draft("QT-1"), NOW);
+    expect(Object.keys(s.data)).toEqual([DRAFTS_STORAGE_KEY]);
+    expect(Object.keys(readDrafts(s, DRAFTS_STORAGE_KEY))).toEqual(["new"]);
+  });
+
+  it("keeps a draft under its own key — the quotation's bucket is never written", () => {
+    const s = memory();
+    expect(saveDraft(s, "new", draft("PO-1"), NOW, PO_BUCKET)).toBe(true);
+    expect(Object.keys(s.data)).toEqual([PO_BUCKET]);
+    expect(loadDraft<{ docNo: string }>(s, "new", NOW, PO_BUCKET)?.state.docNo).toBe("PO-1");
+  });
+
+  it("is isolated: the same document key in two buckets is two different drafts", () => {
+    const s = memory();
+    saveDraft(s, "u1/new", draft("QT-1"), NOW);
+    saveDraft(s, "u1/new", draft("PO-1"), NOW, PO_BUCKET);
+    expect(loadDraft<{ docNo: string }>(s, "u1/new", NOW)?.state.docNo).toBe("QT-1");
+    expect(loadDraft<{ docNo: string }>(s, "u1/new", NOW, PO_BUCKET)?.state.docNo).toBe("PO-1");
+    // A draft only in one bucket is not found in the other.
+    saveDraft(s, "supersede:p1", draft("PO-2"), NOW, PO_BUCKET);
+    expect(loadDraft(s, "supersede:p1", NOW)).toBeNull();
+    expect(Object.keys(readDrafts(s))).toEqual(["u1/new"]);
+    expect(Object.keys(readDrafts(s, PO_BUCKET)).sort()).toEqual(["supersede:p1", "u1/new"]);
+  });
+
+  it("removeDraft forgets a draft of that bucket only", () => {
+    const s = memory();
+    saveDraft(s, "new", draft("QT-1"), NOW);
+    saveDraft(s, "new", draft("PO-1"), NOW, PO_BUCKET);
+    removeDraft(s, "new", NOW, PO_BUCKET);
+    expect(s.data[PO_BUCKET]).toBeUndefined();
+    expect(Object.keys(readDrafts(s))).toEqual(["new"]);
+    removeDraft(s, "new", NOW);
+    expect(s.data[DRAFTS_STORAGE_KEY]).toBeUndefined();
+  });
+
+  it("clearAllDrafts(s, bucket) clears that bucket alone — not the quotation's, not the old single-draft key, nothing else", () => {
+    const s = memory({ [DRAFTS_STORAGE_KEY]: "{}", [LEGACY_DRAFT_KEY]: "{}", [PO_BUCKET]: "{}", other: "x" });
+    clearAllDrafts(s, PO_BUCKET);
+    expect(s.data).toEqual({ [DRAFTS_STORAGE_KEY]: "{}", [LEGACY_DRAFT_KEY]: "{}", other: "x" });
+  });
+
+  it("clearAllDrafts(s) (the default) leaves the other bucket alone", () => {
+    const s = memory({ [DRAFTS_STORAGE_KEY]: "{}", [LEGACY_DRAFT_KEY]: "{}", [PO_BUCKET]: "{}", other: "x" });
+    clearAllDrafts(s);
+    expect(s.data).toEqual({ [PO_BUCKET]: "{}", other: "x" });
+  });
+
+  it("clearAllDrafts with a bucket is harmless with no storage or storage that throws", () => {
+    clearAllDrafts(null, PO_BUCKET);
+    const broken: DraftStorage = { getItem: () => null, setItem: () => {}, removeItem: () => { throw new Error("blocked"); } };
+    expect(() => clearAllDrafts(broken, PO_BUCKET)).not.toThrow();
+  });
+
+  it("keeps the same age limit: a draft older than two weeks is not offered, and goes on the next write to that bucket", () => {
+    const s = memory();
+    saveDraft(s, "edit:old", draft("OLD", DRAFT_MAX_AGE_MS + 1000), NOW, PO_BUCKET);
+    expect(loadDraft(s, "edit:old", NOW, PO_BUCKET)).toBeNull();
+    saveDraft(s, "new", draft("NEW"), NOW, PO_BUCKET);
+    expect(Object.keys(readDrafts(s, PO_BUCKET))).toEqual(["new"]);
+  });
+
+  it("keeps the same count limit: only the newest MAX_DRAFTS, per bucket", () => {
+    const s = memory();
+    saveDraft(s, "keep-me", draft("Q"), NOW);
+    for (let i = 0; i < MAX_DRAFTS + 3; i++) saveDraft(s, `supersede:p${i}`, draft(`D${i}`, (MAX_DRAFTS + 3 - i) * 1000), NOW, PO_BUCKET);
+    const keys = Object.keys(readDrafts(s, PO_BUCKET));
+    expect(keys).toHaveLength(MAX_DRAFTS);
+    expect(keys).not.toContain("supersede:p0");
+    expect(keys).toContain(`supersede:p${MAX_DRAFTS + 2}`);
+    // The quotation's one draft is neither counted nor pushed out.
+    expect(Object.keys(readDrafts(s))).toEqual(["keep-me"]);
+  });
+
+  it("reads a bucket that is not there, or unreadable, as no drafts; and a full browser as 'not kept'", () => {
+    expect(readDrafts(memory(), PO_BUCKET)).toEqual({});
+    expect(readDrafts(memory({ [PO_BUCKET]: "{not json" }), PO_BUCKET)).toEqual({});
+    expect(readDrafts(memory({ [DRAFTS_STORAGE_KEY]: JSON.stringify({ a: draft("Q") }) }), PO_BUCKET)).toEqual({});
+    const full: DraftStorage = { getItem: () => null, setItem: () => { throw new Error("QuotaExceededError"); }, removeItem: () => {} };
+    expect(saveDraft(full, "new", draft("X"), NOW, PO_BUCKET)).toBe(false);
+    expect(saveDraft(null, "new", draft("X"), NOW, PO_BUCKET)).toBe(false);
+  });
+});

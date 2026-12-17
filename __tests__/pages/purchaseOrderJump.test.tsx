@@ -482,7 +482,9 @@ describe("the summary bar under the form", () => {
     await freshPo();
     const bar = screen.getByTestId("quote-summary-bar");
     expect(bar.className).toContain("sticky");
-    expect(box("po-section-approver").parentElement!.contains(bar)).toBe(true);
+    // P.5: the sections sit in a <fieldset> (locked while a draft is on offer) and the bar is OUTSIDE it, at the bottom of the same form pane.
+    expect(document.getElementById("po-edit-pane")!.contains(bar)).toBe(true);
+    expect(box("po-section-approver").closest("fieldset")!.contains(bar)).toBe(false);
     fillEverything();
     expect(screen.queryByRole("button", { name: /^ยังขาด \d+ อย่าง$/ })).toBeNull();
     expect(barText()).toContain("สุทธิ 53.50 บาท");
@@ -1098,6 +1100,8 @@ describe("the payment and delivery terms have no default text any more", () => {
     await freshPo();
     type("po-payment-terms", "เครดิต 30 วัน");
     fireEvent.click(screen.getByRole("button", { name: "+ สร้างใบใหม่" }));
+    // P.5: the PO in the form has unsaved work, so the leave guard asks before it is thrown away.
+    fireEvent.click(await screen.findByRole("button", { name: /ออกโดยไม่บันทึก/ }));
     await waitFor(() => expect(box("po-payment-terms").value).toBe(""));
     expect(box("po-delivery-terms").value).toBe("");
   });
@@ -1284,6 +1288,8 @@ describe("the default approver of a NEW PO (the same one the quotation uses)", (
     expect(approverButton()!.textContent).toBe("ไม่ใส่ลายเซ็น (เซ็นมือ)");
 
     fireEvent.click(screen.getByRole("button", { name: "+ สร้างใบใหม่" }));
+    // P.5: the PO in the form has unsaved work, so the leave guard asks before it is thrown away.
+    fireEvent.click(await screen.findByRole("button", { name: /ออกโดยไม่บันทึก/ }));
     await waitFor(() => expect(approverButton()!.textContent).toBe("คุณสมศรี อนุมัติ"));
   });
 

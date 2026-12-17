@@ -1226,6 +1226,14 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
   stored draft that is not quotation-shaped is never offered, and drafts are
   compared with documents by content (`contentFingerprint`: sorted keys,
   conditions by text — an old quotation's conditions get new ids each load).
+  The five functions (`readDrafts` / `loadDraft` / `saveDraft` / `removeDraft` /
+  `clearAllDrafts`) take an **optional last `bucket` argument** — the
+  `localStorage` key the drafts live under, default `DRAFTS_STORAGE_KEY` (so the
+  quotation's behaviour is byte-for-byte what it was). The purchase order keeps its
+  drafts in a bucket of its own, `PO_DRAFTS_STORAGE_KEY` (§8i, step P.5):
+  `clearAllDrafts(storage, bucket)` empties just that bucket (and the legacy
+  single-draft key only when the bucket is the quotation's), and the logout in
+  AuthContext clears both.
 - **"Unsaved" means the admin's edits only.** The page's own changes — the
   running number moving past a taken one, our company's lines arriving — go
   through `setQAuto`, which carries the clean snapshot along on a document
@@ -4604,7 +4612,7 @@ once the customer has paid the whole PO.
   and "หน้า x/y · ส่งออกโดย … · when" on every page. File
   `commission-payout_<from>_<to>.pdf`.
 
-### 8i. ใบสั่งซื้อ — the purchase order (`/purchase-order` and `/purchase-order/saved`, steps D.1–D.2 and P.1–P.4, 2026-12-17)
+### 8i. ใบสั่งซื้อ — the purchase order (`/purchase-order` and `/purchase-order/saved`, steps D.1–D.2 and P.1–P.5, 2026-12-17)
 Admin-only builder ([`page.tsx`](./app/purchase-order/page.tsx)), the same shape as /quotation (§8): the form on
 the left, the live A4 paper on the right. **A PO is never edited in place once saved** — `?id=` is always
 view-only; an issued one changes only by ยกเลิกใบนี้ (cancel: it stops counting, the row stays) or ออกใบใหม่แทนใบนี้
@@ -4616,7 +4624,9 @@ and e-mail like every other field). A `page.tsx` exports only its page, so the p
 [`poApprover.ts`](./app/purchase-order/poApprover.ts) (the approver picker's rules), [`poChecks.ts`](./app/purchase-order/poChecks.ts) (what is missing) and
 [`PoRequiredDialog.tsx`](./app/purchase-order/PoRequiredDialog.tsx) (the pop-up of the two blockers) and
 [`poSupplierSync.ts`](./app/purchase-order/poSupplierSync.ts) (what a save does to the supplier list, P.3) and
-[`poSavedFilter.ts`](./app/purchase-order/poSavedFilter.ts) (the saved list's rules, P.4).
+[`poSavedFilter.ts`](./app/purchase-order/poSavedFilter.ts) (the saved list's rules, P.4) and
+[`poProducts.ts`](./app/purchase-order/poProducts.ts) (the catalog picker's rules, P.5) and
+[`poDraft.ts`](./app/purchase-order/poDraft.ts) (the draft's key, fingerprints and the leave guard's data, P.5).
 - **The paper (the owner's FlowAccount sample).** `PurchaseOrderPaper` on the shared `SheetPaper` (§8g): the
   sample's pink `PURCHASE_ORDER_PINK` (#E72168), the new PROFINLAB logo ABOVE our name (`logoAbove` =
   `BUILTIN_LOGO_URL`), no triangle, ONE paper (no copy word), nothing in English, the second party labelled
@@ -4751,7 +4761,7 @@ and e-mail like every other field). A `page.tsx` exports only its page, so the p
   under the paper on `/purchase-order` ("📋 ใบสั่งซื้อล่าสุด" — with its search box and its delete) have a page of their own, as the quotations have
   (`/quotation/saved`, §8) — [`saved/page.tsx`](./app/purchase-order/saved/page.tsx), "📄 ใบสั่งซื้อที่บันทึกไว้". **The builder no longer loads, shows or deletes
   from a list at all**: the table, `PoSummary`, its delete and the `GET /api/purchase-orders` call (and the reloads after a save and a cancel) are gone from
-  `page.tsx`. Its way in: the toolbar button "📄 ใบสั่งซื้อที่บันทึกไว้" (`goToSaved`, `router.push("/purchase-order/saved")`, before "+ สร้างใบใหม่", the
+  `page.tsx`. Its way in: the toolbar button "📄 ใบสั่งซื้อที่บันทึกไว้" (`goToSaved`, `guardedNavigate("/purchase-order/saved")` since P.5 — it asks first with unsaved work —, before "+ สร้างใบใหม่", the
   secondary white style; there for a viewed PO too) and the admin panel's card "ใบสั่งซื้อที่บันทึกไว้" right after the "ใบสั่งซื้อ (Purchase Order)" card
   (`app/adminpanel/DashboardActions.tsx`; the builder's card now says "พิมพ์หรือดาวน์โหลด PDF" — there is no Excel). `proxy.ts`, `robots.ts` and
   `GlobalAdminBell` already cover the sub-path by prefix, so nothing there changed.
@@ -4780,7 +4790,46 @@ and e-mail like every other field). A `page.tsx` exports only its page, so the p
     - `toSavedPos(json)` makes the server's answer safe (null = not a list; an entry with no id or that is no object is dropped; a total that is not a number is 0);
       `poThaiDate` is the short Thai date in the Buddhist year ("17 ธ.ค. 2569"); `summarisePoStatuses` is the bulk question's status line; `poSelectAllPlan` and
       `visiblePoSelection` are what เลือกทั้งหมด and ลบที่เลือก reach.
-- Tests: `pages/purchaseOrderSaved.test.tsx` (P.4: the saved page — the list and its states, the search, the status filter and its counts, the range on `docDate` with the
+- **The form like the quotation's (step P.5, 2026-12-17; the owner: the last step of the PO redesign).** Six things, all in `page.tsx` (with the two pure modules beside it):
+  - *Numbered sections.* The form is six cards on the quotation's `SECTION` / `SectionHeading` (a round orange badge, `data-testid="section-badge"`, `aria-hidden`), with the
+    shared `formStyles` (`INPUT`, `LABEL`, `PICKER` on every dropdown — the local `inputCls` / `labelCls` are gone): 1 ข้อมูลเอกสาร, 2 ผู้จำหน่าย (was "ผู้ขาย / ซัพพลายเออร์" — the
+    paper says ผู้จำหน่าย), 3 รายการสินค้า (its "+ เพิ่มรายการ" in the heading's `actions`), 4 ส่วนลด / ภาษี, 5 เงื่อนไข / หมายเหตุ, 6 ผู้อนุมัติ. Every id, `aria-label` and test id of
+    P.2–P.3 is kept (`po-section-*` too). The summary bar sits OUTSIDE the `<fieldset>` that wraps the sections, at the bottom of the form pane (`#po-edit-pane`).
+  - *Edit / preview tabs below xl* (the quotation's, copied): `view` state, a `role="tablist"` "มุมมอง" with `#po-tab-edit` / `#po-tab-preview` (`aria-controls` the two panes
+    `#po-edit-pane` / `#po-preview-pane`, roving `tabIndex`, ←/→/Home/End), in the toolbar (`xl:hidden`; below sm the toolbar is `max-sm:contents` and only the tab strip is
+    `max-sm:sticky`). The other view is hidden by CLASS only — the form `max-xl:hidden`, the paper `max-xl:fixed max-xl:-left-[10000px] max-xl:w-[900px] max-xl:invisible` —
+    **never display:none: the paper measures its own copy to cut its sheets.** `switchView` remembers the page's scroll in each view and `useLayoutEffect([view])` goes back
+    there; `jumpTo` (a click on the paper, the bar's list) calls `switchView("edit")` first. A PO that is only looked at has no form, so no tabs. At xl and up nothing changes.
+  - *A saved PO viewed alone is centred.* The layout container (`data-testid="po-layout"`) is `flex flex-col items-center` when `isReadOnly` and the two-column grid with
+    `items-start` otherwise — the unconditional `items-start` that pushed a viewed paper to the left is gone (a test pins the classes).
+  - *The leave guard* (`useLeaveGuard` / `LeaveGuardModal`, as /service-job): **editing only** — a new PO or a replacement, never a viewed PO. The guard's data is
+    `poGuardData(po, isReadOnly)` (poDraft.ts): the PO WITHOUT its id, or one fixed mark while it is only looked at. The hook's snapshot is private, so the page keeps a mirror
+    (`cleanKeyRef`) and takes the baseline with `takeSnapshot` whenever it seeds, loads, starts a replacement, or saves (a saved PO is read-only = clean). **Page-made fills
+    are not edits**: the default approver, the `?supplierId=` supplier and the number moving past a taken one go through `setPoAuto` (the quotation's `setQAuto`), which moves
+    the snapshot along while the PO is clean. A restored draft keeps the old baseline — it IS unsaved. It covers `beforeunload`, the toolbar's 📄 saved-list button
+    (`goToSaved` → `guardedNavigate`), `AdminHomeButton` (its `guard` prop) and "+ สร้างใบใหม่" (`requestNewPo`: with unsaved work it opens the same modal, and the answer
+    starts a new PO instead of leaving: `pendingNewRef`, `leaveDone`, `discardWork`). 💾 บันทึกแล้วออก saves, and only a successful save goes on; the modal's save is disabled while
+    the supplier's name or the items are missing (`poBlockers`). After a save nothing is left to lose. The old "ใบสั่งซื้อล่าสุด" list did not come back.
+  - *Items from the catalog* ([`poProducts.ts`](./app/purchase-order/poProducts.ts), `lib/poProducts.test.ts`). The page fetches `/api/products` once, when logged in (a failure is
+    silent: no rows). `poProductLabel(p)` = the Thai title, else the English, tags stripped (the quotation's penguin mark too); `poProductOptions(products, linkedIds)` lists the
+    picked supplier's linked products FIRST (sub-label "สินค้าของผู้จำหน่ายรายนี้"; `linkedProductIds(supplier)` reads `linkedProducts`, safe on odd JSON), then all the others
+    ก→ฮ (`thCompare`), each product once, with its picture. A `SearchableDropdown` `#po-add-product` "เลือกจากสินค้าในระบบ..." under the list: the pick FILLS the last line when it is
+    still untouched (`isUntouchedPoItem`: no name, no description, qty 1, price 0, no discount), else APPENDS one, and the cursor goes to that line's price box. **It fills the
+    NAME only — never the price**: the catalog's price is a selling price, a PO's is what the supplier charges.
+  - *The automatic draft* (the quotation's `quoteDraft.ts`, §8, with its optional `bucket`: the PO's drafts live under `PO_DRAFTS_STORAGE_KEY` = `purchase-order-drafts-v1`, so
+    the two documents' drafts never meet, and a logout clears both). One draft per document — `poDraftKey`: `<userId>/new` or `<userId>/supersede:<oldId>`, so another admin on the
+    same computer never sees it. While a PO is being edited and differs from the baseline the page saves it half a second after the last keystroke (and on `pagehide`);
+    not while a draft is on offer, never for a viewed PO. Opening a new PO or a replacement that has a draft offers it in a banner "พบใบสั่งซื้อที่ยังไม่ได้บันทึก (บันทึกร่างไว้เมื่อ …)":
+    **กู้คืน** puts everything back except the `id`, and mints a fresh number when the draft's was one the page issued (`autoDocNo` — someone may have taken it since); **ทิ้ง**
+    removes it. The form, บันทึก, พิมพ์ and ดาวน์โหลด PDF are locked (`<fieldset disabled>`, the buttons disabled, the bar's problem list empty) until it is answered. A successful
+    save, and ออกโดยไม่บันทึก, remove the draft. A stored draft that is not PO-shaped (`isUsablePoDraftState`) or equals the document on screen (`poFingerprint`) is dropped, never
+    offered. Because the draft key names the user, the page now hydrates only once `isLoggedIn` (the `?id=` load and the first seed wait for it).
+- Tests: `pages/purchaseOrderLayout.test.tsx` (P.5: the numbered headings and badges, the tabs — classes, keys, scroll memory, jump back to edit, none for a viewed PO — and the
+  centred viewed PO), `pages/purchaseOrderGuard.test.tsx` (P.5: what counts as unsaved — page fills do not —, the modal on the saved-list button, AdminHomeButton and "+ สร้างใบใหม่",
+  never on a viewed PO), `pages/purchaseOrderProducts.test.tsx` (P.5: the one fetch, the order, fill-or-append, the cursor in the price, name only), `pages/purchaseOrderDraft.test.tsx`
+  (P.5: the autosave, the offer, กู้คืน incl. the new number, ทิ้ง, removal on save and on leaving, per user, apart from the quotation's drafts, stale and malformed drafts),
+  `lib/poProducts.test.ts` and `lib/poDraft.test.ts` (P.5: the pure rules), `lib/quoteDraft.test.ts` (the second bucket) and `components/AuthLogoutDrafts.test.tsx` (logout clears both),
+  `pages/purchaseOrderSaved.test.tsx` (P.4: the saved page — the list and its states, the search, the status filter and its counts, the range on `docDate` with the
   `createdAt` fallback, opening a row, single delete, bulk delete: only rows on screen, one refusal named, the cap), `lib/poSavedFilter.test.ts` (P.4: its rules, odd JSON),
   `components/DashboardActionsPurchaseOrder.test.tsx` (P.4: the two admin-panel cards), `pages/purchaseOrder.test.tsx` (the page — paper, profile, both buttons and their order, e-mail incl. what picking a supplier does to it,
   approver; its saves fill the PO first with `completePo`; P.4: the toolbar button leads to /purchase-order/saved, and the old list under the paper and the call that fed it

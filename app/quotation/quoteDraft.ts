@@ -41,6 +41,10 @@ export interface QuoteDraft<S> {
 export type DraftStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 export const DRAFTS_STORAGE_KEY = "quotation-drafts-v2";
+// Every function below takes an OPTIONAL last `bucket`: the storage key the drafts live under. It defaults to the quotation's
+// DRAFTS_STORAGE_KEY, so a call without one is exactly what it always was; the purchase order keeps ITS drafts under its own key
+// (`PO_DRAFTS_STORAGE_KEY`, purchase-order/poDraft.ts) through the same functions, with the same age and count limits — and the two buckets never see
+// each other.
 /** The old single-draft key, written by a version long gone. */
 export const LEGACY_DRAFT_KEY = "quotation-draft-v1";
 /** A draft older than this is dropped rather than offered. */
@@ -62,10 +66,10 @@ function isDraft(v: unknown): v is QuoteDraft<unknown> {
 
 /** Every stored draft that is well-formed. Anything unreadable — no storage
  *  (private mode, blocked), bad JSON, a hand-edited entry — reads as none. */
-export function readDrafts<S>(storage: DraftStorage | null): DraftMap<S> {
+export function readDrafts<S>(storage: DraftStorage | null, bucket: string = DRAFTS_STORAGE_KEY): DraftMap<S> {
   if (!storage) return {};
   try {
-    const parsed = JSON.parse(storage.getItem(DRAFTS_STORAGE_KEY) || "{}");
+    const parsed = JSON.parse(storage.getItem(bucket) || "{}");
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
     const out: DraftMap<S> = {};
     for (const [k, v] of Object.entries(parsed)) if (isDraft(v)) out[k] = v as QuoteDraft<S>;
@@ -81,28 +85,39 @@ function age(d: QuoteDraft<unknown>, now: number): number {
 }
 
 /** The draft for `key`, unless it is missing or too old to offer. */
-export function loadDraft<S>(storage: DraftStorage | null, key: string, now: number): QuoteDraft<S> | null {
-  const d = readDrafts<S>(storage)[key];
+export function loadDraft<S>(
+  storage: DraftStorage | null,
+  key: string,
+  now: number,
+  bucket: string = DRAFTS_STORAGE_KEY
+): QuoteDraft<S> | null {
+  const d = readDrafts<S>(storage, bucket)[key];
   if (!d || age(d, now) > DRAFT_MAX_AGE_MS) return null;
   return d;
 }
 
-function write(storage: DraftStorage, drafts: DraftMap<unknown>, now: number) {
+function write(storage: DraftStorage, drafts: DraftMap<unknown>, now: number, bucket: string) {
   // Fresh ones only, newest first, at most MAX_DRAFTS.
   const kept = Object.entries(drafts)
     .filter(([, d]) => age(d, now) <= DRAFT_MAX_AGE_MS)
     .sort(([, a], [, b]) => Date.parse(b.savedAt) - Date.parse(a.savedAt))
     .slice(0, MAX_DRAFTS);
-  if (kept.length === 0) storage.removeItem(DRAFTS_STORAGE_KEY);
-  else storage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify(Object.fromEntries(kept)));
+  if (kept.length === 0) storage.removeItem(bucket);
+  else storage.setItem(bucket, JSON.stringify(Object.fromEntries(kept)));
 }
 
 /** Store `draft` as the one for `key`. Returns false when the browser would
  *  not take it (full, blocked) — the page then simply has no draft. */
-export function saveDraft<S>(storage: DraftStorage | null, key: string, draft: QuoteDraft<S>, now: number): boolean {
+export function saveDraft<S>(
+  storage: DraftStorage | null,
+  key: string,
+  draft: QuoteDraft<S>,
+  now: number,
+  bucket: string = DRAFTS_STORAGE_KEY
+): boolean {
   if (!storage) return false;
   try {
-    write(storage, { ...readDrafts(storage), [key]: draft }, now);
+    write(storage, { ...readDrafts(storage, bucket), [key]: draft }, now, bucket);
     return true;
   } catch {
     return false;
@@ -110,13 +125,13 @@ export function saveDraft<S>(storage: DraftStorage | null, key: string, draft: Q
 }
 
 /** Forget the draft for `key` (it was saved, or thrown away). */
-export function removeDraft(storage: DraftStorage | null, key: string, now: number): void {
+export function removeDraft(storage: DraftStorage | null, key: string, now: number, bucket: string = DRAFTS_STORAGE_KEY): void {
   if (!storage) return;
   try {
-    const drafts = readDrafts(storage);
+    const drafts = readDrafts(storage, bucket);
     if (!(key in drafts)) return;
     delete drafts[key];
-    write(storage, drafts, now);
+    write(storage, drafts, now, bucket);
   } catch {
     // Nothing to do: a draft that cannot be removed is offered again, and can
     // be thrown away from the offer.
@@ -124,12 +139,14 @@ export function removeDraft(storage: DraftStorage | null, key: string, now: numb
 }
 
 /** Every draft, every user's — on logout: what was typed for customers
- *  should not outlive the session on a computer others use. */
-export function clearAllDrafts(storage: DraftStorage | null): void {
+ *  should not outlive the session on a computer others use. The quotation's
+ *  bucket (the default) also takes the old single-draft key with it; any other
+ *  bucket is cleared on its own and nothing else is touched. */
+export function clearAllDrafts(storage: DraftStorage | null, bucket: string = DRAFTS_STORAGE_KEY): void {
   if (!storage) return;
   try {
-    storage.removeItem(DRAFTS_STORAGE_KEY);
-    storage.removeItem(LEGACY_DRAFT_KEY);
+    storage.removeItem(bucket);
+    if (bucket === DRAFTS_STORAGE_KEY) storage.removeItem(LEGACY_DRAFT_KEY);
   } catch {
     // Storage unavailable: nothing was kept there either.
   }

@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useEffectEvent, useS
 import { useRouter } from "next/navigation";
 import { hasSessionHint } from "../lib/sessionHint";
 import { browserStorage, clearAllDrafts } from "../quotation/quoteDraft";
+import { PO_DRAFTS_STORAGE_KEY } from "../purchase-order/poDraft";
 
 interface AuthUser {
   username: string;
@@ -143,8 +144,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   async function logout() {
     await fetch("/api/auth/logout", { method: "POST" });
-    // Unsaved quotation drafts hold customers' details: they go with the session.
+    // Unsaved quotation drafts hold customers' details, and unsaved purchase-order drafts (their own bucket) hold supplier names and prices: both go with
+    // the session.
     clearAllDrafts(browserStorage());
+    clearAllDrafts(browserStorage(), PO_DRAFTS_STORAGE_KEY);
     setUser(null);
     router.push("/");
   }
