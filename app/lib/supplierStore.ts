@@ -2,7 +2,7 @@ import { query } from "./db";
 import { sanitizePlainText } from "./sanitizeHtml";
 import type { Supplier } from "./types";
 
-// Matches the DB columns (companyName/contactName/phone VARCHAR(255), note
+// Matches the DB columns (companyName/contactName/phone/email VARCHAR(255), note
 // TEXT) — without this, a value longer than the column allows throws an
 // uncaught DB error (500) instead of just being clipped, unlike every
 // sibling store in this codebase.
@@ -14,6 +14,8 @@ function cleanSupplier(data: Partial<Supplier>) {
     note: sanitizePlainText(data.note || "").substring(0, 5000),
     address: sanitizePlainText(data.address || "").substring(0, 2000),
     taxId: sanitizePlainText(data.taxId || "").substring(0, 255),
+    // v69. Trimmed: an e-mail with a space on either end is never what was meant, and it is copied into purchase orders.
+    email: sanitizePlainText(data.email || "").trim().substring(0, 255),
   };
 }
 
@@ -62,9 +64,9 @@ export async function createSupplier(data: Partial<Supplier>): Promise<Supplier>
   const v = cleanSupplier(data);
 
   await query(
-    `INSERT INTO suppliers (id, companyName, contactName, phone, note, address, taxId, createdAt)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    [id, v.companyName, v.contactName, v.phone, v.note, v.address, v.taxId, now]
+    `INSERT INTO suppliers (id, companyName, contactName, phone, note, address, taxId, email, createdAt)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [id, v.companyName, v.contactName, v.phone, v.note, v.address, v.taxId, v.email, now]
   );
 
   return (await getSupplier(id))!;
@@ -86,6 +88,7 @@ export async function updateSupplier(id: string, data: Partial<Supplier>): Promi
   if (data.note !== undefined) set("note", v.note);
   if (data.address !== undefined) set("address", v.address);
   if (data.taxId !== undefined) set("taxId", v.taxId);
+  if (data.email !== undefined) set("email", v.email);
 
   if (sets.length > 0) {
     await query(`UPDATE suppliers SET ${sets.join(", ")} WHERE id = ?`, [...values, id]);

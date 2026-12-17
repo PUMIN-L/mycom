@@ -49,6 +49,8 @@ export interface Supplier {
    *  already existed, so a supplier created before this has neither. */
   address?: string;
   taxId?: string;
+  /** The supplier's e-mail (v69). Optional: a supplier made before it has none. Picking the supplier on a purchase order fills the PO's contact e-mail from it. */
+  email?: string;
 }
 
 export interface ProductSpec {

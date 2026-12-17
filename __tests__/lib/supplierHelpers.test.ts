@@ -3,6 +3,7 @@ import { describe, it, expect } from "vitest";
 import {
   DELETE_LIST_MAX,
   SESSION_EXPIRED_MESSAGE,
+  SUPPLIER_LIMITS,
   deleteConfirmMessage,
   digitsOf,
   errorMessageOf,
@@ -32,24 +33,30 @@ const supplier = (id: string, patch: Partial<Supplier> = {}): Supplier => ({
 const product = (id: string, title_th: string, title_en = "") => ({ id, title_th, title_en });
 
 describe("toSupplierDraft / supplierErrors", () => {
-  it("fills every field with a string, an old supplier's missing address and tax ID too", () => {
-    expect(toSupplierDraft()).toEqual({ companyName: "", contactName: "", phone: "", taxId: "", address: "", note: "" });
+  it("fills every field with a string, an old supplier's missing address, tax ID and e-mail too", () => {
+    expect(toSupplierDraft()).toEqual({ companyName: "", contactName: "", phone: "", email: "", taxId: "", address: "", note: "" });
     expect(toSupplierDraft(supplier("a", { phone: "02", address: undefined }))).toEqual({
       companyName: "บริษัท a จำกัด",
       contactName: "",
       phone: "02",
+      email: "",
       taxId: "",
       address: "",
       note: "",
     });
+    expect(toSupplierDraft(supplier("a", { email: "sales@a.co.th" })).email).toBe("sales@a.co.th");
   });
 
-  it("is dirty when any field differs from what the form opened with", () => {
+  it("is dirty when any field differs from what the form opened with — the e-mail too", () => {
     const original = toSupplierDraft(supplier("a", { address: "กรุงเทพฯ" }));
     expect(isSupplierDirty(original, { ...original })).toBe(false);
-    for (const field of ["companyName", "contactName", "phone", "taxId", "address", "note"] as const) {
+    for (const field of ["companyName", "contactName", "phone", "email", "taxId", "address", "note"] as const) {
       expect(isSupplierDirty(original, { ...original, [field]: original[field] + "x" })).toBe(true);
     }
+  });
+
+  it("the e-mail's limit is the column's (255), as the form stops typing there", () => {
+    expect(SUPPLIER_LIMITS.email).toBe(255);
   });
 
   it("asks for a company name — spaces alone are not one", () => {

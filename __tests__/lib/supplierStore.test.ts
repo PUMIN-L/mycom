@@ -16,6 +16,9 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
+/** What the mocked `query` answers in the v69 tests — the `[rows, …]` or `[result header]` mysql2 gives back, typed loosely without an `any`. */
+const answer = (value: unknown) => value as never;
+
 describe('supplierStore', () => {
   describe('createSupplier', () => {
     it('sanitizes and truncates fields to the DB column limits instead of erroring on oversized input', async () => {
@@ -74,6 +77,45 @@ describe('supplierStore', () => {
       const params = vi.mocked(query).mock.calls[0][1] as unknown[];
       expect((params[5] as string).length).toBe(2000);
     });
+
+    // v69: a supplier's e-mail (the purchase order's contact e-mail is filled from it).
+    it('inserts the e-mail, as plain text, trimmed — and an empty text when none is given', async () => {
+      vi.mocked(query)
+        .mockResolvedValueOnce(answer([{ affectedRows: 1 }]))
+        .mockResolvedValueOnce(answer([[{ id: 's1' }]]))
+        .mockResolvedValueOnce(answer([[]]));
+
+      await createSupplier({ companyName: 'A', email: '  <b>somjai@supply.co.th</b> ' });
+
+      const [sql, params] = vi.mocked(query).mock.calls[0] as [string, unknown[]];
+      expect(sql).toContain('INSERT INTO suppliers');
+      expect(sql).toMatch(/\bemail\b/);
+      // [id, companyName, contactName, phone, note, address, taxId, email, createdAt]
+      expect(params).toHaveLength(9);
+      expect(params[7]).toBe('somjai@supply.co.th'); // HTML stripped, spaces trimmed
+      // The statement's columns and its values line up: one ? for each.
+      expect((sql.match(/\?/g) ?? []).length).toBe(params.length);
+
+      vi.clearAllMocks();
+      vi.mocked(query)
+        .mockResolvedValueOnce(answer([{ affectedRows: 1 }]))
+        .mockResolvedValueOnce(answer([[{ id: 's2' }]]))
+        .mockResolvedValueOnce(answer([[]]));
+      await createSupplier({ companyName: 'B' });
+      expect((vi.mocked(query).mock.calls[0][1] as unknown[])[7]).toBe('');
+    });
+
+    it('truncates an oversized e-mail to the DB column limit (255)', async () => {
+      vi.mocked(query)
+        .mockResolvedValueOnce(answer([{ affectedRows: 1 }]))
+        .mockResolvedValueOnce(answer([[{ id: 's1' }]]))
+        .mockResolvedValueOnce(answer([[]]));
+
+      await createSupplier({ companyName: 'A', email: 'x'.repeat(300) + '@a.co' });
+
+      const params = vi.mocked(query).mock.calls[0][1] as unknown[];
+      expect((params[7] as string).length).toBe(255);
+    });
   });
 
   describe('updateSupplier', () => {
@@ -102,6 +144,46 @@ describe('supplierStore', () => {
       const updateCall = vi.mocked(query).mock.calls[0];
       expect(updateCall[0]).toBe('UPDATE suppliers SET taxId = ? WHERE id = ?');
       expect(updateCall[1]).toEqual(['0105500000000', 's1']);
+    });
+
+    it('updates the e-mail only when it is part of the request — cleaned like the other text', async () => {
+      vi.mocked(query)
+        .mockResolvedValueOnce(answer([{ affectedRows: 1 }]))
+        .mockResolvedValueOnce(answer([[{ id: 's1' }]]))
+        .mockResolvedValueOnce(answer([[]]));
+
+      await updateSupplier('s1', { email: ' <i>a@b.co</i> ' });
+
+      const updateCall = vi.mocked(query).mock.calls[0];
+      expect(updateCall[0]).toBe('UPDATE suppliers SET email = ? WHERE id = ?');
+      expect(updateCall[1]).toEqual(['a@b.co', 's1']);
+
+      // Not in the request: not touched (a PUT of only the name leaves the e-mail alone).
+      vi.clearAllMocks();
+      vi.mocked(query)
+        .mockResolvedValueOnce(answer([{ affectedRows: 1 }]))
+        .mockResolvedValueOnce(answer([[{ id: 's1' }]]))
+        .mockResolvedValueOnce(answer([[]]));
+      await updateSupplier('s1', { companyName: 'บริษัท เอ จำกัด' });
+      expect(vi.mocked(query).mock.calls[0][0]).toBe('UPDATE suppliers SET companyName = ? WHERE id = ?');
+    });
+
+    it('an e-mail emptied on purpose is saved as empty (the form clears it)', async () => {
+      vi.mocked(query)
+        .mockResolvedValueOnce(answer([{ affectedRows: 1 }]))
+        .mockResolvedValueOnce(answer([[{ id: 's1' }]]))
+        .mockResolvedValueOnce(answer([[]]));
+      await updateSupplier('s1', { email: '' });
+      expect(vi.mocked(query).mock.calls[0][1]).toEqual(['', 's1']);
+    });
+
+    it('truncates an oversized e-mail on update too', async () => {
+      vi.mocked(query)
+        .mockResolvedValueOnce(answer([{ affectedRows: 1 }]))
+        .mockResolvedValueOnce(answer([[{ id: 's1' }]]))
+        .mockResolvedValueOnce(answer([[]]));
+      await updateSupplier('s1', { email: 'y'.repeat(400) });
+      expect(((vi.mocked(query).mock.calls[0][1] as unknown[])[0] as string).length).toBe(255);
     });
   });
 

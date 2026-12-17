@@ -25,8 +25,9 @@ export interface PoState {
   supplierContact: string;
   supplierPhone: string;
   /**
-   * The supplier contact's e-mail, typed on the PO (suppliers keep no e-mail). OPTIONAL like every key added after the first release: a PO is one
-   * JSON blob, so one saved before this has no such key and reads as empty. Printed in the second details group of the paper, when filled.
+   * The supplier contact's e-mail, typed on the PO or filled from the supplier picked (a supplier keeps an e-mail since schema v69). OPTIONAL like
+   * every key added after the first release: a PO is one JSON blob, so one saved before this has no such key and reads as empty. Printed in the
+   * second details group of the paper, when filled.
    */
   supplierEmail?: string;
   supplierAddress: string;

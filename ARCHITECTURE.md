@@ -2334,6 +2334,23 @@ the product forms that link suppliers said ผู้ผลิต.
   (13 digits; the check digit is (11 − Σ dᵢ·(13−i) mod 11) mod 10). This only
   ever WARNS, after the box is left. "-" means none, and a foreign number is
   left to the admin.
+- **E-mail (schema v69; the owner, 2026-12-17, step P.3).** A supplier keeps an
+  e-mail — `suppliers.email VARCHAR(255) DEFAULT NULL`, `Supplier.email?`,
+  `SUPPLIER_LIMITS.email = 255`; `cleanSupplier` strips tags and trims it, the
+  routes pass the body straight to the store (no route change), and a PUT only
+  sets it when the key is there. The form has an **อีเมล** box right after the
+  phone (`id="supplier-email"`, `type="text"` with `inputMode="email"` — not
+  `type="email"`, which refuses a half-typed address and a list of them — and
+  no format check); the list has an **อีเมล** column after เบอร์โทร (a `CopyText`,
+  "-" when empty, and the empty / loading rows span 6 columns), and the
+  supplier's window a row under เบอร์โทร (`SupplierInfo`, only with
+  `purchaseOrderFields`: the showcase's compact window still shows contact and
+  phone only). The search box does not read it. Why it exists: picking a
+  supplier on a purchase order fills the PO's contact e-mail from it, and a
+  supplier typed on a PO is added with the e-mail it was given (§8i, "The
+  supplier's half of a save"). Tests: `pages/suppliersPage.test.tsx`,
+  `lib/supplierHelpers.test.ts`, `lib/supplierStore.test.ts`, `lib/db.test.ts`
+  (v69).
 - **The supplier's window** ([`SupplierDetailsModal`](./app/suppliers/SupplierDetailsModal.tsx),
   details in the shared [`SupplierInfo`](./app/components/SupplierInfo.tsx)):
   - Thai labels, left-aligned. Each linked product opens `/edit-product/{id}`
@@ -4585,7 +4602,7 @@ once the customer has paid the whole PO.
   and "หน้า x/y · ส่งออกโดย … · when" on every page. File
   `commission-payout_<from>_<to>.pdf`.
 
-### 8i. ใบสั่งซื้อ — the purchase order (`/purchase-order`, steps D.1–D.2, P.1 and P.2, 2026-12-17)
+### 8i. ใบสั่งซื้อ — the purchase order (`/purchase-order`, steps D.1–D.2, P.1, P.2 and P.3, 2026-12-17)
 Admin-only builder ([`page.tsx`](./app/purchase-order/page.tsx)), the same shape as /quotation (§8): the form on
 the left, the live A4 paper on the right. **A PO is never edited in place once saved** — `?id=` is always
 view-only; an issued one changes only by ยกเลิกใบนี้ (cancel: it stops counting, the row stays) or ออกใบใหม่แทนใบนี้
@@ -4595,7 +4612,8 @@ and e-mail like every other field). A `page.tsx` exports only its page, so the p
 [`poPaper.ts`](./app/purchase-order/poPaper.ts) (what the paper prints),
 [`PurchaseOrderPaper.tsx`](./app/purchase-order/PurchaseOrderPaper.tsx) (the paper) and
 [`poApprover.ts`](./app/purchase-order/poApprover.ts) (the approver picker's rules), [`poChecks.ts`](./app/purchase-order/poChecks.ts) (what is missing) and
-[`PoRequiredDialog.tsx`](./app/purchase-order/PoRequiredDialog.tsx) (the pop-up of the two blockers).
+[`PoRequiredDialog.tsx`](./app/purchase-order/PoRequiredDialog.tsx) (the pop-up of the two blockers) and
+[`poSupplierSync.ts`](./app/purchase-order/poSupplierSync.ts) (what a save does to the supplier list, P.3).
 - **The paper (the owner's FlowAccount sample).** `PurchaseOrderPaper` on the shared `SheetPaper` (§8g): the
   sample's pink `PURCHASE_ORDER_PINK` (#E72168), the new PROFINLAB logo ABOVE our name (`logoAbove` =
   `BUILTIN_LOGO_URL`), no triangle, ONE paper (no copy word), nothing in English, the second party labelled
@@ -4631,8 +4649,38 @@ and e-mail like every other field). A `page.tsx` exports only its page, so the p
   - Both buttons are shut while either one (or a save) runs.
 - **อีเมลผู้ติดต่อ** (`supplierEmail`, optional): a text box in the supplier's section. Written only when filled,
   and **REMOVED when emptied** (or blank) — never `""` left behind, so a PO looks as it did before the box. The
-  paper prints it as the อีเมล row under the details box, only when filled. Picking a supplier neither fills it
-  (suppliers keep no e-mail) nor clears one already typed.
+  paper prints it as the อีเมล row under the details box, only when filled. **Picking a supplier fills it from the supplier's own e-mail (step P.3 —
+  a supplier keeps one since schema v69, §8e), over whatever was typed; a supplier with none REMOVES the key** (`withSupplier` in `page.tsx`: every
+  supplier box is replaced by the supplier's, the e-mail included, exactly as `setSupplierEmail("")` removes it).
+- **The supplier's half of a save (step P.3, 2026-12-17; the owner: "ถ้าเป็นข้อมูลใหม่ให้เซฟข้อมูลใหม่ของรายชื่อผู้ขายไปด้วย — เพิ่มผู้ขายได้ในหน้านี้ไม่ต้องไป
+  เพิ่มที่หน้ารายชื่อผู้ขาย").** Saving a PO also saves its supplier. The PO stays a SNAPSHOT (a supplier edited later never rewrites an issued PO); this is
+  the other direction, the PO's boxes teaching the list. [`poSupplierSync.ts`](./app/purchase-order/poSupplierSync.ts) `supplierPlan(po, suppliers)` (pure,
+  never throws on odd JSON) answers one of three:
+  - `{ kind: "none" }` — the supplier's name is blank (a blocker anyway).
+  - `{ kind: "create", data }` — no supplier has that name; `data` = `companyName, contactName, phone, email, address, taxId`, all trimmed.
+  - `{ kind: "linked", supplierId, changes, patch }` — `changes` is `SupplierChange[]` (`{ field, label, from, to }`, in the form's order: ผู้ติดต่อ, เบอร์โทร, อีเมล,
+    ที่อยู่, เลขผู้เสียภาษี; may be empty); `patch` is the changed fields plus `companyName` (the list's own, trimmed — the PUT route requires one).
+  - **Which supplier** goes by NAME (`normalizeCompanyName`: case, spacing and "Co., Ltd." punctuation do not count): `po.supplierId` names a supplier of the
+    list AND its name equals the PO's → that one (a head office and a branch can share a name, so the id breaks the tie); else the FIRST supplier with
+    that name (a stale or deleted id lands here); else a new supplier. So a picked supplier whose name is typed over with ANOTHER company's is not the picked
+    one any more — and is never renamed. A name that differs only in punctuation is no change.
+  - **What differs**: a field whose PO value, trimmed, is NOT EMPTY and differs from the supplier's (a missing key reads as ""). A BLANK box never erases the
+    list's value. The tax id is compared by its digits ("0-1055-…" = "01055…"; `to` is shown as typed) and one with no digit ("-" = none) is never a change.
+  - **On the form** (`page.tsx`, under the supplier's boxes while editing — new PO or replacement; a viewed PO has no form at all): `create` → a note
+    `po-supplier-new` "ผู้ขายรายใหม่ — จะเพิ่มเข้ารายชื่อผู้ขายให้เมื่อกดบันทึก"; `linked` with changes → a checkbox `po-supplier-update` (id and test id) "อัปเดตข้อมูล
+    ผู้ขายในรายชื่อด้วย", TICKED by default, and under it each change as "label: from → to" ("(ว่าง)" for an empty `from`); anything else → nothing. The tick is
+    UI state only (`updateSupplierList`) — never in the saved PO — and starts ticked again for each new PO (`seedFresh`) and replacement (`startSupersede`).
+  - **The save** (`handleSave` → `syncSupplier`, AFTER the gates — `requestAction`, `poBlockers` — and BEFORE the PO is POSTed): `create` → `POST /api/suppliers`
+    with `data`; `linked` with changes and the box ticked → `PUT /api/suppliers/<id>` with `patch`; `linked` otherwise → nothing is sent. The PO is then POSTed
+    with `data.supplierId` = the new or matched id (the PO's own JSON, so a by-name match gives it its link), and the same id goes into the page's state, so a
+    save that fails after the supplier was added (a taken number, 409) and is pressed again finds that supplier by name and links to it — no duplicate. What
+    succeeded is also put in the page's supplier list at once (the answer's supplier), and `fetchSuppliers()` reloads the list after any supplier change.
+  - **Failures never stop the PO.** A supplier request that answers an error or throws → the PO is saved all the same (without `supplierId` when the supplier
+    could not be added; with the matched id when an update failed), and AFTER the success toast — one toast replaces another, so this stays — an error toast says
+    "บันทึกใบสั่งซื้อแล้ว แต่เพิ่มผู้ขายเข้ารายชื่อไม่สำเร็จ" or "… แต่อัปเดตรายชื่อผู้ขายไม่สำเร็จ". A 200 answer with no id is not a failure: the PO is saved unlinked.
+  - On a Vercel preview the live database has no `suppliers.email` until production's first cold start runs v69 (§Database), so adding a supplier (the INSERT
+    names the column) — or updating one with an e-mail in the patch — fails from a preview: exactly this "the PO is still saved, the toast says the list was
+    not" path.
 - **ผู้อนุมัติ** — a section of its own in the form: a `SearchableDropdown` (`id="po-approver"`) of the
   salespeople (`GET /api/salespeople` once logged in; a failure leaves just the "เซ็นมือ" row). A **NEW PO starts
   with the DEFAULT APPROVER** — the quotation's own setting (`GET /api/salespeople/default-approver` → `{ salespersonId }`; step P.2, see
@@ -4696,9 +4744,11 @@ and e-mail like every other field). A `page.tsx` exports only its page, so the p
       `loadExisting`, `startSupersede` and a successful save, so never a viewed PO, a replacement or a saved one) gets it through `applyDefaultApprover` — called as each
       answer (the salespeople, the default) arrives and by `seedFresh`, from refs, not an effect (the lint rule `react-hooks/set-state-in-effect`) — only when both are in. Any pick
       in the approver's picker, เซ็นมือ included, sets `approverLockedRef` so the default never comes back for that PO; `seedFresh` resets it.
-- Tests: `pages/purchaseOrder.test.tsx` (the page — paper, profile, both buttons and their order, e-mail,
+- Tests: `pages/purchaseOrder.test.tsx` (the page — paper, profile, both buttons and their order, e-mail incl. what picking a supplier does to it,
   approver; its saves fill the PO first with `completePo`), `pages/purchaseOrderJump.test.tsx` (P.2: the ids, the clicks on the paper, the bar and the red marks,
-  the two gates, วันที่อนุมัติ, no default terms, the default approver), `pages/purchaseOrderPaper.test.tsx` (the paper, incl. `jumps` and the approver's date), `lib/poPaper.test.ts`
+  the two gates, วันที่อนุมัติ, no default terms, the default approver), `pages/purchaseOrderSupplierSync.test.tsx` (P.3: the note, the checkbox and its tick,
+  the save's order — supplier first, then the PO with its id —, a failed supplier request, a 409 then a second save, a viewed PO, a replacement,
+  the gates still first), `lib/poSupplierSync.test.ts` (P.3: `supplierPlan` — the matching, the changes and the patch, odd JSON), `pages/purchaseOrderPaper.test.tsx` (the paper, incl. `jumps` and the approver's date), `lib/poPaper.test.ts`
   (the parts, the terms in หมายเหตุ, `poPaperJump`), `lib/poChecks.test.ts` (the missing-list), `pages/sheetPaperFootJump.test.tsx`
   (SheetPaper's foot and `detailsAfter` jumps), `lib/poApprover.test.ts` (the picker's rules, `withDefaultPoApprover`), `api/purchase-orders.test.ts` (the routes).
 
@@ -5687,6 +5737,7 @@ the public pages follow; `__tests__/components/MobileLayout.test.tsx` pins them:
 - **v66** adds the table `acc_retention_notices` (§8g Q7.2 — who the owner has been told about before the 6-year delete: one row per set of documents, `idsHash CHAR(64)` UNIQUE) — one `CREATE TABLE IF NOT EXISTS` with its two indexes inside, nothing existing altered, nothing written by the bootstrap. Only the nightly cron reads or writes it, and Vercel Cron runs on production alone — whose first cold start after the merge runs v66 before the next night's run (and if it ever did not, the notice would fail and be logged, with nothing else affected).
 - **v67** adds the column `acc_documents.buyerNoTaxId TINYINT(1) NOT NULL DEFAULT 0` (§8g, "Customer tax id — or the tick": the tick "ลูกค้าไม่มีเลขผู้เสียภาษี" that lets a document be issued without the customer's tax id) — an `ALTER TABLE … ADD COLUMN IF NOT EXISTS`, additive only, nothing existing altered and nothing written by the bootstrap; the column is also in the base `CREATE TABLE`. A deploy that meets a database without the column (a Vercel preview on the live database before production's first cold start) fails on it until v67 has run.
 - **v68** adds four columns to `acc_documents` — `signerId VARCHAR(255)`, `signerName VARCHAR(255)` (utf8mb4), `signatureUrl VARCHAR(1000)` and `signDate VARCHAR(10)`, all `DEFAULT NULL` (§8g, "Our side's signature and date on a paper": whose signature picture prints over OUR sign line, and the date beside it) — each an `ALTER TABLE … ADD COLUMN IF NOT EXISTS`, additive only, nothing existing altered and nothing written by the bootstrap; the four are also in the base `CREATE TABLE`. A preview deploy of the branch never bootstraps (above), so it meets the live database WITHOUT the columns until production's first cold start after the merge runs v68 — saving a signature or asking whether a picture is in use would fail on that preview until then.
+- **v69** adds the column `suppliers.email VARCHAR(255) DEFAULT NULL` (§8e "E-mail", §8i "The supplier's half of a save": a supplier's e-mail, which picking the supplier on a purchase order fills the PO's contact e-mail from) — an `ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS`, additive only, nothing existing altered and nothing written by the bootstrap; the base `CREATE TABLE suppliers` is unchanged (as for v41's `address` / `taxId`), so a fresh database gets the column the way an existing one does. Not in `PLAIN_TEXT_COLUMNS` (that is the v44 backfill of rows written before `sanitizePlainText` stopped escaping; a column added after it has no such rows). A preview deploy of the branch never bootstraps (above), so it meets the live database WITHOUT the column until production's first cold start after the merge runs v69 — reading suppliers (`SELECT *`) works, but adding a supplier, or saving one with an e-mail, would fail on that preview until then (a purchase order's own save is not affected: it is saved all the same, and says the supplier list was not updated).
 - Tables (`db.ts` is the authoritative list): `users`, `product_categories`,
   `products`, `product_specs`, `contents`, `documents`, `settings`, `quotations`,
   `used_docnos`, `contact_messages`, `revisions`, plus the CRM/sales family —

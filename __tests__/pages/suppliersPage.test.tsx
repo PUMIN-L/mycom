@@ -25,6 +25,7 @@ function suppliersFixture() {
       companyName: "บริษัท อิมาดะ จำกัด",
       contactName: "คุณสมชาย",
       phone: "02-123-4567",
+      email: "sales@imada.co.th",
       address: "กรุงเทพฯ",
       taxId: "0105556123456",
       note: "",
@@ -256,11 +257,32 @@ describe("/suppliers — saving", () => {
       companyName: "YASUDA SEIKI CO., LTD.",
       contactName: "Ms. Sato",
       phone: "+81-6-1234",
+      email: "",
       taxId: "",
       address: "",
       note: "",
     });
     expect(within(rowOf("YASUDA SEIKI CO., LTD.")).getByText("Ms. Sato")).toBeInTheDocument();
+  });
+
+  it("the e-mail typed in the form is sent with a new supplier (POST), and with an edit (PUT) — and an edit keeps the one it opened with", async () => {
+    await openAdd();
+    fireEvent.change(nameBox(), { target: { value: "บริษัท ใหม่ จำกัด" } });
+    fireEvent.change(screen.getByLabelText("อีเมล"), { target: { value: "hello@new.co.th" } });
+    fireEvent.click(within(dialog()).getByRole("button", { name: "บันทึก" }));
+    await waitFor(() => expect(callsOf(vi.mocked(fetch) as never, "POST")).toHaveLength(1));
+    expect(JSON.parse(String(callsOf(vi.mocked(fetch) as never, "POST")[0][1]!.body)).email).toBe("hello@new.co.th");
+    await screen.findByText(/เพิ่มซัพพลายเออร์แล้ว/);
+
+    // An edit opens with the stored e-mail, and saves a changed one.
+    fireEvent.click(within(rowOf("บริษัท อิมาดะ จำกัด")).getByRole("button", { name: /แก้ไข/ }));
+    expect((screen.getByLabelText("อีเมล") as HTMLInputElement).value).toBe("sales@imada.co.th");
+    fireEvent.change(screen.getByLabelText("อีเมล"), { target: { value: "orders@imada.co.th" } });
+    fireEvent.click(within(dialog()).getByRole("button", { name: "บันทึก" }));
+    await waitFor(() => expect(callsOf(vi.mocked(fetch) as never, "PUT")).toHaveLength(1));
+    const put = callsOf(vi.mocked(fetch) as never, "PUT")[0];
+    expect(String(put[0])).toBe("/api/suppliers/s1");
+    expect(JSON.parse(String(put[1]!.body)).email).toBe("orders@imada.co.th");
   });
 });
 
@@ -303,6 +325,29 @@ describe("/suppliers — the company name and duplicates", () => {
     expect(nameBox().maxLength).toBe(255);
     expect((screen.getByLabelText("ที่อยู่") as HTMLTextAreaElement).maxLength).toBe(2000);
     expect((screen.getByLabelText("หมายเหตุ") as HTMLTextAreaElement).maxLength).toBe(5000);
+    expect((screen.getByLabelText("อีเมล") as HTMLInputElement).maxLength).toBe(255);
+  });
+
+  it("has an อีเมล box right after the phone: a text box that asks for an e-mail keyboard, not a type=email that refuses typing", async () => {
+    await openAdd();
+    const email = screen.getByLabelText("อีเมล") as HTMLInputElement;
+    expect(email.id).toBe("supplier-email");
+    expect(email.tagName).toBe("INPUT");
+    expect(email.type).toBe("text");
+    expect(email.getAttribute("inputmode")).toBe("email");
+    expect(email.value).toBe("");
+    const phone = screen.getByLabelText("เบอร์โทร");
+    const address = screen.getByLabelText("ที่อยู่");
+    // Document order: …เบอร์โทร, อีเมล, ที่อยู่…
+    expect(phone.compareDocumentPosition(email) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(email.compareDocumentPosition(address) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("typing an e-mail is typing to lose: closing the form asks first", async () => {
+    await openAdd();
+    fireEvent.change(screen.getByLabelText("อีเมล"), { target: { value: "x@y.co" } });
+    fireEvent.keyDown(nameBox(), { key: "Escape" });
+    expect(screen.getByText("สิ่งที่แก้ไว้จะหายไป ปิดหน้าต่างนี้เลยไหม?")).toBeInTheDocument();
   });
 });
 
@@ -416,6 +461,34 @@ describe("/suppliers — the list", () => {
     expect(writeText).toHaveBeenCalledWith("02-123-4567");
     expect(await screen.findByText(/คัดลอกแล้ว/)).toBeInTheDocument();
     expect(screen.queryByText("กรุงเทพฯ")).not.toBeInTheDocument();
+  });
+
+  it("has an อีเมล column after the phone: each row shows its supplier's e-mail, '-' when it has none, and a click on it copies without opening the supplier", async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    render(<SuppliersPage />);
+    await loaded();
+    const headers = screen.getAllByRole("columnheader").map((th) => th.textContent?.trim());
+    expect(headers.indexOf("อีเมล")).toBe(headers.indexOf("เบอร์โทร") + 1);
+
+    const imada = rowOf("บริษัท อิมาดะ จำกัด");
+    expect(within(imada).getByText("sales@imada.co.th")).toBeInTheDocument();
+    const cellOf = (row: HTMLElement) => row.querySelectorAll("td")[headers.indexOf("อีเมล")];
+    expect(cellOf(imada).textContent).toBe("sales@imada.co.th");
+    expect(cellOf(rowOf("YASUDA SEIKI CO., LTD.")).textContent).toBe("-");
+
+    fireEvent.click(within(imada).getByRole("button", { name: "คัดลอก sales@imada.co.th" }));
+    expect(writeText).toHaveBeenCalledWith("sales@imada.co.th");
+    expect(screen.queryByText("กรุงเทพฯ")).not.toBeInTheDocument(); // the row did not open
+  });
+
+  it("the empty-list row and the loading rows span every column, the new one included", async () => {
+    suppliers = [];
+    render(<SuppliersPage />);
+    await screen.findByText("ยังไม่มีซัพพลายเออร์");
+    const columns = screen.getAllByRole("columnheader").length;
+    expect(columns).toBe(6);
+    expect(screen.getByText("ยังไม่มีซัพพลายเออร์").closest("td")).toHaveAttribute("colspan", String(columns));
   });
 
   it("leaves room under the list for the admin bell", async () => {
@@ -576,10 +649,23 @@ describe("/suppliers — a supplier's window", () => {
   it("is a dialog named for the supplier, its details labelled in Thai, left to right", async () => {
     const win = await openWindow("บริษัท อิมาดะ จำกัด");
     const labels = Array.from(win.querySelectorAll("dt")).map((dt) => dt.textContent);
-    expect(labels).toEqual(["ผู้ติดต่อ", "เบอร์โทร", "ที่อยู่", "เลขผู้เสียภาษี"]);
+    expect(labels).toEqual(["ผู้ติดต่อ", "เบอร์โทร", "อีเมล", "ที่อยู่", "เลขผู้เสียภาษี"]);
     const values = Array.from(win.querySelectorAll("dd")).map((dd) => dd.textContent);
-    expect(values).toEqual(["คุณสมชาย", "02-123-4567", "กรุงเทพฯ", "0105556123456"]);
+    expect(values).toEqual(["คุณสมชาย", "02-123-4567", "sales@imada.co.th", "กรุงเทพฯ", "0105556123456"]);
     expect(win.textContent).not.toMatch(/Contact Person|Phone Number|Linked Products|Tax ID|Close/i);
+  });
+
+  it("shows '-' for a supplier with no e-mail, and the e-mail copies on a click like the phone", async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const noEmail = await openWindow("YASUDA SEIKI CO., LTD.");
+    const dts = Array.from(noEmail.querySelectorAll("dt"));
+    const emailValue = dts.find((dt) => dt.textContent === "อีเมล")!.nextElementSibling as HTMLElement;
+    expect(emailValue.textContent).toBe("-");
+    fireEvent.keyDown(document, { key: "Escape" }); // the window closes
+    fireEvent.click(rowOf("บริษัท อิมาดะ จำกัด"));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "คัดลอก sales@imada.co.th" }));
+    expect(writeText).toHaveBeenCalledWith("sales@imada.co.th");
   });
 
   it("lists every linked product, each opening its product in a new tab", async () => {

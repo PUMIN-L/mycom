@@ -13,7 +13,7 @@ import { repairTruncatedRichText } from "./sanitizeHtml";
 // did not lower the 33 already written to `settings`, so the next change to
 // reuse 33 was skipped entirely and its tables were never created in
 // production. Reverting a migration means moving FORWARD to a new number.
-const SCHEMA_VERSION = 68;
+const SCHEMA_VERSION = 69;
 
 type DbPool = ReturnType<typeof mysql.createPool>;
 
@@ -701,6 +701,22 @@ async function bootstrapSchemaOnce(): Promise<void> {
       "ADD COLUMN IF NOT EXISTS address TEXT DEFAULT NULL",
       "ADD COLUMN IF NOT EXISTS taxId VARCHAR(255) DEFAULT NULL",
     ]) {
+      try {
+        await connection.query(`ALTER TABLE suppliers ${columnDef}`);
+      } catch (error) {
+        if (!isBenignSchemaError(error)) throw error;
+      }
+    }
+
+    // v69: a supplier's e-mail (the owner, 2026-12-17). Edited on /suppliers;
+    // picking a supplier on a purchase order fills the PO's contact e-mail from
+    // it, and a supplier typed on a PO is added to this table with the e-mail
+    // it was given. NULL until someone types one. An ALTER only, like v41's
+    // two columns — the CREATE TABLE above is unchanged, so a fresh database
+    // gets the column the way an existing one does. Not in PLAIN_TEXT_COLUMNS:
+    // that list is the v44 backfill of rows written before sanitizePlainText
+    // stopped escaping, and a column added after it has no such rows.
+    for (const columnDef of ["ADD COLUMN IF NOT EXISTS email VARCHAR(255) DEFAULT NULL"]) {
       try {
         await connection.query(`ALTER TABLE suppliers ${columnDef}`);
       } catch (error) {

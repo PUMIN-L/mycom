@@ -1187,8 +1187,8 @@ describe("อีเมลผู้ติดต่อ — the supplier contact's 
     expect("supplierEmail" in (createCalls[0] as { data: Record<string, unknown> }).data).toBe(false);
   });
 
-  it("picking a supplier does not fill the e-mail (suppliers keep none) and does not clear one already typed", async () => {
-    stubFetch();
+  it("picking a supplier FILLS the e-mail from the supplier's own (step P.3 — suppliers keep one now), over one already typed", async () => {
+    stubFetch({ supplierList: [{ ...SUPPLIERS[0], email: "sales@supplier-a.co.th" }] });
     render(<PurchaseOrderPage />);
     await freshPo();
 
@@ -1197,10 +1197,29 @@ describe("อีเมลผู้ติดต่อ — the supplier contact's 
     fireEvent.click(await screen.findByText("บริษัท ก จำกัด"));
     await waitFor(() => expect((screen.getByLabelText("ชื่อบริษัทซัพพลายเออร์") as HTMLInputElement).value).toBe("บริษัท ก จำกัด"));
 
-    expect(emailBox().value).toBe("somjai@supply.co.th");
-    expect(afterValue("อีเมล")).toBe("somjai@supply.co.th");
-    // …and the contact and phone the supplier does keep are printed with it.
+    expect(emailBox().value).toBe("sales@supplier-a.co.th");
+    expect(afterValue("อีเมล")).toBe("sales@supplier-a.co.th");
+    // …printed with the contact and phone the supplier keeps.
     expect(afterValue("ผู้ติดต่อ")).toBe("คุณสมชาย");
+  });
+
+  it("picking a supplier with NO e-mail removes the one typed, as every other supplier field is replaced — the key goes, not an empty text", async () => {
+    const { createCalls } = stubFetch();
+    render(<PurchaseOrderPage />);
+    await freshPo();
+
+    fireEvent.change(emailBox(), { target: { value: "somjai@supply.co.th" } });
+    fireEvent.click(screen.getByText("ค้นหาซัพพลายเออร์..."));
+    fireEvent.click(await screen.findByText("บริษัท ก จำกัด"));
+    await waitFor(() => expect((screen.getByLabelText("ชื่อบริษัทซัพพลายเออร์") as HTMLInputElement).value).toBe("บริษัท ก จำกัด"));
+
+    expect(emailBox().value).toBe("");
+    expect(afterValue("อีเมล")).toBeUndefined();
+
+    completePo();
+    fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
+    await waitFor(() => expect(createCalls).toHaveLength(1));
+    expect("supplierEmail" in (createCalls[0] as { data: Record<string, unknown> }).data).toBe(false);
   });
 
   it("picking a supplier with no e-mail typed leaves the box empty and no อีเมล row", async () => {

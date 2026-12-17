@@ -415,6 +415,7 @@ function SuppliersInner() {
                     <SortableTh className={`${TH} rounded-l-xl`} dir={dirOf("name")} onSort={() => sortBy("name")}>ชื่อบริษัท</SortableTh>
                     <SortableTh className={TH} dir={dirOf("contact")} onSort={() => sortBy("contact")}>ผู้ติดต่อ</SortableTh>
                     <th className={TH}>เบอร์โทร</th>
+                    <th className={TH}>อีเมล</th>
                     <SortableTh className={`${TH} text-right`} dir={dirOf("products")} onSort={() => sortBy("products")}>สินค้า</SortableTh>
                     <th className={`${TH} text-right rounded-r-xl`}>จัดการ</th>
                   </tr>
@@ -426,13 +427,14 @@ function SuppliersInner() {
                         <td className={TD}><div className="h-5 bg-gray-200 rounded w-56"></div></td>
                         <td className={TD}><div className="h-5 bg-gray-200 rounded w-32"></div></td>
                         <td className={TD}><div className="h-5 bg-gray-200 rounded w-28"></div></td>
+                        <td className={TD}><div className="h-5 bg-gray-200 rounded w-36"></div></td>
                         <td className={TD}><div className="h-5 bg-gray-200 rounded w-8 ml-auto"></div></td>
                         <td className={TD}><div className="h-5 bg-gray-200 rounded w-12 ml-auto"></div></td>
                       </tr>
                     ))
                   ) : shown.length === 0 ? (
                     <tr>
-                      <td colSpan={5} className="px-4 py-14 text-center text-gray-500">
+                      <td colSpan={6} className="px-4 py-14 text-center text-gray-500">
                         <div className="flex flex-col items-center gap-3">
                           {searching ? (
                             <>
@@ -480,6 +482,9 @@ function SuppliersInner() {
                           <td className={`${TD} text-gray-700`}>{s.contactName || "-"}</td>
                           <td className={`${TD} text-gray-700 whitespace-nowrap`}>
                             <CopyText value={s.phone} onCopied={copied} onFailed={copyFailed} />
+                          </td>
+                          <td className={`${TD} text-gray-700 break-all`}>
+                            <CopyText value={s.email} onCopied={copied} onFailed={copyFailed} />
                           </td>
                           <td className={`${TD} text-right tabular-nums text-gray-700`} data-testid="product-count">
                             {products || "-"}
@@ -591,6 +596,21 @@ function SuppliersInner() {
                     className={fieldClass()}
                   />
                 </div>
+              </div>
+
+              <div>
+                <label htmlFor="supplier-email" className={LABEL}>อีเมล</label>
+                {/* type="text" with an e-mail keyboard, not type="email": that one refuses a list of addresses and does not let a half-typed one be saved. */}
+                <input
+                  id="supplier-email"
+                  type="text"
+                  inputMode="email"
+                  maxLength={SUPPLIER_LIMITS.email}
+                  value={editor.draft.email}
+                  onChange={(e) => setDraft({ email: e.target.value })}
+                  className={fieldClass()}
+                  placeholder="name@company.com"
+                />
               </div>
 
               <div>

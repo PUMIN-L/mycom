@@ -22,6 +22,7 @@ import PurchaseOrderPaper, { type PurchaseOrderPaperHandle } from "./PurchaseOrd
 import { poApproverOptions, withDefaultPoApprover, withPoApprover } from "./poApprover";
 import { poBlockers, poProblems, type PoProblem } from "./poChecks";
 import PoRequiredDialog from "./PoRequiredDialog";
+import { supplierPlan, type SupplierPlan } from "./poSupplierSync";
 import type { PoItem, PoState } from "./poTypes";
 
 // ── ใบสั่งซื้อ (Purchase Order builder) ──────────────────────────────────────
@@ -46,6 +47,11 @@ import type { PoItem, PoState } from "./poTypes";
 // drawn red once the admin was sent to one; ONLY `poBlockers` — no supplier name, no items — hold a save, a print and a PDF back (a pop-up,
 // `PoRequiredDialog`), and anything else only ASKS first ("จะทำต่อเลย หรือกลับไปแก้") — the save button too. A NEW PO starts with the default approver
 // and with no default terms.
+//
+// Step P.3 (2026-12-17): saving the PO also saves its SUPPLIER (`poSupplierSync.ts`, `syncSupplier`). A supplier typed here that the list does not have
+// is ADDED to it (POST /api/suppliers, before the PO, which then carries the new id); one of the list whose details here differ asks first — a ticked
+// checkbox "อัปเดตข้อมูลผู้ขายในรายชื่อด้วย" — and is PUT only with what changed. Picking a supplier fills the e-mail too. A supplier request that
+// fails never stops the PO.
 
 // Our ADDRESS and PHONE as the paper prints them are the admin-editable ones
 // from the company profile in /settings (GET /api/settings/company-profile);
@@ -108,6 +114,25 @@ function emptyState(): PoState {
     deliveryTerms: "",
     note: "",
   };
+}
+
+/** The PO with a supplier of the list picked into its boxes: the name, contact, phone, address and tax id are replaced by the supplier's own — and so is
+ *  the e-mail (step P.3: a supplier keeps one now). A supplier with none REMOVES the key, exactly as `setSupplierEmail("")` does — never an empty text
+ *  left behind, so a PO looks as it did before the box. */
+function withSupplier(prev: PoState, s: Supplier): PoState {
+  const next: PoState = {
+    ...prev,
+    supplierId: s.id,
+    supplierCompany: s.companyName,
+    supplierContact: s.contactName || "",
+    supplierPhone: s.phone || "",
+    supplierAddress: s.address || "",
+    supplierTaxId: s.taxId || "",
+  };
+  const email = (s.email || "").trim();
+  if (email) next.supplierEmail = email;
+  else delete next.supplierEmail;
+  return next;
 }
 
 /** The salespeople the approver is picked from — the rows of GET /api/salespeople. It is client-side JSON, so a row that is not a person is left out. */
@@ -287,6 +312,9 @@ export default function PurchaseOrderPage() {
   const [askFor, setAskFor] = useState<PoAction | null>(null);
   /** The pop-up of the two blockers (no supplier name, no items) is open. */
   const [showRequired, setShowRequired] = useState(false);
+  /** The checkbox "อัปเดตข้อมูลผู้ขายในรายชื่อด้วย" (step P.3): ticked, a save also brings the supplier of the list up to date with what the PO says. UI state only —
+   *  never saved in the PO — and ticked again for each new PO (seedFresh) and each replacement (startSupersede). */
+  const [updateSupplierList, setUpdateSupplierList] = useState(true);
 
   const [cancelling, setCancelling] = useState(false);
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
@@ -380,17 +408,6 @@ export default function PurchaseOrderPage() {
   // PO with no number has no name: the title is then left alone.
   const markPrintTitle = usePrintFileTitle(po.docNo ? poFileBase(po.docNo) : "");
 
-  function supplierFields(s: Supplier) {
-    return {
-      supplierId: s.id,
-      supplierCompany: s.companyName,
-      supplierContact: s.contactName || "",
-      supplierPhone: s.phone || "",
-      supplierAddress: s.address || "",
-      supplierTaxId: s.taxId || "",
-    };
-  }
-
   const supplierLoadFailedRef = useRef(false);
   function applyPendingSupplier() {
     const wanted = pendingSupplierRef.current;
@@ -398,7 +415,7 @@ export default function PurchaseOrderPage() {
     if (!wanted || !list || !freshSeededRef.current) return;
     pendingSupplierRef.current = null;
     const s = list.find((x) => x.id === wanted);
-    if (s) setPo((prev) => ({ ...prev, ...supplierFields(s) }));
+    if (s) setPo((prev) => withSupplier(prev, s));
     else if (supplierLoadFailedRef.current) showToast("โหลดรายชื่อซัพพลายเออร์ไม่สำเร็จ กรุณากรอกข้อมูลผู้ขายเอง", "error");
     else showToast("ไม่พบซัพพลายเออร์ที่เลือกมา กรุณาเลือกจากรายการ", "error");
   }
@@ -467,6 +484,7 @@ export default function PurchaseOrderPage() {
     setViewMode(false);
     setLoadedMeta(null);
     setSupersedeOf(null);
+    setUpdateSupplierList(true);
     freshSeededRef.current = true;
     // A new PO: the default approver, unless the admin chooses otherwise (a new choice lock for a new PO).
     freshRef.current = true;
@@ -540,8 +558,8 @@ export default function PurchaseOrderPage() {
   function pickSupplier(id: string) {
     const s = suppliers.find((x) => x.id === id);
     if (!s) return;
-    // `supplierFields` has no e-mail (suppliers keep none), so the one typed on the PO is neither filled in nor cleared by a pick.
-    setPo((prev) => ({ ...prev, ...supplierFields(s) }));
+    // Every supplier box is replaced by the supplier's own — the e-mail too (step P.3: a supplier keeps one now).
+    setPo((prev) => withSupplier(prev, s));
   }
 
   /** The supplier contact's e-mail is OPTIONAL and a PO is one JSON blob: the key is written only when something is typed, and REMOVED when the
@@ -611,6 +629,49 @@ export default function PurchaseOrderPage() {
     );
   }
 
+  /**
+   * The supplier's half of a save (step P.3), run once the gates have passed and BEFORE the PO is POSTed: carry out what `supplierPlan` says —
+   * a supplier typed on the PO is ADDED to the list (POST /api/suppliers), and a supplier of the list whose details differ is brought up to date
+   * (PUT) when the checkbox is ticked. Answers the id the PO is to carry (the new supplier's, or the one matched by id or name), whether the list
+   * changed, and what failed. It NEVER throws, and a request that fails never stops the PO: the caller saves it all the same and says so afterwards.
+   * What succeeded is put in the page's own list at once (the next save finds a supplier just added, even if the PO then fails — a taken number —
+   * and the reload that follows is slower than the admin's next click); the reload itself is the caller's.
+   */
+  async function syncSupplier(plan: SupplierPlan): Promise<{ supplierId?: string; changed: boolean; failed: "create" | "update" | null }> {
+    const headers = { "Content-Type": "application/json" };
+    const idOf = (body: unknown): string | undefined => {
+      const id = body !== null && typeof body === "object" ? (body as { id?: unknown }).id : undefined;
+      return typeof id === "string" && id !== "" ? id : undefined;
+    };
+    if (plan.kind === "create") {
+      try {
+        const res = await fetch("/api/suppliers", { method: "POST", headers, body: JSON.stringify(plan.data) });
+        if (!res.ok) return { changed: false, failed: "create" };
+        const made: unknown = await res.json().catch(() => null);
+        const id = idOf(made);
+        if (id) setSuppliers((prev) => (prev.some((s) => s.id === id) ? prev : [made as Supplier, ...prev]));
+        // Saved, though there may be no id to link the PO to (it is then saved unlinked): not a failure.
+        return { supplierId: id, changed: true, failed: null };
+      } catch {
+        return { changed: false, failed: "create" };
+      }
+    }
+    if (plan.kind === "linked") {
+      const supplierId = plan.supplierId;
+      if (plan.changes.length === 0 || !updateSupplierList) return { supplierId, changed: false, failed: null };
+      try {
+        const res = await fetch(`/api/suppliers/${encodeURIComponent(supplierId)}`, { method: "PUT", headers, body: JSON.stringify(plan.patch) });
+        if (!res.ok) return { supplierId, changed: false, failed: "update" };
+        const updated: unknown = await res.json().catch(() => null);
+        if (idOf(updated) === supplierId) setSuppliers((prev) => prev.map((s) => (s.id === supplierId ? (updated as Supplier) : s)));
+        return { supplierId, changed: true, failed: null };
+      } catch {
+        return { supplierId, changed: false, failed: "update" };
+      }
+    }
+    return { changed: false, failed: null };
+  }
+
   /** The save itself — it never ASKS about what is missing (that is `requestAction`, in front of every button). The two blockers hold it back all the
    *  same: this is also the save-first gate of the print and the PDF, and a blocker there would otherwise reach the server. */
   async function handleSave(): Promise<boolean> {
@@ -621,13 +682,23 @@ export default function PurchaseOrderPage() {
     }
     setSaving(true);
     try {
+      // The supplier first (step P.3): added to the list, or brought up to date, and the PO then carries its id — in what is POSTed AND in the
+      // page's state, so a save that fails below (a taken number) and is pressed again links to the same supplier, never adds it twice.
+      const sync = await syncSupplier(supplierPlan(po, suppliers));
+      if (sync.supplierId && sync.supplierId !== po.supplierId) {
+        const linkedId = sync.supplierId;
+        setPo((prev) => (prev.supplierId === linkedId ? prev : { ...prev, supplierId: linkedId }));
+      }
+      if (sync.changed) void fetchSuppliers();
+      const toSave: PoState = sync.supplierId ? { ...po, supplierId: sync.supplierId } : po;
+
       const endpoint = supersedeOf
         ? `/api/purchase-orders/${encodeURIComponent(supersedeOf)}/supersede`
         : "/api/purchase-orders";
       const res = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: po.id, docNo: po.docNo, data: po }),
+        body: JSON.stringify({ id: po.id, docNo: po.docNo, data: toSave }),
       });
       if (res.status === 409) {
         const data = await res.json().catch(() => null);
@@ -640,6 +711,13 @@ export default function PurchaseOrderPage() {
         return false;
       }
       showToast(supersedeOf ? "ออกใบสั่งซื้อใหม่แทนใบเดิมสำเร็จ" : "บันทึกใบสั่งซื้อสำเร็จ", "success");
+      // A supplier request that failed did not stop the PO — it is said AFTER the success toast (one toast replaces another), so it stays on screen.
+      if (sync.failed) {
+        showToast(
+          sync.failed === "create" ? "บันทึกใบสั่งซื้อแล้ว แต่เพิ่มผู้ขายเข้ารายชื่อไม่สำเร็จ" : "บันทึกใบสั่งซื้อแล้ว แต่อัปเดตรายชื่อผู้ขายไม่สำเร็จ",
+          "error"
+        );
+      }
       setViewMode(true);
       setLoadedMeta({ cancelledAt: null, supersededById: null });
       setSupersedeOf(null);
@@ -717,6 +795,7 @@ export default function PurchaseOrderPage() {
     setSupersedeOf(oldId);
     setViewMode(false);
     setLoadedMeta(null);
+    setUpdateSupplierList(true);
     showToast(`สร้างใบสั่งซื้อใหม่ ${docNo} แทนใบเดิม — แก้ไขแล้วกดบันทึก`, "success");
   }
 
@@ -883,6 +962,9 @@ export default function PurchaseOrderPage() {
   // name, no items) hold anything back.
   const problems = poProblems(po);
   const blockers = poBlockers(po);
+  // What a save will do to the supplier list (step P.3): a typed supplier is added, one of the list whose details differ asks first. Shown under the
+  // supplier's boxes while editing, and carried out by handleSave from the same `supplierPlan`.
+  const supplierSync = useMemo(() => supplierPlan(po, suppliers), [po, suppliers]);
   // Nothing to say any more (the PO is only being looked at, or both are there): the pop-up is forgotten, so it cannot spring open by itself the next
   // time one goes missing.
   if (showRequired && (isReadOnly || blockers.length === 0)) setShowRequired(false);
@@ -1103,6 +1185,39 @@ export default function PurchaseOrderPage() {
                 <input id="po-supplier-tax-id" className={`${inputCls} ${redBox("supplierTaxId")}`} value={po.supplierTaxId} onChange={(e) => set("supplierTaxId", e.target.value)} placeholder="0-0000-00000-00-0" />
                 {redLine("supplierTaxId")}
               </div>
+              {/* What the save will do to the supplier list (step P.3). A supplier typed here that the list does not have is ADDED when the PO is saved —
+                  no trip to /suppliers. One that is in the list but whose details here differ ASKS: ticked by default, and the admin may untick it when
+                  the details are for this PO only. Nothing to say when the PO simply repeats the supplier (or has no name yet). */}
+              {supplierSync.kind === "create" && (
+                <p
+                  data-testid="po-supplier-new"
+                  className="rounded-lg border border-sky-100 bg-sky-50 px-3 py-2 text-xs text-sky-800"
+                >
+                  ผู้ขายรายใหม่ — จะเพิ่มเข้ารายชื่อผู้ขายให้เมื่อกดบันทึก
+                </p>
+              )}
+              {supplierSync.kind === "linked" && supplierSync.changes.length > 0 && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 space-y-1.5">
+                  <label htmlFor="po-supplier-update" className="flex items-start gap-2 text-sm font-semibold text-gray-800">
+                    <input
+                      id="po-supplier-update"
+                      data-testid="po-supplier-update"
+                      type="checkbox"
+                      className="mt-0.5"
+                      checked={updateSupplierList}
+                      onChange={(e) => setUpdateSupplierList(e.target.checked)}
+                    />
+                    อัปเดตข้อมูลผู้ขายในรายชื่อด้วย
+                  </label>
+                  <ul className="space-y-0.5 pl-6 text-xs text-gray-700">
+                    {supplierSync.changes.map((c) => (
+                      <li key={c.field} className="whitespace-pre-line wrap-break-word">
+                        {`${c.label}: ${c.from === "" ? "(ว่าง)" : c.from} → ${c.to}`}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </section>
 
             <section id="po-section-items" className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 space-y-3">

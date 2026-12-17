@@ -40,14 +40,14 @@ process.env.DB_USER = 'tester';
 process.env.DB_PASSWORD = 'pw';
 process.env.DB_NAME = 'testdb';
 
-// A version SELECT result that MATCHES SCHEMA_VERSION (68) → bootstrap fast-path,
+// A version SELECT result that MATCHES SCHEMA_VERSION (69) → bootstrap fast-path,
 // skipping DDL. Value is a string because settings stores VARCHAR values.
 //
 // ⚠️ This constant only ever goes UP, in step with db.ts. The bootstrap's fast
 // path is `stored >= SCHEMA_VERSION`, so a number the live database has already
 // recorded can never trigger a migration again — reusing one silently skips the
 // entire migration in production (that is how v33 was burned).
-const SCHEMA_VERSION = '68';
+const SCHEMA_VERSION = '69';
 const SCHEMA_MATCH: [Array<{ value: string }>, unknown[]] = [[{ value: SCHEMA_VERSION }], []];
 // An empty result → no schema_version row / no admin row → full bootstrap.
 const EMPTY: [unknown[], unknown[]] = [[], []];
@@ -2381,6 +2381,93 @@ describe('v68 — our side signature picture and date on the accounting papers',
     mockConnection.query.mockResolvedValue(SCHEMA_MATCH);
     await dbNow.getDbConnection();
     expect(indexOfSql('ALTER TABLE acc_documents')).toBe(-1);
+  });
+});
+
+// ── v69: a supplier's e-mail ──────────────────────────────────────────────────
+// The owner (2026-12-17): a supplier gets an e-mail, edited on /suppliers; picking a supplier on the purchase order fills the
+// PO's contact e-mail from it. One nullable column on `suppliers` — NULL until someone types one — added by an ALTER only
+// (the table's CREATE is unchanged, as for v41's address / taxId and v65's signatureUrl). Not in PLAIN_TEXT_COLUMNS: that
+// list is the v44 backfill of rows written BEFORE sanitizePlainText stopped escaping, and this column has no such rows.
+describe('v69 — a supplier\'s e-mail', () => {
+  const ALTER = 'ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS email VARCHAR(255) DEFAULT NULL';
+  const normalised = () => bootstrapSql().map((s) => s.replace(/\s+/g, ' ').trim());
+
+  it('adds the column — nullable, NULL by default — after the suppliers table and after the v41 ALTERs', async () => {
+    const db = await freshImport();
+    mockConnection.query.mockResolvedValue(EMPTY);
+    await db.getDbConnection();
+    const sql = normalised();
+    const create = sql.findIndex((s) => /CREATE TABLE IF NOT EXISTS suppliers \(/.test(s));
+    const v41 = sql.indexOf('ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS taxId VARCHAR(255) DEFAULT NULL');
+    const alter = sql.indexOf(ALTER);
+    expect(create).toBeGreaterThanOrEqual(0);
+    expect(v41).toBeGreaterThan(create);
+    expect(alter).toBeGreaterThan(v41);
+  });
+
+  it('is purely additive: the only statement touching suppliers.email is that one ADD COLUMN — no UPDATE of existing suppliers, no DROP, no index', async () => {
+    const db = await freshImport();
+    mockConnection.query.mockResolvedValue(EMPTY);
+    await db.getDbConnection();
+    const sql = normalised();
+    expect(sql.filter((s) => /^ALTER TABLE suppliers\b.*\bemail\b/.test(s))).toEqual([ALTER]);
+    expect(sql.some((s) => /^UPDATE `?suppliers`? SET `?email/.test(s))).toBe(false);
+    expect(sql.some((s) => /^ALTER TABLE suppliers DROP/.test(s))).toBe(false);
+    expect(sql.some((s) => /^CREATE (UNIQUE )?INDEX .* ON suppliers\b/.test(s))).toBe(false);
+  });
+
+  it('is not in the v44 plain-text backfill — that list repairs rows written before v44, and none of these exist', async () => {
+    const db = await freshImport();
+    expect(db.PLAIN_TEXT_COLUMNS.suppliers).toBeDefined(); // the table's older text IS decoded…
+    expect(db.PLAIN_TEXT_COLUMNS.suppliers).not.toContain('email'); // …a column added after v44 never needs it
+  });
+
+  it('a database that already has the column (a benign duplicate-column error) goes on to the version stamp', async () => {
+    const dupColumn = { code: 'ER_DUP_FIELDNAME', message: 'Duplicate column name' };
+    const db = await freshImport();
+    mockConnection.query.mockImplementation((sql: string) =>
+      /ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS email/.test(String(sql)) ? Promise.reject(dupColumn) : Promise.resolve(EMPTY),
+    );
+    await db.getDbConnection();
+    expect(mockConnection.query).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO settings'), [SCHEMA_VERSION]);
+  });
+
+  it('any other error from the ALTER is not swallowed — and the version is not stamped', async () => {
+    const fatal = { code: 'ER_ACCESS_DENIED_ERROR', message: 'denied' };
+    const db = await freshImport();
+    mockConnection.query.mockImplementation((sql: string) =>
+      /ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS email/.test(String(sql)) ? Promise.reject(fatal) : Promise.resolve(EMPTY),
+    );
+    await expect(db.getDbConnection()).rejects.toBe(fatal);
+    expect(mockConnection.query).not.toHaveBeenCalledWith(expect.stringContaining('INSERT INTO settings'), [SCHEMA_VERSION]);
+  });
+
+  it('is stamped after the ALTER — and a database already at 68 runs the migration (the fast path is only for >= the current version)', async () => {
+    expect(Number(SCHEMA_VERSION)).toBeGreaterThanOrEqual(69);
+    const db = await freshImport();
+    mockConnection.query.mockResolvedValue(EMPTY);
+    await db.getDbConnection();
+    const at = indexOfSql(ALTER);
+    const stampAt = mockConnection.query.mock.calls.findIndex((c) => Array.isArray(c[1]) && c[1][0] === SCHEMA_VERSION);
+    expect(at).toBeGreaterThanOrEqual(0);
+    expect(stampAt).toBeGreaterThan(at);
+
+    // At 68 the version SELECT answers 68 — below 69, so the whole DDL (this ALTER included) runs.
+    mockConnection.query.mockClear();
+    const db68 = await freshImport();
+    mockConnection.query.mockImplementation((sql: string) =>
+      /FROM settings WHERE name = 'schema_version'/.test(String(sql)) ? Promise.resolve([[{ value: '68' }], []]) : Promise.resolve(EMPTY),
+    );
+    await db68.getDbConnection();
+    expect(indexOfSql(ALTER)).toBeGreaterThanOrEqual(0);
+
+    // At the current version the fast path is taken: nothing is altered.
+    mockConnection.query.mockClear();
+    const dbNow = await freshImport();
+    mockConnection.query.mockResolvedValue(SCHEMA_MATCH);
+    await dbNow.getDbConnection();
+    expect(indexOfSql('ALTER TABLE suppliers')).toBe(-1);
   });
 });
 
