@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { useT } from "../i18n/LanguageContext";
 import { translations } from "../i18n/translations";
 import Image from "next/image";
-import { LINE_ID, LINE_URL, lineQrUrl } from "../lib/contact";
+import { LINE_URL, LINE_QR_IMAGE } from "../lib/contact";
 import { CONTACT_HONEYPOT_FIELD } from "../lib/contactSpamGuard";
 
 import LineQrModal from "./LineQrModal";
@@ -160,23 +160,23 @@ export default function Contact({ email, phone, address }: ContactProps) {
                   onClick={handleLineClick}
                   className="text-lg text-[var(--text-secondary)] hover:text-[var(--accent)] transition-colors font-normal cursor-pointer text-left"
                 >
-                  {LINE_ID}
+                  LINE Official
                 </button>
 
                 {/* Shown inline, not only behind the modal: a visitor already on
                     the contact page is there to make contact, and on a desktop
                     the QR is the step they need next — their phone is in reach,
-                    the browser is not. Same lineQrUrl() the modal uses. */}
+                    the browser is not. Same QR image the modal uses. */}
                 <a
                   href={LINE_URL}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-block rounded-xl border border-gray-200 bg-white p-2 transition-colors hover:border-[#06C755]"
-                  aria-label={`LINE QR Code ${LINE_ID}`}
+                  aria-label="LINE Official QR Code"
                 >
                   <Image
-                    src={lineQrUrl(200)}
-                    alt={`LINE QR Code ${LINE_ID}`}
+                    src={LINE_QR_IMAGE}
+                    alt="LINE Official QR Code"
                     width={140}
                     height={140}
                     unoptimized

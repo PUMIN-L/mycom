@@ -21,7 +21,7 @@ import { renderToString } from "react-dom/server";
 import { hydrateRoot, type Root } from "react-dom/client";
 import MaintenanceOverlay from "@/app/components/MaintenanceOverlay";
 import { SITE_LEGAL_NAME, SITE_NAME } from "@/app/lib/site";
-import { LINE_ID, LINE_URL, LINE_APP_URL, CONTACT_EMAIL } from "@/app/lib/contact";
+import { LINE_URL, LINE_QR_IMAGE, CONTACT_EMAIL } from "@/app/lib/contact";
 
 let mockPathname = "/";
 vi.mock("next/navigation", () => ({
@@ -196,15 +196,16 @@ describe("MaintenanceOverlay — content served during a long maintenance window
 
   it("opens no contact channel — the owner does not want enquiries yet", () => {
     // The whole point of the window. A phone number or LINE id creeping back in
-    // here would defeat it, and none of them is needed for ranking.
+    // here — or the LINE QR image — would defeat it, and none of them is needed
+    // for ranking.
     //
     // The real constants are imported rather than restated: a test that hardcodes
-    // "@puminkmutnb" keeps passing the day someone changes LINE_ID, which is the
+    // the LINE link keeps passing the day someone changes LINE_URL, which is the
     // day it stops protecting anything.
     const { container } = render(<MaintenanceOverlay initialEnabled={initialEnabled} />);
     const html = container.innerHTML;
 
-    for (const value of [LINE_ID, LINE_URL, LINE_APP_URL, CONTACT_EMAIL]) {
+    for (const value of [LINE_URL, LINE_QR_IMAGE, CONTACT_EMAIL]) {
       expect(html, `${value} must not appear on the maintenance screen`).not.toContain(value);
     }
     expect(html).not.toMatch(/tel:|mailto:|line:\/\//);

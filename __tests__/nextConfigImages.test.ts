@@ -3,7 +3,8 @@
  * Which remote images /_next/image will resize (next.config.ts). The endpoint
  * is public and every image it serves costs image-optimization quota, so it
  * takes the navbar's flags and nothing else — no Cloudinary URL at all (photos
- * are resized by Cloudinary through next/image's loader), no QR generator.
+ * are resized by Cloudinary through next/image's loader), no QR generator (the
+ * LINE QR is a local file now, but the host stays refused all the same).
  * Checked with Next's own matcher, the one the optimizer runs.
  */
 import { describe, it, expect, vi, afterEach } from "vitest";
@@ -68,14 +69,16 @@ describe("next.config.ts images.remotePatterns — everything else", () => {
     expect(allowed(p, "https://images.unsplash.com/photo-1?w=4000")).toBe(false);
   });
 
-  // With api.qrserver.com out of remotePatterns, a LINE QR <Image> without
-  // `unoptimized` would 400 in production (and throw in `next dev`).
+  // The LINE QR is the owner's own file (public/images/line-oa-qr.png), not a
+  // remote image, so no pattern covers it. It still renders `unoptimized`: the
+  // PNG is served exactly as it is, so a QR is never re-encoded or softened by
+  // the resizer, and it stays off the image-optimization quota.
   it("every LINE QR <Image> renders unoptimized", () => {
     const files = ["app/components/Contact.tsx", "app/components/LineQrModal.tsx", "app/showcase/product/[productId]/page.tsx"];
     let found = 0;
     for (const file of files) {
       const src = fs.readFileSync(path.join(root, file), "utf8");
-      for (let i = src.indexOf("src={lineQrUrl("); i !== -1; i = src.indexOf("src={lineQrUrl(", i + 1)) {
+      for (let i = src.indexOf("src={LINE_QR_IMAGE}"); i !== -1; i = src.indexOf("src={LINE_QR_IMAGE}", i + 1)) {
         const element = src.slice(src.lastIndexOf("<Image", i), src.indexOf("/>", i));
         expect(element, file).toMatch(/\bunoptimized\b/);
         found++;

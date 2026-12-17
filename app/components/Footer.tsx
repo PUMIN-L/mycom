@@ -6,6 +6,7 @@ import { useT } from "../i18n/LanguageContext";
 import { translations } from "../i18n/translations";
 import { useAuth } from "../context/AuthContext";
 import { useLineContact } from "../hooks/useLineContact";
+import { LINE_URL } from "../lib/contact";
 import LineQrModal from "./LineQrModal";
 import BackToTopButton from "./BackToTopButton";
 
@@ -136,7 +137,8 @@ export default function Footer({ email, phone, address, maintenanceOn }: FooterP
                       <span className="text-[var(--accent)]">E:</span> <span className="min-w-0 break-all">{email}</span>
                     </p>
                     <p className="flex items-center gap-3">
-                      <span className="text-[var(--accent)]">L:</span> @puminkmutnb
+                      <span className="text-[var(--accent)]">L:</span>
+                      <a href={LINE_URL} target="_blank" rel="noopener noreferrer" className="hover:text-white transition-colors">LINE Official</a>
                     </p>
                   </div>
                 </>

@@ -6,6 +6,7 @@
  */
 import { render, cleanup } from "@testing-library/react";
 import { describe, it, expect, vi, afterEach } from "vitest";
+import { LINE_URL, LINE_QR_IMAGE } from "@/app/lib/contact";
 
 vi.mock("next/navigation", () => ({ redirect: vi.fn() }));
 vi.mock("@/app/lib/contentStore", () => ({ getContentByProductId: vi.fn(async () => null) }));
@@ -27,6 +28,31 @@ afterEach(() => {
 async function renderGateway(productId: string) {
   return render(await ProductContentGateway({ params: Promise.resolve({ productId }) }));
 }
+
+describe("product gateway — a visitor with no content to see gets the LINE Official Account", () => {
+  it("offers its QR image and its add-friend link, and never the old personal LINE ID", async () => {
+    getSession.mockResolvedValue(null);
+    getProduct.mockResolvedValue({ id: "p1", title_th: "ตู้อบ", isPublished: true });
+    const { container } = await renderGateway("p1");
+
+    expect(container.textContent).toContain("สอบถามข้อมูลเพิ่มเติมได้ที่ LINE Official");
+
+    const qr = container.querySelector("img[alt='LINE Official QR Code']") as HTMLImageElement;
+    expect(qr.getAttribute("src")).toContain(LINE_QR_IMAGE);
+    expect(qr.getAttribute("src")).not.toContain("/_next/image");
+
+    // Both the QR and the text link go to the same place, in a new tab.
+    const links = Array.from(container.querySelectorAll("a")).filter((a) => a.getAttribute("href") === LINE_URL);
+    expect(links).toHaveLength(2);
+    for (const a of links) {
+      expect(a).toHaveAttribute("target", "_blank");
+      expect(a.getAttribute("rel")).toContain("noopener");
+    }
+    expect(links[1].textContent).toContain("เพิ่มเพื่อน LINE Official");
+
+    expect(container.innerHTML).not.toMatch(/puminkmutnb|line:\/\//);
+  });
+});
 
 describe("product gateway — the product's title", () => {
   it("shows a visible product's rich title as text, not as its tags", async () => {

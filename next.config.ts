@@ -28,7 +28,7 @@ const contentSecurityPolicy = [
   // map (customers never come to the premises): nothing frames it any more.
   "frame-src https://www.youtube-nocookie.com",
   "form-action 'self'",
-  "img-src 'self' data: blob: https://res.cloudinary.com https://flagcdn.com https://api.qrserver.com",
+  "img-src 'self' data: blob: https://res.cloudinary.com https://flagcdn.com",
   "media-src 'self' https://res.cloudinary.com",
   "font-src 'self' data:",
   "style-src 'self' 'unsafe-inline'",
@@ -53,9 +53,10 @@ const contentSecurityPolicy = [
 // `loader` (components/SkeletonImage.tsx, lib/cloudinaryUrl.ts), so nothing
 // public points the optimizer at Cloudinary at all.
 //
-// The LINE QR code (api.qrserver.com) renders `unoptimized`: a generator that
-// draws any text it is given has no place behind a resizer. The browser loads
-// it — and Cloudinary photos — directly, which is why img-src lists both.
+// The LINE QR is the owner's own file (public/images/line-oa-qr.png), served
+// from this site and rendered `unoptimized`: a QR must reach the browser as it
+// is, never re-encoded by a resizer. Cloudinary photos load directly too, which
+// is why img-src lists Cloudinary.
 const remotePatterns: NonNullable<NonNullable<NextConfig["images"]>["remotePatterns"]> = [
   { protocol: "https", hostname: "flagcdn.com", pathname: "/w40/*.png", search: "" },
 ];

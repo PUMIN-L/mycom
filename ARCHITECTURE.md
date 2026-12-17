@@ -88,7 +88,7 @@ app/
 │   ├── mailer.ts         SMTP send (contact + recipient-change), isMailConfigured.
 │   ├── localize.ts       Pick `field_<lang>` with fallback.
 │   ├── pagination.ts     pageList() — first-3…last-3 page window.
-│   ├── contact.ts        LINE id/url + email (shared by Contact + product pages).
+│   ├── contact.ts        LINE Official link + QR image + email (shared by Contact + product pages).
 │   ├── getProductsData.ts   React.cache'd parallel fetch for the home page.
 │   └── site.ts           SITE_URL/NAME/etc. for metadata, robots, sitemap.
 │
@@ -833,8 +833,10 @@ lists and which window is open; the windows live beside it.
     turned on, which refuses transformations it was not told about.
   - Those transformations and their bandwidth count on Cloudinary's quota,
     not Vercel's.
-  - The LINE QR image (api.qrserver.com, which draws whatever text it is
-    given) renders `unoptimized` and is not a pattern either.
+  - The LINE QR image is the owner's own file, `public/images/line-oa-qr.png`
+    (it encodes https://lin.ee/ucMv0v9), served from this site and rendered
+    `unoptimized`, so it is not a pattern either. `api.qrserver.com` is not
+    used and not in the CSP.
   - A new remote image host means a new pattern, as tight as its URLs allow
     and only if its URLs cannot be varied at will, plus an `img-src` entry.
   `__tests__/nextConfigImages.test.ts` checks the patterns with Next's own
@@ -4514,6 +4516,12 @@ serverless instance — past 30 leads an hour, leads are still stored but no
 longer emailed one by one.
 Changing the recipient notifies **both** the old and new addresses. Visitor
 fields go into structured `{name,address}` objects to prevent header injection.
+
+- LINE contact is the company's **LINE Official Account** (owner, 2026-12-16):
+  one add-friend link (`LINE_URL`) and the owner's QR image (`LINE_QR_IMAGE`),
+  both in [`contact.ts`](./app/lib/contact.ts). The old personal LINE ID is gone
+  from the site, and `__tests__/lib/lineOfficialOnly.test.ts` keeps it (and the
+  `line://` link, and the online QR generator) out of `app/` and `next.config.ts`.
 
 **Designed system emails** ([`emailHtml.ts`](./app/lib/emailHtml.ts),
 `renderEmail` → `sendSystemHtmlEmail`): one look for the alerts the owner is

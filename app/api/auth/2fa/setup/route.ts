@@ -11,8 +11,8 @@ import { NO_STORE } from "../../../../lib/twoFactorReauth";
 // text for typing in by hand.
 //
 // ⚠️ The QR code is drawn HERE, by the `qrcode` package, never by an online
-// QR service (like the api.qrserver.com one the LINE QR uses): this image IS
-// the secret, and sending it to a third party would hand it over.
+// QR service: this image IS the secret, and sending it to a third party would
+// hand it over.
 //
 // No password is asked yet — a pending secret changes nothing. It is asked at
 // /enable, the step that does.

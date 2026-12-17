@@ -14,7 +14,7 @@ import { render, screen, cleanup, waitFor, fireEvent } from "@testing-library/re
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import Footer from "@/app/components/Footer";
 import BackToTopButton from "@/app/components/BackToTopButton";
-import { LINE_APP_URL } from "@/app/lib/contact";
+import { LINE_URL } from "@/app/lib/contact";
 
 let mockPathname = "/";
 vi.mock("next/navigation", () => ({
@@ -121,8 +121,8 @@ describe("Footer — maintenance-mode contact hiding is site-wide", () => {
   });
 });
 
-// The LINE icon in the Connect column used to be a bare line:// link, which does
-// nothing at all on a desktop — the visitor clicked and got silence. It now
+// The LINE icon in the Connect column used to be a bare app-scheme link, which
+// does nothing at all on a desktop — the visitor clicked and got silence. It now
 // behaves like the buttons on the home and contact pages.
 describe("Footer — LINE button", () => {
   beforeEach(() => {
@@ -142,7 +142,8 @@ describe("Footer — LINE button", () => {
   });
 
   it("goes straight to the LINE app on a phone, without opening the modal", () => {
-    // A phone can handle the line:// scheme, so the QR would be useless there.
+    // On a phone the https lin.ee link opens the LINE app itself, so the QR
+    // would be useless there.
     vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0)" });
     const assign = vi.fn();
     vi.stubGlobal("location", { get href() { return ""; }, set href(v: string) { assign(v); } });
@@ -150,8 +151,19 @@ describe("Footer — LINE button", () => {
     render(<Footer {...PROPS} />);
     fireEvent.click(screen.getByLabelText("LINE"));
 
-    expect(assign).toHaveBeenCalledWith(LINE_APP_URL);
+    expect(assign).toHaveBeenCalledWith(LINE_URL);
     expect(screen.queryByText(/สแกน QR Code/)).not.toBeInTheDocument();
+  });
+
+  it("lists the LINE Official Account in the contact column, with no personal LINE ID", () => {
+    PROPS = { ...BASE_PROPS, maintenanceOn: false };
+    render(<Footer {...PROPS} />);
+
+    const link = screen.getByRole("link", { name: "LINE Official" });
+    expect(link.getAttribute("href")).toBe(LINE_URL);
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link.getAttribute("rel")).toContain("noopener");
+    expect(screen.queryByText(/@puminkmutnb/)).not.toBeInTheDocument();
   });
 
   it("offers neither button nor modal while maintenance mode is on", () => {

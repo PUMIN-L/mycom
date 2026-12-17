@@ -1,7 +1,7 @@
 import { render, screen, fireEvent } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import LineQrModal from '@/app/components/LineQrModal';
-import { LINE_ID } from '@/app/lib/contact';
+import { LINE_URL } from '@/app/lib/contact';
 
 describe('LineQrModal', () => {
   beforeEach(() => {
@@ -15,14 +15,42 @@ describe('LineQrModal', () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it('renders QR code modal content when isOpen is true', () => {
+  it('renders the LINE Official title, the scan hint and the close button when isOpen is true', () => {
     const onClose = vi.fn();
     render(<LineQrModal isOpen={true} onClose={onClose} />);
 
-    expect(screen.getByText('ติดต่อเราผ่าน LINE')).toBeInTheDocument();
-    expect(screen.getByText(LINE_ID)).toBeInTheDocument();
-    expect(screen.getByText(/เปิด LINE บนคอมพิวเตอร์/i)).toBeInTheDocument();
+    expect(screen.getByText('ติดต่อเราผ่าน LINE Official')).toBeInTheDocument();
+    // The Footer tests look for these words to know the modal opened.
+    expect(screen.getByText(/สแกน QR Code/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /close/i })).toBeInTheDocument();
+  });
+
+  it("shows the owner's QR image, served from this site", () => {
+    render(<LineQrModal isOpen={true} onClose={vi.fn()} />);
+
+    const qr = screen.getByRole('img', { name: 'LINE Official QR Code' });
+    expect(qr.getAttribute('src')).toContain('/images/line-oa-qr.png');
+    // Rendered unoptimized: the file is served as it is, so it never goes
+    // through /_next/image (which would re-encode a QR).
+    expect(qr.getAttribute('src')).not.toContain('/_next/image');
+  });
+
+  it('has one plain link that adds the Official Account as a friend, in a new tab', () => {
+    render(<LineQrModal isOpen={true} onClose={vi.fn()} />);
+
+    const link = screen.getByRole('link', { name: 'เพิ่มเพื่อน LINE Official' });
+    expect(link.getAttribute('href')).toBe(LINE_URL);
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link.getAttribute('rel')).toContain('noopener');
+    expect(screen.getAllByRole('link')).toHaveLength(1);
+  });
+
+  it('shows no LINE ID and no copy button — the personal ID is gone', () => {
+    render(<LineQrModal isOpen={true} onClose={vi.fn()} />);
+
+    expect(screen.queryByRole('button', { name: /คัดลอก/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/@puminkmutnb/)).not.toBeInTheDocument();
+    expect(screen.queryByText('LINE ID')).not.toBeInTheDocument();
   });
 
   it('calls onClose when close button is clicked', () => {
@@ -40,22 +68,5 @@ describe('LineQrModal', () => {
 
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(onClose).toHaveBeenCalledTimes(1);
-  });
-
-  it('copies LINE ID to clipboard when copy button is clicked', async () => {
-    const writeTextMock = vi.fn().mockResolvedValue(undefined);
-    Object.assign(navigator, {
-      clipboard: {
-        writeText: writeTextMock,
-      },
-    });
-
-    render(<LineQrModal isOpen={true} onClose={vi.fn()} />);
-
-    const copyBtn = screen.getByRole('button', { name: /คัดลอก/i });
-    fireEvent.click(copyBtn);
-
-    expect(writeTextMock).toHaveBeenCalledWith(LINE_ID);
-    expect(await screen.findByText('คัดลอกแล้ว')).toBeInTheDocument();
   });
 });

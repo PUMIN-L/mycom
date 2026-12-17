@@ -1,16 +1,24 @@
-// Shared contact details — the single source of truth used by both the Contact
-// section (app/components/Contact.tsx) and the product showcase pages, so the
+// Shared contact details — the single source of truth used by the Contact
+// section, the Footer, the LINE modal and the product showcase pages, so the
 // LINE / email shown everywhere stay in sync.
+//
+// LINE is the company's LINE Official Account (owner, 2026-12-16): one add-friend
+// link and the owner's own QR image of it. There is no personal LINE ID any
+// more — __tests__/lib/lineOfficialOnly.test.ts keeps it out of the source.
 //
 // Pure constants only — safe to import from server and client components.
 
-export const LINE_ID = "@puminkmutnb";
+/**
+ * The LINE Official Account's add-friend link — what the QR image encodes. On a
+ * phone it opens the LINE app.
+ */
+export const LINE_URL = "https://lin.ee/ucMv0v9";
 
-/** LINE "add friend" deep link (also what the QR code encodes). */
-export const LINE_URL = "https://line.me/ti/p/~puminkmutnb";
+/** The owner's QR image of LINE_URL, a file in public/ (served as it is). */
+export const LINE_QR_IMAGE = "/images/line-oa-qr.png";
 
-/** LINE direct protocol link to forcefully open the app instead of a web browser. */
-export const LINE_APP_URL = "line://ti/p/~puminkmutnb";
+/** LINE_QR_IMAGE's own pixel size (it is square) — the file is 540 x 540. */
+export const LINE_QR_SIZE = 540;
 
 // Fallback default only — the live, admin-editable value is
 // settingsStore.getContactEmail(). Company address/phone used to live here
@@ -18,10 +26,3 @@ export const LINE_APP_URL = "line://ti/p/~puminkmutnb";
 // app/lib/settingsStore.ts (getCompanyProfile) / app/lib/companyInfo.ts
 // (cached public read), editable from /settings.
 export const CONTACT_EMAIL = "ampumin@gmail.com";
-
-/** A scannable QR image (rendered via next/image, `unoptimized`) for LINE_URL. */
-export function lineQrUrl(size = 220): string {
-  return `https://api.qrserver.com/v1/create-qr-code/?size=${size}x${size}&data=${encodeURIComponent(
-    LINE_URL
-  )}`;
-}

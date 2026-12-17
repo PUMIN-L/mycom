@@ -60,7 +60,6 @@
 ## ห้ามลบ
 
 - `app/lib/otpAttempts.ts`: OTP ของส่วนอื่นยังใช้อยู่ (company profile, contact email, Cloudinary orphans, ลบเครื่อง)
-- `https://api.qrserver.com` ใน CSP (`next.config.ts`): QR code ของ LINE ยังใช้อยู่
 - คำว่า "maintenance" ใน `app/i18n/translations.ts` และ `app/components/ProductsJsonLd.tsx` หมายถึงบริการซ่อมบำรุง ไม่ใช่โหมดปรับปรุงเว็บ
 
 ## ไม่ต้องทำ หรือเลือกทำก็ได้

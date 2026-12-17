@@ -1,50 +1,50 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest';
-import { LINE_ID, LINE_URL, CONTACT_EMAIL, lineQrUrl } from '@/app/lib/contact';
+import fs from 'fs';
+import path from 'path';
+import * as contact from '@/app/lib/contact';
+import { LINE_URL, LINE_QR_IMAGE, LINE_QR_SIZE, CONTACT_EMAIL } from '@/app/lib/contact';
+
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
 describe('contact', () => {
   describe('constants', () => {
-    it('exposes the LINE id, deep link and contact email', () => {
-      expect(LINE_ID).toBe('@puminkmutnb');
-      expect(LINE_URL).toBe('https://line.me/ti/p/~puminkmutnb');
+    it('LINE_URL is the add-friend link of the LINE Official Account', () => {
+      expect(LINE_URL).toBe('https://lin.ee/ucMv0v9');
+    });
+
+    it('CONTACT_EMAIL is unchanged', () => {
       expect(CONTACT_EMAIL).toBe('ampumin@gmail.com');
     });
   });
 
-  describe('lineQrUrl', () => {
-    it('defaults to a 220x220 QR that encodes LINE_URL', () => {
-      const url = lineQrUrl();
-      expect(url).toBe(
-        `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(LINE_URL)}`
-      );
+  describe('the LINE QR image', () => {
+    it('is served from this site, at a fixed public path', () => {
+      expect(LINE_QR_IMAGE).toBe('/images/line-oa-qr.png');
     });
 
-    it('produces a well-formed URL whose data param decodes back to LINE_URL', () => {
-      const u = new URL(lineQrUrl());
-      expect(u.protocol).toBe('https:');
-      expect(u.hostname).toBe('api.qrserver.com');
-      expect(u.pathname).toBe('/v1/create-qr-code/');
-      expect(u.searchParams.get('size')).toBe('220x220');
-      // URLSearchParams decodes the percent-encoding, so it must round-trip.
-      expect(u.searchParams.get('data')).toBe(LINE_URL);
+    it('is a real PNG file in public/ whose pixel size is LINE_QR_SIZE', () => {
+      // The path is the one next/image serves: public/ + LINE_QR_IMAGE.
+      const file = path.resolve(__dirname, '../../public', LINE_QR_IMAGE.replace(/^\//, ''));
+      expect(fs.existsSync(file), `${file} must exist`).toBe(true);
+
+      const bytes = fs.readFileSync(file);
+      expect([...bytes.subarray(0, 8)]).toEqual(PNG_SIGNATURE);
+
+      // IHDR comes right after the signature: width and height are big-endian
+      // uint32 at byte offsets 16 and 20.
+      expect(bytes.readUInt32BE(16)).toBe(LINE_QR_SIZE);
+      expect(bytes.readUInt32BE(20)).toBe(LINE_QR_SIZE);
+      expect(LINE_QR_SIZE).toBe(540);
     });
+  });
 
-    it('honours a custom size', () => {
-      const url = lineQrUrl(500);
-      expect(url).toBe(
-        `https://api.qrserver.com/v1/create-qr-code/?size=500x500&data=${encodeURIComponent(LINE_URL)}`
-      );
-
-      const u = new URL(url);
-      expect(u.searchParams.get('size')).toBe('500x500');
-      expect(u.searchParams.get('data')).toBe(LINE_URL);
-    });
-
-    it('percent-encodes the reserved characters of LINE_URL in the query string', () => {
-      const url = lineQrUrl();
-      // ':' and '/' must be escaped inside the query so the QR encodes the exact link.
-      expect(url).toContain('data=https%3A%2F%2Fline.me%2Fti%2Fp%2F~puminkmutnb');
-      expect(url).not.toContain('data=https://line.me');
+  describe('the old personal LINE ID is gone', () => {
+    it('no longer exports LINE_ID, LINE_APP_URL or lineQrUrl', () => {
+      const exported = Object.keys(contact);
+      for (const gone of ['LINE_ID', 'LINE_APP_URL', 'lineQrUrl']) {
+        expect(exported, `${gone} must not be exported any more`).not.toContain(gone);
+      }
     });
   });
 });

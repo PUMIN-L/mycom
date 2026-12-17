@@ -75,7 +75,7 @@ describe("next.config.ts img-src", () => {
 
   it("lists only the hosts the site loads images from", async () => {
     expect(directive(await cspFor("production"), "img-src")).toBe(
-      "img-src 'self' data: blob: https://res.cloudinary.com https://flagcdn.com https://api.qrserver.com"
+      "img-src 'self' data: blob: https://res.cloudinary.com https://flagcdn.com"
     );
   });
 

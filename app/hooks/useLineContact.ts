@@ -1,11 +1,12 @@
 "use client";
 import { useCallback, useState } from "react";
-import { LINE_APP_URL } from "../lib/contact";
+import { LINE_URL } from "../lib/contact";
 
 /**
- * The one decision behind every "contact us on LINE" button: a phone can open
- * the LINE app directly, a desktop cannot, so a desktop gets the QR modal
- * instead.
+ * The one decision behind every "contact us on LINE" button: on a phone the
+ * Official Account's add-friend link (LINE_URL, an https lin.ee link) opens the
+ * LINE app itself, the way LINE's own "add friend" button works; a desktop has
+ * no app to hand over to, so it gets the QR modal instead.
  *
  * This lives in one place because it was copied into Hero and Contact already,
  * and the Footer button made three. The copies were identical, which is exactly
@@ -28,7 +29,7 @@ export function useLineContact() {
       typeof navigator !== "undefined" &&
       /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
     if (isMobile) {
-      window.location.href = LINE_APP_URL;
+      window.location.href = LINE_URL;
     } else {
       setIsLineModalOpen(true);
     }
