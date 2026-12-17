@@ -493,17 +493,25 @@ describe("data-jump on the paper's regions", () => {
     expect(itemRows().map((tr) => tr.getAttribute("data-jump"))).toEqual(["item:i1"]);
   });
 
-  it("our company's block, the logo, the title and the signatures are not regions", async () => {
+  it("our company's block, the title and the signatures are not regions", async () => {
     await openNew();
     for (const el of [
       screen.getAllByTestId("quotation-seller-name")[0],
       screen.getAllByTestId("quotation-seller-address")[0],
       sheet().querySelector<HTMLElement>('[data-testid="quotation-copy-original"] .bn-title')!,
-      sheet().querySelector<HTMLElement>('[data-testid="quotation-copy-original"] img[alt="โลโก้บริษัท"]')!,
       screen.getByTestId("quotation-signatures"),
     ]) {
       expect(el.closest("[data-jump]"), el.outerHTML.slice(0, 60)).toBeNull();
     }
+  });
+
+  // The logo used to be quiet too; since step E.3 (the owner, 2026-12-16) it is a region of its own: it leads to the logo picker.
+  it("the logo is a region of its own (`logo`) — the picture itself, with nothing around it that is another region", async () => {
+    await openNew();
+    const logo = sheet().querySelector<HTMLElement>('[data-testid="quotation-copy-original"] img[alt="โลโก้บริษัท"]')!;
+    expect(logo.getAttribute("data-jump")).toBe("logo");
+    expect(logo.closest("[data-jump]")).toBe(logo);
+    expect(logo.parentElement!.closest("[data-jump]")).toBeNull();
   });
 
   it("nothing in the paper's hidden measuring copy is a region", async () => {
@@ -644,10 +652,16 @@ describe("a click on the paper jumps to the field", () => {
     expect(document.activeElement).toBe(document.getElementById("quote-add-item"));
   });
 
-  it("a click outside every region does nothing: our company's block, the logo, the title, the signatures", async () => {
+  it("a click on the logo focuses the logo picker's first choice (#quote-logo, in section 1)", async () => {
+    await openNew();
+    fireEvent.click(sheet().querySelector('[data-testid="quotation-copy-original"] img[alt="โลโก้บริษัท"]')!);
+    expect(document.activeElement).toBe(document.getElementById("quote-logo"));
+    expect(document.getElementById("quote-section-document")!.contains(document.activeElement)).toBe(true);
+  });
+
+  it("a click outside every region does nothing: our company's block, the title, the signatures", async () => {
     await openNew();
     const before = document.activeElement;
-    fireEvent.click(sheet().querySelector('[data-testid="quotation-copy-original"] img[alt="โลโก้บริษัท"]')!);
     fireEvent.click(screen.getByTestId("quotation-seller-name"));
     fireEvent.click(sheet().querySelector('[data-testid="quotation-copy-original"] .bn-title')!);
     fireEvent.click(screen.getByTestId("quotation-signatures"));

@@ -21,6 +21,8 @@ import { measureBillingPaper } from "@/app/accounting/billing-notes/measureBilli
 import { BILLING_PAPER_CSS, QUOTATION_PURPLE, INVOICE_BLUE, CREDIT_NOTE_NAVY, DEBIT_NOTE_NAVY, BILLING_PURPLE, RECEIPT_GREEN } from "@/app/accounting/billing-notes/billingPaperStyle";
 import { PAPER_PRINT_CSS } from "@/app/accounting/paperPrint";
 import { bahtText } from "@/app/lib/bahtText";
+import { BUILTIN_LOGO_URL, LOGO_PRINT_HEIGHT_PX, LOGO_PRINT_MAX_WIDTH_PX } from "@/app/lib/quotationLogo";
+import { cloudinaryResized } from "@/app/lib/cloudinaryUrl";
 
 // jsdom has no layout: without a measure the paper is one sheet.
 vi.mock("@/app/accounting/billing-notes/measureBillingPaper", () => ({ measureBillingPaper: vi.fn(() => null) }));
@@ -307,14 +309,17 @@ describe("the logo (the owner, 2026-12-16): the new PROFINLAB picture ABOVE our 
     expect(container.querySelectorAll("img.bn-logo-above")).toHaveLength(2);
   });
 
-  it("it is not a click-to-jump region and is not inside one — with jumps off or on", () => {
-    for (const jumps of [false, true]) {
-      cleanup();
-      render(<QuotationPaper quote={QUOTE} jumps={jumps} />);
-      expect(logo().hasAttribute("data-jump")).toBe(false);
-      expect(logo().closest("[data-jump]")).toBeNull();
-      expect(logo().parentElement!.hasAttribute("data-jump")).toBe(false);
-    }
+  it("with jumps OFF it is not a click-to-jump region and is not inside one; with jumps ON it is a region of its own (data-jump=\"logo\", step E.3) and not inside another", () => {
+    render(<QuotationPaper quote={QUOTE} jumps={false} />);
+    expect(logo().hasAttribute("data-jump")).toBe(false);
+    expect(logo().closest("[data-jump]")).toBeNull();
+    expect(logo().parentElement!.hasAttribute("data-jump")).toBe(false);
+    cleanup();
+    render(<QuotationPaper quote={QUOTE} jumps />);
+    expect(logo()).toHaveAttribute("data-jump", "logo");
+    // It is the region itself, not a piece of a bigger one: no other part of the paper wraps it.
+    expect(logo().closest("[data-jump]")).toBe(logo());
+    expect(logo().parentElement!.hasAttribute("data-jump")).toBe(false);
   });
 
   it("it is not an item's picture: no data-bn-picture, so the print never waits for it", () => {
@@ -342,8 +347,113 @@ describe("the logo (the owner, 2026-12-16): the new PROFINLAB picture ABOVE our 
     expect(css).toMatch(/width:\s*auto/);
     expect(css).toMatch(/margin-top:\s*-18\.85px/);
     expect(css).toMatch(/margin-bottom:\s*16\.95px/);
+    // An uploaded logo of any shape stays in its proportions inside a box at most 280 px wide and exactly 59.1 px tall, kept at the left
+    // (the very numbers the settings page's preview draws it with — lib/quotationLogo.ts).
+    expect(css).toMatch(/max-width:\s*280px/);
+    expect(css).toMatch(/object-fit:\s*contain/);
+    expect(css).toMatch(/object-position:\s*left center/);
+    expect(LOGO_PRINT_HEIGHT_PX).toBe(59.1);
+    expect(LOGO_PRINT_MAX_WIDTH_PX).toBe(280);
     // The accounting papers' nudge for the old logo is untouched.
     expect(BILLING_PAPER_CSS).toContain(".billing-paper .bn-head-left img { margin-top: -4px; }");
+  });
+});
+
+// Step E.3 (the owner, 2026-12-16): the quotation prints ITS OWN logo — the one it was saved with (`logoUrl`, an uploaded logo of the
+// library, a snapshot) — and the built-in PROFINLAB logo when it has none. Old quotations have no `logoUrl` and print exactly as before.
+describe("the quotation's own logo (`logoUrl`, step E.3)", () => {
+  const LOGO = "https://res.cloudinary.com/demo/image/upload/v1700000000/samples/mycom/logos/acme.png";
+  const SIGNATURE = "https://res.cloudinary.com/demo/image/upload/v1/samples/mycom/signatures/aaa111.png";
+  const logos = (root: ParentNode) => [...root.querySelectorAll<HTMLImageElement>('img[alt="โลโก้บริษัท"]')];
+  const logo = () => logos(sheet())[0];
+
+  it("QUOTATION_LOGO_SRC is the library's built-in logo — one source of truth", () => {
+    expect(QUOTATION_LOGO_SRC).toBe(BUILTIN_LOGO_URL);
+    expect(QUOTATION_LOGO_SRC).toBe("/images/profinlab-logo-wordmark.png");
+  });
+
+  it("no `logoUrl` (every quotation saved before) → the built-in logo's plain site path, as it always was", () => {
+    expect("logoUrl" in QUOTE).toBe(false);
+    render(paper());
+    expect(logos(sheet())).toHaveLength(1);
+    expect(logo()).toHaveAttribute("src", "/images/profinlab-logo-wordmark.png");
+    expect(logo().className).toBe("bn-logo-above");
+  });
+
+  it("an uploaded logo → that picture, at Cloudinary's resized address (at most 1000 px wide), in the same `.bn-logo-above`", () => {
+    render(paper({ logoUrl: LOGO }));
+    const resized = cloudinaryResized(LOGO, 1000);
+    expect(resized).not.toBeNull();
+    expect(resized).toContain("w_1000");
+    expect(logos(sheet())).toHaveLength(1);
+    expect(logo()).toHaveAttribute("src", resized!);
+    expect(logo().className).toBe("bn-logo-above");
+    expect(logo().getAttribute("src")).not.toBe(LOGO);
+    // Still ONE logo, stacked over our name — the website's own logo is nowhere.
+    expect(original().getAllByRole("img", { name: "โลโก้บริษัท" })).toHaveLength(1);
+    expect(document.body.innerHTML).not.toContain(SELLER_LOGO_SRC);
+  });
+
+  it("the measuring copy prints the same picture (the heading is measured with it in)", () => {
+    const { container } = render(paper({ logoUrl: LOGO }));
+    const measurer = container.querySelector('[data-testid="quotation-measurer"]') as HTMLElement;
+    const inMeasurer = measurer.querySelectorAll("img.bn-logo-above");
+    expect(inMeasurer).toHaveLength(1);
+    expect(inMeasurer[0]).toHaveAttribute("src", cloudinaryResized(LOGO, 1000)!);
+  });
+
+  it.each([
+    ["a signature address", SIGNATURE],
+    ["another site's picture", "https://example.com/samples/mycom/logos/acme.png"],
+    ["the built-in's own path", "/images/profinlab-logo-wordmark.png"],
+    ["an address with a query string", `${LOGO}?x=1`],
+    ["an empty string", ""],
+  ])("%s as `logoUrl` is not one of our logos → the built-in logo prints, never that address", (_what, url) => {
+    const { container } = render(paper({ logoUrl: url }));
+    expect(logos(sheet())).toHaveLength(1);
+    expect(logo()).toHaveAttribute("src", "/images/profinlab-logo-wordmark.png");
+    if (url && url !== "/images/profinlab-logo-wordmark.png") expect(container.innerHTML).not.toContain(url);
+  });
+
+  it("a `logoUrl` that is not even text prints the built-in (a hand-edited document never breaks the paper)", () => {
+    for (const odd of [null, 5, {}, true]) {
+      cleanup();
+      render(paper({ logoUrl: odd as unknown as string }));
+      expect(logo()).toHaveAttribute("src", "/images/profinlab-logo-wordmark.png");
+    }
+  });
+
+  it("with `jumps` the logo carries data-jump=\"logo\" — built-in or uploaded — and without them nothing on the paper carries one", () => {
+    for (const logoUrl of [undefined, LOGO]) {
+      cleanup();
+      render(<QuotationPaper quote={{ ...QUOTE, logoUrl }} jumps />);
+      expect(logo(), String(logoUrl)).toHaveAttribute("data-jump", "logo");
+      // The measuring copy never carries one.
+      const measurer = document.querySelector('[data-testid="quotation-measurer"]') as HTMLElement;
+      expect(measurer.querySelector("[data-jump]")).toBeNull();
+      cleanup();
+      render(<QuotationPaper quote={{ ...QUOTE, logoUrl }} />);
+      expect(logo(), String(logoUrl)).not.toHaveAttribute("data-jump");
+      expect(root().querySelector("[data-jump]")).toBeNull();
+    }
+  });
+
+  it("the other jump regions are unchanged: the logo is not inside any of them and none is inside it", () => {
+    render(<QuotationPaper quote={QUOTE} jumps />);
+    expect(logo().querySelector("[data-jump]")).toBeNull();
+    const regions = [...sheet().querySelectorAll("[data-jump]")].map((el) => el.getAttribute("data-jump"));
+    expect(regions.filter((r) => r === "logo")).toHaveLength(1);
+    expect(regions).toContain("customer");
+    expect(regions).toContain("items");
+  });
+
+  it("changing the logo changes only that picture: the rest of the sheet's markup is the same", () => {
+    const strip = (html: string) => html.replace(/<style>[\s\S]*?<\/style>/g, "").replace(/<img[^>]*bn-logo-above[^>]*>/g, "<LOGO/>");
+    const { container } = render(paper());
+    const plain = strip(container.innerHTML);
+    cleanup();
+    const { container: other } = render(paper({ logoUrl: LOGO }));
+    expect(strip(other.innerHTML)).toBe(plain);
   });
 });
 
@@ -913,12 +1023,20 @@ describe("jumps — click-to-jump regions", () => {
     expect(sheet().querySelector(".bn-note")!.getAttribute("data-jump")).toBe("conditions");
   });
 
-  it("our company's block, the logo, the title and the signature ROW do nothing", () => {
+  // The logo used to be quiet too; since step E.3 (the owner, 2026-12-16) it leads to the quotation's logo picker — its own region, `logo`.
+  it("the logo leads to the logo picker (`logo`) and nothing is inside it", () => {
+    render(<QuotationPaper quote={QUOTE} jumps />);
+    const logo = sheet().querySelector<HTMLElement>('img[alt="โลโก้บริษัท"]')!;
+    expect(logo.getAttribute("data-jump")).toBe("logo");
+    expect(logo.closest("[data-jump]")).toBe(logo);
+    expect(jumpsOf("logo")).toEqual([logo]);
+  });
+
+  it("our company's block, the title and the signature ROW do nothing", () => {
     render(<QuotationPaper quote={QUOTE} jumps />);
     const quiet = [
       original().getByTestId("quotation-seller-name"),
       original().getByTestId("quotation-seller-address"),
-      sheet().querySelector<HTMLElement>('img[alt="โลโก้บริษัท"]')!,
       sheet().querySelector(".bn-title")!,
     ];
     for (const el of quiet) {

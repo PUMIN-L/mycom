@@ -1,4 +1,5 @@
 import { BILLING_SHEET } from "../../lib/accounting/billingPages";
+import { LOGO_PRINT_HEIGHT_PX, LOGO_PRINT_MAX_WIDTH_PX } from "../../lib/quotationLogo";
 
 /**
  * What is the billing note paper's own (the owner's FlowAccount sample,
@@ -225,7 +226,14 @@ export const PAPER_FONT_FACE_CSS = `@font-face { font-family: "CS ChatThai"; src
  * at 96.9 pt. The picture is cropped to the logo (4 px of clear space in 1230), so its height 59.1 px = 44.3 pt shows a 44.04 pt penguin; the
  * left column's content starts at 61 px (the 12.7 mm = 48 px margin + 13 px padding), so margin-top −18.85 px puts the picture's top at
  * 42.15 px (31.6 pt); margin-bottom 16.95 px puts the name's line box at 118.2 px, its baseline 11 px lower at 129.2 px = 96.9 pt. The height
- * is FIXED so the heading measures the same before the picture has loaded (the width follows the picture's proportions: about 124 px ≈ 33 mm).
+ * is FIXED so the heading measures the same before the picture has loaded (the width follows the picture's proportions: the built-in logo,
+ * 5232 x 1530, is about 202 px wide at that height). Since step E.3 the logo is the quotation's OWN — any uploaded picture of the logo
+ * library — so the box is bounded: exactly `LOGO_PRINT_HEIGHT_PX` (59.1) high, at most `LOGO_PRINT_MAX_WIDTH_PX` (280) wide, the picture
+ * `object-fit: contain` in it and kept at the left (`object-position: left center`), so a wide or a tall picture keeps its proportions and
+ * never pushes into the right-hand column. Those two numbers come from lib/quotationLogo.ts, the same ones the settings page's paper preview
+ * draws the logo with; the built-in logo (202 px wide) is not changed by the bound. The rule is ONE line holding the class name, which is how
+ * the CSS-hash test of the accounting papers leaves it out. (The job sheet's and the purchase order's papers carry the class too, with the
+ * built-in logo.)
  * Everything under the heading now starts where the sample has it (it used to start about 55 pt higher, with the logo beside the name).
  *
  * The accounting papers' two-block foot may carry OUR side's signature picture and date (the owner, 2026-12-16): a block's picture stands on
@@ -266,7 +274,7 @@ ${PAPER_FONT_FACE_CSS}
 .billing-paper .bn-head { position: relative; display: grid; grid-template-columns: 1fr 79.7mm; column-gap: 4.2mm; padding-right: 7.3mm; }
 .billing-paper .bn-head-left { padding-top: 13px; }
 .billing-paper .bn-head-left img { margin-top: -4px; }
-.billing-paper .bn-head-left .bn-logo-above { display: block; width: auto; height: 59.1px; margin-top: -18.85px; margin-bottom: 16.95px; }
+.billing-paper .bn-head-left .bn-logo-above { display: block; width: auto; height: ${LOGO_PRINT_HEIGHT_PX}px; max-width: ${LOGO_PRINT_MAX_WIDTH_PX}px; object-fit: contain; object-position: left center; margin-top: -18.85px; margin-bottom: 16.95px; }
 .billing-paper .bn-body { display: flow-root; margin-top: 13.9px; }
 .billing-paper .bn-title { font-size: 28px; line-height: 1; margin-top: 12.1px; }
 .billing-paper .bn-title-small { font-size: 22.67px; line-height: 24px; }

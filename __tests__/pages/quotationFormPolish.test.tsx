@@ -436,9 +436,10 @@ describe("one orange focus ring", () => {
 });
 
 describe("the same look for the same thing", () => {
-  it("every field label has the one label class (the VAT tick-box's line is not a field label)", async () => {
+  it("every field label has the one label class (the VAT tick-box's line and the logo picker's thumbnails are not field labels)", async () => {
     await openSaved();
-    const labels = Array.from(form().querySelectorAll("label")).filter((l) => !l.querySelector('input[type="checkbox"]'));
+    // A tick-box's line, and a logo thumbnail's label (a radio in a picture — the picker's own title is a `p` with the label class).
+    const labels = Array.from(form().querySelectorAll("label")).filter((l) => !l.querySelector('input[type="checkbox"], input[type="radio"]'));
     expect(labels.length).toBeGreaterThan(20);
     // The one label class — plus the red star (a CSS ::after) on the two names a quotation cannot go without.
     const base = "block text-xs font-semibold text-gray-600 mb-1";
@@ -452,7 +453,7 @@ describe("the same look for the same thing", () => {
   it("every text box and text area has the one input class: 38 px high, rounded-lg, the same border and padding", async () => {
     await openSaved();
     const boxes = Array.from(form().querySelectorAll<HTMLElement>("input, textarea")).filter(
-      (el) => !["checkbox", "hidden", "file"].includes((el as HTMLInputElement).type) && el.id !== "quote-date"
+      (el) => !["checkbox", "radio", "hidden", "file"].includes((el as HTMLInputElement).type) && el.id !== "quote-date"
     );
     expect(boxes.length).toBeGreaterThan(20);
     for (const el of boxes) {

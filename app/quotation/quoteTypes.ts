@@ -58,6 +58,17 @@ export interface QuoteState {
   approverId?: string;
   approverName?: string;
   approverSignatureUrl?: string;
+  // ── โลโก้ (step E.3) ────────────────────────────────────────────────────
+  // OPTIONAL like `creditDays` / the signature keys, for the same reason: a
+  // quotation is one JSON blob, so one saved before this has no such key and
+  // opens, compares ("unsaved" or not) and saves exactly as it was. The key is
+  // written ONLY for an uploaded logo (an address that passes `isLogoUrl`) and
+  // REMOVED otherwise — never `undefined` / `null` / "" left behind
+  // (`withLogo`, quoteLogo.ts, is the one place that does it). No key = the
+  // built-in PROFINLAB logo. It is a SNAPSHOT of the address the quotation was
+  // given: changing the library later does not touch a saved quotation. The
+  // server drops a `logoUrl` that is not one of our logos (api/quotations, E.1).
+  logoUrl?: string;
   companyPhone: string;
   companyEmail: string;
   companyTaxId: string;

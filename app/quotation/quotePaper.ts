@@ -285,6 +285,8 @@ export function quotePaperJump(q: QuoteState, details: readonly SheetPaperRow[])
   if (Array.isArray(q.items)) q.items.forEach((item, i) => (rows[i + 1] = `item:${item.id}`));
   return {
     buyer: "customer",
+    // The logo above our name leads to the logo picker of section 1 (step E.3).
+    logo: "logo",
     details: details.map((row) => JUMP_BY_LABEL.get(row.label)),
     items: "items",
     rows,

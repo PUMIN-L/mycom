@@ -2,6 +2,7 @@
 import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from "react";
 import AdminHomeButton from "../components/AdminHomeButton";
 import { flushSync } from "react-dom";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "../context/AuthContext";
 import Toast, { useToastMessage } from "../components/Toast";
@@ -85,6 +86,8 @@ import { COMPANY } from "./quoteCompany";
 import { formatTaxId } from "../lib/thaiTaxId";
 import { DEFAULT_CREDIT_DAYS, withCreditDays } from "./creditDays";
 import { signatureOf, withApprover, withDefaultSignatures, withHideSellerSignature, withSellerSignature } from "./signatures";
+import { QUOTATION_LOGOS_URL, logoPickerChoices, parseLogoLibraryAnswer, withDefaultLogo, withLogo } from "./quoteLogo";
+import type { QuotationLogoChoice, QuotationLogoLibraryAnswer } from "../lib/quotationLogo";
 import { usePrintFileTitle } from "../accounting/usePrintFileTitle";
 
 // ── ใบเสนอราคา (Quotation builder) ──────────────────────────────────────────
@@ -517,6 +520,9 @@ export default function QuotationPage() {
   const [salespeopleLoaded, setSalespeopleLoaded] = useState(false);
   // The salesperson who approves a NEW quotation unless the admin says otherwise (Settings → customers → พนักงานขาย), or null: nobody.
   const [defaultApproverId, setDefaultApproverId] = useState<string | null>(null);
+  // The quotation logo library (GET /api/settings/quotation-logos, step E.3): the picker's choices and the default of a NEW quotation.
+  // null until an answer arrives (or when none ever does) — the picker then offers just the built-in logo and the quotation's own.
+  const [logoLibrary, setLogoLibrary] = useState<QuotationLogoLibraryAnswer | null>(null);
   const [dbProductSpecs, setDbProductSpecs] = useState<any[]>([]);
   // ── The TWO reserved-number ledgers, and what each is allowed to do ───────
   // `existingDocs` — GET /api/quotations/docnos with NO base: the last ~7 days
@@ -568,12 +574,18 @@ export default function QuotationPage() {
   // Snapshot of the state at the time of last save/load — used to detect dirty state.
   const savedSnapshotRef = useRef<string>("");
   // A brand-new quote (not a reopened/restored one) — eligible to auto-advance
-  // its running number once the reserved-numbers ledger loads.
+  // its running number once the reserved-numbers ledger loads, and to be given what
+  // a new quotation starts with once it arrives (our company's lines, the default
+  // approver and seller picture, the library's default logo).
   const isFreshRef = useRef(false);
   // The signatures of a NEW quotation (the remembered salesperson's picture, the default approver) are filled in as soon as what
   // they come from has arrived — and never again once the admin has chosen an approver (even "ไม่ใส่ลายเซ็น") or a draft was
   // restored: a late answer must not undo a choice, and a draft keeps what it was kept with. See the fill effect.
   const signaturesLockedRef = useRef(false);
+  // The same for the logo of a NEW quotation (the library's default, filled in once the library has arrived): never again once the admin
+  // has picked a logo (even the built-in one) or a draft was restored — a late or a refetched answer must not undo a choice. Set and
+  // cleared at the same places as `signaturesLockedRef`. See the default-logo effect.
+  const logoLockedRef = useRef(false);
 
   // ── Drafts (quoteDraft.ts) ────────────────────────────────────────────────
   // WHICH document the open one is, for its draft: a new quotation, an edit of
@@ -686,7 +698,8 @@ export default function QuotationPage() {
 
   /**
    * A change the PAGE makes, not the admin — the running number moving past a
-   * taken one, our company's lines arriving. On a document with no edits it
+   * taken one, our company's lines arriving, the signatures and the logo of a
+   * NEW quotation (the defaults, once what they come from has arrived). On a document with no edits it
    * moves the clean snapshot along, so the change alone never makes it
    * "unsaved": an untouched new quotation used to warn on leaving (and would
    * now be kept as a draft) only because its number had advanced.
@@ -729,6 +742,7 @@ export default function QuotationPage() {
     const iso = toLocalDateString(new Date());
     isFreshRef.current = true;
     signaturesLockedRef.current = false;
+    logoLockedRef.current = false;
     setCloneSource(null);
     // A brand-new number is minted in the CURRENT shape (QT + DDMMYY + -NN).
     // The auto-advance effect below then walks it past the day's used numbers,
@@ -921,6 +935,48 @@ export default function QuotationPage() {
     if (!isFreshRef.current || signaturesLockedRef.current) return;
     setQAuto((prev) => withDefaultSignatures(prev, dbSalespeople, defaultApproverId));
   }, [q.id, dbSalespeople, defaultApproverId, setQAuto]);
+
+  // The logo library (step E.3): asked for once the admin is logged in, and AGAIN whenever the window regains focus or the tab becomes
+  // visible — the owner edits the library in another tab (the "แก้ไขโลโก้" link opens the settings page in a NEW tab, so the work here is
+  // never lost), and the list here must be fresh when the owner comes back. A failure of any kind is silent: the picker keeps the list it
+  // had (just the built-in logo and the quotation's own, when it never had one). Answers may overtake each other: only the newest
+  // request's answer is used.
+  useEffect(() => {
+    if (!isLoggedIn) return;
+    let cancelled = false;
+    let latest = 0;
+    const load = () => {
+      const mine = ++latest;
+      fetch(QUOTATION_LOGOS_URL)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((body) => {
+          if (cancelled || mine !== latest) return;
+          const answer = parseLogoLibraryAnswer(body);
+          if (answer) setLogoLibrary(answer);
+        })
+        .catch(() => {});
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") load();
+    };
+    load();
+    window.addEventListener("focus", load);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("focus", load);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [isLoggedIn]);
+
+  // The logo of a NEW quotation, as the page's own change (setQAuto — so it never makes it "unsaved", nor keeps it as a draft): the
+  // library's default, as soon as the library has arrived — and again whenever a refetch brings another default, for as long as the
+  // quotation is fresh and the admin has not picked a logo. A saved or reopened quotation, a new version, a restored draft and a quotation
+  // where the admin has already picked are never touched (isFreshRef / logoLockedRef).
+  useEffect(() => {
+    if (!logoLibrary || !isFreshRef.current || logoLockedRef.current) return;
+    setQAuto((prev) => withDefaultLogo(prev, logoLibrary));
+  }, [q.id, logoLibrary, setQAuto]);
 
   // Set the snapshot once the fresh state is seeded.
   useEffect(() => {
@@ -1207,8 +1263,9 @@ export default function QuotationPage() {
   function restoreDraft() {
     const d = draftOffer;
     if (!d) return;
-    // The draft keeps its signatures as they were kept — the defaults are not filled in again.
+    // The draft keeps its signatures and its logo as they were kept — the defaults are not filled in again.
     signaturesLockedRef.current = true;
+    logoLockedRef.current = true;
     setQ(migrateQuoteState({ ...savedBase(), ...d.state }));
     if (draftCtx.kind === "new") {
       // A number the page issued keeps being moved past taken ones.
@@ -1718,7 +1775,8 @@ export default function QuotationPage() {
    * focus it (the focus effect does that once this render has shown it). The one
    * helper behind the summary bar's problem list and a click on the sheet.
    * `target` is a `quoteProblems` target — customer, items, seller, document,
-   * `item:<line id>` — or what only the sheet asks for: "totals", "conditions".
+   * `item:<line id>` — or what only the sheet asks for: "totals", "conditions",
+   * "logo" (the paper's logo → the logo picker in section 1, its first radio).
    * `fieldId` names another box than the usual one. An unknown target does
    * nothing. Below xl the form may be hidden behind the ดูตัวอย่าง tab: it is
    * switched back to แก้ไข in the same render, so the field is there to focus.
@@ -1753,6 +1811,10 @@ export default function QuotationPage() {
     } else if (target === "document") {
       // The number first, else the date.
       id = fieldId ?? (q.docNo.trim() ? "quote-date" : "quote-doc-no");
+      section = "quote-section-document";
+    } else if (target === "logo") {
+      // The first radio of the logo picker (the group has no single box of its own to focus).
+      id = fieldId ?? "quote-logo";
       section = "quote-section-document";
     } else {
       return;
@@ -2209,6 +2271,15 @@ export default function QuotationPage() {
       })),
   ];
 
+  // The logo picker of section 1 (step E.3): the library's logos with the built-in one first, and the quotation's own selected. When its
+  // own logo is no longer in the library one more choice stands for it, so it is never lost from view.
+  const { choices: logoChoices, selectedId: logoSelectedId } = logoPickerChoices(logoLibrary, q.logoUrl);
+  /** A logo was picked: the admin's own edit. From now on the library's default never moves this quotation's logo (the built-in one counts). */
+  function pickLogo(choice: QuotationLogoChoice) {
+    logoLockedRef.current = true;
+    setQ((prev) => withLogo(prev, choice.builtin ? undefined : choice.url));
+  }
+
   // The hint under "ไม่แสดงลายเซ็นผู้เสนอราคา": why the paper has no picture for the salesperson, said as it is. Nothing while the tick is
   // on, with no salesperson picked (no id), once the quotation holds the picture, or before the salespeople have arrived. Two reasons
   // remain: the person has no picture on file (or is no longer among the salespeople) — upload one on the salespeople tab; or the
@@ -2291,6 +2362,7 @@ export default function QuotationPage() {
             const iso = toLocalDateString(new Date());
             isFreshRef.current = true;
             signaturesLockedRef.current = false;
+            logoLockedRef.current = false;
             setCloneSource(null);
             const resetDocNo = nextDocNo(
               quotationDocNoPrefixes(iso),
@@ -2699,6 +2771,53 @@ export default function QuotationPage() {
                     setQ((prev) => withCreditDays(prev, raw));
                   }}
                 />
+              </div>
+            </div>
+            {/* The logo above our company's name on the paper (step E.3): a thumbnail of each logo of the library (the built-in one first),
+                the quotation's own with the orange ring. Each is a real radio, hidden visually (sr-only) inside its label, so the keyboard
+                and a screen reader get an ordinary radio group; the FIRST has id="quote-logo" — where a click on the paper's logo lands
+                (jumpTo "logo"). A pick is the admin's own edit (pickLogo). The link opens the settings page in a NEW tab, so the work
+                here is never lost; coming back, the list refreshes by itself (the library is fetched again on focus). */}
+            <div>
+              <p id="quote-logo-label" className={LABEL}>โลโก้บนใบเสนอราคา</p>
+              <div role="radiogroup" aria-labelledby="quote-logo-label" className="grid grid-cols-2 gap-2">
+                {logoChoices.map((choice, i) => {
+                  const on = choice.id === logoSelectedId;
+                  return (
+                    <label key={choice.id} className="block min-w-0 cursor-pointer">
+                      <input
+                        type="radio"
+                        name="quote-logo"
+                        id={i === 0 ? "quote-logo" : undefined}
+                        className={`peer sr-only ${FOCUS_RING}`}
+                        checked={on}
+                        onChange={() => pickLogo(choice)}
+                        // A click on the choice that is already selected fires no change, but it is still a pick (the admin wants THIS one,
+                        // not whatever default is on its way).
+                        onClick={() => {
+                          logoLockedRef.current = true;
+                        }}
+                      />
+                      <span
+                        className={`flex h-14 items-center justify-center rounded-lg border bg-white p-1.5 transition peer-focus-visible:ring-2 peer-focus-visible:ring-orange-500 peer-focus-visible:ring-offset-1 ${
+                          on ? "border-orange-500 ring-2 ring-orange-500" : "border-gray-200 hover:border-orange-300"
+                        }`}
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={choice.url} alt="" className="max-h-full max-w-full object-contain" />
+                      </span>
+                      <span className="mt-1 block truncate text-xs text-gray-600" title={choice.name}>
+                        {choice.name}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+                <Link href="/settings/quotation-logo?from=quotation" target="_blank" rel="noopener" className={SMALL_ACCENT_TEXT_BUTTON}>
+                  แก้ไขโลโก้ / อัปโหลดโลโก้ใหม่
+                </Link>
+                <span className={HINT}>เปิดในแท็บใหม่ งานในใบนี้ไม่หาย</span>
               </div>
             </div>
             {docNoDup && (

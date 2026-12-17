@@ -910,6 +910,11 @@ describe("quotePaperJump — where a click on each part of the paper leads", () 
     expect(j.note).toBe("conditions");
   });
 
+  it("the logo above our name leads to the logo picker (target \"logo\", step E.3) — whichever logo the quotation has", () => {
+    expect(jumpOf(quote()).logo).toBe("logo");
+    expect(jumpOf(quote({ logoUrl: "https://res.cloudinary.com/demo/image/upload/v1/samples/mycom/logos/acme1.png" })).logo).toBe("logo");
+  });
+
   it("the signatures: ผู้เสนอราคา and ผู้อนุมัติ lead to the seller's section; the customer's block (signed by hand) leads nowhere", () => {
     expect(jumpOf(quote()).signatures).toEqual([undefined, "seller", "seller"]);
   });

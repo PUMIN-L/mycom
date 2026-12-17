@@ -162,6 +162,8 @@ export interface SheetPaperJump {
   totals?: string;
   /** หมายเหตุ (`.bn-note`). */
   note?: string;
+  /** The quotation's logo above our name (`img.bn-logo-above`, step E.3) — only when the paper has one (`logoAbove`); without it there is nothing to carry it. */
+  logo?: string;
   /**
    * The blocks of a THREE-block foot, by their place: each named one (`.bn-sig-3`) carries `data-jump` — the picture, the name and the
    * lines inside lead the same way through `closest()`. The row itself never carries one, and a two-block foot ignores this.
@@ -293,8 +295,8 @@ export interface SheetPaperProps {
    * The address of a logo drawn ABOVE our company's name, in place of the website's logo that sits BESIDE it — the quotation's paper (the
    * owner, 2026-12-16: the new PROFINLAB logo, placed as on the owner's FlowAccount sample). It is a plain `<img class="bn-logo-above">` straight in
    * the heading's left column, over our company's lines (the stylesheet gives it a fixed height, so the heading measures the same before the
-   * picture has loaded); it is on every sheet and in the measuring copy (the heading's height is measured), carries no `data-jump` and is not
-   * an item's picture, so the print never waits for it. Part of what is measured, so a change measures again. Absent (the default, every
+   * picture has loaded); it is on every sheet and in the measuring copy (the heading's height is measured), carries `data-jump={jump.logo}`
+   * on the sheets only (step E.3: a click on it leads to the quotation's logo picker) and is not an item's picture, so the print never waits for it. Part of what is measured, so a change measures again. Absent (the default, every
    * accounting paper): the website's logo beside the name, the markup exactly as it always was.
    */
   logoAbove?: string;
@@ -1064,9 +1066,9 @@ function Heading({ ctx, original, ids, jump }: { ctx: PaperContext; original: bo
       <div className="bn-head-left min-w-0">
         {logoAbove ? (
           <>
-            {/* The quotation's logo, ABOVE our name (the owner, 2026-12-16). Never a data-jump, never an item picture (no data-bn-picture). */}
+            {/* The quotation's logo, ABOVE our name (the owner, 2026-12-16). It leads to the logo picker when the paper has a jump.logo (E.3); never an item picture (no data-bn-picture). */}
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={logoAbove} alt="โลโก้บริษัท" className="bn-logo-above" />
+            <img src={logoAbove} alt="โลโก้บริษัท" className="bn-logo-above" data-jump={jump?.logo} />
             {sellerLines}
           </>
         ) : (

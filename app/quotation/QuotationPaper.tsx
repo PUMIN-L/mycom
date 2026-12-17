@@ -3,6 +3,8 @@
 import { useMemo, type Ref } from "react";
 import SheetPaper, { type SheetPaperHandle } from "../accounting/SheetPaper";
 import { QUOTATION_PURPLE } from "../accounting/billing-notes/billingPaperStyle";
+import { cloudinaryResized } from "../lib/cloudinaryUrl";
+import { BUILTIN_LOGO_URL, quotationLogoSrc } from "../lib/quotationLogo";
 import { quotePaperJump, quotePaperParts } from "./quotePaper";
 import type { QuoteState } from "./quoteTypes";
 
@@ -10,19 +12,34 @@ import type { QuoteState } from "./quoteTypes";
 export type QuotationPaperHandle = SheetPaperHandle;
 
 /**
- * The owner's new company logo — an orange penguin and the word PROFINLAB, cropped to the logo (1008 x 480, transparent) — that the
- * quotation's paper draws ABOVE our company's name, as the owner's FlowAccount sample has it (the owner, 2026-12-16). The quotation's paper ONLY:
- * every accounting paper keeps the website's logo (`SELLER_LOGO_SRC`) beside the name.
+ * The owner's company logo — an orange penguin and the word PROFINLAB, cropped to the logo (transparent) — that the quotation's paper
+ * draws ABOVE our company's name by default, as the owner's FlowAccount sample has it (the owner, 2026-12-16). It is the library's
+ * BUILT-IN logo (`BUILTIN_LOGO_URL`, lib/quotationLogo.ts — one source of truth): what a quotation without a `logoUrl` prints. The
+ * quotation's paper ONLY: every accounting paper keeps the website's logo (`SELLER_LOGO_SRC`) beside the name.
  */
-export const QUOTATION_LOGO_SRC = "/images/profinlab-logo-wordmark.png";
+export const QUOTATION_LOGO_SRC = BUILTIN_LOGO_URL;
+
+/** The widest a logo is asked for from Cloudinary: enough for the PDF (scale 3) at the paper's widest logo (280 px). It never enlarges (c_limit). */
+const LOGO_REQUEST_WIDTH_PX = 1000;
+
+/**
+ * The address the paper's logo is drawn from: the quotation's own logo (`logoUrl`, an uploaded logo of the library, step E.3 — the
+ * built-in one when it has none or holds something that is not one of our logos: `quotationLogoSrc`). The built-in is the plain site
+ * path; an uploaded one is Cloudinary's copy at most `LOGO_REQUEST_WIDTH_PX` wide, never the original (which may be megabytes).
+ */
+function paperLogoSrc(quote: QuoteState): string {
+  const src = quotationLogoSrc(quote.logoUrl);
+  return src === BUILTIN_LOGO_URL ? src : (cloudinaryResized(src, LOGO_REQUEST_WIDTH_PX) ?? src);
+}
 
 /**
  * The quotation (ใบเสนอราคา) on A4, laid out as the owner's orange FlowAccount quotation sample has it (2026-12-11): the title in the
  * large size and, like every label, in the owner's purple (#462279 — 2026-12-13, in place of the sample's orange), the details (เลขที่, วันที่, เครดิต, ยืนราคา, ผู้ขาย, and the salesperson's โทร. and อีเมล
  * when filled), the seven columns (no ภาษี and no หัก ณ ที่จ่าย, the owner 2026-12-15 — six without ส่วนลด, see `discountColumn`) with each item's description and picture under it, the totals (VAT only at the end), หมายเหตุ (the conditions, then
  * the note) and the three signature blocks (ผู้สั่งซื้อสินค้า, ผู้เสนอราคา, ผู้อนุมัติ) — all in Thai. The sample's triangle at the
- * top right is NOT drawn: the owner took it off (2026-12-13). Our company's name has the owner's new PROFINLAB logo ABOVE it, as the
- * sample has it (2026-12-16, `QUOTATION_LOGO_SRC` — the accounting papers have the website's logo beside the name instead).
+ * top right is NOT drawn: the owner took it off (2026-12-13). Our company's name has the quotation's own logo ABOVE it, as the
+ * sample has it (2026-12-16): the logo it was saved with (`logoUrl`, step E.3) or the built-in PROFINLAB one (`QUOTATION_LOGO_SRC`) — the
+ * accounting papers have the website's logo beside the name instead.
  *
  * It is ONE paper: `single` — no ต้นฉบับ / สำเนา and no copy (the quotation is printed once), while the print root stays, so the
  * page's print button still prints just the paper. The sheets themselves — measuring, pagination, the item pictures — are the
@@ -30,7 +47,8 @@ export const QUOTATION_LOGO_SRC = "/images/profinlab-logo-wordmark.png";
  *
  * `printable` false is a paper that is only looked at: no print root, no print stylesheet. `jumps` is the editor's preview: the
  * parts of the paper carry the `data-jump` the page's click handler reads (`quotePaperJump`); a saved quotation that is only
- * viewed has none, and nor does any paper by default.
+ * viewed has none, and nor does any paper by default. With `jumps` the logo is one of those parts too (`data-jump="logo"`: a click leads to the
+ * logo picker of section 1).
  */
 export default function QuotationPaper({
   quote,
@@ -67,7 +85,7 @@ export default function QuotationPaper({
       single
       taxColumns={false}
       discountColumn={discountColumn}
-      logoAbove={QUOTATION_LOGO_SRC}
+      logoAbove={paperLogoSrc(quote)}
       details={parts.details}
       seller={parts.seller}
       buyer={parts.buyer}

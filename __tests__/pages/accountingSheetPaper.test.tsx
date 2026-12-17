@@ -17,6 +17,7 @@ import { BILLING_SHEET } from "@/app/lib/accounting/billingPages";
 import { BILLING_PAPER_CSS } from "@/app/accounting/billing-notes/billingPaperStyle";
 import { PAPER_PRINT_CSS } from "@/app/accounting/paperPrint";
 import { cloudinaryResized } from "@/app/lib/cloudinaryUrl";
+import { LOGO_PRINT_HEIGHT_PX, LOGO_PRINT_MAX_WIDTH_PX } from "@/app/lib/quotationLogo";
 
 // jsdom has no layout: without a measure the paper is one sheet per copy.
 vi.mock("@/app/accounting/billing-notes/measureBillingPaper", () => ({ measureBillingPaper: vi.fn(() => null) }));
@@ -2250,6 +2251,72 @@ describe("SheetPaper — logoAbove: a logo above our company's name instead of t
     const afterOn = measure.mock.calls.length;
     rerender(<SheetPaper {...props({ logoAbove: "/y.png" })} />);
     expect(measure.mock.calls.length).toBeGreaterThan(afterOn);
+  });
+
+  // Step E.3 (the owner, 2026-12-16): the quotation's logo leads to the logo choice when clicked — `jump.logo`.
+  it("`jump.logo` puts a data-jump on the logo img — on the sheets, never on the measuring copy — and nothing else changes in the logo's markup", () => {
+    render(<SheetPaper {...props({ logoAbove: ABOVE, jump: { logo: "logo" } })} />);
+    for (const [name, copy] of copies()) {
+      const logo = copy.querySelector<HTMLImageElement>("img.bn-logo-above")!;
+      if (name === "measuring copy") {
+        expect(logo.hasAttribute("data-jump"), name).toBe(false);
+        expect(copy.querySelector("[data-jump]"), name).toBeNull();
+      } else {
+        expect(logo, name).toHaveAttribute("data-jump", "logo");
+        // It is the region itself: nothing around it is another region, and it is not an item's or a signature's picture.
+        expect(logo.closest("[data-jump]"), name).toBe(logo);
+        expect(logo.parentElement!.closest("[data-jump]"), name).toBeNull();
+        expect(logo.hasAttribute("data-bn-picture"), name).toBe(false);
+        expect(logo.hasAttribute("data-bn-signature"), name).toBe(false);
+      }
+      expect(logo, name).toHaveAttribute("src", ABOVE);
+      expect(logo, name).toHaveAttribute("alt", "โลโก้บริษัท");
+      expect(logo.className, name).toBe("bn-logo-above");
+    }
+  });
+
+  it("with `logoAbove` but no `jump.logo` (an empty jump, or other parts only) the logo carries no data-jump", () => {
+    for (const jump of [{}, { buyer: "customer" }]) {
+      cleanup();
+      render(<SheetPaper {...props({ logoAbove: ABOVE, jump })} />);
+      for (const [name, copy] of copies()) expect(copy.querySelector("img.bn-logo-above")!.hasAttribute("data-jump"), name).toBe(false);
+    }
+  });
+
+  it("without `logoAbove` there is NO logo img of the quotation's kind even when `jump.logo` is given — and the website's logo carries no data-jump either", () => {
+    const { container } = render(<SheetPaper {...props({ jump: { logo: "logo" } })} />);
+    expect(container.querySelector("img.bn-logo-above")).toBeNull();
+    for (const [name, copy] of copies()) {
+      const logos = copy.querySelectorAll<HTMLImageElement>('img[alt="โลโก้บริษัท"]');
+      expect(logos, name).toHaveLength(1);
+      expect(logos[0], name).toHaveAttribute("src", SITE_LOGO);
+      expect(logos[0].hasAttribute("data-jump"), name).toBe(false);
+    }
+    expect(container.innerHTML).not.toContain('data-jump="logo"');
+  });
+
+  it("an accounting paper's markup is the same whether or not a `jump.logo` is handed to it (it never has the logo img to carry it)", () => {
+    expect(html({ jump: { logo: "logo" } })).toBe(html({}));
+  });
+
+  it("the `.bn-logo-above` rule holds the box: exactly 59.1 px tall, at most 280 px wide, the picture contained and kept at the left (E.3)", () => {
+    const m = BILLING_PAPER_CSS.match(/^\.billing-paper \.bn-head-left \.bn-logo-above \{([^}]*)\}/m);
+    expect(m, "no rule for .billing-paper .bn-head-left .bn-logo-above").not.toBeNull();
+    const css = m![1];
+    expect(css).toMatch(/(?:^|[\s;])height:\s*59\.1px\s*;/);
+    expect(css).toMatch(/max-width:\s*280px\s*;/);
+    expect(css).toMatch(/object-fit:\s*contain\s*;/);
+    expect(css).toMatch(/object-position:\s*left center\s*;/);
+    expect(css).toMatch(/width:\s*auto\s*;/);
+    // …and the rule is ONE line, which is how the CSS-hash test above leaves it out.
+    expect(BILLING_PAPER_CSS.split("\n").filter((line) => line.includes(".bn-logo-above"))).toHaveLength(1);
+  });
+
+  it("the rule's two numbers are the ones lib/quotationLogo.ts exports (the settings page's preview uses them too)", () => {
+    expect(LOGO_PRINT_HEIGHT_PX).toBe(59.1);
+    expect(LOGO_PRINT_MAX_WIDTH_PX).toBe(280);
+    expect(BILLING_PAPER_CSS).toContain(`height: ${LOGO_PRINT_HEIGHT_PX}px`);
+    expect(BILLING_PAPER_CSS).toContain(`max-width: ${LOGO_PRINT_MAX_WIDTH_PX}px`);
   });
 
   it("the print never waits for it, however loaded it looks", () => {
