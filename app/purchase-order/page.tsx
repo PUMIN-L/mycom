@@ -52,6 +52,10 @@ import type { PoItem, PoState } from "./poTypes";
 // is ADDED to it (POST /api/suppliers, before the PO, which then carries the new id); one of the list whose details here differ asks first — a ticked
 // checkbox "อัปเดตข้อมูลผู้ขายในรายชื่อด้วย" — and is PUT only with what changed. Picking a supplier fills the e-mail too. A supplier request that
 // fails never stops the PO.
+//
+// Step P.4 (2026-12-17): the list of saved POs ("ใบสั่งซื้อล่าสุด", a small table under the paper, with its search and its delete) is gone from this page: it is
+// /purchase-order/saved (app/purchase-order/saved/page.tsx), reached by the "📄 ใบสั่งซื้อที่บันทึกไว้" button of the toolbar (`goToSaved`). This page no longer
+// loads the list at all.
 
 // Our ADDRESS and PHONE as the paper prints them are the admin-editable ones
 // from the company profile in /settings (GET /api/settings/company-profile);
@@ -147,14 +151,6 @@ function salespeopleOf(list: unknown): SignaturePerson[] {
 const fmt = (n: number) =>
   n.toLocaleString("th-TH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-const thaiDate = (iso: string) => {
-  if (!iso) return "-";
-  const [y, m, d] = iso.split("-").map(Number);
-  if (!y || !m || !d) return iso;
-  const months = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
-  return `${d} ${months[m - 1]} ${y + 543}`;
-};
-
 // A number field that keeps the user's RAW text (so partial values like "0.5"
 // aren't clobbered by controlled-input reconciliation). Same component
 // quotation's builder uses.
@@ -196,17 +192,6 @@ function NumberInput({
       }}
     />
   );
-}
-
-interface PoSummary {
-  id: string;
-  docNo: string;
-  docDate: string;
-  createdAt: string;
-  supplier: string;
-  total: number;
-  cancelledAt: string | null;
-  supersededById: string | null;
 }
 
 const inputCls =
@@ -287,8 +272,6 @@ export default function PurchaseOrderPage() {
   const [viewMode, setViewMode] = useState(false);
   const [loadedMeta, setLoadedMeta] = useState<{ cancelledAt: string | null; supersededById: string | null } | null>(null);
   const [supersedeOf, setSupersedeOf] = useState<string | null>(null);
-  const [recent, setRecent] = useState<PoSummary[]>([]);
-  const [recentSearch, setRecentSearch] = useState("");
   const [loadingRecord, setLoadingRecord] = useState(false);
   const [saving, setSaving] = useState(false);
   /** The PDF is being made (ดาวน์โหลด PDF), from the save to the file. */
@@ -318,8 +301,6 @@ export default function PurchaseOrderPage() {
 
   const [cancelling, setCancelling] = useState(false);
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
-  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const { toast, show: showToast, close: closeToast } = useToastMessage(3500);
   const hydratedRef = useRef(false);
   // A new PO started from a supplier's window on /suppliers (สร้างใบสั่งซื้อ →
@@ -441,15 +422,6 @@ export default function PurchaseOrderPage() {
     applyPendingSupplier();
   };
 
-  const fetchRecent = async () => {
-    try {
-      const res = await fetch("/api/purchase-orders");
-      if (res.ok) setRecent(await res.json());
-    } catch {
-      /* the recent-list panel just stays empty */
-    }
-  };
-
   /** The next free PO number for `isoDate`, read from the non-windowed ledger
    *  (never the 7-day one — see quotationNumber.ts's header for why minting
    *  from a windowed list can hand back a number the ledger already owns). */
@@ -523,7 +495,6 @@ export default function PurchaseOrderPage() {
     if (hydratedRef.current) return;
     hydratedRef.current = true;
     fetchSuppliers();
-    fetchRecent();
     const params = new URLSearchParams(window.location.search);
     const id = params.get("id");
     if (id) {
@@ -598,14 +569,6 @@ export default function PurchaseOrderPage() {
     approverLockedRef.current = true;
     setPo((prev) => withPoApprover(prev, person));
   }
-
-  const filteredRecent = useMemo(() => {
-    const term = recentSearch.trim().toLowerCase();
-    if (!term) return recent;
-    return recent.filter(
-      (r) => r.docNo.toLowerCase().includes(term) || r.supplier.toLowerCase().includes(term)
-    );
-  }, [recent, recentSearch]);
 
   const isCancelled = Boolean(loadedMeta?.cancelledAt);
   const isSuperseded = Boolean(loadedMeta?.supersededById);
@@ -723,7 +686,6 @@ export default function PurchaseOrderPage() {
       setSupersedeOf(null);
       freshRef.current = false; // saved: only looked at from here on, so the default approver is never given to it
       router.replace(`/purchase-order?id=${encodeURIComponent(po.id)}`);
-      fetchRecent();
       return true;
     } catch {
       showToast("เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ กรุณาลองใหม่", "error");
@@ -748,7 +710,6 @@ export default function PurchaseOrderPage() {
       setLoadedMeta((prev) => (prev ? { ...prev, cancelledAt: new Date().toISOString() } : prev));
       showToast("ยกเลิกใบสั่งซื้อสำเร็จ", "success");
       setShowCancelConfirm(false);
-      fetchRecent();
     } catch {
       showToast("เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ กรุณาลองใหม่", "error");
     } finally {
@@ -756,32 +717,9 @@ export default function PurchaseOrderPage() {
     }
   }
 
-  async function handleDelete(id: string) {
-    if (deletingId) return;
-    setDeletingId(id);
-    try {
-      const res = await fetch(`/api/purchase-orders/${encodeURIComponent(id)}`, {
-        method: "DELETE",
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => null);
-        showToast(data?.error || "ลบใบสั่งซื้อไม่สำเร็จ", "error");
-        return;
-      }
-      // Remove from the local list immediately
-      setRecent((prev) => prev.filter((r) => r.id !== id));
-      showToast("ลบใบสั่งซื้อสำเร็จ", "success");
-      setPendingDeleteId(null);
-      // If currently viewing the deleted PO, reset to a fresh form
-      if (po.id === id) {
-        seedFresh();
-        router.replace("/purchase-order");
-      }
-    } catch {
-      showToast("เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ กรุณาลองใหม่", "error");
-    } finally {
-      setDeletingId(null);
-    }
+  /** To the list of saved POs (/purchase-order/saved) — the one way out of this page to it, so a guard against leaving unsaved work can stand in front. */
+  function goToSaved() {
+    router.push("/purchase-order/saved");
   }
 
   async function startSupersede() {
@@ -1038,6 +976,13 @@ export default function PurchaseOrderPage() {
                 ยกเลิกใบนี้
               </button>
             )}
+            {/* The saved POs have a page of their own (step P.4). */}
+            <button
+              onClick={goToSaved}
+              className="px-4 py-2 bg-white border border-gray-200 text-gray-700 font-semibold rounded-xl hover:bg-gray-50 text-sm shadow-sm"
+            >
+              📄 ใบสั่งซื้อที่บันทึกไว้
+            </button>
             <button
               onClick={() => seedFresh()}
               className="px-4 py-2 bg-white border border-gray-200 text-gray-700 font-semibold rounded-xl hover:bg-gray-50 text-sm shadow-sm"
@@ -1395,9 +1340,10 @@ export default function PurchaseOrderPage() {
           </div>
         )}
 
-        {/* ══ RIGHT: the A4 paper + recent list (view mode uses the full width) ══
+        {/* ══ RIGHT: the A4 paper (view mode uses the full width) ══
             The paper (PurchaseOrderPaper, on the shared SheetPaper) draws its own A4 sheets, scaled to fit this column, so there is no white box
-            round it here. It is the print root: พิมพ์ and Ctrl+P print it and nothing else, and ดาวน์โหลด PDF makes its image PDF. */}
+            round it here. It is the print root: พิมพ์ and Ctrl+P print it and nothing else, and ดาวน์โหลด PDF makes its image PDF. The list of saved POs
+            used to sit under it; since step P.4 it is /purchase-order/saved (the 📄 button in the toolbar). */}
         <div className={isReadOnly ? "w-full max-w-[210mm]" : "min-w-0 w-full"}>
           <div className="overflow-x-auto rounded-sm pb-2">
             {/* The click-to-jump and its hover hint are edit mode only: the paper carries the data-jump parts (`jumps`) and this wrapper reads them. A PO
@@ -1405,94 +1351,6 @@ export default function PurchaseOrderPage() {
             <div id="po-paper-live" className={isReadOnly ? "" : "po-preview-live"} onClick={isReadOnly ? undefined : onSheetClick}>
               <PurchaseOrderPaper ref={paperRef} po={po} profile={profile} cancelled={isCancelled} jumps={!isReadOnly} />
             </div>
-          </div>
-
-          {/* Recent POs — click to open in place */}
-          <div className="mt-6 bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
-            <div className="flex items-center justify-between gap-3 mb-4">
-              <h2 className="text-base font-bold text-gray-800">📋 ใบสั่งซื้อล่าสุด</h2>
-              {recent.length > 0 && (
-                <input
-                  type="text"
-                  value={recentSearch}
-                  onChange={(e) => setRecentSearch(e.target.value)}
-                  placeholder="🔍 ค้นหาเลขที่/ผู้ขาย..."
-                  className="px-3 py-2 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-orange-500/20 focus:border-orange-300 outline-none w-64 bg-gray-50/50 transition"
-                />
-              )}
-            </div>
-            {recent.length === 0 ? (
-              <div className="text-center py-8">
-                <div className="text-3xl mb-2">📭</div>
-                <p className="text-sm text-gray-400">ยังไม่มีใบสั่งซื้อที่บันทึกไว้</p>
-              </div>
-            ) : filteredRecent.length === 0 ? (
-              <div className="text-center py-8">
-                <div className="text-3xl mb-2">🔍</div>
-                <p className="text-sm text-gray-400">ไม่พบใบสั่งซื้อที่ตรงกับคำค้นหา</p>
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="text-xs uppercase tracking-wider text-gray-500 border-b-2 border-gray-100">
-                      <th className="py-2.5 pr-3 text-left font-semibold">เลขที่</th>
-                      <th className="py-2.5 pr-3 text-left font-semibold">ผู้ขาย</th>
-                      <th className="py-2.5 pr-3 text-left font-semibold">วันที่</th>
-                      <th className="py-2.5 pr-3 text-right font-semibold">ยอดรวม</th>
-                      <th className="py-2.5 pr-3 text-left font-semibold">สถานะ</th>
-                      <th className="py-2.5 w-10"></th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-50">
-                    {filteredRecent.map((r) => (
-                      <tr
-                        key={r.id}
-                        className="hover:bg-orange-50/40 cursor-pointer transition-colors"
-                        onClick={() => {
-                          router.replace(`/purchase-order?id=${encodeURIComponent(r.id)}`);
-                          loadExisting(r.id);
-                        }}
-                      >
-                        <td className="py-2.5 pr-3 font-mono font-semibold text-gray-800">{r.docNo || "-"}</td>
-                        <td className="py-2.5 pr-3 text-gray-600">{r.supplier || "-"}</td>
-                        <td className="py-2.5 pr-3 text-gray-500 text-xs">{r.docDate ? thaiDate(r.docDate) : "-"}</td>
-                        <td className="py-2.5 pr-3 text-right font-medium text-gray-800">{fmt(r.total)}</td>
-                        <td className="py-2.5 pr-3">
-                          {r.cancelledAt ? (
-                            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-red-50 text-red-600 border border-red-100">ยกเลิกแล้ว</span>
-                          ) : r.supersededById ? (
-                            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-600 border border-amber-100">ออกใบใหม่แทนแล้ว</span>
-                          ) : (
-                            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-600 border border-emerald-100">ใช้งานอยู่</span>
-                          )}
-                        </td>
-                        <td className="py-2.5 text-right">
-                          <button
-                            id={`delete-po-${r.id}`}
-                            aria-label={`ลบใบสั่งซื้อ ${r.docNo}`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setPendingDeleteId(r.id);
-                            }}
-                            disabled={deletingId === r.id}
-                            className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors disabled:opacity-40"
-                          >
-                            {deletingId === r.id ? (
-                              <span className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-red-400 border-t-transparent" />
-                            ) : (
-                              <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
-                                <path fillRule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v6a1 1 0 102 0V8a1 1 0 00-1-1z" clipRule="evenodd" />
-                              </svg>
-                            )}
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
           </div>
         </div>
       </div>
@@ -1544,18 +1402,6 @@ export default function PurchaseOrderPage() {
           onConfirm={handleCancel}
           onCancel={() => setShowCancelConfirm(false)}
           loading={cancelling}
-        />
-      )}
-
-      {pendingDeleteId && (
-        <ConfirmDialog
-          title="ลบใบสั่งซื้อ"
-          message={`ต้องการลบใบสั่งซื้อ "${recent.find((r) => r.id === pendingDeleteId)?.docNo || pendingDeleteId}" ออกจากระบบถาวรใช่หรือไม่? การกระทำนี้ไม่สามารถย้อนกลับได้`}
-          confirmText="ลบถาวร"
-          loadingText="กำลังลบ..."
-          onConfirm={() => handleDelete(pendingDeleteId)}
-          onCancel={() => setPendingDeleteId(null)}
-          loading={deletingId === pendingDeleteId}
         />
       )}
 

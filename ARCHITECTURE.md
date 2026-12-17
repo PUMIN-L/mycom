@@ -101,6 +101,8 @@ app/
 ├── document/            PDF document viewer/manager page.
 ├── quotation/           Admin quotation builder (client-side PDF export);
 │                        saved/ is the list of saved quotations (§8).
+├── purchase-order/      Admin purchase-order builder (§8i); saved/ is the list
+│                        of saved purchase orders (§8i, step P.4).
 ├── product-specs/       Spec texts per product, picked in the quotation builder
 │                        to fill a line's detail. Master–detail (2026-12-16):
 │                        products on the left, the selected one's specs on
@@ -4602,7 +4604,7 @@ once the customer has paid the whole PO.
   and "หน้า x/y · ส่งออกโดย … · when" on every page. File
   `commission-payout_<from>_<to>.pdf`.
 
-### 8i. ใบสั่งซื้อ — the purchase order (`/purchase-order`, steps D.1–D.2, P.1, P.2 and P.3, 2026-12-17)
+### 8i. ใบสั่งซื้อ — the purchase order (`/purchase-order` and `/purchase-order/saved`, steps D.1–D.2 and P.1–P.4, 2026-12-17)
 Admin-only builder ([`page.tsx`](./app/purchase-order/page.tsx)), the same shape as /quotation (§8): the form on
 the left, the live A4 paper on the right. **A PO is never edited in place once saved** — `?id=` is always
 view-only; an issued one changes only by ยกเลิกใบนี้ (cancel: it stops counting, the row stays) or ออกใบใหม่แทนใบนี้
@@ -4613,7 +4615,8 @@ and e-mail like every other field). A `page.tsx` exports only its page, so the p
 [`PurchaseOrderPaper.tsx`](./app/purchase-order/PurchaseOrderPaper.tsx) (the paper) and
 [`poApprover.ts`](./app/purchase-order/poApprover.ts) (the approver picker's rules), [`poChecks.ts`](./app/purchase-order/poChecks.ts) (what is missing) and
 [`PoRequiredDialog.tsx`](./app/purchase-order/PoRequiredDialog.tsx) (the pop-up of the two blockers) and
-[`poSupplierSync.ts`](./app/purchase-order/poSupplierSync.ts) (what a save does to the supplier list, P.3).
+[`poSupplierSync.ts`](./app/purchase-order/poSupplierSync.ts) (what a save does to the supplier list, P.3) and
+[`poSavedFilter.ts`](./app/purchase-order/poSavedFilter.ts) (the saved list's rules, P.4).
 - **The paper (the owner's FlowAccount sample).** `PurchaseOrderPaper` on the shared `SheetPaper` (§8g): the
   sample's pink `PURCHASE_ORDER_PINK` (#E72168), the new PROFINLAB logo ABOVE our name (`logoAbove` =
   `BUILTIN_LOGO_URL`), no triangle, ONE paper (no copy word), nothing in English, the second party labelled
@@ -4744,8 +4747,44 @@ and e-mail like every other field). A `page.tsx` exports only its page, so the p
       `loadExisting`, `startSupersede` and a successful save, so never a viewed PO, a replacement or a saved one) gets it through `applyDefaultApprover` — called as each
       answer (the salespeople, the default) arrives and by `seedFresh`, from refs, not an effect (the lint rule `react-hooks/set-state-in-effect`) — only when both are in. Any pick
       in the approver's picker, เซ็นมือ included, sets `approverLockedRef` so the default never comes back for that PO; `seedFresh` resets it.
-- Tests: `pages/purchaseOrder.test.tsx` (the page — paper, profile, both buttons and their order, e-mail incl. what picking a supplier does to it,
-  approver; its saves fill the PO first with `completePo`), `pages/purchaseOrderJump.test.tsx` (P.2: the ids, the clicks on the paper, the bar and the red marks,
+- **The saved list — `/purchase-order/saved` (step P.4, 2026-12-17; the owner: "ย้ายที่จัดเก็บใบสั่งซื้อให้ดูง่ายใช้ง่ายกว่านี้").** The POs that used to be a small table
+  under the paper on `/purchase-order` ("📋 ใบสั่งซื้อล่าสุด" — with its search box and its delete) have a page of their own, as the quotations have
+  (`/quotation/saved`, §8) — [`saved/page.tsx`](./app/purchase-order/saved/page.tsx), "📄 ใบสั่งซื้อที่บันทึกไว้". **The builder no longer loads, shows or deletes
+  from a list at all**: the table, `PoSummary`, its delete and the `GET /api/purchase-orders` call (and the reloads after a save and a cancel) are gone from
+  `page.tsx`. Its way in: the toolbar button "📄 ใบสั่งซื้อที่บันทึกไว้" (`goToSaved`, `router.push("/purchase-order/saved")`, before "+ สร้างใบใหม่", the
+  secondary white style; there for a viewed PO too) and the admin panel's card "ใบสั่งซื้อที่บันทึกไว้" right after the "ใบสั่งซื้อ (Purchase Order)" card
+  (`app/adminpanel/DashboardActions.tsx`; the builder's card now says "พิมพ์หรือดาวน์โหลด PDF" — there is no Excel). `proxy.ts`, `robots.ts` and
+  `GlobalAdminBell` already cover the sub-path by prefix, so nothing there changed.
+  - *The page* follows the quotation's saved page (login guard, `AdminHomeButton` and "+ สร้างใบสั่งซื้อใหม่" → `/purchase-order`, loading / error with ลองใหม่ /
+    empty / no-match states, `SearchBox` "ค้นหาเลขที่ หรือ ชื่อผู้จำหน่าย...", the date range with its shortcuts and its guard against a backwards range), and adds the
+    **status filter** — a `SearchableDropdown` (`id="po-saved-status"`, `searchable={false}`): ทั้งหมด / ใช้งานอยู่ / ยกเลิกแล้ว / ออกใบใหม่แทนแล้ว, each with its count.
+    The list is `GET /api/purchase-orders` with `cache: "no-store"`, shown in the order the server gives (newest SAVED first, at most 2000); an answer that is not a
+    list is a failed load, never an empty one. The table: checkbox, เลขที่ (a real link), ผู้จำหน่าย, วันที่, ยอดรวม, สถานะ chip (colours as the old table's), and a bin
+    (`aria-label` "ลบใบสั่งซื้อ <docNo>"); a click on the row opens `/purchase-order?id=<id>` (view-only there); "พบ N ใบ" says how many are on screen. There is NO purge
+    notice: a PO is never deleted by itself.
+  - *Delete.* One: a `ConfirmDialog` (ลบถาวร) — "ต้องการลบใบสั่งซื้อ "<docNo>" ออกจากระบบถาวรใช่หรือไม่? การกระทำนี้ไม่สามารถย้อนกลับได้" — then `DELETE /api/purchase-orders/<id>`,
+    which works for a PO of ANY status; a refusal keeps the row and toasts the server's reason ("ไม่พบใบสั่งซื้อ" for a 404). Many: เลือกทั้งหมด (rows ON SCREEN only,
+    at most `BULK_DELETE_MAX_ITEMS` = 100, the remainder announced), ลบที่เลือก (N) with a question that names the count, WHAT is going (the statuses —
+    "ใช้งานอยู่ 2 ใบ · ยกเลิกแล้ว 1 ใบ" — so a PO still in use is noticed) and the date range, then the single DELETEs one at a time (there is no bulk endpoint), a
+    `role="alert"` report of each refused PO with its reason (they stay in the table, still ticked), and a toast. A ticked row the search, the range or the status
+    has hidden is never deleted (`visiblePoSelection`); the bar says how many are hidden.
+  - *The rules* are [`poSavedFilter.ts`](./app/purchase-order/poSavedFilter.ts) (pure, `lib/poSavedFilter.test.ts`), in the shape of `lib/savedDocFilter.ts`, which it
+    reuses (`savedOnBangkokDate`, `selectAllPlan` — the PO rows are mapped into its row shape —, `BULK_DELETE_MAX_ITEMS`; the page uses `isImpossibleRange`):
+    - `poStatusOf(row)` → "active" | "cancelled" | "superseded"; **cancelled wins over superseded** (as the old table drew it). `PO_STATUS_LABEL` is the chip's and the
+      filter's wording; `poStatusOptions(counts)` the filter's rows, "ใช้งานอยู่ (12)".
+    - `filterSavedPos(rows, { search, from, to, status })` keeps the row order: search over the number and the supplier (any case, trimmed); **the range is read on the
+      PO's OWN date** (`docDate`, the one printed on the paper — what a supplier was sent), both ends inclusive, a blank or invalid end = no end; a PO with no readable
+      `docDate` is filed under the **Bangkok day of `createdAt`** (`poRowDate`, so the column shows that day too instead of a dash), and one with neither is in
+      while no range is set and out once one is (the quotation list's rule); the status is "all" or exactly one.
+    - `statusCounts(rows)` — the page counts the rows the search and the range leave (**not** the status choice), so each number is what choosing it would show.
+    - `toSavedPos(json)` makes the server's answer safe (null = not a list; an entry with no id or that is no object is dropped; a total that is not a number is 0);
+      `poThaiDate` is the short Thai date in the Buddhist year ("17 ธ.ค. 2569"); `summarisePoStatuses` is the bulk question's status line; `poSelectAllPlan` and
+      `visiblePoSelection` are what เลือกทั้งหมด and ลบที่เลือก reach.
+- Tests: `pages/purchaseOrderSaved.test.tsx` (P.4: the saved page — the list and its states, the search, the status filter and its counts, the range on `docDate` with the
+  `createdAt` fallback, opening a row, single delete, bulk delete: only rows on screen, one refusal named, the cap), `lib/poSavedFilter.test.ts` (P.4: its rules, odd JSON),
+  `components/DashboardActionsPurchaseOrder.test.tsx` (P.4: the two admin-panel cards), `pages/purchaseOrder.test.tsx` (the page — paper, profile, both buttons and their order, e-mail incl. what picking a supplier does to it,
+  approver; its saves fill the PO first with `completePo`; P.4: the toolbar button leads to /purchase-order/saved, and the old list under the paper and the call that fed it
+  are gone — the old list's own tests moved to the saved page's), `pages/purchaseOrderJump.test.tsx` (P.2: the ids, the clicks on the paper, the bar and the red marks,
   the two gates, วันที่อนุมัติ, no default terms, the default approver), `pages/purchaseOrderSupplierSync.test.tsx` (P.3: the note, the checkbox and its tick,
   the save's order — supplier first, then the PO with its id —, a failed supplier request, a 409 then a second save, a viewed PO, a replacement,
   the gates still first), `lib/poSupplierSync.test.ts` (P.3: `supplierPlan` — the matching, the changes and the patch, odd JSON), `pages/purchaseOrderPaper.test.tsx` (the paper, incl. `jumps` and the approver's date), `lib/poPaper.test.ts`

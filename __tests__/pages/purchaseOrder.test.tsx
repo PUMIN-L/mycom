@@ -13,6 +13,9 @@
  *
  * Step P.2 (purchaseOrderJump.test.tsx) made a save, a print and a PDF ASK first when something is missing, and HOLD BACK when the supplier's name or
  * the items are missing. So the tests here that save a PO fill it completely first (`completePo`) — they test what they always tested, not that.
+ *
+ * Step P.4: the list of saved POs left this page for /purchase-order/saved (pages/purchaseOrderSaved.test.tsx). Here: the toolbar button that leads
+ * there, and that the old list under the paper — and the call that fed it — are gone.
  */
 import { render, screen, fireEvent, waitFor, act, within } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -77,7 +80,6 @@ interface RouteOptions {
   createResponses?: Array<{ status: number; body: unknown }>;
   cancelResponses?: Array<{ status: number; body: unknown }>;
   supersedeResponses?: Array<{ status: number; body: unknown }>;
-  recentList?: unknown[];
   /** GET /api/salespeople: the list, or "fail" (an error answer), or "throw" (no connection). */
   salespeople?: unknown[] | "fail" | "throw";
   /** GET /api/settings/company-profile: the profile, or "fail" / "throw". */
@@ -92,7 +94,6 @@ function stubFetch({
   createResponses = [{ status: 200, body: { id: "created" } }],
   cancelResponses = [{ status: 200, body: { success: true } }],
   supersedeResponses = [{ status: 200, body: { id: "new-po" } }],
-  recentList = [],
   salespeople = SALESPEOPLE,
   companyProfile = PROFILE_FROM_SETTINGS,
   defaultApprover = { salespersonId: null },
@@ -149,9 +150,8 @@ function stubFetch({
       const next = createResponses.shift() ?? { status: 200, body: { id: "created" } };
       return { ok: next.status < 300, status: next.status, json: async () => next.body } as unknown as Response;
     }
-    if (url === "/api/purchase-orders") {
-      return { ok: true, status: 200, json: async () => recentList } as unknown as Response;
-    }
+    // GET /api/purchase-orders (the list of saved POs) is not asked for on this page any more (step P.4) — it falls through to this empty answer, and a test
+    // looks at the calls to be sure it is not made.
     return { ok: true, status: 200, json: async () => [] } as unknown as Response;
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -306,27 +306,49 @@ describe("/purchase-order — a fresh visit", () => {
     expect(saved.data.totalsVersion).toBe(2);
   });
 
-  it("filters the recent-PO list by docNo or supplier name", async () => {
-    // Deliberately dated numbers far from "today" — a freshly-minted docNo
-    // for today's date must never collide with these fixture values, or the
-    // sheet preview's own docNo text (which also renders the string
-    // verbatim) would make this ambiguous.
-    stubFetch({
-      recentList: [
-        { id: "po1", docNo: "PO010124-05", supplier: "บริษัท ก จำกัด", total: 100, cancelledAt: null, supersededById: null },
-        { id: "po2", docNo: "PO010124-06", supplier: "บริษัท ข จำกัด", total: 200, cancelledAt: null, supersededById: null },
-      ],
-    });
+  // The list of saved POs (search, status, dates, delete) moved to /purchase-order/saved in step P.4 — its tests are pages/purchaseOrderSaved.test.tsx.
+  it("has no list of saved POs under the paper any more — and never asks the server for one", async () => {
+    const { fetchMock } = stubFetch();
     render(<PurchaseOrderPage />);
-    await screen.findByText("PO010124-05");
-    expect(screen.getByText("PO010124-06")).toBeInTheDocument();
+    await freshPo();
+    await settle();
+    expect(screen.queryByText("📋 ใบสั่งซื้อล่าสุด")).not.toBeInTheDocument();
+    expect(screen.queryByPlaceholderText("🔍 ค้นหาเลขที่/ผู้ขาย...")).not.toBeInTheDocument();
+    expect(screen.queryByText("ยังไม่มีใบสั่งซื้อที่บันทึกไว้")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^ลบใบสั่งซื้อ/ })).not.toBeInTheDocument();
+    // GET /api/purchase-orders is the saved page's call now: the builder asks only for the number ledger (`/docnos`) and the like.
+    const listCalls = fetchMock.mock.calls.filter(([url, init]) => String(url) === "/api/purchase-orders" && !(init as RequestInit | undefined)?.method);
+    expect(listCalls).toEqual([]);
+  });
 
-    fireEvent.change(screen.getByPlaceholderText("🔍 ค้นหาเลขที่/ผู้ขาย..."), {
-      target: { value: "บริษัท ข" },
-    });
+  it("saving does not reload that list either — it is not on this page", async () => {
+    const { fetchMock, createCalls } = stubFetch();
+    render(<PurchaseOrderPage />);
+    await freshPo();
+    completePo();
+    fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
+    await waitFor(() => expect(createCalls).toHaveLength(1));
+    await settle();
+    const listCalls = fetchMock.mock.calls.filter(([url, init]) => String(url) === "/api/purchase-orders" && !(init as RequestInit | undefined)?.method);
+    expect(listCalls).toEqual([]);
+  });
 
-    expect(screen.queryByText("PO010124-05")).not.toBeInTheDocument();
-    expect(screen.getByText("PO010124-06")).toBeInTheDocument();
+  it("📄 ใบสั่งซื้อที่บันทึกไว้ in the toolbar leads to /purchase-order/saved — before + สร้างใบใหม่, in the secondary style", async () => {
+    stubFetch();
+    render(<PurchaseOrderPage />);
+    await freshPo();
+    const saved = screen.getByRole("button", { name: "📄 ใบสั่งซื้อที่บันทึกไว้" });
+    const create = screen.getByRole("button", { name: "+ สร้างใบใหม่" });
+    // The order of the toolbar: the list first, then a new PO.
+    expect(saved.compareDocumentPosition(create) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(saved.className).toContain("bg-white");
+    expect(saved.className).toContain("border-gray-200");
+    expect(saved.className).not.toContain("bg-orange-500");
+
+    expect(pushMock).not.toHaveBeenCalled();
+    fireEvent.click(saved);
+    expect(pushMock).toHaveBeenCalledTimes(1);
+    expect(pushMock).toHaveBeenCalledWith("/purchase-order/saved");
   });
 
   it("picking a supplier from the dropdown fills the address and tax id", async () => {
@@ -679,6 +701,14 @@ describe("/purchase-order?id=... — viewing an issued PO", () => {
     expect(screen.queryByRole("button", { name: "บันทึก" })).not.toBeInTheDocument();
     expect(screen.getByTestId("po-buyer-name").textContent).toBe("บริษัท ก จำกัด");
     expect(screen.getByTestId("po-paper-items").textContent).toContain("น็อต");
+  });
+
+  it("📄 ใบสั่งซื้อที่บันทึกไว้ is in the toolbar of a PO that is only looked at, too — the way to the rest of them", async () => {
+    stubFetch({ poById: { po1: REC } });
+    render(<PurchaseOrderPage />);
+    await waitFor(() => expect(poDocNo()).toBe("PO150926-22"));
+    fireEvent.click(screen.getByRole("button", { name: "📄 ใบสั่งซื้อที่บันทึกไว้" }));
+    expect(pushMock).toHaveBeenCalledWith("/purchase-order/saved");
   });
 
   it("cancels the PO and shows the cancelled banner — and the paper carries the ยกเลิก stamp", async () => {

@@ -115,8 +115,16 @@ export default function DashboardActions() {
     {
       href: "/purchase-order",
       title: "ใบสั่งซื้อ (Purchase Order)",
-      description: "ออกใบสั่งซื้อให้ซัพพลายเออร์ พร้อมดาวน์โหลด PDF/Excel",
+      description: "ออกใบสั่งซื้อให้ซัพพลายเออร์ พิมพ์หรือดาวน์โหลด PDF",
       icon: "📝",
+      color: "bg-orange-50 text-orange-600 border-orange-200 hover:border-orange-400 hover:shadow-orange-100",
+    },
+    {
+      // The list of saved POs has a page of its own (step P.4), as the quotation's has — right after the builder's card, in its colour.
+      href: "/purchase-order/saved",
+      title: "ใบสั่งซื้อที่บันทึกไว้",
+      description: "ค้นหา เปิดดู และลบใบสั่งซื้อที่บันทึกไว้",
+      icon: "📋",
       color: "bg-orange-50 text-orange-600 border-orange-200 hover:border-orange-400 hover:shadow-orange-100",
     },
     {
