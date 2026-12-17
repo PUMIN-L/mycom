@@ -21,6 +21,7 @@ import { measureBillingPaper } from "@/app/accounting/billing-notes/measureBilli
 import { BILLING_LINE, BILLING_PAPER_CSS, SHEET_HANDWRITING_CSS } from "@/app/accounting/billing-notes/billingPaperStyle";
 import { PAPER_PRINT_CSS } from "@/app/accounting/paperPrint";
 import { billingPaperFigures, type PaperInvoiceIn } from "@/app/lib/accounting/billingPaperTotals";
+import { RULED_FILL_SAFETY_PX, RULED_LINE_PX, billingBodyLimits } from "@/app/lib/accounting/billingPages";
 import { cloudinaryResized } from "@/app/lib/cloudinaryUrl";
 
 // jsdom has no layout: without a measure the paper is one sheet per copy.
@@ -699,5 +700,207 @@ describe("BILLING_PAPER_CSS — untouched by the job sheet", () => {
   it("the two stylesheets share no line: nothing of the new constant is also in the old one", () => {
     const old = new Set(BILLING_PAPER_CSS.split("\n"));
     for (const line of SHEET_HANDWRITING_CSS.split("\n").filter((l) => l.trim() !== "")) expect(old.has(line), line).toBe(false);
+  });
+});
+
+// ── 5. closingWithLastRow — the closing part never stands alone on a sheet with no row ───────────────────────────────
+
+describe("SheetPaper — `closingWithLastRow` (the job sheet's signatures must belong to a listed machine)", () => {
+  /** A machine table of `n` rows (the งานที่ทำ cell empty, as the job sheet's). */
+  const machines = (n: number): SheetPaperTable => ({
+    className: "bn-docs bn-job",
+    columns: [
+      { label: "#", width: 10, headAlign: "center", cellAlign: "center" },
+      { label: "เครื่อง", width: 50, headAlign: "left", cellAlign: "left" },
+      { label: "งานที่ทำ", width: 40, headAlign: "left", cellAlign: "left" },
+    ],
+    rows: Array.from({ length: n }, (_, i) => ({ key: `m${i}`, cells: [String(i + 1), `เครื่อง ${i + 1}`, ""], ruleAfter: true })),
+  });
+  const jobProps = (n: number, over: Partial<SheetPaperProps> = {}): SheetPaperProps =>
+    props({
+      table: machines(n),
+      totals: false,
+      single: true,
+      copyWords: null,
+      ruledNote: { label: LABEL, lines: 3 },
+      signatures: [{ party: "ในนาม คุณสมใจ", role: "ผู้รับบริการ" }],
+      ...over,
+    });
+  /** What the real measurer would report for `n` rows of 100 px: a sheet holds seven (24 + 7 × 100 ≤ 731.3), the closing room is 577.1 px. */
+  const measureRows = (n: number) => measure.mockReturnValue({ bodyTop: 319.4, tableHead: 24, units: Array<number>(n).fill(100), totals: 0, note: 200 });
+  const sheetsOf = (container: HTMLElement) => [...container.querySelectorAll<HTMLElement>('[data-testid="job-copy-original"] [data-testid="job-sheet"]')];
+  const rowsOn = (sheet: HTMLElement) => sheet.querySelectorAll("tr.bn-docrow").length;
+  const hasClosing = (sheet: HTMLElement) => sheet.querySelector('[data-testid="job-signatures"]') !== null;
+
+  it("14 rows without it: the closing part is alone on a third sheet that has no row (as today)", () => {
+    measureRows(14);
+    const sheets = sheetsOf(render(<SheetPaper {...jobProps(14)} />).container);
+    expect(sheets.map(rowsOn)).toEqual([7, 7, 0]);
+    expect(sheets.map(hasClosing)).toEqual([false, false, true]);
+    expect(sheets[2].querySelectorAll(".bn-rule-line")).toHaveLength(3);
+    // `closingWithLastRow={false}` is the same as leaving it out.
+    cleanup();
+    measureRows(14);
+    expect(sheetsOf(render(<SheetPaper {...jobProps(14, { closingWithLastRow: false })} />).container).map(rowsOn)).toEqual([7, 7, 0]);
+  });
+
+  it("14 rows with it: the last row goes down with the ruled area and the signatures — no sheet without a row", () => {
+    measureRows(14);
+    const sheets = sheetsOf(render(<SheetPaper {...jobProps(14, { closingWithLastRow: true })} />).container);
+    expect(sheets.map(rowsOn)).toEqual([7, 6, 1]);
+    expect(sheets.map(hasClosing)).toEqual([false, false, true]);
+    // The last sheet carries machine 14, the table head, the handwriting area and the one signature block.
+    expect(sheets[2].querySelector("tr.bn-docrow")!.textContent).toContain("เครื่อง 14");
+    expect(sheets[2].querySelector("thead")).not.toBeNull();
+    expect(sheets[2].querySelectorAll(".bn-rule-line")).toHaveLength(3);
+    expect(sheets[1].querySelectorAll(".bn-rule-line")).toHaveLength(0);
+    // Every machine is printed once, in order.
+    const printed = sheets.flatMap((s) => [...s.querySelectorAll("tr.bn-docrow")].map((tr) => tr.children[0].textContent));
+    expect(printed).toEqual(Array.from({ length: 14 }, (_, i) => String(i + 1)));
+  });
+
+  it("it changes nothing when the closing part already fits (a short list), and nothing for a single machine", () => {
+    for (const n of [1, 2, 3]) {
+      cleanup();
+      measureRows(n);
+      const without = sheetsOf(render(<SheetPaper {...jobProps(n)} />).container).map((s) => [rowsOn(s), hasClosing(s)]);
+      cleanup();
+      measureRows(n);
+      const withIt = sheetsOf(render(<SheetPaper {...jobProps(n, { closingWithLastRow: true })} />).container).map((s) => [rowsOn(s), hasClosing(s)]);
+      expect(withIt, `${n} rows`).toEqual(without);
+      expect(withIt).toEqual([[n, true]]);
+    }
+  });
+
+  it("the paginator is given the flag only when the prop is set: a paper without it is dealt as always (14 rows → 7 + 7 + a closing-only sheet), switching it on and off deals again", () => {
+    measureRows(14);
+    const { container, rerender } = render(<SheetPaper {...jobProps(14)} />);
+    expect(sheetsOf(container).map(rowsOn)).toEqual([7, 7, 0]);
+    rerender(<SheetPaper {...jobProps(14, { closingWithLastRow: true })} />);
+    expect(sheetsOf(container).map(rowsOn)).toEqual([7, 6, 1]);
+    rerender(<SheetPaper {...jobProps(14)} />);
+    expect(sheetsOf(container).map(rowsOn)).toEqual([7, 7, 0]);
+  });
+
+  it("a paper with the items' table (every accounting paper) is untouched by it being absent — and the markup of the one sheet is the same with or without the prop when nothing needs moving", () => {
+    measure.mockReturnValue(null);
+    const plain = html(props());
+    const flagged = html(props({ closingWithLastRow: true }));
+    expect(flagged).toBe(plain);
+  });
+});
+
+// ── 6. ruledNote.fillTo — the handwriting area grows into the room left above the signatures ──────────────────────────
+
+describe("SheetPaper — `ruledNote.fillTo`: on the CLOSING sheet the ruled lines take back the room the rest of the sheet does not use", () => {
+  const BODY_TOP = 319.4;
+  const CLOSING_LIMIT = billingBodyLimits(BODY_TOP).closingLimit;
+  const machines = (n: number): SheetPaperTable => ({
+    className: "bn-docs bn-job",
+    columns: [
+      { label: "#", width: 10, headAlign: "center", cellAlign: "center" },
+      { label: "เครื่อง", width: 50, headAlign: "left", cellAlign: "left" },
+      { label: "งานที่ทำ", width: 40, headAlign: "left", cellAlign: "left" },
+    ],
+    rows: Array.from({ length: n }, (_, i) => ({ key: `m${i}`, cells: [String(i + 1), `เครื่อง ${i + 1}`, ""], ruleAfter: true })),
+  });
+  const jobProps = (n: number, ruledNote: { label: string; lines: number; fillTo?: number }, over: Partial<SheetPaperProps> = {}): SheetPaperProps =>
+    props({ table: machines(n), totals: false, single: true, copyWords: null, ruledNote, signatures: [{ party: "ในนาม คุณสมใจ", role: "ผู้รับบริการ" }], ...over });
+  /** ONE sheet: a head of 24 px and one row of 100 px, with a note (the ruled area at its base lines) that leaves room for EXACTLY `extra` more ruled lines and a hair. */
+  const measureRoom = (extra: number) =>
+    measure.mockReturnValue({ bodyTop: BODY_TOP, tableHead: 24, units: [100], totals: 0, note: CLOSING_LIMIT - 24 - 100 - RULED_FILL_SAFETY_PX - extra * RULED_LINE_PX - 1 });
+  const linesIn = (scope: ParentNode) => scope.querySelectorAll(".bn-rule-line").length;
+  const originalSheets = (container: HTMLElement) => [...container.querySelectorAll<HTMLElement>('[data-testid="job-copy-original"] [data-testid="job-sheet"]')];
+
+  it("room for k more lines: the closing sheet draws base + k of them", () => {
+    for (const k of [0, 1, 4, 9]) {
+      cleanup();
+      measureRoom(k);
+      const { container } = render(<SheetPaper {...jobProps(1, { label: LABEL, lines: 3, fillTo: 30 })} />);
+      expect(linesIn(root("original")), `${k} more`).toBe(3 + k);
+      expect(originalSheets(container)).toHaveLength(1);
+    }
+  });
+
+  it("is capped at fillTo, however much room there is — and never below the base (a fillTo under it, or no room)", () => {
+    measureRoom(9);
+    render(<SheetPaper {...jobProps(1, { label: LABEL, lines: 3, fillTo: 6 })} />);
+    expect(linesIn(root("original"))).toBe(6);
+    cleanup();
+    measureRoom(9);
+    render(<SheetPaper {...jobProps(1, { label: LABEL, lines: 5, fillTo: 2 })} />);
+    expect(linesIn(root("original"))).toBe(5);
+    cleanup();
+    measureRoom(0);
+    render(<SheetPaper {...jobProps(1, { label: LABEL, lines: 5, fillTo: 12 })} />);
+    expect(linesIn(root("original"))).toBe(5);
+  });
+
+  it("the same clamp (1 to 30) holds for both numbers: a base of 0 is one line, and the room still limits a huge fillTo", () => {
+    measureRoom(2);
+    render(<SheetPaper {...jobProps(1, { label: LABEL, lines: 0, fillTo: 99 })} />);
+    expect(linesIn(root("original"))).toBe(1 + 2);
+    cleanup();
+    measureRoom(9);
+    render(<SheetPaper {...jobProps(1, { label: LABEL, lines: 3, fillTo: 99 })} />);
+    expect(linesIn(root("original"))).toBe(3 + 9);
+  });
+
+  it("no fillTo: the base lines, however much room there is — exactly as before", () => {
+    measureRoom(9);
+    render(<SheetPaper {...jobProps(1, { label: LABEL, lines: 3 })} />);
+    expect(linesIn(root("original"))).toBe(3);
+  });
+
+  it("the MEASURING copy always draws the base lines, so the measure never depends on the fill", () => {
+    measureRoom(9);
+    render(<SheetPaper {...jobProps(1, { label: LABEL, lines: 3, fillTo: 12 })} />);
+    expect(linesIn(root("original"))).toBe(12);
+    expect(linesIn(measurer())).toBe(3);
+    expect(measurer().querySelector("[data-bn-note].bn-note-ruled")).not.toBeNull();
+  });
+
+  it("not measured yet (the one sheet that grows to hold everything): the base lines", () => {
+    measure.mockReturnValue(null);
+    render(<SheetPaper {...jobProps(1, { label: LABEL, lines: 3, fillTo: 12 })} />);
+    expect(linesIn(root("original"))).toBe(3);
+  });
+
+  it("a measure that does not match the rows on the page (data just changed) is not believed: the base lines", () => {
+    measure.mockReturnValue({ bodyTop: BODY_TOP, tableHead: 24, units: [100, 100, 100], totals: 0, note: 100 });
+    render(<SheetPaper {...jobProps(1, { label: LABEL, lines: 3, fillTo: 12 })} />);
+    expect(linesIn(root("original"))).toBe(3);
+  });
+
+  it("only the closing sheet has a ruled area: a sheet before it draws none, and a closing sheet with no row (the note alone) takes the room too", () => {
+    // 14 rows of 100 px (seven to a sheet) and a note of 200 px: without `closingWithLastRow` the closing part is alone on a third sheet,
+    // with 577.1 − 200 − 2 = 375.1 px above its signatures — eleven more ruled lines.
+    measure.mockReturnValue({ bodyTop: BODY_TOP, tableHead: 24, units: Array<number>(14).fill(100), totals: 0, note: 200 });
+    const { container } = render(<SheetPaper {...jobProps(14, { label: LABEL, lines: 3, fillTo: 12 })} />);
+    const sheets = originalSheets(container);
+    expect(sheets.map((s) => linesIn(s))).toEqual([0, 0, 12]);
+    cleanup();
+    measure.mockReturnValue({ bodyTop: BODY_TOP, tableHead: 24, units: Array<number>(14).fill(100), totals: 0, note: 200 });
+    expect(originalSheets(render(<SheetPaper {...jobProps(14, { label: LABEL, lines: 3, fillTo: 7 })} />).container).map((s) => linesIn(s))).toEqual([0, 0, 7]);
+  });
+
+  it("with the last row going down with the closing part, the fill counts that row's room: the sheet takes its ACTUAL rows into account", () => {
+    // 14 rows, `closingWithLastRow`: the last sheet holds one row (100 px) + the head (24) + the note (200): 577.1 − 324 − 2 = 251.1 px → seven more lines.
+    measure.mockReturnValue({ bodyTop: BODY_TOP, tableHead: 24, units: Array<number>(14).fill(100), totals: 0, note: 200 });
+    const { container } = render(<SheetPaper {...jobProps(14, { label: LABEL, lines: 3, fillTo: 30 }, { closingWithLastRow: true })} />);
+    expect(originalSheets(container).map((s) => linesIn(s))).toEqual([0, 0, 3 + 7]);
+  });
+
+  it("a closing sheet that begins with the rest of a split row keeps the base lines (its height is not the sum of its rows)", () => {
+    // The items' table: one row of 3000 px in 30 lines of 100 px is dealt over sheets, then a row of 100 px. Its last sheet is the closing one and
+    // begins with the end of the split row (fromLine) — there is room for one more ruled line there, which is NOT drawn.
+    const tall = { 0: { lines: Array.from({ length: 30 }, (_, i) => `บรรทัด ${i + 1}`), pitch: 100, pad: 0 } };
+    measure.mockReturnValue({ bodyTop: BODY_TOP, tableHead: 24, units: [3000, 100], totals: 0, note: 200, tall });
+    const items = { ...props({ totals: false, single: true, copyWords: null, ruledNote: { label: LABEL, lines: 3, fillTo: 12 } }) };
+    const { container } = render(<SheetPaper {...items} />);
+    const sheets = originalSheets(container);
+    expect(sheets.length).toBeGreaterThan(2);
+    expect(sheets.map((s) => linesIn(s)).slice(0, -1).every((n) => n === 0)).toBe(true);
+    expect(linesIn(sheets[sheets.length - 1])).toBe(3);
   });
 });

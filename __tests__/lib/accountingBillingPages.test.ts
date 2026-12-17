@@ -20,6 +20,10 @@ import {
   glueUnits,
   MIN_SPLIT_LINES,
   paginateBillingPaper,
+  RULED_FILL_SAFETY_PX,
+  RULED_LINE_PX,
+  closingRuledLines,
+  ruledLinesToFill,
   type PaperPage,
 } from "@/app/lib/accounting/billingPages";
 import { RECEIPT_PAY } from "@/app/accounting/billing-notes/billingPaperStyle";
@@ -695,5 +699,270 @@ describe("paginateBillingPaper — keepWithPrevious: a block of rows is not cut 
     const copy = JSON.stringify(input);
     expect(paginateBillingPaper(input)).toEqual(paginateBillingPaper(input));
     expect(JSON.stringify(input)).toBe(copy);
+  });
+});
+
+// ── closingTakesLastUnit — the job sheet's signatures must belong to a listed machine ─────────────────────────────────────
+
+describe("paginateBillingPaper — closingTakesLastUnit: the closing unit never stands alone on a sheet with no row", () => {
+  // The job sheet has no totals box (0 px) and a tall ruled note; its rows are tall (100 px here, 17 mm is ≈ 64 px + padding).
+  // A sheet holds 24 + 7 × 100 = 724 ≤ 731.3 — seven rows; the closing room is 577.1.
+  const job = { ...LIMITS, tableHead: 24, totals: 0, note: 200 };
+  const flag = { closingTakesLastUnit: true };
+  const lastOf = (pages: PaperPage[]) => pages[pages.length - 1];
+
+  it("flag absent or false: the pages are exactly what they are today — the closing unit alone on a sheet with no row", () => {
+    const units = rows(14, 100);
+    const today = paginateBillingPaper({ ...job, units });
+    expect(today).toEqual([
+      { from: 0, to: 7, tableHead: true, totals: false, closing: false },
+      { from: 7, to: 14, tableHead: true, totals: true, closing: false },
+      closingOnly(14),
+    ]);
+    expect(paginateBillingPaper({ ...job, units, closingTakesLastUnit: false })).toEqual(today);
+    expect(paginateBillingPaper({ ...job, units, closingTakesLastUnit: undefined })).toEqual(today);
+  });
+
+  it("flag on: the LAST row moves down with the closing unit, the totals flag moves with it, and the sheet before keeps the rest", () => {
+    // 14 machines: the 14th row goes to a sheet of its own with the head, the note and the signatures — 24 + 100 + 0 + 200 = 324 ≤ 577.1.
+    expect(paginateBillingPaper({ ...job, units: rows(14, 100), ...flag })).toEqual([
+      { from: 0, to: 7, tableHead: true, totals: false, closing: false },
+      { from: 7, to: 13, tableHead: true, totals: false, closing: false },
+      { from: 13, to: 14, tableHead: true, totals: true, closing: true },
+    ]);
+  });
+
+  it("flag on, with a totals box (the accounting shape): the totals go with the moved row — never left on the sheet before", () => {
+    // sample12: 12 rows, the totals fit on page 1 but the note does not — the 12th row takes the totals and the closing unit to a new sheet.
+    expect(paginateBillingPaper({ ...base, units: rows(12), ...flag })).toEqual([
+      { from: 0, to: 11, tableHead: true, totals: false, closing: false },
+      { from: 11, to: 12, tableHead: true, totals: true, closing: true },
+    ]);
+  });
+
+  it("every row is still on exactly one sheet, in order — nothing lost, nothing printed twice", () => {
+    for (const n of [8, 13, 14, 15, 20, 21, 40]) {
+      const pages = paginateBillingPaper({ ...job, units: rows(n, 100), ...flag });
+      let next = 0;
+      for (const p of pages) {
+        expect(p.from, `${n}: from`).toBe(next);
+        next = p.to;
+      }
+      expect(next, `${n}: all rows dealt`).toBe(n);
+      // The last sheet holds the closing unit AND a row — never a sheet with no row.
+      expect(lastOf(pages).closing).toBe(true);
+      expect(lastOf(pages).to - lastOf(pages).from, `${n}: last sheet has a row`).toBeGreaterThanOrEqual(1);
+      expect(pages.filter((p) => p.closing)).toHaveLength(1);
+    }
+  });
+
+  it("only ONE row on the sheet: falls back to today's closing-only sheet", () => {
+    // A big note that does not fit under one row: today it gets a sheet of its own; with the flag there is no second row to move.
+    const units = rows(1, 100);
+    const input = { ...base, note: 600, units };
+    const today = paginateBillingPaper(input);
+    expect(today).toEqual([{ from: 0, to: 1, tableHead: true, totals: true, closing: false }, closingOnly(1)]);
+    expect(paginateBillingPaper({ ...input, ...flag })).toEqual(today);
+    // A later sheet with a single row falls back as well (the first sheet is left as it is).
+    const input2 = { ...job, note: 560, units: rows(8, 100) };
+    const today2 = paginateBillingPaper(input2);
+    expect(today2).toEqual([
+      { from: 0, to: 7, tableHead: true, totals: false, closing: false },
+      { from: 7, to: 8, tableHead: true, totals: true, closing: false },
+      closingOnly(8),
+    ]);
+    expect(paginateBillingPaper({ ...input2, ...flag })).toEqual(today2);
+  });
+
+  it("the sheet that holds the totals alone (no row on it) is not touched: falls back", () => {
+    // sample16 with a note too long for the closing room: the totals sheet has no row to give.
+    const input = { ...base, note: 400, units: rows(16) };
+    const today = paginateBillingPaper(input);
+    expect(today).toEqual([
+      { from: 0, to: 16, tableHead: true, totals: false, closing: false },
+      { from: 16, to: 16, tableHead: true, totals: true, closing: false },
+      closingOnly(16),
+    ]);
+    expect(paginateBillingPaper({ ...input, ...flag })).toEqual(today);
+  });
+
+  it("the moved row and the note do not fit a sheet of their own: falls back", () => {
+    // 24 + 41.67 + 207 + 400 = 672.7 > 577.1.
+    const input = { ...base, note: 400, units: rows(12) };
+    const today = paginateBillingPaper(input);
+    expect(today).toEqual([{ from: 0, to: 12, tableHead: true, totals: true, closing: false }, closingOnly(12)]);
+    expect(paginateBillingPaper({ ...input, ...flag })).toEqual(today);
+  });
+
+  it("fits when it ends EXACTLY at the closing room (≤, not <)", () => {
+    const exact = LIMITS.closingLimit - (24 + ROW + 207);
+    // 12 rows: the sheet is full (totals fit, the note does not) — the closing unit has to go either way.
+    expect(paginateBillingPaper({ ...base, note: exact, units: rows(12), ...flag })).toEqual([
+      { from: 0, to: 11, tableHead: true, totals: false, closing: false },
+      { from: 11, to: 12, tableHead: true, totals: true, closing: true },
+    ]);
+    // A hair more and the row cannot take the note with it: today's closing-only sheet.
+    expect(paginateBillingPaper({ ...base, note: exact + 0.01, units: rows(12), ...flag })).toEqual(paginateBillingPaper({ ...base, note: exact + 0.01, units: rows(12) }));
+  });
+
+  it("rows glued to the one before (keepWithPrevious) move as a WHOLE run", () => {
+    // 7 rows on the sheet; rows 4, 5 and 6 are one block (a document and its detail lines): all three go down — 24 + 300 + 0 + 200 = 524 ≤ 577.1.
+    const units = rows(7, 100);
+    expect(paginateBillingPaper({ ...job, units, keepWithPrevious: [false, false, false, false, false, true, true], ...flag })).toEqual([
+      { from: 0, to: 4, tableHead: true, totals: false, closing: false },
+      { from: 4, to: 7, tableHead: true, totals: true, closing: true },
+    ]);
+    // A last row that is NOT glued moves alone, whatever glues the rows above it.
+    expect(paginateBillingPaper({ ...job, units, keepWithPrevious: [false, false, false, false, true, true, false], ...flag })).toEqual([
+      { from: 0, to: 6, tableHead: true, totals: false, closing: false },
+      { from: 6, to: 7, tableHead: true, totals: true, closing: true },
+    ]);
+  });
+
+  it("a glued run that does not fit a sheet with the note is NOT cut: falls back (rather than separate a document from its lines)", () => {
+    // The run 4..6 is 300 px; 24 + 300 + 0 + 300 = 624 > 577.1.
+    const input = { ...job, note: 300, units: rows(7, 100), keepWithPrevious: [false, false, false, false, false, true, true] };
+    const today = paginateBillingPaper(input);
+    expect(today).toEqual([{ from: 0, to: 7, tableHead: true, totals: true, closing: false }, closingOnly(7)]);
+    expect(paginateBillingPaper({ ...input, ...flag })).toEqual(today);
+  });
+
+  it("a run that is the WHOLE sheet leaves nothing behind: falls back", () => {
+    const input = { ...job, note: 200, units: rows(7, 100), keepWithPrevious: [false, true, true, true, true, true, true] };
+    const today = paginateBillingPaper(input);
+    expect(today).toEqual([{ from: 0, to: 7, tableHead: true, totals: true, closing: false }, closingOnly(7)]);
+    expect(paginateBillingPaper({ ...input, ...flag })).toEqual(today);
+  });
+
+  it("the closing unit already fits: no change at all", () => {
+    for (const n of [0, 1, 3, 6]) {
+      const input = { ...base, units: rows(n) };
+      expect(paginateBillingPaper({ ...input, ...flag }), `${n} rows`).toEqual(paginateBillingPaper(input));
+    }
+    expect(paginateBillingPaper({ ...base, units: rows(1), ...flag })).toEqual([{ from: 0, to: 1, tableHead: true, totals: true, closing: true }]);
+    // …and a paper whose closing unit goes with the last rows because it fits (the job sheet, 5 machines: 24 + 500 + 50 = 574 ≤ 577.1).
+    const five = { ...job, units: rows(5, 100) };
+    expect(paginateBillingPaper({ ...five, note: 50, ...flag })).toEqual(paginateBillingPaper({ ...five, note: 50 }));
+    expect(paginateBillingPaper({ ...five, note: 50, ...flag })).toEqual([{ from: 0, to: 5, tableHead: true, totals: true, closing: true }]);
+  });
+
+  it("a split row (taller than a sheet): the piece that is the sheet's first unit is never moved — falls back", () => {
+    // One unit of 2000 px in 20 lines of 100 px: it is dealt over sheets; the last sheet holds a piece (fromLine) and nothing else.
+    const units = [2000];
+    const tall = { 0: { lines: 20, pitch: 100, pad: 0 } };
+    const input = { ...job, note: 560, units, tall };
+    const today = paginateBillingPaper(input);
+    expect(paginateBillingPaper({ ...input, ...flag })).toEqual(today);
+    expect(today.some((p) => p.fromLine !== undefined)).toBe(true);
+  });
+
+  it("a split row on an earlier sheet does not stop the last rows of the last sheet from moving", () => {
+    // A 1500 px row (15 lines) is dealt first, then six whole rows follow on the sheet that holds its last piece.
+    const units = [1500, ...rows(6, 100)];
+    const tall = { 0: { lines: 15, pitch: 100, pad: 0 } };
+    const input = { ...job, note: 200, units, tall };
+    const today = paginateBillingPaper(input);
+    const moved = paginateBillingPaper({ ...input, ...flag });
+    // Today the closing unit is alone at the end; with the flag the last row goes with it and no row is dropped or doubled.
+    expect(lastOf(today)).toEqual(closingOnly(7));
+    expect(lastOf(moved)).toEqual({ from: 6, to: 7, tableHead: true, totals: true, closing: true });
+    expect(moved.slice(0, -1)).toEqual(today.slice(0, -2).concat([{ ...today[today.length - 2], to: 6, totals: false }]));
+  });
+
+  it("is pure: the input is left alone, and the same input gives the same pages", () => {
+    const input = { ...job, units: rows(14, 100), keepWithPrevious: rows(14, 100).map(() => false), closingTakesLastUnit: true };
+    const copy = JSON.stringify(input);
+    expect(paginateBillingPaper(input)).toEqual(paginateBillingPaper(input));
+    expect(JSON.stringify(input)).toBe(copy);
+  });
+});
+
+// ── ruledLinesToFill — the job sheet's handwriting area grows into the room left above the signatures ─────────────────────
+
+describe("ruledLinesToFill — how many ruled lines the closing sheet draws", () => {
+  // The room is what the closing sheet has above its signatures that its own parts do not use: closingLimit − (head + rows + totals + note).
+  const room = (extra: number, spare = 1) => RULED_FILL_SAFETY_PX + extra * RULED_LINE_PX + spare;
+
+  it("a ruled line is 8.5 mm in px at 96 dpi, and a couple of px are kept back so rounding never clips the last line", () => {
+    expect(RULED_LINE_PX).toBeCloseTo((8.5 * 96) / 25.4, 10);
+    expect(RULED_LINE_PX).toBeCloseTo(32.126, 3);
+    expect(RULED_FILL_SAFETY_PX).toBeGreaterThanOrEqual(1);
+    expect(RULED_FILL_SAFETY_PX).toBeLessThanOrEqual(4);
+  });
+
+  it("room for k more whole lines: base + k", () => {
+    for (const k of [0, 1, 2, 5, 9]) expect(ruledLinesToFill(3, 30, room(k)), `${k} more`).toBe(3 + k);
+  });
+
+  it("a part of a line is not a line: only whole lines are added", () => {
+    expect(ruledLinesToFill(3, 12, room(2, RULED_LINE_PX - 0.5))).toBe(5);
+    expect(ruledLinesToFill(3, 12, room(2, 0))).toBe(5);
+  });
+
+  it("fits when the room is EXACTLY the lines and the safety (≤, not <); a hair less is a line less", () => {
+    expect(ruledLinesToFill(3, 12, RULED_FILL_SAFETY_PX + 4 * RULED_LINE_PX)).toBe(7);
+    expect(ruledLinesToFill(3, 12, RULED_FILL_SAFETY_PX + 4 * RULED_LINE_PX - 0.01)).toBe(6);
+  });
+
+  it("is capped at fillTo, however much room there is", () => {
+    expect(ruledLinesToFill(3, 12, room(30))).toBe(12);
+    expect(ruledLinesToFill(3, 12, room(9))).toBe(12);
+    expect(ruledLinesToFill(3, 12, room(8))).toBe(11);
+    expect(ruledLinesToFill(3, 5, room(9))).toBe(5);
+  });
+
+  it("is never below the base: no room, less than the safety, a negative room or a fillTo under the base all give the base", () => {
+    expect(ruledLinesToFill(3, 12, 0)).toBe(3);
+    expect(ruledLinesToFill(3, 12, RULED_FILL_SAFETY_PX - 0.5)).toBe(3);
+    expect(ruledLinesToFill(3, 12, -500)).toBe(3);
+    expect(ruledLinesToFill(8, 5, room(9))).toBe(8);
+    expect(ruledLinesToFill(8, 8, room(9))).toBe(8);
+  });
+
+  it("a room that is no number is no room: the base", () => {
+    expect(ruledLinesToFill(3, 12, Number.NaN)).toBe(3);
+    expect(ruledLinesToFill(3, 12, Number.POSITIVE_INFINITY)).toBe(3);
+    expect(ruledLinesToFill(3, 12, Number.NEGATIVE_INFINITY)).toBe(3);
+  });
+});
+
+describe("closingRuledLines — the room a closing sheet leaves, from its own parts", () => {
+  const CLOSING = LIMITS.closingLimit;
+  const sheet = (over: Partial<PaperPage> = {}): PaperPage => ({ from: 0, to: 1, tableHead: true, totals: true, closing: true, ...over });
+  const args = (over: Partial<Parameters<typeof closingRuledLines>[0]> = {}) => ({
+    base: 3,
+    fillTo: 12,
+    closingLimit: CLOSING,
+    page: sheet(),
+    tableHead: 24,
+    units: [100],
+    totals: 0,
+    note: 200,
+    ...over,
+  });
+
+  it("counts the page's own parts: the head, ITS rows only, the totals when they are on it, and the note", () => {
+    // 24 + 100 + 200 = 324 → 577.1 − 324 − 2 = 251.1 px → 7 more lines.
+    expect(closingRuledLines(args())).toBe(10);
+    // The same rows on another sheet do not count: the page holds units [1, 2) only.
+    expect(closingRuledLines(args({ units: [900, 100, 900], page: sheet({ from: 1, to: 2 }) }))).toBe(10);
+    // No head on a closing-only sheet (no table at all): 577.1 − 200 − 2 → 11 more (3 + 11 = 14), capped at fillTo.
+    expect(closingRuledLines(args({ page: sheet({ from: 1, to: 1, tableHead: false, totals: false }), units: [100] }))).toBe(12);
+    // The totals count only when they are on this sheet.
+    expect(closingRuledLines(args({ totals: 207 }))).toBe(3 + Math.floor((CLOSING - (24 + 100 + 207 + 200) - RULED_FILL_SAFETY_PX) / RULED_LINE_PX));
+    expect(closingRuledLines(args({ totals: 207, page: sheet({ totals: false }) }))).toBe(10);
+  });
+
+  it("a sheet that is not the closing one, or one that begins with the rest of a split row, keeps the base", () => {
+    expect(closingRuledLines(args({ page: sheet({ closing: false }) }))).toBe(3);
+    expect(closingRuledLines(args({ page: sheet({ fromLine: 14 }) }))).toBe(3);
+  });
+
+  it("a part that is no usable number counts as nothing (as the paginator counts it)", () => {
+    expect(closingRuledLines(args({ units: [Number.NaN], note: Number.NaN, tableHead: Number.NaN }))).toBe(12);
+  });
+
+  it("is the base when the parts already fill the closing room", () => {
+    expect(closingRuledLines(args({ note: CLOSING }))).toBe(3);
   });
 });

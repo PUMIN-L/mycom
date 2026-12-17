@@ -8,7 +8,7 @@ import { formatSlashDate } from "../lib/dateFormat";
 import { branchLabel, formatTaxIdPlain } from "../lib/thaiTaxId";
 import { formatSatang, satangToBaht } from "../lib/accounting/money";
 import type { BillingPaperFigures, PaperGroup, PaperRow } from "../lib/accounting/billingPaperTotals";
-import { BILLING_SHEET, billingBodyLimits, paginateBillingPaper, type PaperPage } from "../lib/accounting/billingPages";
+import { BILLING_SHEET, billingBodyLimits, closingRuledLines, paginateBillingPaper, type PaperPage } from "../lib/accounting/billingPages";
 import { breakAtDistrict } from "../lib/accounting/billingAddress";
 import type { SellerProfile } from "../lib/accounting/types";
 import SellerLogo from "./SellerLogo";
@@ -93,6 +93,15 @@ export interface SheetPaperRuledNote {
   label: string;
   /** How many ruled lines, 8.5 mm each: a whole number from 1 to 30 (anything else is rounded, then clamped). */
   lines: number;
+  /**
+   * On the closing sheet, grow the lines into the room left above the signatures, up to this many (a whole number from 1 to 30, held there like
+   * `lines`). The job sheet's §13 rule: "the note area takes back what the machine table does not use". `lines` stays the MINIMUM — what the
+   * paginator reserves and what the MEASURING copy always draws, so the measure never depends on the fill (or measuring and filling would chase
+   * each other); on a real closing sheet with a usable measure the area draws `lines` plus every whole ruled line that still fits above the
+   * signatures (`closingRuledLines` in billingPages.ts), never past `fillTo` and never fewer than `lines`. Not measured yet, a sheet that begins
+   * with the rest of a split row, or no `fillTo` (every other paper): exactly `lines`.
+   */
+  fillTo?: number;
 }
 
 /**
@@ -221,6 +230,15 @@ export interface SheetPaperProps {
   ruledNote?: SheetPaperRuledNote;
   /** Something pinned above the signatures on the closing sheet only (not on the measuring copy). */
   closingBlock?: SheetPaperClosingBlock;
+  /**
+   * true: the closing sheet always has a row of the table on it — the job sheet's (its signatures are the customer's acknowledgement of the
+   * machines listed above them, so a last sheet with a heading, the ruled area and the signature but NO machine would be a signature that belongs to
+   * no listed machine). When the note and the signatures do not fit under the last rows, the LAST row (with the rows glued to it) moves down
+   * to the closing sheet instead of the closing part getting a sheet of its own — see `closingTakesLastUnit` in billingPages.ts for when it
+   * cannot (one row on the sheet, no room) and the closing part stays alone. Part of what is paginated, so a change deals the sheets again.
+   * Absent or false (every other paper): the sheets are dealt exactly as they were, and the paginator is given nothing new.
+   */
+  closingWithLastRow?: boolean;
   /**
    * Two blocks — [the customer's (left), ours (right)], "ในนาม …" over the role / วันที่ lines — or three in ONE row (the quotation's:
    * ผู้สั่งซื้อสินค้า, ผู้เสนอราคา, ผู้อนุมัติ), each a sign box and — unless its `dateBox` is false — a date box, with the optional
@@ -604,6 +622,7 @@ export default function SheetPaper({
   note,
   ruledNote,
   closingBlock,
+  closingWithLastRow = false,
   signatures,
   voided,
   draft = false,
@@ -689,9 +708,11 @@ export default function SheetPaper({
                 ? { keepWithPrevious: Array.from(pictureKey, (c) => c === "p") }
                 : {}),
             ...(usable.tall && !hasTable ? { tall: tallCounts(usable.tall) } : {}),
+            // The job sheet: the closing part never stands alone on a sheet with no row (the last row goes down with it). Only when asked for.
+            ...(closingWithLastRow ? { closingTakesLastUnit: true } : {}),
           })
         : [{ from: 0, to: unitCount, tableHead: true, totals: true, closing: true }],
-    [usable, unitCount, closingTop, hasTable, detailRows, hasPictures, pictureKey],
+    [usable, unitCount, closingTop, hasTable, detailRows, hasPictures, pictureKey, closingWithLastRow],
   );
 
   // When the data changes. The key is the CONTENT, so a parent that renders again with new objects but
@@ -788,8 +809,36 @@ export default function SheetPaper({
 
   // The room a closing sheet has above its pinned signatures: a note taller than that is clipped there.
   const closingRoom = usable ? billingBodyLimits(usable.bodyTop, closingTop).closingLimit : undefined;
+  // The job sheet's handwriting area on a REAL closing sheet: its base lines plus the whole lines the room above the signatures still holds, up to `fillTo`.
+  // From the measure the paginator dealt the sheets by (the base — the measuring copy always draws the base, so measuring and filling never chase each other);
+  // undefined (the base lines as they are) when the paper has no `fillTo`, is not measured yet, or the sheet is not a closing one.
+  const ruledLinesOn = (page: PaperPage): number | undefined => {
+    if (!ruledNote || ruledNote.fillTo === undefined || !usable || closingRoom === undefined) return undefined;
+    const base = ruledLineCount(ruledNote.lines);
+    return closingRuledLines({
+      base,
+      fillTo: Math.max(base, ruledLineCount(ruledNote.fillTo)),
+      closingLimit: closingRoom,
+      page,
+      tableHead: usable.tableHead,
+      units: usable.units,
+      totals: usable.totals,
+      note: usable.note,
+    });
+  };
   const sheet = (kind: "original" | "duplicate", page: PaperPage, i: number) => (
-    <Sheet key={i} ctx={ctx} kind={kind} page={page} index={i} count={pages.length} flow={!usable} closingRoom={closingRoom} tall={table ? undefined : usable?.tall} />
+    <Sheet
+      key={i}
+      ctx={ctx}
+      kind={kind}
+      page={page}
+      index={i}
+      count={pages.length}
+      flow={!usable}
+      closingRoom={closingRoom}
+      tall={table ? undefined : usable?.tall}
+      ruledLines={ruledLinesOn(page)}
+    />
   );
 
   return (
@@ -834,6 +883,7 @@ function Sheet({
   flow = false,
   closingRoom,
   tall,
+  ruledLines,
   measuring = false,
 }: {
   ctx: PaperContext;
@@ -847,6 +897,8 @@ function Sheet({
   closingRoom?: number;
   /** The lines of the rows that are split over sheets (from the measure); the measuring copy has none and draws every row whole. */
   tall?: Record<number, TallRow>;
+  /** How many ruled lines the handwriting area draws on this real closing sheet (grown into the room above the signatures); undefined = the note's own `lines`. The measuring copy never has it. */
+  ruledLines?: number;
   /** The measuring copy: no test ids, no stamp, no signatures. */
   measuring?: boolean;
 }) {
@@ -922,7 +974,7 @@ function Sheet({
             <div className="bn-note bn-note-ruled" data-jump={jumpTo?.note} {...mark("data-bn-note")}>
               <p style={accentStyle}>{ruledNote.label}</p>
               <div className="bn-rule-lines">
-                {Array.from({ length: ruledLineCount(ruledNote.lines) }, (_, i) => (
+                {Array.from({ length: ruledLineCount(ruledLines ?? ruledNote.lines) }, (_, i) => (
                   <div key={i} className="bn-rule-line" />
                 ))}
               </div>

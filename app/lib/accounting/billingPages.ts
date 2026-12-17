@@ -23,7 +23,9 @@
  *  4. หมายเหตุ, the note and the signatures are ONE closing unit on the LAST
  *     sheet; the signatures are pinned at the sheet's foot. When the totals (and
  *     note) leave no room above them the closing unit gets a sheet of its own —
- *     the heading, the note, the signatures, no table head (sample12).
+ *     the heading, the note, the signatures, no table head (sample12). A paper
+ *     that asks for it (`closingTakesLastUnit`, the job sheet) never leaves the
+ *     closing unit alone like that: the last row goes down with it.
  *
  * Everything is in px at 96 dpi (1 pt = 4/3 px; the sample is A4 = 595.28 x
  * 841.89 pt). The sheet's constants live here so the stylesheet and the
@@ -103,6 +105,19 @@ export interface PaginatorInput {
    * by one, as always. Absent, or all `false`: the pages are exactly what they are without it.
    */
   keepWithPrevious?: readonly boolean[];
+  /**
+   * true: the closing unit never gets a sheet with NO row on it. When the note (+ the signatures) does not fit under the
+   * last rows of the sheet that holds them and that sheet has two rows or more, the sheet's LAST row — the whole run of rows
+   * glued to it (`keepWithPrevious`), when it is glued — moves down to a new closing sheet (head, the row, the totals when
+   * they were on this sheet, the note, the signatures) and the sheet before keeps the rest. The job sheet's signatures are
+   * the customer's acknowledgement of the machines listed above them: a closing sheet with no machine on it is a signature
+   * that belongs to no listed machine (the old sheet's rule: "a page break that leaves them alone on a blank second page
+   * produces a sheet whose signatures belong to no listed machine"). It is done only when the moved rows and the note fit
+   * the new sheet (and at least one row stays behind); a sheet with a single row, one that holds only a piece of a split
+   * row, or a move that does not fit, is today's closing-only sheet. Absent or false: the pages are exactly what they are
+   * without it.
+   */
+  closingTakesLastUnit?: boolean;
 }
 
 export interface TallUnit {
@@ -155,6 +170,17 @@ function usableTall(t: TallUnit | undefined): TallUnit | null {
 /** A unit is its sub-heading and its first row together; a row with no sub-heading is itself. */
 export function glueUnits(parts: readonly { subhead: number; row: number }[]): number[] {
   return parts.map((p) => px(p.subhead) + px(p.row));
+}
+
+/**
+ * Where the LAST block of a sheet's rows starts: the last row, and — when it is glued to the row before it (`keepWithPrevious`) —
+ * every row glued above it back to the block's first. Never reaches the sheet's own first row: that one stays (the block's
+ * start is then the sheet's `from`, and the caller sees that no row would be left behind).
+ */
+function blockStart(page: PaperPage, keep: readonly boolean[] | undefined): number {
+  let at = page.to - 1;
+  while (keep && at > page.from && keep[at]) at--;
+  return at;
 }
 
 export function paginateBillingPaper(input: PaginatorInput): PaperPage[] {
@@ -239,11 +265,70 @@ export function paginateBillingPaper(input: PaginatorInput): PaperPage[] {
 
   // 4: the closing unit — the note above the signatures — or a sheet of its own.
   if (used + note > closingLimit + EPS) {
-    pages.push(page);
-    page = { from: units.length, to: units.length, tableHead: false, totals: false, closing: true };
+    // The job sheet (`closingTakesLastUnit`): its signatures must belong to a listed machine, so instead of a closing sheet with no
+    // row on it, the sheet's last row (or the whole run of rows glued to it) goes down with the closing unit — if the sheet keeps at
+    // least one row, the piece is a whole row, and the moved rows + the note fit a sheet of their own. Anything else: closing-only.
+    const moveFrom = input.closingTakesLastUnit === true && page.to - page.from >= 2 && page.toLine === undefined ? blockStart(page, keep) : page.from;
+    let movedH = 0;
+    for (let k = moveFrom; k < page.to; k++) movedH += px(units[k]);
+    if (moveFrom > page.from && tableHead + movedH + totals + note <= closingLimit + EPS) {
+      // The totals were on this sheet (step 3): they move with the rows, so they still sit right under the table, above the note.
+      pages.push({ ...page, to: moveFrom, totals: false });
+      page = { from: moveFrom, to: page.to, tableHead: true, totals: true, closing: true };
+    } else {
+      pages.push(page);
+      page = { from: units.length, to: units.length, tableHead: false, totals: false, closing: true };
+    }
   } else {
     page.closing = true;
   }
   pages.push(page);
   return pages;
+}
+
+/** One ruled line of the job sheet's handwriting area (`.bn-rule-line`, 8.5 mm) in px at 96 dpi — the stylesheet's height, so the room is counted in the lines it holds. */
+export const RULED_LINE_PX = (8.5 * 96) / 25.4;
+/**
+ * What is kept back from the room above the signatures before it is filled with ruled lines: a couple of px, so rounding (the measured parts
+ * are fractions of a px, a line's rule is a whole px) never pushes the last line against the closing body's `max-height` / `overflow: hidden` and
+ * clips its rule.
+ */
+export const RULED_FILL_SAFETY_PX = 2;
+
+/**
+ * How many ruled lines the job sheet's handwriting area draws on its CLOSING sheet, given the room that sheet has left above its signatures
+ * (`roomPx` = the closing room less everything the sheet already holds, the area at its `base` lines included): the `base` plus every whole
+ * line that still fits, never more than `fillTo` and never fewer than `base` — a fillTo under the base, no room, a negative or a no-number room
+ * all give the base. (§13: "the note area takes back what the machine table does not use".) The caller has already held both numbers to
+ * whole lines from 1 to 30.
+ */
+export function ruledLinesToFill(base: number, fillTo: number, roomPx: number): number {
+  // EPS: float error must not decide whether a line that fits exactly fits (as in the paginator).
+  const extra = Math.floor((roomPx - RULED_FILL_SAFETY_PX) / RULED_LINE_PX + EPS);
+  if (!Number.isFinite(extra) || extra <= 0) return base;
+  return Math.min(Math.max(base, fillTo), base + extra);
+}
+
+/**
+ * The ruled lines of one sheet the paginator dealt, from the very parts it dealt it from: only the CLOSING sheet has a handwriting area, and
+ * it grows into the room it has left — the closing room less what the sheet holds (the head when it has one, its own rows `[from, to)`, the
+ * totals when they are on it, and the note — the area at its base lines, as the measure has it). A sheet that begins with the rest of a split
+ * row (`fromLine`) is not a sum of whole rows, so it keeps the base. The measure never sees the fill — the paginator keeps dealing from the
+ * base — so measuring and filling cannot chase each other.
+ */
+export function closingRuledLines(a: {
+  base: number;
+  fillTo: number;
+  closingLimit: number;
+  page: PaperPage;
+  tableHead: number;
+  units: readonly number[];
+  totals: number;
+  note: number;
+}): number {
+  const { page } = a;
+  if (!page.closing || page.fromLine !== undefined) return a.base;
+  let used = px(a.note) + (page.tableHead ? px(a.tableHead) : 0) + (page.totals ? px(a.totals) : 0);
+  for (let k = page.from; k < page.to; k++) used += px(a.units[k]);
+  return ruledLinesToFill(a.base, a.fillTo, a.closingLimit - used);
 }
