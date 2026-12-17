@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect, useMemo, useRef } from "react";
+import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import AdminHomeButton from "../components/AdminHomeButton";
 import { useRouter } from "next/navigation";
 import { useAuth } from "../context/AuthContext";
@@ -9,15 +9,19 @@ import SearchableDropdown from "../components/SearchableDropdown";
 import { poDocNoPrefix, nextPoDocNo } from "../lib/poNumber";
 import { DOCNO_START, pad2 } from "../lib/quotationNumber";
 import { toLocalDateString } from "../lib/dateFormat";
-import { CURRENT_TOTALS_VERSION } from "../lib/quotationTotals";
+import { CURRENT_TOTALS_VERSION, computeQuoteTotals } from "../lib/quotationTotals";
 import { formatTaxId } from "../lib/thaiTaxId";
 import type { Supplier } from "../lib/types";
+import { PROBLEM_BOX, PROBLEM_TEXT } from "../quotation/formStyles";
 import { paperToPdf } from "../quotation/paperPdf";
+import QuoteSummaryBar from "../quotation/QuoteSummaryBar";
 import { COMPANY } from "../quotation/quoteCompany";
 import type { SignaturePerson } from "../quotation/signatures";
 import { usePrintFileTitle } from "../accounting/usePrintFileTitle";
 import PurchaseOrderPaper, { type PurchaseOrderPaperHandle } from "./PurchaseOrderPaper";
-import { poApproverOptions, withPoApprover } from "./poApprover";
+import { poApproverOptions, withDefaultPoApprover, withPoApprover } from "./poApprover";
+import { poBlockers, poProblems, type PoProblem } from "./poChecks";
+import PoRequiredDialog from "./PoRequiredDialog";
 import type { PoItem, PoState } from "./poTypes";
 
 // ── ใบสั่งซื้อ (Purchase Order builder) ──────────────────────────────────────
@@ -36,6 +40,12 @@ import type { PoItem, PoState } from "./poTypes";
 // counting, keeps the row) and "ออกใบใหม่แทนใบนี้" (supersede — a brand-new
 // PO, brand-new number, linked back to the old one), so there is no
 // versioning/draft-autosave machinery here the way the quotation builder has.
+//
+// What the owner asked for in step P.2 (2026-12-17), modelled on the quotation builder: a click on a part of the paper jumps to its box in the form
+// (`jumpTo`, `onSheetClick`); a bar under the form lists what is missing (`poProblems`), each a jump, and the boxes that still lack something are
+// drawn red once the admin was sent to one; ONLY `poBlockers` — no supplier name, no items — hold a save, a print and a PDF back (a pop-up,
+// `PoRequiredDialog`), and anything else only ASKS first ("จะทำต่อเลย หรือกลับไปแก้") — the save button too. A NEW PO starts with the default approver
+// and with no default terms.
 
 // Our ADDRESS and PHONE as the paper prints them are the admin-editable ones
 // from the company profile in /settings (GET /api/settings/company-profile);
@@ -92,8 +102,10 @@ function emptyState(): PoState {
     discount: 0,
     discountType: "amount",
     vatEnabled: true,
-    paymentTerms: "ชำระเงิน 100% ก่อนส่งมอบสินค้า",
-    deliveryTerms: "30-45 วัน หลังยืนยันคำสั่งซื้อ",
+    // No default text any more (the owner, 2026-12-17): the terms are printed now, so a new PO starts with both blank — warned about when it is
+    // saved, never compulsory. A saved PO keeps its own (loadExisting spreads it over this).
+    paymentTerms: "",
+    deliveryTerms: "",
     note: "",
   };
 }
@@ -122,12 +134,15 @@ const thaiDate = (iso: string) => {
 // aren't clobbered by controlled-input reconciliation). Same component
 // quotation's builder uses.
 function NumberInput({
+  id,
   value,
   onChange,
   className,
   placeholder,
   ariaLabel,
 }: {
+  /** The box's id — the target of a jump (the missing-list, a click on the paper). */
+  id?: string;
   value: number;
   onChange: (value: number) => void;
   className?: string;
@@ -141,6 +156,7 @@ function NumberInput({
   }, [value]);
   return (
     <input
+      id={id}
       type="text"
       inputMode="decimal"
       aria-label={ariaLabel}
@@ -172,6 +188,72 @@ const inputCls =
   "w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-orange-500/20 outline-none transition-all disabled:bg-gray-50 disabled:text-gray-500";
 const labelCls = "block text-xs font-semibold text-gray-600 mb-1";
 
+/** What the admin pressed while EDITING: the save, the print dialog or the image PDF. Each asks first when something is missing (`requestAction`). */
+type PoAction = "save" | "print" | "pdf";
+/** What the question says it is about to do ("จะ…ต่อเลยก็ได้"). */
+const ACTION_WORD: Record<PoAction, string> = { save: "บันทึก", print: "พิมพ์", pdf: "ดาวน์โหลด" };
+/** The "go on" button of the question. */
+const ACTION_GO_ON: Record<PoAction, string> = { save: "บันทึกต่อ", print: "พิมพ์ต่อ", pdf: "ดาวน์โหลดต่อ" };
+
+/** How many problems the "ยังขาดข้อมูลบางอย่าง" dialog spells out — it has no scroll, and a PO of many bare lines would run off the screen. */
+const MAX_PROBLEMS_IN_DIALOG = 8;
+
+/** The dialog's text: what is lacking (the first few), then the choice — the quotation's `incompleteMessage`, for a purchase order. */
+function incompleteMessage(problems: PoProblem[], action: PoAction): string {
+  const lines = problems.slice(0, MAX_PROBLEMS_IN_DIALOG).map((p) => `• ${p.text}`);
+  const more = problems.length - lines.length;
+  if (more > 0) lines.push(`…และอีก ${more} อย่าง`);
+  return `ใบสั่งซื้อนี้ยังขาด ${problems.length} อย่าง\n${lines.join("\n")}\n\nจะ${ACTION_WORD[action]}ต่อเลยก็ได้ หรือกลับไปแก้ก่อน`;
+}
+
+/** What a line's box says under itself when it is marked red: the problem without "รายการที่ N:" — the card it is in already says which line. */
+const LINE_PROBLEM_SHORT: Record<string, string> = { name: "ยังไม่มีชื่อ", qty: "จำนวนเป็น 0", price: "ราคาเป็น 0" };
+/** The short red line for a problem, fitting the box it goes under. */
+function shortProblemText(p: PoProblem): string {
+  return p.target.startsWith("item:") ? (LINE_PROBLEM_SHORT[p.key.split(":")[0]] ?? p.text) : p.text;
+}
+
+/** The box a click on a part of the paper (or a target of the missing-list) leads to, and the section that holds it (it is scrolled to when the box is
+ *  not there). "document" and `item:<id>` are worked out in `jumpTo`. An unknown target leads nowhere. */
+const JUMP_TARGETS = new Map<string, { id: string; section: string }>([
+  ["docNo", { id: "po-doc-no", section: "po-section-document" }],
+  ["docDate", { id: "po-doc-date", section: "po-section-document" }],
+  ["deliveryDate", { id: "po-delivery-date", section: "po-section-document" }],
+  ["issuedBy", { id: "po-issued-by", section: "po-section-document" }],
+  ["supplier", { id: "po-supplier-company", section: "po-section-supplier" }],
+  ["supplierContact", { id: "po-supplier-contact", section: "po-section-supplier" }],
+  ["supplierPhone", { id: "po-supplier-phone", section: "po-section-supplier" }],
+  ["supplierEmail", { id: "po-supplier-email", section: "po-section-supplier" }],
+  ["items", { id: "po-add-item", section: "po-section-items" }],
+  ["totals", { id: "po-discount", section: "po-section-totals" }],
+  // The printed หมายเหตุ holds the payment terms, the delivery terms and the note: all three lead to the first box of the section.
+  ["terms", { id: "po-payment-terms", section: "po-section-terms" }],
+  ["note", { id: "po-payment-terms", section: "po-section-terms" }],
+  ["approver", { id: "po-approver", section: "po-section-approver" }],
+  ["approvedDate", { id: "po-approved-date", section: "po-section-approver" }],
+]);
+
+/** The BOX a problem is about, from its key (its target only names the section): the supplier's name and four details, the dates, the buyer, the terms,
+ *  the approver's date, the + เพิ่มรายการ button and an item's name / quantity / price. */
+function boxOfProblem(p: PoProblem, docNoFilled: boolean): string | undefined {
+  switch (p.key) {
+    case "supplier": return "po-supplier-company";
+    case "supplierContact": return "po-supplier-contact";
+    case "supplierPhone": return "po-supplier-phone";
+    case "supplierAddress": return "po-supplier-address";
+    case "supplierTaxId": return "po-supplier-tax-id";
+    case "deliveryDate": return "po-delivery-date";
+    case "issuedBy": return "po-issued-by";
+    case "document": return docNoFilled ? "po-doc-date" : "po-doc-no";
+    case "paymentTerms": return "po-payment-terms";
+    case "deliveryTerms": return "po-delivery-terms";
+    case "approvedDate": return "po-approved-date";
+    case "items": return "po-add-item";
+  }
+  const line = /^(name|qty|price):(.+)$/.exec(p.key);
+  return line ? `po-item-${line[2]}-${line[1]}` : undefined;
+}
+
 export default function PurchaseOrderPage() {
   const router = useRouter();
   const { isLoggedIn, isLoading } = useAuth();
@@ -195,6 +277,17 @@ export default function PurchaseOrderPage() {
   /** The paper's handle: `prepareForPrint` — the font in, the sheets measured and dealt — before a print or a PDF. */
   const paperRef = useRef<PurchaseOrderPaperHandle>(null);
 
+  // ── Jumps, red marks and the two gates (step P.2) ─────────────────────────
+  /** A jump asked for a box: the box's id, and the section that holds it (scrolled to when the box is not there). A FRESH object every time, so the
+   *  same jump twice in a row still runs the focus effect. */
+  const [focusRequest, setFocusRequest] = useState<{ id: string; section: string } | null>(null);
+  /** The id of the PO whose boxes are drawn red — set once the admin was sent to a problem (กลับไปแก้, or a problem of the bar's list). "" = none. */
+  const [marksFor, setMarksFor] = useState("");
+  /** The question "ยังขาดข้อมูลบางอย่าง" is open, for this action. */
+  const [askFor, setAskFor] = useState<PoAction | null>(null);
+  /** The pop-up of the two blockers (no supplier name, no items) is open. */
+  const [showRequired, setShowRequired] = useState(false);
+
   const [cancelling, setCancelling] = useState(false);
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -208,13 +301,31 @@ export default function PurchaseOrderPage() {
   const pendingSupplierRef = useRef<string | null>(null);
   const loadedSuppliersRef = useRef<Supplier[] | null>(null);
   const freshSeededRef = useRef(false);
+  // The default approver (step P.2): a NEW PO is given the one the quotation uses, once BOTH the salespeople and the default have arrived — whichever
+  // comes last, and a PO seeded after either has come (seedFresh) too. These are refs, not state: they are read from the callbacks of the fetches and
+  // from seedFresh, which the hydrate effect closes over at the FIRST render.
+  const salespeopleRef = useRef<SignaturePerson[]>([]);
+  const defaultApproverRef = useRef<string | null>(null);
+  /** The PO on screen is a FRESH one (seeded by seedFresh, not saved yet): the only kind that is ever given the default. A viewed PO, a replacement (it
+   *  keeps the old PO's approver) and a PO that has just been saved are not. */
+  const freshRef = useRef(false);
+  /** The admin has picked in the approver's picker (a person, or เซ็นมือ): from then on the default never comes back for this PO. Reset by seedFresh. */
+  const approverLockedRef = useRef(false);
+
+  /** Give the fresh PO on screen the default approver — if it is fresh, the admin has not chosen, and both answers are in. A no-op otherwise
+   *  (`withDefaultPoApprover` hands the same object back, so nothing re-renders). Called as each answer arrives and by seedFresh. */
+  const applyDefaultApprover = useCallback(() => {
+    if (!freshRef.current || approverLockedRef.current) return;
+    setPo((prev) => withDefaultPoApprover(prev, salespeopleRef.current, defaultApproverRef.current));
+  }, []);
 
   useEffect(() => {
     if (!isLoading && !isLoggedIn) router.replace("/login");
   }, [isLoggedIn, isLoading, router]);
 
-  // The company profile (our address and phone, for the paper) and the salespeople (the approver picker), once logged in. A failure of either is
-  // silent: the paper keeps the fixed address and phone, and the picker offers only "เซ็นมือ" (a blank line to sign on).
+  // The company profile (our address and phone, for the paper), the salespeople (the approver picker) and the default approver (the quotation's setting),
+  // once logged in. A failure of any is silent: the paper keeps the fixed address and phone, the picker offers only "เซ็นมือ" (a blank line to sign on), and
+  // a new PO has no approver.
   useEffect(() => {
     if (!isLoggedIn) return;
     let cancelled = false;
@@ -231,13 +342,37 @@ export default function PurchaseOrderPage() {
     fetch("/api/salespeople")
       .then((r) => (r.ok ? r.json() : null))
       .then((list) => {
-        if (!cancelled) setSalespeople(salespeopleOf(list));
+        if (cancelled) return;
+        const people = salespeopleOf(list);
+        salespeopleRef.current = people;
+        setSalespeople(people);
+        applyDefaultApprover();
+      })
+      .catch(() => {});
+    fetch("/api/salespeople/default-approver")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (cancelled) return;
+        const id = d && typeof d === "object" && !Array.isArray(d) ? (d as { salespersonId?: unknown }).salespersonId : null;
+        if (typeof id !== "string" || id === "") return;
+        defaultApproverRef.current = id;
+        applyDefaultApprover();
       })
       .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [isLoggedIn]);
+  }, [isLoggedIn, applyDefaultApprover]);
+
+  // The summary bar's list (or a click on the paper) sent the admin to a box: bring it into view and focus it. A section stands in when the box itself is
+  // not on the page. (jsdom has no scrollIntoView.)
+  useEffect(() => {
+    if (!focusRequest) return;
+    const el = document.getElementById(focusRequest.id) ?? document.getElementById(focusRequest.section);
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    if (typeof el.scrollIntoView === "function") el.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [focusRequest]);
 
   // ── The file name "Save as PDF" suggests ──────────────────────────────────
   // Chrome names that file after document.title. For the time of a print the title reads `PO-<number>` — the PDF download's name minus .pdf — and
@@ -333,6 +468,10 @@ export default function PurchaseOrderPage() {
     setLoadedMeta(null);
     setSupersedeOf(null);
     freshSeededRef.current = true;
+    // A new PO: the default approver, unless the admin chooses otherwise (a new choice lock for a new PO).
+    freshRef.current = true;
+    approverLockedRef.current = false;
+    applyDefaultApprover();
     applyPendingSupplier();
   }
 
@@ -346,6 +485,7 @@ export default function PurchaseOrderPage() {
         return;
       }
       const rec = await res.json();
+      freshRef.current = false; // a saved PO keeps the approver it was saved with
       setPo({ ...emptyState(), ...(rec.data || {}), id: rec.id, docNo: rec.docNo || "" });
       setLoadedMeta({ cancelledAt: rec.cancelledAt ?? null, supersededById: rec.supersededById ?? null });
       setViewMode(true);
@@ -418,10 +558,26 @@ export default function PurchaseOrderPage() {
     });
   }
 
+  /** วันที่อนุมัติ is OPTIONAL and a PO is one JSON blob: the key is written only when a date is typed, and REMOVED when the box is emptied — never an
+   *  empty string left behind (as `setSupplierEmail`). */
+  function setApprovedDate(value: string) {
+    setPo((prev) => {
+      if (value.trim() === "") {
+        if (!("approvedDate" in prev)) return prev;
+        const next = { ...prev };
+        delete next.approvedDate;
+        return next;
+      }
+      return prev.approvedDate === value ? prev : { ...prev, approvedDate: value };
+    });
+  }
+
   /** ผู้อนุมัติ was picked: "" is เซ็นมือ (no keys at all), anything else a person of the list. */
   function pickApprover(id: string) {
     const person = id === "" ? null : salespeople.find((p) => p.id === id);
     if (person === undefined) return; // the stored row of a person who has left the list: nothing to change to
+    // The admin's own choice — even เซ็นมือ: the default approver never comes back for this PO.
+    approverLockedRef.current = true;
     setPo((prev) => withPoApprover(prev, person));
   }
 
@@ -455,10 +611,12 @@ export default function PurchaseOrderPage() {
     );
   }
 
+  /** The save itself — it never ASKS about what is missing (that is `requestAction`, in front of every button). The two blockers hold it back all the
+   *  same: this is also the save-first gate of the print and the PDF, and a blocker there would otherwise reach the server. */
   async function handleSave(): Promise<boolean> {
     if (saving) return false;
-    if (po.items.length === 0) {
-      showToast("กรุณาเพิ่มรายการสินค้าอย่างน้อย 1 รายการ", "error");
+    if (poBlockers(po).length > 0) {
+      setShowRequired(true);
       return false;
     }
     setSaving(true);
@@ -485,6 +643,7 @@ export default function PurchaseOrderPage() {
       setViewMode(true);
       setLoadedMeta({ cancelledAt: null, supersededById: null });
       setSupersedeOf(null);
+      freshRef.current = false; // saved: only looked at from here on, so the default approver is never given to it
       router.replace(`/purchase-order?id=${encodeURIComponent(po.id)}`);
       fetchRecent();
       return true;
@@ -553,11 +712,89 @@ export default function PurchaseOrderPage() {
     const docNo = await mintDocNo(iso);
     // `totalsVersion` travels with `prev`: the replacement continues the PO
     // it replaces, in its arithmetic (quotationTotals.ts).
+    freshRef.current = false; // the replacement keeps the old PO's approver (or the lack of one)
     setPo((prev) => ({ ...prev, id: randomId(), docNo, docDate: iso }));
     setSupersedeOf(oldId);
     setViewMode(false);
     setLoadedMeta(null);
     showToast(`สร้างใบสั่งซื้อใหม่ ${docNo} แทนใบเดิม — แก้ไขแล้วกดบันทึก`, "success");
+  }
+
+  // ── Jumps: from a click on the paper, and from the missing-list ───────────
+
+  /**
+   * Take the admin to a box of the form: set a FRESH `focusRequest` (the focus effect focuses the box, or scrolls to its section when the box is not on
+   * the page, once this render has shown it). The one helper behind a click on the paper and the summary bar's list — the quotation's `jumpTo`.
+   * `target` is a `poProblems` target — supplier, items, document, terms, approver, `item:<id>` — or what only the paper asks for (`poPaperJump`):
+   * docNo, docDate, deliveryDate, issuedBy, supplierContact / Phone / Email, totals, note, approvedDate. `fieldId` names another box than the usual
+   * one. An unknown target does nothing.
+   */
+  function jumpTo(target: string, fieldId?: string) {
+    let id: string;
+    let section: string;
+    if (target.startsWith("item:")) {
+      const itemId = target.slice("item:".length);
+      id = fieldId ?? `po-item-${itemId}-name`;
+      // An item with no usable id (`#3`, from poChecks) has no card to go to: the items' section.
+      section = itemId.startsWith("#") ? "po-section-items" : `po-item-${itemId}`;
+    } else if (target === "document") {
+      // The number first, else the date.
+      id = fieldId ?? (po.docNo.trim() ? "po-doc-date" : "po-doc-no");
+      section = "po-section-document";
+    } else {
+      const place = JUMP_TARGETS.get(target);
+      if (!place) return;
+      id = fieldId ?? place.id;
+      section = place.section;
+    }
+    setFocusRequest({ id, section });
+  }
+
+  /** The admin picked a problem in the bar's list — or pressed กลับไปแก้ / ไปกรอก: take them to its box, and mark every box that lacks something. */
+  function jumpToProblem(p: PoProblem) {
+    jumpTo(p.target, boxOfProblem(p, po.docNo.trim() !== ""));
+    setMarksFor(po.id);
+  }
+
+  /** A click anywhere on the paper (edit mode): the nearest part marked `data-jump` says where to go. */
+  function onSheetClick(e: { target: EventTarget }) {
+    // Selecting text on the paper to copy it ends in a click as well.
+    if (window.getSelection()?.toString()) return;
+    const target = (e.target as Element).closest("[data-jump]")?.getAttribute("data-jump");
+    if (!target) return;
+    jumpTo(target);
+  }
+
+  // ── The gates in front of บันทึก, พิมพ์ and ดาวน์โหลด PDF ─────────────────
+
+  /** Do what was pressed — with no more questions: the save, the print dialog (it saves first) or the image PDF (it saves first). */
+  function runAction(action: PoAction) {
+    if (action === "save") void handleSave();
+    else if (action === "print") void handlePrint();
+    else void handleDownloadPdf();
+  }
+
+  /**
+   * Every press of บันทึก, 🖨️ พิมพ์ and ⬇️ ดาวน์โหลด PDF while EDITING (a new PO, or a replacement) comes here first:
+   *  - the supplier's name or the items missing (`poBlockers`) → the pop-up, and NOTHING is saved, printed or made;
+   *  - anything else missing → the question "ยังขาดข้อมูลบางอย่าง" (กลับไปแก้, or go on) — the save button asks too;
+   *  - nothing missing → straight on.
+   * A PO that is only looked at prints and downloads as before, never asked. Going on runs `runAction` directly, so the save inside the print and the
+   * PDF does not ask a second time.
+   */
+  function requestAction(action: PoAction) {
+    if (saving || generating || printing) return;
+    if (!isReadOnly) {
+      if (blockers.length > 0) {
+        setShowRequired(true);
+        return;
+      }
+      if (problems.length > 0) {
+        setAskFor(action);
+        return;
+      }
+    }
+    runAction(action);
   }
 
   // ── On paper: save first, then print or download ──────────────────────────
@@ -642,6 +879,44 @@ export default function PurchaseOrderPage() {
   // The ผู้อนุมัติ picker's rows: nobody (to sign by hand) first, then the salespeople, and the stored approver if the list no longer has them.
   const approverOptions = poApproverOptions(salespeople, po);
 
+  // What the PO still lacks — listed in the bar under the form and asked about before a save, a print and a PDF. Only the two blockers (no supplier
+  // name, no items) hold anything back.
+  const problems = poProblems(po);
+  const blockers = poBlockers(po);
+  // Nothing to say any more (the PO is only being looked at, or both are there): the pop-up is forgotten, so it cannot spring open by itself the next
+  // time one goes missing.
+  if (showRequired && (isReadOnly || blockers.length === 0)) setShowRequired(false);
+
+  // The red marks: once the admin has been sent to a problem (กลับไปแก้, ไปกรอก, or a problem picked in the bar's list) every box that still lacks something
+  // is drawn red with a short line under it. Read from the problems RIGHT NOW, never a copy — a box goes back to normal the moment its problem is gone, and a
+  // lack that appears meanwhile shows at once. Everything fixed — or another PO on screen — ends the marking, so a problem that comes back later is not red
+  // until the admin is sent to it again. key → the line.
+  const markText = new Map<string, string>();
+  if (marksFor !== "" && marksFor === po.id && !isReadOnly) {
+    for (const p of problems) markText.set(p.key, shortProblemText(p));
+  }
+  if (marksFor !== "" && (marksFor !== po.id || problems.length === 0)) setMarksFor("");
+  /** A marked box's red border, and the red line under it. */
+  const redBox = (key: string) => (markText.has(key) ? PROBLEM_BOX : "");
+  const redLine = (key: string) =>
+    markText.has(key) ? (
+      <p className={PROBLEM_TEXT} data-testid={`problem-${key}`}>
+        {markText.get(key)}
+      </p>
+    ) : null;
+  // The document's number and date share one problem: only the box that is blank is marked.
+  const docNoMarked = markText.has("document") && !(po.docNo || "").trim();
+  const docDateMarked = markText.has("document") && !(po.docDate || "").trim();
+
+  // The money for the bar, from the PO's own arithmetic (the paper's, poPaperParts).
+  const totals = computeQuoteTotals({
+    items: Array.isArray(po.items) ? po.items : [],
+    discount: po.discount,
+    discountType: po.discountType,
+    vatEnabled: po.vatEnabled,
+    totalsVersion: po.totalsVersion,
+  });
+
   if (isLoading || !isLoggedIn) {
     return (
       <div className="flex justify-center items-center h-screen bg-gray-50">
@@ -689,7 +964,7 @@ export default function PurchaseOrderPage() {
             </button>
             {!isReadOnly && (
               <button
-                onClick={handleSave}
+                onClick={() => requestAction("save")}
                 disabled={saving}
                 className="px-4 py-2 bg-gray-800 hover:bg-gray-900 text-white font-semibold rounded-xl text-sm shadow-sm disabled:opacity-50"
               >
@@ -702,7 +977,7 @@ export default function PurchaseOrderPage() {
                 printed without being a real record. Secondary (white, orange
                 border): the download stays the orange one. */}
             <button
-              onClick={handlePrint}
+              onClick={() => requestAction("print")}
               disabled={generating || printing || saving}
               title="บันทึกใบนี้ก่อน (ถ้ายังไม่ได้บันทึก) แล้วเปิดหน้าต่างพิมพ์ — เลือก «บันทึกเป็น PDF» ได้ ตัวหนังสือคมชัด คัดลอกได้"
               className="px-4 py-2 bg-white border border-orange-500 text-orange-600 hover:bg-orange-50 font-semibold rounded-xl text-sm shadow-sm disabled:opacity-50"
@@ -710,7 +985,7 @@ export default function PurchaseOrderPage() {
               {printing ? "กำลังเตรียมพิมพ์..." : "🖨️ พิมพ์"}
             </button>
             <button
-              onClick={handleDownloadPdf}
+              onClick={() => requestAction("pdf")}
               disabled={generating || printing || saving}
               className="px-4 py-2 bg-orange-500 hover:bg-orange-600 text-white font-semibold rounded-xl text-sm shadow-sm disabled:opacity-50"
             >
@@ -732,29 +1007,34 @@ export default function PurchaseOrderPage() {
         {/* ══ LEFT: form ══ */}
         {!isReadOnly && (
           <div className="space-y-5">
-            <section className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 space-y-4">
+            <section id="po-section-document" className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 space-y-4">
               <h2 className="font-bold text-gray-800">ข้อมูลเอกสาร</h2>
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className={labelCls}>เลขที่ใบสั่งซื้อ</label>
                   <input
+                    id="po-doc-no"
                     aria-label="เลขที่ใบสั่งซื้อ"
-                    className={inputCls}
+                    className={`${inputCls} ${docNoMarked ? PROBLEM_BOX : ""}`}
                     value={po.docNo}
                     onChange={(e) => set("docNo", e.target.value)}
                   />
+                  {docNoMarked && redLine("document")}
                 </div>
                 <div>
                   <label className={labelCls}>วันที่ออกเอกสาร</label>
-                  <input type="date" className={inputCls} value={po.docDate} onChange={(e) => set("docDate", e.target.value)} />
+                  <input id="po-doc-date" type="date" className={`${inputCls} ${docDateMarked ? PROBLEM_BOX : ""}`} value={po.docDate} onChange={(e) => set("docDate", e.target.value)} />
+                  {docDateMarked && redLine("document")}
                 </div>
                 <div>
                   <label className={labelCls}>วันที่ต้องการรับสินค้า</label>
-                  <input type="date" className={inputCls} value={po.deliveryDate} onChange={(e) => set("deliveryDate", e.target.value)} />
+                  <input id="po-delivery-date" type="date" className={`${inputCls} ${redBox("deliveryDate")}`} value={po.deliveryDate} onChange={(e) => set("deliveryDate", e.target.value)} />
+                  {redLine("deliveryDate")}
                 </div>
                 <div>
                   <label className={labelCls}>ผู้จัดทำ/ผู้สั่งซื้อ</label>
-                  <input className={inputCls} value={po.issuedBy} onChange={(e) => set("issuedBy", e.target.value)} placeholder="ชื่อผู้สั่งซื้อ" />
+                  <input id="po-issued-by" className={`${inputCls} ${redBox("issuedBy")}`} value={po.issuedBy} onChange={(e) => set("issuedBy", e.target.value)} placeholder="ชื่อผู้สั่งซื้อ" />
+                  {redLine("issuedBy")}
                 </div>
                 {/* Our tax id is ONE fixed number on every purchase order (COMPANY.taxId, as on the quotation): shown, never typed. The PO's own
                     `companyTaxId` key stays in the data (old POs have it, and what is saved and sent is unchanged) but the paper no longer reads it. */}
@@ -766,7 +1046,7 @@ export default function PurchaseOrderPage() {
               </div>
             </section>
 
-            <section className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 space-y-4">
+            <section id="po-section-supplier" className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 space-y-4">
               <h2 className="font-bold text-gray-800">ผู้ขาย / ซัพพลายเออร์</h2>
               <div>
                 <label className={labelCls}>เลือกจากรายชื่อซัพพลายเออร์ (ไม่บังคับ)</label>
@@ -780,25 +1060,30 @@ export default function PurchaseOrderPage() {
               <div>
                 <label className={labelCls}>ชื่อบริษัท</label>
                 <input
+                  id="po-supplier-company"
                   aria-label="ชื่อบริษัทซัพพลายเออร์"
-                  className={inputCls}
+                  className={`${inputCls} ${redBox("supplier")}`}
                   value={po.supplierCompany}
                   onChange={(e) => set("supplierCompany", e.target.value)}
                 />
+                {redLine("supplier")}
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className={labelCls}>ผู้ติดต่อ</label>
-                  <input className={inputCls} value={po.supplierContact} onChange={(e) => set("supplierContact", e.target.value)} />
+                  <input id="po-supplier-contact" className={`${inputCls} ${redBox("supplierContact")}`} value={po.supplierContact} onChange={(e) => set("supplierContact", e.target.value)} />
+                  {redLine("supplierContact")}
                 </div>
                 <div>
                   <label className={labelCls}>เบอร์โทร</label>
-                  <input className={inputCls} value={po.supplierPhone} onChange={(e) => set("supplierPhone", e.target.value)} />
+                  <input id="po-supplier-phone" className={`${inputCls} ${redBox("supplierPhone")}`} value={po.supplierPhone} onChange={(e) => set("supplierPhone", e.target.value)} />
+                  {redLine("supplierPhone")}
                 </div>
               </div>
               <div>
                 <label className={labelCls}>อีเมลผู้ติดต่อ (ไม่บังคับ)</label>
                 <input
+                  id="po-supplier-email"
                   type="text"
                   inputMode="email"
                   aria-label="อีเมลผู้ติดต่อ"
@@ -810,34 +1095,45 @@ export default function PurchaseOrderPage() {
               </div>
               <div>
                 <label className={labelCls}>ที่อยู่</label>
-                <textarea className={inputCls} rows={2} value={po.supplierAddress} onChange={(e) => set("supplierAddress", e.target.value)} />
+                <textarea id="po-supplier-address" className={`${inputCls} ${redBox("supplierAddress")}`} rows={2} value={po.supplierAddress} onChange={(e) => set("supplierAddress", e.target.value)} />
+                {redLine("supplierAddress")}
               </div>
               <div>
                 <label className={labelCls}>เลขประจำตัวผู้เสียภาษี</label>
-                <input className={inputCls} value={po.supplierTaxId} onChange={(e) => set("supplierTaxId", e.target.value)} placeholder="0-0000-00000-00-0" />
+                <input id="po-supplier-tax-id" className={`${inputCls} ${redBox("supplierTaxId")}`} value={po.supplierTaxId} onChange={(e) => set("supplierTaxId", e.target.value)} placeholder="0-0000-00000-00-0" />
+                {redLine("supplierTaxId")}
               </div>
             </section>
 
-            <section className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 space-y-3">
+            <section id="po-section-items" className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 space-y-3">
               <div className="flex items-center justify-between">
                 <h2 className="font-bold text-gray-800">รายการสินค้า</h2>
-                <button onClick={addItem} className="px-3 py-1.5 bg-orange-50 text-orange-700 font-semibold rounded-lg text-sm hover:bg-orange-100">
+                <button
+                  id="po-add-item"
+                  onClick={addItem}
+                  className={`px-3 py-1.5 bg-orange-50 text-orange-700 font-semibold rounded-lg text-sm hover:bg-orange-100 ${markText.has("items") ? `border ${PROBLEM_BOX}` : ""}`}
+                >
                   + เพิ่มรายการ
                 </button>
               </div>
+              {redLine("items")}
               <div className="space-y-3">
                 {po.items.map((it, idx) => (
-                  <div key={it.id} className="border border-gray-100 rounded-xl p-3 space-y-2">
+                  <div key={it.id} id={`po-item-${it.id}`} className="border border-gray-100 rounded-xl p-3 space-y-2">
                     <div className="flex items-start gap-2">
                       <span className="text-xs font-bold text-gray-400 mt-2 w-4">{idx + 1}</span>
                       <div className="flex-1 space-y-2">
-                        <input
-                          aria-label={`ชื่อรายการ ${idx + 1}`}
-                          className={inputCls}
-                          placeholder="ชื่อรายการ"
-                          value={it.name}
-                          onChange={(e) => updateItem(it.id, { name: e.target.value })}
-                        />
+                        <div>
+                          <input
+                            id={`po-item-${it.id}-name`}
+                            aria-label={`ชื่อรายการ ${idx + 1}`}
+                            className={`${inputCls} ${redBox(`name:${it.id}`)}`}
+                            placeholder="ชื่อรายการ"
+                            value={it.name}
+                            onChange={(e) => updateItem(it.id, { name: e.target.value })}
+                          />
+                          {redLine(`name:${it.id}`)}
+                        </div>
                         <textarea
                           className={inputCls}
                           placeholder="รายละเอียดเพิ่มเติม (ไม่บังคับ)"
@@ -849,11 +1145,13 @@ export default function PurchaseOrderPage() {
                           <div>
                             <label className={labelCls}>จำนวน</label>
                             <NumberInput
+                              id={`po-item-${it.id}-qty`}
                               ariaLabel={`จำนวน ${idx + 1}`}
-                              className={inputCls}
+                              className={`${inputCls} ${redBox(`qty:${it.id}`)}`}
                               value={it.qty}
                               onChange={(v) => updateItem(it.id, { qty: v })}
                             />
+                            {redLine(`qty:${it.id}`)}
                           </div>
                           <div>
                             <label className={labelCls}>หน่วย</label>
@@ -862,11 +1160,13 @@ export default function PurchaseOrderPage() {
                           <div>
                             <label className={labelCls}>ราคา/หน่วย</label>
                             <NumberInput
+                              id={`po-item-${it.id}-price`}
                               ariaLabel={`ราคาต่อหน่วย ${idx + 1}`}
-                              className={inputCls}
+                              className={`${inputCls} ${redBox(`price:${it.id}`)}`}
                               value={it.unitPrice}
                               onChange={(v) => updateItem(it.id, { unitPrice: v })}
                             />
+                            {redLine(`price:${it.id}`)}
                           </div>
                         </div>
                       </div>
@@ -888,12 +1188,12 @@ export default function PurchaseOrderPage() {
               </div>
             </section>
 
-            <section className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 space-y-4">
+            <section id="po-section-totals" className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 space-y-4">
               <h2 className="font-bold text-gray-800">ส่วนลด / ภาษี</h2>
               <div className="grid grid-cols-2 gap-3 items-end">
                 <div>
                   <label className={labelCls}>ส่วนลดท้ายใบ</label>
-                  <NumberInput className={inputCls} value={po.discount} onChange={(v) => set("discount", v)} />
+                  <NumberInput id="po-discount" className={inputCls} value={po.discount} onChange={(v) => set("discount", v)} />
                 </div>
                 <SearchableDropdown
                   searchable={false}
@@ -913,25 +1213,27 @@ export default function PurchaseOrderPage() {
               </label>
             </section>
 
-            <section className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 space-y-4">
+            <section id="po-section-terms" className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 space-y-4">
               <h2 className="font-bold text-gray-800">เงื่อนไข / หมายเหตุ</h2>
               <div>
                 <label className={labelCls}>เงื่อนไขการชำระเงิน</label>
-                <input className={inputCls} value={po.paymentTerms} onChange={(e) => set("paymentTerms", e.target.value)} />
+                <input id="po-payment-terms" className={`${inputCls} ${redBox("paymentTerms")}`} value={po.paymentTerms} onChange={(e) => set("paymentTerms", e.target.value)} />
+                {redLine("paymentTerms")}
               </div>
               <div>
                 <label className={labelCls}>เงื่อนไขการส่งมอบ</label>
-                <input className={inputCls} value={po.deliveryTerms} onChange={(e) => set("deliveryTerms", e.target.value)} />
+                <input id="po-delivery-terms" className={`${inputCls} ${redBox("deliveryTerms")}`} value={po.deliveryTerms} onChange={(e) => set("deliveryTerms", e.target.value)} />
+                {redLine("deliveryTerms")}
               </div>
               <div>
                 <label className={labelCls}>หมายเหตุเพิ่มเติม</label>
-                <textarea className={inputCls} rows={2} value={po.note} onChange={(e) => set("note", e.target.value)} />
+                <textarea id="po-note" className={inputCls} rows={2} value={po.note} onChange={(e) => set("note", e.target.value)} />
               </div>
             </section>
 
             {/* ผู้อนุมัติ — a section of its own: it is a signature on the paper, not a term of the order. The same picker as the quotation's
                 (SearchableDropdown, never a native <select>). A NEW PO starts with nobody: a blank line to sign by hand. */}
-            <section className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 space-y-3">
+            <section id="po-section-approver" className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 space-y-3">
               <h2 className="font-bold text-gray-800">ผู้อนุมัติ</h2>
               <div>
                 <label htmlFor="po-approver" className={labelCls}>เลือกจากรายชื่อพนักงานขาย</label>
@@ -947,7 +1249,34 @@ export default function PurchaseOrderPage() {
                   ลายเซ็นจะพิมพ์บนใบสั่งซื้อเหนือเส้นผู้อนุมัติ — เลือก &quot;ไม่ใส่ลายเซ็น&quot; เพื่อเซ็นด้วยมือ
                 </p>
               </div>
+              {/* วันที่อนุมัติ — printed on the date line beside the approver's signature. Optional: empty for a new PO, only warned about. */}
+              <div>
+                <label htmlFor="po-approved-date" className={labelCls}>วันที่อนุมัติ</label>
+                <input
+                  id="po-approved-date"
+                  type="date"
+                  aria-label="วันที่อนุมัติ"
+                  className={`${inputCls} ${redBox("approvedDate")}`}
+                  value={po.approvedDate ?? ""}
+                  onChange={(e) => setApprovedDate(e.target.value)}
+                />
+                {redLine("approvedDate")}
+                <p className="mt-1 text-xs text-gray-500">พิมพ์บนเส้นวันที่ข้างลายเซ็นผู้อนุมัติ</p>
+              </div>
             </section>
+
+            {/* The money as it stands, and what is still lacking — each a jump to its box. Part of the FORM, never of the paper (which is what the print and
+                the PDF are made from). */}
+            <QuoteSummaryBar
+              fmt={fmt}
+              subtotal={totals.subtotal}
+              discountTotal={totals.lineDiscountTotal + totals.discountValue}
+              vatEnabled={po.vatEnabled}
+              vat={totals.vat}
+              grandTotal={totals.grandTotal}
+              problems={problems}
+              onJump={jumpToProblem}
+            />
           </div>
         )}
 
@@ -956,7 +1285,11 @@ export default function PurchaseOrderPage() {
             round it here. It is the print root: พิมพ์ and Ctrl+P print it and nothing else, and ดาวน์โหลด PDF makes its image PDF. */}
         <div className={isReadOnly ? "w-full max-w-[210mm]" : "min-w-0 w-full"}>
           <div className="overflow-x-auto rounded-sm pb-2">
-            <PurchaseOrderPaper ref={paperRef} po={po} profile={profile} cancelled={isCancelled} />
+            {/* The click-to-jump and its hover hint are edit mode only: the paper carries the data-jump parts (`jumps`) and this wrapper reads them. A PO
+                that is only looked at has neither. */}
+            <div id="po-paper-live" className={isReadOnly ? "" : "po-preview-live"} onClick={isReadOnly ? undefined : onSheetClick}>
+              <PurchaseOrderPaper ref={paperRef} po={po} profile={profile} cancelled={isCancelled} jumps={!isReadOnly} />
+            </div>
           </div>
 
           {/* Recent POs — click to open in place */}
@@ -1055,6 +1388,38 @@ export default function PurchaseOrderPage() {
         </div>
       )}
 
+      {/* บันทึก / พิมพ์ / ดาวน์โหลด PDF with something lacking: ask before going on. */}
+      {askFor && (
+        <ConfirmDialog
+          title="ยังขาดข้อมูลบางอย่าง"
+          message={incompleteMessage(problems, askFor)}
+          confirmText={ACTION_GO_ON[askFor]}
+          cancelText="กลับไปแก้"
+          onConfirm={() => {
+            const goOn = askFor;
+            setAskFor(null);
+            runAction(goOn);
+          }}
+          onCancel={() => {
+            // กลับไปแก้: nothing saved, nothing printed — and straight to the first thing lacking.
+            setAskFor(null);
+            if (problems[0]) jumpToProblem(problems[0]);
+          }}
+        />
+      )}
+
+      {/* The supplier's name or the items are missing: nothing is done, and this says which and takes the admin to the first. No "go on anyway". */}
+      {showRequired && (
+        <PoRequiredDialog
+          problems={blockers}
+          onClose={() => setShowRequired(false)}
+          onGo={(first) => {
+            setShowRequired(false);
+            jumpToProblem(first);
+          }}
+        />
+      )}
+
       {showCancelConfirm && (
         <ConfirmDialog
           title="ยกเลิกใบสั่งซื้อ"
@@ -1078,6 +1443,17 @@ export default function PurchaseOrderPage() {
           loading={deletingId === pendingDeleteId}
         />
       )}
+
+      <style>{`
+        /* The parts of the paper that a click jumps from (edit mode). Only under the live wrapper: a viewed PO and the PDF's own pictures never carry the hint. */
+        .po-preview-live [data-jump] {
+          cursor: pointer;
+        }
+        .po-preview-live [data-jump]:hover {
+          outline: 2px dashed rgb(251 146 60 / 0.6);
+          outline-offset: 2px;
+        }
+      `}</style>
     </div>
   );
 }

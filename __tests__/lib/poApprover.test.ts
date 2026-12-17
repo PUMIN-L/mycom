@@ -5,7 +5,7 @@
  * changes, so "unsaved" always means the admin's own edit. A PO is one JSON blob: one saved before these keys existed has none of them.
  */
 import { describe, it, expect } from "vitest";
-import { poApproverOptions, withPoApprover } from "@/app/purchase-order/poApprover";
+import { poApproverOptions, withDefaultPoApprover, withPoApprover } from "@/app/purchase-order/poApprover";
 import type { PoState } from "@/app/purchase-order/poTypes";
 
 const SIG_A = "https://res.cloudinary.com/demo/image/upload/v1/samples/mycom/signatures/aaa111.png";
@@ -179,5 +179,63 @@ describe("poApproverOptions — the rows of the ผู้อนุมัติ p
     const before = JSON.stringify(list);
     poApproverOptions(list, po());
     expect(JSON.stringify(list)).toBe(before);
+  });
+});
+
+describe("withDefaultPoApprover — what a NEW purchase order is given by the page", () => {
+  it("the default approver is written (id, name, picture) when the PO has no approver key at all", () => {
+    const next = withDefaultPoApprover(po(), people, "s2");
+    expect(next.approverId).toBe("s2");
+    expect(next.approverName).toBe("คุณสมศรี อนุมัติ");
+    expect(next.approverSignatureUrl).toBe(SIG_B);
+  });
+
+  it("it is the very same as picking the person (withPoApprover) — and the rest of the PO is left alone", () => {
+    const base = po({ supplierCompany: "บริษัท ก จำกัด", note: "x" });
+    const next = withDefaultPoApprover(base, people, "s1");
+    expect(next).toEqual(withPoApprover(base, people[0]));
+    expect({ ...next, approverId: undefined, approverName: undefined, approverSignatureUrl: undefined }).toEqual({
+      ...base,
+      approverId: undefined,
+      approverName: undefined,
+      approverSignatureUrl: undefined,
+    });
+  });
+
+  it("a default approver with no picture: id and name only", () => {
+    const next = withDefaultPoApprover(po(), people, "s3");
+    expect(next.approverId).toBe("s3");
+    expect(next.approverName).toBe("คุณมานะ ไม่มีลายเซ็น");
+    expect("approverSignatureUrl" in next).toBe(false);
+  });
+
+  it.each([
+    ["an id", { approverId: "s1" }],
+    ["a name", { approverName: "คนอื่น" }],
+    ["a picture", { approverSignatureUrl: SIG_A }],
+  ] as const)("is NOT written over a PO that already has %s of an approver — the same object comes back", (_what, extra) => {
+    const p = po(extra);
+    expect(withDefaultPoApprover(p, people, "s2")).toBe(p);
+  });
+
+  it("no default (null, undefined or an empty text): the same object back", () => {
+    const p = po();
+    expect(withDefaultPoApprover(p, people, null)).toBe(p);
+    expect(withDefaultPoApprover(p, people, undefined)).toBe(p);
+    expect(withDefaultPoApprover(p, people, "")).toBe(p);
+  });
+
+  it("a default the list does not have (deleted since), or an empty list: no approver, silently — the same object back", () => {
+    const p = po();
+    expect(withDefaultPoApprover(p, people, "deleted")).toBe(p);
+    expect(withDefaultPoApprover(p, [], "s2")).toBe(p);
+  });
+
+  it("does not change the PO it was given", () => {
+    const p = po();
+    const before = JSON.stringify(p);
+    withDefaultPoApprover(p, people, "s2");
+    expect(JSON.stringify(p)).toBe(before);
+    expect(approverKeys(p)).toEqual([]);
   });
 });

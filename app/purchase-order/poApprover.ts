@@ -41,6 +41,27 @@ export function withPoApprover(po: PoState, person: SignaturePerson | null): PoS
 }
 
 /**
+ * What a NEW purchase order is given once the salespeople and the default approver (the quotation's setting, `GET /api/salespeople/default-approver`)
+ * are known — the quotation's `withDefaultSignatures`, for the approver only: the default person is picked (`withPoApprover`) when
+ *  - the PO has NONE of the three approver keys (the admin's own choice, even "เซ็นมือ" once it has been written, is never written over — and a PO
+ *    that was saved with an approver keeps it),
+ *  - `defaultApproverId` is a non-empty text, and
+ *  - the list still has that person (a default who has been deleted since leaves the PO without an approver, silently).
+ * Anything else: the very SAME object comes back. The page calls it on a FRESH PO only (never a viewed one, never a replacement — it keeps the old
+ * PO's approver), and not at all once the admin has picked in the approver's picker.
+ */
+export function withDefaultPoApprover(
+  po: PoState,
+  people: readonly SignaturePerson[],
+  defaultApproverId: string | null | undefined,
+): PoState {
+  const hasApprover = "approverId" in po || "approverName" in po || "approverSignatureUrl" in po;
+  if (hasApprover || typeof defaultApproverId !== "string" || defaultApproverId === "") return po;
+  const approver = people.find((p) => p.id === defaultApproverId);
+  return approver ? withPoApprover(po, approver) : po;
+}
+
+/**
  * The rows of the ผู้อนุมัติ picker, as the quotation's picker has them: nobody (to sign by hand) first, then every salesperson ก→ฮ saying whether
  * there is a picture to print. An approver the list no longer has (deleted since) is still a row, by the name the PO was saved with, so the stored
  * choice is never shown as blank.

@@ -4585,7 +4585,7 @@ once the customer has paid the whole PO.
   and "หน้า x/y · ส่งออกโดย … · when" on every page. File
   `commission-payout_<from>_<to>.pdf`.
 
-### 8i. ใบสั่งซื้อ — the purchase order (`/purchase-order`, steps D.1–D.2 and P.1, 2026-12-17)
+### 8i. ใบสั่งซื้อ — the purchase order (`/purchase-order`, steps D.1–D.2, P.1 and P.2, 2026-12-17)
 Admin-only builder ([`page.tsx`](./app/purchase-order/page.tsx)), the same shape as /quotation (§8): the form on
 the left, the live A4 paper on the right. **A PO is never edited in place once saved** — `?id=` is always
 view-only; an issued one changes only by ยกเลิกใบนี้ (cancel: it stops counting, the row stays) or ออกใบใหม่แทนใบนี้
@@ -4594,7 +4594,8 @@ and e-mail like every other field). A `page.tsx` exports only its page, so the p
 [`poTypes.ts`](./app/purchase-order/poTypes.ts) (`PoItem`, `PoState`),
 [`poPaper.ts`](./app/purchase-order/poPaper.ts) (what the paper prints),
 [`PurchaseOrderPaper.tsx`](./app/purchase-order/PurchaseOrderPaper.tsx) (the paper) and
-[`poApprover.ts`](./app/purchase-order/poApprover.ts) (the approver picker's rules).
+[`poApprover.ts`](./app/purchase-order/poApprover.ts) (the approver picker's rules), [`poChecks.ts`](./app/purchase-order/poChecks.ts) (what is missing) and
+[`PoRequiredDialog.tsx`](./app/purchase-order/PoRequiredDialog.tsx) (the pop-up of the two blockers).
 - **The paper (the owner's FlowAccount sample).** `PurchaseOrderPaper` on the shared `SheetPaper` (§8g): the
   sample's pink `PURCHASE_ORDER_PINK` (#E72168), the new PROFINLAB logo ABOVE our name (`logoAbove` =
   `BUILTIN_LOGO_URL`), no triangle, ONE paper (no copy word), nothing in English, the second party labelled
@@ -4616,7 +4617,8 @@ and e-mail like every other field). A `page.tsx` exports only its page, so the p
   `SheetPaper` measures and deals the sheets itself.
 - **Our address and phone**: `GET /api/settings/company-profile` once logged in (`addressDisplay`, `phone`), with
   the job-sheet page's fixed fallback until it arrives or when it fails — the paper prints an address either way.
-- **On paper — ONE save-first gate for both buttons** (`saveBeforePaper`): a PO not saved yet, or being
+- **On paper — ONE save-first gate for both buttons** (`saveBeforePaper`; since P.2 each press of บันทึก, พิมพ์ and ดาวน์โหลด PDF is first
+  checked by `requestAction`, below): a PO not saved yet, or being
   superseded, is saved first (a PO already saved is not saved again); a save that does not land — an error, a
   taken number (409), no connection, no item — stops there with its toast, and nothing is made or printed.
   - **⬇️ ดาวน์โหลด PDF**: the gate, two animation frames, `paperRef.prepareForPrint()` (the font in, the sheets
@@ -4633,16 +4635,19 @@ and e-mail like every other field). A `page.tsx` exports only its page, so the p
   (suppliers keep no e-mail) nor clears one already typed.
 - **ผู้อนุมัติ** — a section of its own in the form: a `SearchableDropdown` (`id="po-approver"`) of the
   salespeople (`GET /api/salespeople` once logged in; a failure leaves just the "เซ็นมือ" row). A **NEW PO starts
-  with nobody** — เซ็นมือ, a blank line to sign on (the quotation's *default approver* setting is not applied to
-  POs, and the page never asks for it). `withPoApprover(po, person | null)` writes `approverId`, `approverName` and
+  with the DEFAULT APPROVER** — the quotation's own setting (`GET /api/salespeople/default-approver` → `{ salespersonId }`; step P.2, see
+  below) — and with nobody (เซ็นมือ, a blank line to sign on) when none is set, the call fails or that person has left the list.
+  `withPoApprover(po, person | null)` writes `approverId`, `approverName` and
   `approverSignatureUrl` (a SNAPSHOT of the picture's address, only if `signatureOf` accepts it), or removes ALL
   THREE for เซ็นมือ; a person with no picture leaves the picture key out; the same object comes back when nothing
   changes. `poApproverOptions` builds the rows like the quotation's picker (เซ็นมือ first; the stored approver who
   has left the list as one more row by the name saved, "ไม่อยู่ในรายชื่อพนักงานขายแล้ว"; then ก→ฮ, each saying
-  whether there is a picture); choosing that stored row again changes nothing. A reopened PO is read-only, so it
+  whether there is a picture); choosing that stored row again changes nothing. `withDefaultPoApprover(po, people, defaultApproverId)` (the quotation's
+  `withDefaultSignatures`, approver only) picks the default person only when the PO has NONE of the three keys, the id is a non-empty text and the
+  list has that person — otherwise the same object. A reopened PO is read-only, so it
   has no picker — its paper shows what was saved. The server drops a picture that is not ours
   (`withoutForeignPoPictures`, `app/lib/poPictures.ts`), since the paper goes to a supplier.
-- **วันที่อนุมัติ, the missing-list and click-to-jump (step P.1, 2026-12-17 — the pure parts; the page is wired in step P.2).**
+- **วันที่อนุมัติ, the missing-list and click-to-jump (step P.1, 2026-12-17 — the pure parts; the page's wiring is the last bullet of this list, step P.2).**
   - `approvedDate` (`PoState`, OPTIONAL like `supplierEmail`: yyyy-mm-dd, typed on the form) is printed as dd/mm/yyyy on the
     วันที่ line of ผู้อนุมัติ — `signatures[1].dateText`, only when `isValidDateString` says it is a real date (anything else, or
     nothing, leaves the key out and the line blank to be written by hand), and whether or not an approver is picked. The supplier's
@@ -4660,11 +4665,42 @@ and e-mail like every other field). A `page.tsx` exports only its page, so the p
     entry for an id that is not a non-empty text); `totals`; `note` (the terms and the note are one block); `signatures` →
     ["supplier", "approver"]; `signatureDates` → [undefined, "approvedDate"]. `PurchaseOrderPaper` takes `jumps` (default false)
     and passes `poPaperJump(po)` (memoised) only when true, as `QuotationPaper` does; a viewed PO has none.
-  - The page's own wiring (the summary bar, the click handler, the date box on the form, the save gate on `poBlockers`) comes in P.2.
+  - **The page's wiring (step P.2, 2026-12-17)** — modelled on the quotation builder (§8), `page.tsx` + `PoRequiredDialog.tsx`:
+    - *Ids.* Sections `po-section-document|supplier|items|totals|terms|approver`; boxes `po-doc-no`, `po-doc-date`, `po-delivery-date`, `po-issued-by`,
+      `po-supplier-company|contact|phone|email|address|tax-id`, `po-add-item` (the + เพิ่มรายการ button), per item the card `po-item-<id>` and
+      `po-item-<id>-name|qty|price` (`NumberInput` takes an optional `id`), `po-discount`, `po-payment-terms`, `po-delivery-terms`, `po-note`,
+      `po-approver`, `po-approved-date`. Every aria-label stayed.
+    - *Jumps.* `jumpTo(target, fieldId?)` maps a target (`docNo`, `docDate`, `deliveryDate`, `issuedBy`, `document`, `supplier`, `supplierContact|Phone|Email`,
+      `items`, `item:<id>`, `totals`, `terms`/`note` → the payment-terms box, `approver`, `approvedDate`) to a box and its section and sets a FRESH `focusRequest`; the
+      focus effect focuses `getElementById(id) ?? getElementById(section)` and scrolls it to the centre when `scrollIntoView` exists (jsdom has none). An unknown
+      target does nothing; a `#n` item (no id, from `poChecks`) has no card, so it goes to the items section. `jumpToProblem(p)` picks the box from the
+      problem's KEY (`boxOfProblem`; "document" → the number, or the date when the number is filled), jumps, and turns the red marks on.
+      `onSheetClick` (not while text is selected) reads `closest("[data-jump]")` and calls `jumpTo`. The paper sits in `#po-paper-live` (class
+      `po-preview-live`, with the quotation's hover hint — pointer and a dashed orange outline — under `.po-preview-live [data-jump]`) and gets
+      `jumps={!isReadOnly}`: a viewed PO has no `data-jump` at all.
+    - *Red marks and the bar.* `marksFor` is the id of the PO that was jumped to by a problem; while it is the PO on screen (edit mode), every box whose key is in
+      the CURRENT `poProblems` wears `PROBLEM_BOX` and a `PROBLEM_TEXT` line `data-testid="problem-<key>"` (an item's lines are the short ones — "ยังไม่มีชื่อ",
+      "จำนวนเป็น 0", "ราคาเป็น 0"; the document's number and date are marked only when THAT box is blank). No problems left, or another PO on screen, ends the
+      marking. `QuoteSummaryBar` (the quotation's) sits sticky at the bottom of the form column while editing: the money from `computeQuoteTotals` and
+      "ยังขาด N อย่าง", each problem a jump.
+    - *The two gates* (`requestAction`, in front of บันทึก, พิมพ์ and ดาวน์โหลด PDF — the SAVE button asks too — while EDITING; a viewed PO prints and downloads as
+      before, never asked). `poBlockers` (no supplier name, no items) → `PoRequiredDialog` ("กรอกข้อมูลให้ครบก่อน": an alert dialog, Esc closes it, the focus starts
+      on ไปกรอก, ปิด only closes, ไปกรอก → `jumpToProblem` of the first blocker, no "go on anyway"); nothing is saved or fetched, and it replaces the old items toast.
+      Else any other problem → a `ConfirmDialog` "ยังขาดข้อมูลบางอย่าง" ("ใบสั่งซื้อนี้ยังขาด N อย่าง", the first 8 as "• text", "…และอีก M อย่าง", "จะ<บันทึก|พิมพ์|ดาวน์โหลด>ต่อเลยก็ได้
+      หรือกลับไปแก้ก่อน"; บันทึกต่อ / พิมพ์ต่อ / ดาวน์โหลดต่อ, or กลับไปแก้ → nothing saved + `jumpToProblem` of the first). Going on calls `runAction` directly, so the save
+      inside the print and the PDF never asks a second time (`handleSave` itself only re-checks the blockers). Nothing missing → straight on.
+    - *วันที่อนุมัติ.* A date box (`po-approved-date`, label + aria-label "วันที่อนุมัติ", hint "พิมพ์บนเส้นวันที่ข้างลายเซ็นผู้อนุมัติ") under the approver's picker; emptying it
+      REMOVES the key (`setApprovedDate`, as `setSupplierEmail`); a new PO has none.
+    - *No default terms.* `emptyState()` has `paymentTerms: ""` and `deliveryTerms: ""`; a saved PO keeps its own. A blank term is only warned about.
+    - *The default approver.* The page fetches `/api/salespeople/default-approver` once logged in (any failure silent). A FRESH PO (`freshRef`: set by `seedFresh`, cleared by
+      `loadExisting`, `startSupersede` and a successful save, so never a viewed PO, a replacement or a saved one) gets it through `applyDefaultApprover` — called as each
+      answer (the salespeople, the default) arrives and by `seedFresh`, from refs, not an effect (the lint rule `react-hooks/set-state-in-effect`) — only when both are in. Any pick
+      in the approver's picker, เซ็นมือ included, sets `approverLockedRef` so the default never comes back for that PO; `seedFresh` resets it.
 - Tests: `pages/purchaseOrder.test.tsx` (the page — paper, profile, both buttons and their order, e-mail,
-  approver), `pages/purchaseOrderPaper.test.tsx` (the paper, incl. `jumps` and the approver's date), `lib/poPaper.test.ts`
+  approver; its saves fill the PO first with `completePo`), `pages/purchaseOrderJump.test.tsx` (P.2: the ids, the clicks on the paper, the bar and the red marks,
+  the two gates, วันที่อนุมัติ, no default terms, the default approver), `pages/purchaseOrderPaper.test.tsx` (the paper, incl. `jumps` and the approver's date), `lib/poPaper.test.ts`
   (the parts, the terms in หมายเหตุ, `poPaperJump`), `lib/poChecks.test.ts` (the missing-list), `pages/sheetPaperFootJump.test.tsx`
-  (SheetPaper's foot and `detailsAfter` jumps), `lib/poApprover.test.ts` (the picker's rules), `api/purchase-orders.test.ts` (the routes).
+  (SheetPaper's foot and `detailsAfter` jumps), `lib/poApprover.test.ts` (the picker's rules, `withDefaultPoApprover`), `api/purchase-orders.test.ts` (the routes).
 
 ### 9. Email (contact form) + lead persistence
 [`app/lib/mailer.ts`](./app/lib/mailer.ts) sends via SMTP (`nodemailer`, Gmail by

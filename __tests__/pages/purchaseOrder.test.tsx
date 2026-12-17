@@ -8,7 +8,11 @@
  *   • our address and phone come from the company profile (with a fallback);
  *   • BOTH buttons that put the paper on paper (⬇️ ดาวน์โหลด PDF and 🖨️ พิมพ์) SAVE FIRST, through one gate, and a save that does not land makes
  *     no PDF and opens no print dialog;
- *   • the optional e-mail of the supplier's contact, and the ผู้อนุมัติ picker (a new PO starts with nobody: เซ็นมือ).
+ *   • the optional e-mail of the supplier's contact, and the ผู้อนุมัติ picker (a new PO starts with nobody — เซ็นมือ — unless a default approver is
+ *     set, which is guarded in purchaseOrderJump.test.tsx).
+ *
+ * Step P.2 (purchaseOrderJump.test.tsx) made a save, a print and a PDF ASK first when something is missing, and HOLD BACK when the supplier's name or
+ * the items are missing. So the tests here that save a PO fill it completely first (`completePo`) — they test what they always tested, not that.
  */
 import { render, screen, fireEvent, waitFor, act, within } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -78,6 +82,8 @@ interface RouteOptions {
   salespeople?: unknown[] | "fail" | "throw";
   /** GET /api/settings/company-profile: the profile, or "fail" / "throw". */
   companyProfile?: Record<string, unknown> | "fail" | "throw";
+  /** GET /api/salespeople/default-approver: the answer's body (no default set, unless given). */
+  defaultApprover?: unknown;
 }
 
 function stubFetch({
@@ -89,6 +95,7 @@ function stubFetch({
   recentList = [],
   salespeople = SALESPEOPLE,
   companyProfile = PROFILE_FROM_SETTINGS,
+  defaultApprover = { salespersonId: null },
 }: RouteOptions = {}) {
   const createCalls: unknown[] = [];
   const supersedeCalls: { oldId: string; body: unknown }[] = [];
@@ -104,6 +111,9 @@ function stubFetch({
       if (salespeople === "throw") throw new Error("offline");
       if (salespeople === "fail") return { ok: false, status: 500, json: async () => ({ error: "x" }) } as unknown as Response;
       return { ok: true, status: 200, json: async () => salespeople } as unknown as Response;
+    }
+    if (url === "/api/salespeople/default-approver") {
+      return { ok: true, status: 200, json: async () => defaultApprover } as unknown as Response;
     }
     if (url === "/api/settings/company-profile") {
       if (companyProfile === "throw") throw new Error("offline");
@@ -215,6 +225,28 @@ function fillItem() {
   fireEvent.change(screen.getByLabelText("ราคาต่อหน่วย 1"), { target: { value: "5" } });
 }
 
+/** Fill in every box the missing-list asks about that is still empty — the supplier's name, contact, phone, address and tax id (a supplier picked from the
+ *  list has them already), the date wanted, the buyer, an item (its name, quantity and price), both terms and the approver's date — so a save, a print
+ *  or a PDF asks nothing (step P.2) and these tests can go on to what they are about. Whatever a test has typed or picked is left as it is. */
+function completePo() {
+  const fillIfEmpty = (id: string, value: string) => {
+    const el = document.getElementById(id) as HTMLInputElement | HTMLTextAreaElement | null;
+    if (!el) throw new Error(`no box ${id} on the page`);
+    if (el.value.trim() === "") fireEvent.change(el, { target: { value } });
+  };
+  fillIfEmpty("po-supplier-company", "บริษัท ทดสอบ จำกัด");
+  fillIfEmpty("po-supplier-contact", "สมใจ");
+  fillIfEmpty("po-supplier-phone", "0812345678");
+  fillIfEmpty("po-supplier-address", "1 ถนนทดสอบ");
+  fillIfEmpty("po-supplier-tax-id", "0105500000000");
+  fillIfEmpty("po-delivery-date", "2026-12-30");
+  fillIfEmpty("po-issued-by", "คุณวิชัย");
+  fillIfEmpty("po-payment-terms", "เครดิต 30 วัน");
+  fillIfEmpty("po-delivery-terms", "ส่งภายใน 7 วัน");
+  fillIfEmpty("po-approved-date", "2026-12-17");
+  if ((screen.getByLabelText("ชื่อรายการ 1") as HTMLInputElement).value.trim() === "") fillItem();
+}
+
 const PAGE_TITLE = "ใบสั่งซื้อ | Profin Lab";
 /** document.title at the moment window.print() was called, one per call. */
 let titleAtPrint: string[] = [];
@@ -262,7 +294,7 @@ describe("/purchase-order — a fresh visit", () => {
     fireEvent.change(screen.getByLabelText("ชื่อบริษัทซัพพลายเออร์"), {
       target: { value: "บริษัท ทดสอบ จำกัด" },
     });
-    fillItem();
+    completePo();
 
     fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
 
@@ -474,7 +506,7 @@ describe("เลขผู้เสียภาษี (บริษัทเร�
     const { createCalls } = stubFetch();
     render(<PurchaseOrderPage />);
     await freshPo();
-    fillItem();
+    completePo();
 
     fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
     await waitFor(() => expect(createCalls).toHaveLength(1));
@@ -505,6 +537,7 @@ describe("เลขผู้เสียภาษี (บริษัทเร�
     expect(screen.queryByDisplayValue("9-9999-99999-99-9")).toBeNull();
     expect(compact(sheetEl().textContent)).not.toContain("9999999999999");
 
+    completePo();
     fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
     await waitFor(() => expect(supersedeCalls).toHaveLength(1));
     expect((supersedeCalls[0].body as { data: { companyTaxId?: string } }).data.companyTaxId).toBe("9-9999-99999-99-9");
@@ -541,7 +574,7 @@ describe("/purchase-order — คุณ before the supplier's contact on the pri
     expect(screen.queryByDisplayValue("คุณพาคุเยน ชังกุ")).not.toBeInTheDocument();
 
     // What is saved is the bare name too.
-    fillItem();
+    completePo();
     fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
     await waitFor(() => expect(createCalls).toHaveLength(1));
     const saved = createCalls[0] as { data: { supplierContact: string } };
@@ -689,6 +722,7 @@ describe("/purchase-order?id=... — viewing an issued PO", () => {
     const supplierInput = await screen.findByLabelText("ชื่อบริษัทซัพพลายเออร์");
     expect((supplierInput as HTMLInputElement).value).toBe("บริษัท ก จำกัด");
 
+    completePo();
     fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
 
     await waitFor(() => expect(supersedeCalls).toHaveLength(1));
@@ -809,7 +843,7 @@ describe("ดาวน์โหลด PDF", () => {
     stubFetch();
     render(<PurchaseOrderPage />);
     const docNo = await freshPo();
-    fillItem();
+    completePo();
 
     fireEvent.click(downloadButton());
     await waitFor(() => expect(events).toEqual(["post"]));
@@ -848,6 +882,7 @@ describe("ดาวน์โหลด PDF", () => {
     render(<PurchaseOrderPage />);
     fireEvent.click(await screen.findByRole("button", { name: /ออกใบใหม่แทนใบนี้/ }));
     const newNo = await freshPoNumberOfSupersede();
+    completePo();
 
     fireEvent.click(downloadButton());
     await waitFor(() => expect(events).toEqual(["supersede", "pdf", `save:PO-${newNo}.pdf`]));
@@ -867,7 +902,7 @@ describe("ดาวน์โหลด PDF", () => {
     stubFetch({ createResponses: [{ status: 500, body: { error: "บันทึกไม่สำเร็จ" } }] });
     render(<PurchaseOrderPage />);
     await freshPo();
-    fillItem();
+    completePo();
 
     fireEvent.click(downloadButton());
     expect(await screen.findByText(literal("บันทึกไม่สำเร็จ"))).toBeInTheDocument();
@@ -881,7 +916,7 @@ describe("ดาวน์โหลด PDF", () => {
     stubFetch({ createResponses: [{ status: 409, body: { error: "เลขที่ซ้ำ" } }] });
     render(<PurchaseOrderPage />);
     await freshPo();
-    fillItem();
+    completePo();
 
     fireEvent.click(downloadButton());
     expect(await screen.findByText(literal("เลขที่ซ้ำ"))).toBeInTheDocument();
@@ -899,7 +934,7 @@ describe("ดาวน์โหลด PDF", () => {
     });
     render(<PurchaseOrderPage />);
     await freshPo();
-    fillItem();
+    completePo();
 
     fireEvent.click(downloadButton());
     expect(await screen.findByText(literal("เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ กรุณาลองใหม่"))).toBeInTheDocument();
@@ -907,14 +942,17 @@ describe("ดาวน์โหลด PDF", () => {
     expect(events).toEqual([]);
   });
 
-  it("a PO with no item is told so and neither saved nor made into a PDF", async () => {
+  it("a PO with no item is held back by the pop-up (step P.2: it replaces the old toast) and neither saved nor made into a PDF", async () => {
     stubFetch();
     render(<PurchaseOrderPage />);
     await freshPo();
+    fireEvent.change(screen.getByLabelText("ชื่อบริษัทซัพพลายเออร์"), { target: { value: "บริษัท ทดสอบ จำกัด" } });
     fireEvent.click(screen.getByTitle("ลบรายการ"));
 
     fireEvent.click(downloadButton());
-    expect(await screen.findByText(literal("กรุณาเพิ่มรายการสินค้าอย่างน้อย 1 รายการ"))).toBeInTheDocument();
+    const dialog = await screen.findByRole("alertdialog", { name: "กรอกข้อมูลให้ครบก่อน" });
+    expect(within(dialog).getByText("ยังไม่มีรายการสินค้า")).toBeInTheDocument();
+    expect(screen.queryByText(literal("กรุณาเพิ่มรายการสินค้าอย่างน้อย 1 รายการ"))).toBeNull();
     await settle();
     expect(events).toEqual([]);
   });
@@ -972,7 +1010,7 @@ describe("พิมพ์", () => {
     stubFetch();
     render(<PurchaseOrderPage />);
     const docNo = await freshPo();
-    fillItem();
+    completePo();
 
     fireEvent.click(printButton());
     await waitFor(() => expect(events).toEqual(["post"]));
@@ -1013,6 +1051,7 @@ describe("พิมพ์", () => {
     render(<PurchaseOrderPage />);
     fireEvent.click(await screen.findByRole("button", { name: /ออกใบใหม่แทนใบนี้/ }));
     const newNo = await freshPoNumberOfSupersede();
+    completePo();
 
     fireEvent.click(printButton());
     await waitFor(() => expect(events).toEqual(["supersede", "print"]));
@@ -1023,7 +1062,7 @@ describe("พิมพ์", () => {
     stubFetch({ createResponses: [{ status: 500, body: { error: "บันทึกไม่สำเร็จ" } }] });
     render(<PurchaseOrderPage />);
     await freshPo();
-    fillItem();
+    completePo();
 
     fireEvent.click(printButton());
     expect(await screen.findByText(literal("บันทึกไม่สำเร็จ"))).toBeInTheDocument();
@@ -1034,14 +1073,17 @@ describe("พิมพ์", () => {
     await waitFor(() => expect(printButton().disabled).toBe(false));
   });
 
-  it("a PO with no item is told so and prints nothing — as for the download", async () => {
+  it("a PO with no item is held back by the pop-up and prints nothing — as for the download", async () => {
     stubFetch();
     render(<PurchaseOrderPage />);
     await freshPo();
+    fireEvent.change(screen.getByLabelText("ชื่อบริษัทซัพพลายเออร์"), { target: { value: "บริษัท ทดสอบ จำกัด" } });
     fireEvent.click(screen.getByTitle("ลบรายการ"));
 
     fireEvent.click(printButton());
-    expect(await screen.findByText(literal("กรุณาเพิ่มรายการสินค้าอย่างน้อย 1 รายการ"))).toBeInTheDocument();
+    const dialog = await screen.findByRole("alertdialog", { name: "กรอกข้อมูลให้ครบก่อน" });
+    expect(within(dialog).getByText("ยังไม่มีรายการสินค้า")).toBeInTheDocument();
+    expect(screen.queryByText(literal("กรุณาเพิ่มรายการสินค้าอย่างน้อย 1 รายการ"))).toBeNull();
     await settle();
     expect(events).toEqual([]);
     expect(printSpy).not.toHaveBeenCalled();
@@ -1108,7 +1150,7 @@ describe("อีเมลผู้ติดต่อ — the supplier contact's 
     fireEvent.change(emailBox(), { target: { value: "somjai@supply.co.th" } });
     expect(afterValue("อีเมล")).toBe("somjai@supply.co.th");
 
-    fillItem();
+    completePo();
     fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
     await waitFor(() => expect(createCalls).toHaveLength(1));
     expect((createCalls[0] as { data: { supplierEmail?: string } }).data.supplierEmail).toBe("somjai@supply.co.th");
@@ -1124,7 +1166,7 @@ describe("อีเมลผู้ติดต่อ — the supplier contact's 
     fireEvent.change(emailBox(), { target: { value: "" } });
     expect(afterValue("อีเมล")).toBeUndefined();
 
-    fillItem();
+    completePo();
     fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
     await waitFor(() => expect(createCalls).toHaveLength(1));
     const data = (createCalls[0] as { data: Record<string, unknown> }).data;
@@ -1139,7 +1181,7 @@ describe("อีเมลผู้ติดต่อ — the supplier contact's 
     fireEvent.change(emailBox(), { target: { value: "   " } });
     expect(afterValue("อีเมล")).toBeUndefined();
 
-    fillItem();
+    completePo();
     fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
     await waitFor(() => expect(createCalls).toHaveLength(1));
     expect("supplierEmail" in (createCalls[0] as { data: Record<string, unknown> }).data).toBe(false);
@@ -1191,21 +1233,23 @@ describe("อีเมลผู้ติดต่อ — the supplier contact's 
 // ── ผู้อนุมัติ ───────────────────────────────────────────────────────────────
 //
 // The owner, 2026-12-17: "ผู้อนุมัติให้สามารถเลือกลายเซ็นมาจากรายชื่อเซลล์ได้ด้วย" — the approver is picked from the salespeople, as on the
-// quotation; nobody picked = a blank line to sign by hand. A NEW PO starts with nobody (the quotation's default-approver setting is not applied).
+// quotation; nobody picked = a blank line to sign by hand. A NEW PO starts with nobody unless a default approver is set (step P.2 — it is the quotation's
+// default-approver setting, guarded in purchaseOrderJump.test.tsx; these tests have none set).
 
 describe("ผู้อนุมัติ — the approver picked from the salespeople", () => {
-  it("a NEW PO starts with NO approver: the picker says เซ็นมือ, the paper has no picture, and nothing of the three keys is saved", async () => {
+  it("a NEW PO with no default approver set starts with NO approver: the picker says เซ็นมือ, the paper has no picture, and nothing of the three keys is saved", async () => {
     const { createCalls, fetchMock } = stubFetch();
     render(<PurchaseOrderPage />);
     await freshPo();
 
     expect(approverButton()!.textContent).toBe("ไม่ใส่ลายเซ็น (เซ็นมือ)");
     expect(approverPicture()).toBeNull();
-    // The quotation's default approver is not asked for, and not applied.
+    // The quotation's default approver IS asked for (step P.2, once) — and with none set, nobody is applied.
     await settle();
-    expect(fetchMock.mock.calls.map((c) => String(c[0]))).not.toContain("/api/salespeople/default-approver");
+    expect(fetchMock.mock.calls.filter((c) => String(c[0]) === "/api/salespeople/default-approver")).toHaveLength(1);
+    expect(approverButton()!.textContent).toBe("ไม่ใส่ลายเซ็น (เซ็นมือ)");
 
-    fillItem();
+    completePo();
     fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
     await waitFor(() => expect(createCalls).toHaveLength(1));
     const data = (createCalls[0] as { data: Record<string, unknown> }).data;
@@ -1259,7 +1303,7 @@ describe("ผู้อนุมัติ — the approver picked from the salesp
     expect(blocks[0].querySelector("img")).toBeNull();
     expect(blocks[1].querySelector("img")).toBe(approverPicture());
 
-    fillItem();
+    completePo();
     fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
     await waitFor(() => expect(createCalls).toHaveLength(1));
     const data = (createCalls[0] as { data: Record<string, unknown> }).data;
@@ -1280,7 +1324,7 @@ describe("ผู้อนุมัติ — the approver picked from the salesp
     expect(approverPicture()).toBeNull();
     expect(approverButton()!.textContent).toBe("ไม่ใส่ลายเซ็น (เซ็นมือ)");
 
-    fillItem();
+    completePo();
     fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
     await waitFor(() => expect(createCalls).toHaveLength(1));
     const data = (createCalls[0] as { data: Record<string, unknown> }).data;
@@ -1297,7 +1341,7 @@ describe("ผู้อนุมัติ — the approver picked from the salesp
     expect(approverButton()!.textContent).toBe("คุณมานะ ไม่มีลายเซ็น");
     expect(approverPicture()).toBeNull();
 
-    fillItem();
+    completePo();
     fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
     await waitFor(() => expect(createCalls).toHaveLength(1));
     const data = (createCalls[0] as { data: Record<string, unknown> }).data;
@@ -1329,7 +1373,7 @@ describe("ผู้อนุมัติ — the approver picked from the salesp
       expect([...panel.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["ไม่ใส่ลายเซ็น (เซ็นมือ)"]);
       fireEvent.click(within(panel).getByText("ไม่ใส่ลายเซ็น (เซ็นมือ)"));
 
-      fillItem();
+      completePo();
       fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
       await waitFor(() => expect(createCalls).toHaveLength(1));
       unmount();
@@ -1408,6 +1452,7 @@ describe("ผู้อนุมัติ — the approver picked from the salesp
       expect((screen.getByLabelText("อีเมลผู้ติดต่อ") as HTMLInputElement).value).toBe("somjai@supply.co.th");
       expect(approverPicture()).not.toBeNull();
 
+      completePo();
       fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
       await waitFor(() => expect(supersedeCalls).toHaveLength(1));
       const data = (supersedeCalls[0].body as { data: Record<string, unknown> }).data;
@@ -1424,6 +1469,7 @@ describe("ผู้อนุมัติ — the approver picked from the salesp
       await screen.findByLabelText("ชื่อบริษัทซัพพลายเออร์");
 
       await pickApprover("คุณวิชัย ยอดขาย");
+      completePo();
       fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
       await waitFor(() => expect(supersedeCalls).toHaveLength(1));
       const data = (supersedeCalls[0].body as { data: Record<string, unknown> }).data;
@@ -1445,6 +1491,7 @@ describe("ผู้อนุมัติ — the approver picked from the salesp
       expect(within(panel).getByText("ไม่อยู่ในรายชื่อพนักงานขายแล้ว")).toBeInTheDocument();
       fireEvent.click(within(panel).getByText("คุณอดีต ลาออก"));
 
+      completePo();
       fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
       await waitFor(() => expect(supersedeCalls).toHaveLength(1));
       const data = (supersedeCalls[0].body as { data: Record<string, unknown> }).data;
