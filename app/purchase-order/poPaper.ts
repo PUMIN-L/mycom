@@ -10,13 +10,20 @@
 // Our tax id is the fixed `COMPANY.taxId`, never the PO's own `companyTaxId` (the same company number — the owner fixed it for the quotation on
 // 2026-12-15); our address and phone are the company profile's. The items' table has the accounting papers' full eight columns; the totals are
 // theirs too (รวมเป็นเงิน, หักส่วนลด, มูลค่าที่ไม่มี/ยกเว้นภาษี, มูลค่าที่คำนวณภาษี, ภาษีมูลค่าเพิ่ม, จำนวนเงินรวมทั้งสิ้น, หักภาษี ณ ที่จ่ายทั้งสิ้น,
-// ยอดจ่าย). The PO's own arithmetic (`computeQuoteTotals`, with its `totalsVersion`) prints unchanged. หมายเหตุ is the PO's note only — the payment
-// and delivery terms were never printed on the old paper and still are not. The foot carries TWO signature blocks, each with its date box: ผู้ขาย
+// ยอดจ่าย). The PO's own arithmetic (`computeQuoteTotals`, with its `totalsVersion`) prints unchanged. หมายเหตุ holds, one line each and only
+// when filled, เงื่อนไขการชำระเงิน (the payment terms), เงื่อนไขการส่งมอบ (the delivery terms) and then the PO's own note — the owner decided on
+// 2026-12-17 to print the terms (the old paper never did), so the block is there when any of the three is filled. The foot carries TWO signature blocks, each with its date box: ผู้ขาย
 // (the supplier signs by hand) and ผู้อนุมัติ (ours — the approver's picture over the line, only with an approver name). It prints no name.
-import type { SheetPaperRow, SheetPaperProps, SheetPaperSignature } from "../accounting/SheetPaper";
+// The approver's date box carries the typed วันที่อนุมัติ (`approvedDate`, step P.1) as dd/mm/yyyy — only when it is a real yyyy-mm-dd, and whether or
+// not an approver is picked; the supplier's date box is always left to be written by hand.
+//
+// `poPaperJump` is the other half of the paper for the editor (step P.1): where a click on each part leads (the `jump` of SheetPaper) — the
+// supplier's block, each row of the details, each item's row, the totals, the note, each signature block and the approver's date box. It
+// lives here, pure, so that it can never drift from `poPaperParts`: the rows under the box are decided ONCE (`afterRows`) and both read them.
+import type { SheetPaperJump, SheetPaperRow, SheetPaperProps, SheetPaperSignature } from "../accounting/SheetPaper";
 import type { BillingPaperFigures, PaperRow, PaperTotalsRow } from "../lib/accounting/billingPaperTotals";
 import type { SellerProfile } from "../lib/accounting/types";
-import { formatSlashDate } from "../lib/dateFormat";
+import { formatSlashDate, isValidDateString } from "../lib/dateFormat";
 import { withKhun } from "../lib/personName";
 import { computeQuoteTotals, round2 } from "../lib/quotationTotals";
 import { formatPhone } from "../quotation/formatPhone";
@@ -46,6 +53,28 @@ const tidyAddress = (address: string): string =>
     .map((line) => line.replace(/[ \t\u00a0]+/g, " ").trim())
     .filter(Boolean)
     .join("\n");
+
+/** One row of the second group under the box, and the form field a click on it leads to. */
+interface AfterRow {
+  row: SheetPaperRow;
+  target: string;
+}
+
+/**
+ * The second group under the ruled box — the supplier's contact, each row only when filled — decided in ONE place, because the paper's rows
+ * (`poPaperParts`) and where each leads (`poPaperJump`) must always be the same length, in the same order, under the same conditions. The
+ * contact's name is PRINTED with คุณ in front (`withKhun`) — display only, the PO keeps the name as typed.
+ */
+function afterRows(po: PoState): AfterRow[] {
+  const rows: AfterRow[] = [];
+  const contact = withKhun(text(po.supplierContact));
+  if (contact) rows.push({ row: { label: "ผู้ติดต่อ", value: contact }, target: "supplierContact" });
+  const phone = formatPhone(text(po.supplierPhone));
+  if (phone) rows.push({ row: { label: "เบอร์โทร", value: phone }, target: "supplierPhone" });
+  const email = text(po.supplierEmail);
+  if (email) rows.push({ row: { label: "อีเมล", value: email }, target: "supplierEmail" });
+  return rows;
+}
 
 export interface PoPaperParts {
   /** The ruled box under the title. */
@@ -81,15 +110,8 @@ export function poPaperParts(po: PoState, profile: PoPaperProfile): PoPaperParts
     { label: "ผู้สั่งซื้อ", value: text(po.issuedBy) || NONE },
   ];
 
-  // ── The second group: the supplier's contact, each row only when filled. The contact's name is PRINTED with คุณ in front (`withKhun`) —
-  // display only, the PO keeps the name as typed.
-  const detailsAfter: SheetPaperRow[] = [];
-  const contact = withKhun(text(po.supplierContact));
-  if (contact) detailsAfter.push({ label: "ผู้ติดต่อ", value: contact });
-  const phone = formatPhone(text(po.supplierPhone));
-  if (phone) detailsAfter.push({ label: "เบอร์โทร", value: phone });
-  const email = text(po.supplierEmail);
-  if (email) detailsAfter.push({ label: "อีเมล", value: email });
+  // ── The second group: the supplier's contact, each row only when filled (see `afterRows`).
+  const detailsAfter: SheetPaperRow[] = afterRows(po).map((r) => r.row);
 
   // ── Our block: the profile's address (tidied), else the company's own; the tax id ALWAYS the fixed one.
   const seller: SellerProfile = {
@@ -183,16 +205,66 @@ export function poPaperParts(po: PoState, profile: PoPaperProfile): PoPaperParts
     allInclusive: false,
   };
 
-  // ── หมายเหตุ: the PO's note only, as typed.
-  const note = typeof po.note === "string" && po.note.trim() !== "" ? po.note : "";
+  // ── หมายเหตุ: the payment terms and the delivery terms (each a line with its label, only when filled — trimmed, the words after the label as
+  // typed), then the PO's own note as typed, its line breaks kept. All three blank = "" = no block.
+  const paymentTerms = text(po.paymentTerms);
+  const deliveryTerms = text(po.deliveryTerms);
+  const noteLines = [
+    ...(paymentTerms ? [`เงื่อนไขการชำระเงิน: ${paymentTerms}`] : []),
+    ...(deliveryTerms ? [`เงื่อนไขการส่งมอบ: ${deliveryTerms}`] : []),
+    ...(typeof po.note === "string" && po.note.trim() !== "" ? [po.note] : []),
+  ];
+  const note = noteLines.join("\n");
 
   // ── The foot: the supplier signs by hand; ours carries the approver's picture — only with an approver name AND an address that is a
   // signature picture (`signatureOf`: a saved PO is client data, and this is a paper that goes to a supplier).
   const picture = text(po.approverName) ? signatureOf({ signatureUrl: po.approverSignatureUrl }) : undefined;
+  // The typed วันที่อนุมัติ goes on OUR date line as dd/mm/yyyy — only a real yyyy-mm-dd (anything else, or nothing, leaves the line to be written
+  // by hand and the key out), picked approver or not. The supplier's date line is never filled.
+  const approvedDate = text(po.approvedDate);
   const signatures: PoPaperParts["signatures"] = [
     { party: `ในนาม ${supplierName}`, role: "ผู้ขาย" },
-    { party: `ในนาม ${COMPANY.name}`, role: "ผู้อนุมัติ", ...(picture ? { imageUrl: picture } : {}) },
+    {
+      party: `ในนาม ${COMPANY.name}`,
+      role: "ผู้อนุมัติ",
+      ...(picture ? { imageUrl: picture } : {}),
+      ...(isValidDateString(approvedDate) ? { dateText: formatSlashDate(approvedDate) } : {}),
+    },
   ];
 
   return { details, detailsAfter, seller, buyer, figures, note, signatures };
+}
+
+/**
+ * Where a click on each part of the paper leads in the editor (the `jump` of SheetPaper; the page's own `jumpTo` knows the targets), so the
+ * owner clicks what is printed and lands in the field that makes it. The parts, in the order the paper has them:
+ *  - the supplier's block → "supplier";
+ *  - the four rows of the ruled box → docNo, docDate, deliveryDate, issuedBy (the same order as `details`);
+ *  - the rows under the box → one target per row `poPaperParts` puts there (contact, phone, e-mail), in the same order and under the same
+ *    conditions — both read `afterRows`;
+ *  - the items' head → "items"; each item's row, by the number the paper gives it (`i + 1`), → `item:<id>` — an entry whose id is not a
+ *    non-empty text (an old or damaged PO) has none;
+ *  - the totals → "totals", หมายเหตุ → "note";
+ *  - the two signature blocks → "supplier", "approver"; the approver's DATE box → "approvedDate" (the supplier's has none of its own).
+ * No `logo`: a PO's logo is fixed.
+ */
+export function poPaperJump(po: PoState): SheetPaperJump {
+  const rows: Record<number, string> = {};
+  if (Array.isArray(po.items)) {
+    (po.items as unknown[]).forEach((entry, i) => {
+      const id = entry !== null && typeof entry === "object" ? (entry as Partial<PoItem>).id : undefined;
+      if (typeof id === "string" && id !== "") rows[i + 1] = `item:${id}`;
+    });
+  }
+  return {
+    buyer: "supplier",
+    details: ["docNo", "docDate", "deliveryDate", "issuedBy"],
+    detailsAfter: afterRows(po).map((r) => r.target),
+    items: "items",
+    rows,
+    totals: "totals",
+    note: "note",
+    signatures: ["supplier", "approver"],
+    signatureDates: [undefined, "approvedDate"],
+  };
 }

@@ -4,7 +4,7 @@ import { useMemo, type Ref } from "react";
 import SheetPaper, { type SheetPaperHandle } from "../accounting/SheetPaper";
 import { PURCHASE_ORDER_PINK } from "../accounting/billing-notes/billingPaperStyle";
 import { BUILTIN_LOGO_URL } from "../lib/quotationLogo";
-import { poPaperParts, type PoPaperProfile } from "./poPaper";
+import { poPaperJump, poPaperParts, type PoPaperProfile } from "./poPaper";
 import type { PoState } from "./poTypes";
 
 /** What the page's print button asks of the paper before `window.print()`. */
@@ -21,13 +21,16 @@ export type PurchaseOrderPaperHandle = SheetPaperHandle;
  * component that hands those parts over.
  *
  * A cancelled PO carries the "ยกเลิก" stamp (`cancelled`; a superseded one has none — the page has its banner). `printable` false is a paper that
- * is only looked at: no print root, no print stylesheet.
+ * is only looked at: no print root, no print stylesheet. `jumps` is the editor's preview, as on the quotation's paper: the parts of the paper
+ * (the supplier's block, the rows of the details, each item's row, the totals, the note, each signature block and the approver's date box) carry
+ * the `data-jump` the page's click handler reads (`poPaperJump`); a saved PO that is only viewed has none, and nor does any paper by default.
  */
 export default function PurchaseOrderPaper({
   po,
   profile,
   cancelled = false,
   printable = true,
+  jumps = false,
   ref,
 }: {
   po: PoState;
@@ -37,10 +40,14 @@ export default function PurchaseOrderPaper({
   cancelled?: boolean;
   /** The print root (the default). false: only looked at, no print root. */
   printable?: boolean;
+  /** true: the parts of the paper lead to the field that makes them when clicked (the editor's preview). false (the default): nothing does. */
+  jumps?: boolean;
   ref?: Ref<PurchaseOrderPaperHandle>;
 }) {
   // The parts are worked out again only when the PO or the profile changes; the sheets re-measure on their CONTENT, not on identity.
   const parts = useMemo(() => poPaperParts(po, profile), [po, profile]);
+  // Which part leads where depends on the same PO (the item ids, the rows under the box), so it is worked out when the PO changes.
+  const jump = useMemo(() => (jumps ? poPaperJump(po) : undefined), [jumps, po]);
 
   return (
     <SheetPaper
@@ -62,6 +69,7 @@ export default function PurchaseOrderPaper({
       single
       printable={printable}
       logoAbove={BUILTIN_LOGO_URL}
+      jump={jump}
       ref={ref}
     />
   );

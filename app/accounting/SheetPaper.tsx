@@ -147,13 +147,16 @@ export interface SheetPaperClosingBlock {
 /**
  * Where a click on each part of the paper leads — the quotation's editor jumps to the field that makes it. Each part named here
  * carries `data-jump="<value>"` on the sheets (never on the measuring copy). Absent — every accounting paper — nothing carries
- * it, so their markup is exactly what it was. No part is inside another, so a hover outline never lights two at once.
+ * it, so their markup is exactly what it was. No part is inside another, so a hover outline never lights two at once — except the one-
+ * and two-block feet's date box (`signatureDates`), which lies inside its signature block's (the page's click handler reads `closest()`).
  */
 export interface SheetPaperJump {
   /** The customer's block (`.bn-customer`). */
   buyer?: string;
   /** The rows of the ruled box under the title, by their place in `details` — on the label (`dt`) and on the value (`dd`). */
   details?: readonly (string | undefined)[];
+  /** The rows UNDER the ruled box (`detailsAfter`, no rules — the purchase order's supplier contact), by their place — on the label (`dt`) and on the value (`dd`), as `details` does for the box. */
+  detailsAfter?: readonly (string | undefined)[];
   /** The items' table head (`thead` of `.bn-items`) — with no items, the table is only its head. */
   items?: string;
   /** An item by its row's `number`: its row (`tr.bn-row`, every piece of it on a later sheet too) and its picture's row (`tr.bn-pic`). */
@@ -165,10 +168,18 @@ export interface SheetPaperJump {
   /** The quotation's logo above our name (`img.bn-logo-above`, step E.3) — only when the paper has one (`logoAbove`); without it there is nothing to carry it. */
   logo?: string;
   /**
-   * The blocks of a THREE-block foot, by their place: each named one (`.bn-sig-3`) carries `data-jump` — the picture, the name and the
-   * lines inside lead the same way through `closest()`. The row itself never carries one, and a two-block foot ignores this.
+   * The blocks of the foot, by their place — every foot: each named one carries `data-jump` on its outer `div` (`.bn-sig-3` on the three-block
+   * foot; the block's own `div` on the one- and two-block feet, the purchase order's, step P.1) — the picture, the name and the lines inside
+   * lead the same way through `closest()`. The row itself never carries one. A one-block foot reads the first entry.
    */
   signatures?: readonly (string | undefined)[];
+  /**
+   * The DATE boxes of the foot, by the block's place — the one- and two-block feet only (the three-block foot ignores this: the quotation's date
+   * is written by hand and has no field): each named one (the second `.bn-sig-box` of the block's pair) carries its own `data-jump`, so a click on
+   * the date box finds it first through `closest()` and the rest of the block finds the block's own (`signatures`). The date box is therefore the
+   * one part that lies inside another. A one-block foot reads the first entry.
+   */
+  signatureDates?: readonly (string | undefined)[];
 }
 
 export interface SheetPaperProps {
@@ -602,7 +613,8 @@ function piecesOf(page: PaperPage, tall: Record<number, TallRow> | undefined): R
  * The quotation's editor also asks for `jump`: the parts of the paper (the customer's block, the rows of the details box, the
  * items' table head, each item's row and picture, the totals, the note) carry a `data-jump` the page reads when the paper is
  * clicked. It is drawn on the sheets only — never on the measuring copy — and it changes no size, so it is not part of what is
- * measured; without it nothing carries the attribute.
+ * measured; without it nothing carries the attribute. The purchase order's editor (step P.1) names three more parts: the rows under the ruled
+ * box (`detailsAfter`), the blocks of the one- and two-block feet (`signatures`) and their date boxes (`signatureDates`).
  *
  * The job sheet (ใบบันทึกงานบริการ — a paper the technician fills in BY HAND) asks four more, which no other paper uses: `totals` false (no
  * totals box — it has no money on it), `ruledNote` (the handwriting area in place of the note), `blank` on a details row (a line to write the
@@ -1015,12 +1027,12 @@ function Sheet({
         ) : signatures.length === 1 ? (
           // ONE block: the sole signer's (the job sheet's — the customer who received the service, who signs by hand), drawn flush right in the place our block has on the two-block foot.
           <div data-testid={`${idPrefix}-signatures`} className="bn-sign">
-            <Signature party={signatures[0].party} role={signatures[0].role} imageUrl={signatures[0].imageUrl} dateText={signatures[0].dateText} ours />
+            <Signature party={signatures[0].party} role={signatures[0].role} imageUrl={signatures[0].imageUrl} dateText={signatures[0].dateText} ours jump={jumpTo?.signatures?.[0]} dateJump={jumpTo?.signatureDates?.[0]} />
           </div>
         ) : (
           <div data-testid={`${idPrefix}-signatures`} className="bn-sign">
-            <Signature party={signatures[0].party} role={signatures[0].role} imageUrl={signatures[0].imageUrl} dateText={signatures[0].dateText} />
-            <Signature party={signatures[1].party} role={signatures[1].role} imageUrl={signatures[1].imageUrl} dateText={signatures[1].dateText} ours />
+            <Signature party={signatures[0].party} role={signatures[0].role} imageUrl={signatures[0].imageUrl} dateText={signatures[0].dateText} jump={jumpTo?.signatures?.[0]} dateJump={jumpTo?.signatureDates?.[0]} />
+            <Signature party={signatures[1].party} role={signatures[1].role} imageUrl={signatures[1].imageUrl} dateText={signatures[1].dateText} ours jump={jumpTo?.signatures?.[1]} dateJump={jumpTo?.signatureDates?.[1]} />
           </div>
         )
       )}
@@ -1104,7 +1116,7 @@ function Heading({ ctx, original, ids, jump }: { ctx: PaperContext; original: bo
         </dl>
         {detailsAfter.length > 0 && (
           <dl className="bn-details-after tabular-nums">
-            <DetailRows rows={detailsAfter} accentStyle={accentStyle} />
+            <DetailRows rows={detailsAfter} accentStyle={accentStyle} jump={jump?.detailsAfter} />
           </dl>
         )}
       </div>
@@ -1460,10 +1472,31 @@ function SignatureBlock({ signature, jump }: { signature: SheetPaperSignature; j
  * the room the pair already has above its lines (75.3 px), and the box that holds one wears `bn-sig-signed` (`position: relative`, the
  * holder's anchor). Nothing else on the sheet moves. With neither given the markup is exactly what it always was — no class, no element.
  * The picture is `data-bn-signature`, so `prepareForPrint` waits for it; no name is ever drawn.
+ *
+ * The purchase order's editor (step P.1) may give the block a `jump` (on its outer `div`) and its date box a `dateJump` (on the second box of
+ * the pair, which lies inside the block: a click on it finds the date's own value first through `closest()`). Neither given, nothing is written.
  */
-function Signature({ party, role, ours = false, imageUrl, dateText }: { party: string; role: string; ours?: boolean; imageUrl?: string; dateText?: string }) {
+function Signature({
+  party,
+  role,
+  ours = false,
+  imageUrl,
+  dateText,
+  jump,
+  dateJump,
+}: {
+  party: string;
+  role: string;
+  ours?: boolean;
+  imageUrl?: string;
+  dateText?: string;
+  /** Where a click on the block leads (the purchase order's editor, step P.1) — on the block's outer `div`. */
+  jump?: string;
+  /** Where a click on the DATE box leads: on the second box of the pair, so it is found before the block's own `jump`. */
+  dateJump?: string;
+}) {
   return (
-    <div className={ours ? "bn-sig-right ml-auto" : undefined}>
+    <div className={ours ? "bn-sig-right ml-auto" : undefined} data-jump={jump}>
       <p>{party}</p>
       <div className="bn-sig-pair">
         <div className={imageUrl ? "bn-sig-box bn-sig-signed" : "bn-sig-box"}>
@@ -1476,7 +1509,7 @@ function Signature({ party, role, ours = false, imageUrl, dateText }: { party: s
           <div className="bn-sig-line" />
           <p>{role}</p>
         </div>
-        <div className={dateText ? "bn-sig-box bn-sig-signed" : "bn-sig-box"}>
+        <div className={dateText ? "bn-sig-box bn-sig-signed" : "bn-sig-box"} data-jump={dateJump}>
           {dateText && <div className="bn-sig-when">{dateText}</div>}
           <div className="bn-sig-line" />
           <p>วันที่</p>

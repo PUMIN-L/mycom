@@ -1,6 +1,6 @@
 // What a purchase order is made of. These lived inside `page.tsx` (a page.tsx exports only its page); the new paper
 // (`poPaper.ts` / `PurchaseOrderPaper.tsx`) reads them too, so they moved here — `PoItem` and `PoState` unchanged — and the four optional keys
-// below were added (step D.1).
+// below were added (step D.1); `approvedDate` came later (step P.1).
 
 export interface PoItem {
   id: string;
@@ -54,4 +54,11 @@ export interface PoState {
    * only a picture in OUR signatures folder on OUR cloud (`withoutForeignPoPictures`), since the paper goes to a supplier.
    */
   approverSignatureUrl?: string;
+  /**
+   * วันที่อนุมัติ — the date written beside the approver's signature, yyyy-mm-dd (typed on the form, step P.1). Printed as dd/mm/yyyy on the
+   * date line of ผู้อนุมัติ, whether or not an approver is picked (a hand-signed PO may carry the typed date too). OPTIONAL, for the same reason
+   * as `supplierEmail`: a PO saved before it has no such key and reads as empty — nothing is printed. Blank is only warned about
+   * (`poProblems`), never a blocker.
+   */
+  approvedDate?: string;
 }

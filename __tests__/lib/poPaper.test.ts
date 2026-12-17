@@ -3,12 +3,15 @@
  * sample, 2026-12-17): the ruled box, the second group of the supplier's contact under it, our block, the supplier's block, the figures,
  * หมายเหตุ and the TWO signature blocks (the supplier's, then ours with the approver's picture).
  *
+ * หมายเหตุ carries the payment and delivery terms and then the PO's note (the owner decided on 2026-12-17 to print the terms; the first paper,
+ * a few hours older, left them out).
+ *
  * The purchase order's own arithmetic (`computeQuoteTotals`, with its `totalsVersion`) prints unchanged: every baht figure becomes satang
  * through `Math.round(round2(x) * 100)`, the same rounding the stored totals use. A saved PO is client JSON of any age, so every text field
  * may be missing or not text: nothing here may throw.
  */
 import { describe, it, expect } from "vitest";
-import { poPaperParts } from "@/app/purchase-order/poPaper";
+import { poPaperJump, poPaperParts } from "@/app/purchase-order/poPaper";
 import type { PoItem, PoState } from "@/app/purchase-order/poTypes";
 import { COMPANY } from "@/app/quotation/quoteCompany";
 import { computeQuoteTotals, round2 } from "@/app/lib/quotationTotals";
@@ -359,8 +362,11 @@ describe("poPaperParts — an old or damaged saved PO never throws", () => {
       supplierAddress: [],
       supplierTaxId: 105,
       note: 9,
+      paymentTerms: 5,
+      deliveryTerms: ["x"],
       approverName: 3,
       approverSignatureUrl: 4,
+      approvedDate: 20261217,
     };
     const parts = poPaperParts(old(damaged), PROFILE);
     expect(parts.details.map((r) => r.value)).toEqual(["—", "—", "—", "—"]);
@@ -369,6 +375,7 @@ describe("poPaperParts — an old or damaged saved PO never throws", () => {
     expect(parts.note).toBe("");
     expect(parts.signatures[0].party).toBe("ในนาม —");
     expect(parts.signatures[1]).not.toHaveProperty("imageUrl");
+    expect(parts.signatures[1]).not.toHaveProperty("dateText");
   });
 
   it("a PO that is nothing at all (an empty object) still gives every part", () => {
@@ -379,23 +386,89 @@ describe("poPaperParts — an old or damaged saved PO never throws", () => {
   });
 });
 
-describe("poPaperParts — หมายเหตุ", () => {
-  it("is the PO's note, as typed (its own line breaks kept)", () => {
-    expect(poPaperParts(po({ note: "ส่งของตอนเช้า\nโทรก่อนส่ง" }), PROFILE).note).toBe("ส่งของตอนเช้า\nโทรก่อนส่ง");
+describe("poPaperParts — หมายเหตุ: the payment terms, the delivery terms, then the PO's note", () => {
+  const PAY = "ชำระเงิน 100% ก่อนส่งมอบสินค้า";
+  const DEL = "30-45 วัน หลังยืนยันคำสั่งซื้อ";
+  const PAY_LINE = `เงื่อนไขการชำระเงิน: ${PAY}`;
+  const DEL_LINE = `เงื่อนไขการส่งมอบ: ${DEL}`;
+  const noteOf = (over: Partial<PoState>) => poPaperParts(po(over), PROFILE).note;
+
+  it("all three filled: เงื่อนไขการชำระเงิน, เงื่อนไขการส่งมอบ, then the note — one line each, joined with a line break", () => {
+    expect(noteOf({ paymentTerms: PAY, deliveryTerms: DEL, note: "ส่งของตอนเช้า" })).toBe(`${PAY_LINE}\n${DEL_LINE}\nส่งของตอนเช้า`);
   });
 
-  it("is empty when there is no note (or only blanks)", () => {
-    expect(poPaperParts(po({ note: "" }), PROFILE).note).toBe("");
-    expect(poPaperParts(po({ note: "  \n " }), PROFILE).note).toBe("");
+  it("every combination of filled and blank: only the filled ones are there, always in that order", () => {
+    for (let mask = 0; mask < 8; mask++) {
+      const over: Partial<PoState> = {
+        paymentTerms: mask & 1 ? PAY : "",
+        deliveryTerms: mask & 2 ? DEL : "",
+        note: mask & 4 ? "ขอบคุณ" : "",
+      };
+      const lines = [...(mask & 1 ? [PAY_LINE] : []), ...(mask & 2 ? [DEL_LINE] : []), ...(mask & 4 ? ["ขอบคุณ"] : [])];
+      expect(noteOf(over), `mask ${mask}`).toBe(lines.join("\n"));
+    }
   });
 
-  it("the payment terms and the delivery terms are NEVER printed — the old paper never printed them", () => {
-    const parts = poPaperParts(po({ note: "", paymentTerms: "ชำระเงิน 100% ก่อนส่งมอบสินค้า", deliveryTerms: "30-45 วัน" }), PROFILE);
-    expect(parts.note).toBe("");
-    const withNote = poPaperParts(po({ note: "ขอบคุณ", paymentTerms: "ชำระเงิน 100% ก่อนส่งมอบสินค้า", deliveryTerms: "30-45 วัน" }), PROFILE);
-    expect(withNote.note).toBe("ขอบคุณ");
-    expect(JSON.stringify(withNote)).not.toContain("ก่อนส่งมอบสินค้า");
-    expect(JSON.stringify(withNote)).not.toContain("30-45");
+  it("all three blank: the note is \"\" (so the sheet draws no หมายเหตุ block)", () => {
+    expect(noteOf({ paymentTerms: "", deliveryTerms: "", note: "" })).toBe("");
+  });
+
+  it("only the payment terms, or only the delivery terms: that one line alone, no stray line break", () => {
+    expect(noteOf({ paymentTerms: PAY, deliveryTerms: "", note: "" })).toBe(PAY_LINE);
+    expect(noteOf({ paymentTerms: "", deliveryTerms: DEL, note: "" })).toBe(DEL_LINE);
+  });
+
+  it("whitespace-only values (spaces, tabs, line breaks, a no-break space) count as blank, each of the three", () => {
+    const blank = "  \t\n\u00a0 ";
+    expect(noteOf({ paymentTerms: blank, deliveryTerms: blank, note: blank })).toBe("");
+    expect(noteOf({ paymentTerms: blank, deliveryTerms: DEL, note: "x" })).toBe(`${DEL_LINE}\nx`);
+    expect(noteOf({ paymentTerms: PAY, deliveryTerms: blank, note: "x" })).toBe(`${PAY_LINE}\nx`);
+    expect(noteOf({ paymentTerms: PAY, deliveryTerms: DEL, note: blank })).toBe(`${PAY_LINE}\n${DEL_LINE}`);
+  });
+
+  it("a term is trimmed round its edges, and its own words are kept as typed after the label", () => {
+    expect(noteOf({ paymentTerms: "   เครดิต  30  วัน \t", deliveryTerms: "", note: "" })).toBe("เงื่อนไขการชำระเงิน: เครดิต  30  วัน");
+    expect(noteOf({ paymentTerms: "", deliveryTerms: "  ส่ง 7 วัน ", note: "" })).toBe("เงื่อนไขการส่งมอบ: ส่ง 7 วัน");
+  });
+
+  it("the PO's own note keeps its line breaks, as typed", () => {
+    expect(noteOf({ paymentTerms: "", deliveryTerms: "", note: "ส่งของตอนเช้า\nโทรก่อนส่ง" })).toBe("ส่งของตอนเช้า\nโทรก่อนส่ง");
+    expect(noteOf({ paymentTerms: PAY, deliveryTerms: "", note: "ส่งของตอนเช้า\nโทรก่อนส่ง" })).toBe(`${PAY_LINE}\nส่งของตอนเช้า\nโทรก่อนส่ง`);
+  });
+
+  it("the note stays AFTER the terms, even when the note itself says something about payment", () => {
+    const text = noteOf({ paymentTerms: PAY, deliveryTerms: DEL, note: "ชำระเงินสด" });
+    expect(text.indexOf("ชำระเงินสด")).toBeGreaterThan(text.indexOf(DEL_LINE));
+    expect(text.split("\n")).toEqual([PAY_LINE, DEL_LINE, "ชำระเงินสด"]);
+  });
+
+  it("an old PO missing the keys (or holding anything but text) has no terms: the note is the PO's note alone", () => {
+    for (const bad of [undefined, null, 5, {}, ["x"], false]) {
+      expect(poPaperParts(old({ paymentTerms: bad, deliveryTerms: bad, note: "ขอบคุณ" }), PROFILE).note, String(bad)).toBe("ขอบคุณ");
+      expect(poPaperParts(old({ paymentTerms: bad, deliveryTerms: bad, note: bad }), PROFILE).note, String(bad)).toBe("");
+    }
+    const lacking = old({});
+    delete (lacking as unknown as Record<string, unknown>).paymentTerms;
+    delete (lacking as unknown as Record<string, unknown>).deliveryTerms;
+    expect(poPaperParts(lacking, PROFILE).note).toBe("");
+  });
+
+  it("only one of the terms missing from an old PO: the other still prints", () => {
+    const lacking = old({ note: "" });
+    delete (lacking as unknown as Record<string, unknown>).paymentTerms;
+    expect(poPaperParts(lacking, PROFILE).note).toBe(DEL_LINE);
+  });
+
+  it("the paper is the only place the terms go: nothing else of the parts has them", () => {
+    const parts = poPaperParts(po({ paymentTerms: PAY, deliveryTerms: DEL, note: "" }), PROFILE);
+    const rest = JSON.stringify({ ...parts, note: undefined });
+    expect(rest).not.toContain("ก่อนส่งมอบสินค้า");
+    expect(rest).not.toContain("30-45");
+  });
+
+  it("the note's jump target stays \"note\" whatever the terms hold — the terms and the note are the same block", () => {
+    expect(poPaperJump(po({ paymentTerms: "", deliveryTerms: "", note: "" })).note).toBe("note");
+    expect(poPaperJump(po({ paymentTerms: PAY, deliveryTerms: DEL, note: "x" })).note).toBe("note");
   });
 });
 
@@ -441,5 +514,179 @@ describe("poPaperParts — the foot: two signature blocks", () => {
   it("the supplier's block never has a picture (the supplier signs by hand), even when the PO carries one", () => {
     const parts = poPaperParts(po({ approverName: "คุณสมศรี", approverSignatureUrl: ours("somsri") }), PROFILE);
     expect(parts.signatures[0]).not.toHaveProperty("imageUrl");
+  });
+});
+
+describe("poPaperParts — the date beside the approver's signature (approvedDate, P.1)", () => {
+  const sigs = (over: Partial<PoState>) => poPaperParts(po(over), PROFILE).signatures;
+
+  it("a valid yyyy-mm-dd is printed as dd/mm/yyyy on OUR block's date line", () => {
+    expect(sigs({ approvedDate: "2026-12-17" })[1].dateText).toBe("17/12/2026");
+  });
+
+  it("the supplier's block NEVER gets a date (the supplier writes it by hand)", () => {
+    const [supplier] = sigs({ approvedDate: "2026-12-17" });
+    expect(supplier).not.toHaveProperty("dateText");
+    expect("dateText" in supplier).toBe(false);
+    expect(supplier).toEqual({ party: "ในนาม บริษัท ซัพพลาย จำกัด", role: "ผู้ขาย" });
+  });
+
+  it("blank, missing or only spaces: NO dateText key at all (so the markup is unchanged)", () => {
+    for (const approvedDate of ["", "   ", undefined]) {
+      const us = sigs({ approvedDate })[1];
+      expect("dateText" in us, JSON.stringify(approvedDate)).toBe(false);
+    }
+    expect("dateText" in sigs({})[1]).toBe(false);
+  });
+
+  it("a value that is not a date: no dateText key — a word, a wrong shape, a day that does not exist", () => {
+    for (const approvedDate of ["not a date", "17/12/2026", "2026-12-7", "2026-13-01", "2026-02-30", "2026-00-10", "2026-12-17T10:00:00Z", "26-12-17"]) {
+      expect("dateText" in sigs({ approvedDate })[1], approvedDate).toBe(false);
+    }
+  });
+
+  it("a value that is not text (a number, null, an object): no dateText key, and nothing throws", () => {
+    for (const approvedDate of [20261217, null, {}, ["2026-12-17"], true]) {
+      const parts = poPaperParts(old({ approvedDate }), PROFILE);
+      expect("dateText" in parts.signatures[1], JSON.stringify(approvedDate)).toBe(false);
+    }
+  });
+
+  it("spaces around a valid date are trimmed before it is read", () => {
+    expect(sigs({ approvedDate: " 2026-12-17 " })[1].dateText).toBe("17/12/2026");
+  });
+
+  it("is printed whether or not an approver is picked: a hand-signed PO may still carry the typed date", () => {
+    const hand = sigs({ approvedDate: "2026-12-17", approverId: undefined, approverName: undefined, approverSignatureUrl: undefined })[1];
+    expect(hand.dateText).toBe("17/12/2026");
+    expect(hand).not.toHaveProperty("imageUrl");
+    const picked = sigs({ approvedDate: "2026-12-17", approverName: "คุณสมศรี", approverSignatureUrl: ours("somsri") })[1];
+    expect(picked.dateText).toBe("17/12/2026");
+    expect(picked.imageUrl).toBe(ours("somsri"));
+  });
+
+  it("the rest of our block is as it was: party and role", () => {
+    expect(sigs({ approvedDate: "2026-12-17" })[1]).toEqual({ party: `ในนาม ${COMPANY.name}`, role: "ผู้อนุมัติ", dateText: "17/12/2026" });
+  });
+});
+
+describe("poPaperJump — where a click on each part of the paper leads", () => {
+  const jumpOf = (over: Partial<PoState> = {}) => poPaperJump(po(over));
+  const FILLED_AFTER = { supplierContact: "สมใจ", supplierPhone: "0812345678", supplierEmail: "somjai@supply.co.th" };
+
+  it("the supplier's block leads to the supplier section", () => {
+    expect(jumpOf().buyer).toBe("supplier");
+  });
+
+  it("the ruled box: เลขที่, วันที่, กำหนดรับสินค้า, ผู้สั่งซื้อ — in the same order as `details`", () => {
+    expect(jumpOf().details).toEqual(["docNo", "docDate", "deliveryDate", "issuedBy"]);
+    const rows = poPaperParts(po(), PROFILE).details;
+    expect(jumpOf().details).toHaveLength(rows.length);
+    expect(rows.map((r) => r.label)).toEqual(["เลขที่", "วันที่", "กำหนดรับสินค้า", "ผู้สั่งซื้อ"]);
+  });
+
+  it("the second group: ผู้ติดต่อ → supplierContact, เบอร์โทร → supplierPhone, อีเมล → supplierEmail", () => {
+    expect(jumpOf({ ...FILLED_AFTER }).detailsAfter).toEqual(["supplierContact", "supplierPhone", "supplierEmail"]);
+  });
+
+  it("the second group's targets always line up with the rows `poPaperParts` makes — all 8 combinations of contact / phone / e-mail", () => {
+    const TARGET_OF: Record<string, string> = { ผู้ติดต่อ: "supplierContact", เบอร์โทร: "supplierPhone", อีเมล: "supplierEmail" };
+    for (let mask = 0; mask < 8; mask++) {
+      const over: Partial<PoState> = {
+        supplierContact: mask & 1 ? "สมใจ" : "",
+        supplierPhone: mask & 2 ? "0812345678" : "",
+        supplierEmail: mask & 4 ? "somjai@supply.co.th" : "",
+      };
+      const rows = poPaperParts(po(over), PROFILE).detailsAfter;
+      const targets = jumpOf(over).detailsAfter ?? [];
+      expect(targets, `mask ${mask}`).toHaveLength(rows.length);
+      expect(targets, `mask ${mask}`).toEqual(rows.map((r) => TARGET_OF[r.label]));
+    }
+  });
+
+  it("the second group has the same length as its rows under the same conditions: blank or spaces-only does not count, a damaged value does not either", () => {
+    for (const over of [
+      { supplierContact: "  ", supplierPhone: "", supplierEmail: undefined },
+      { supplierContact: "", supplierPhone: " \u00a0 ", supplierEmail: "  " },
+    ] as Partial<PoState>[]) {
+      expect(jumpOf(over).detailsAfter).toEqual([]);
+      expect(poPaperParts(po(over), PROFILE).detailsAfter).toEqual([]);
+    }
+    const damaged = old({ supplierContact: 5, supplierPhone: null, supplierEmail: {} });
+    expect(poPaperJump(damaged).detailsAfter).toEqual([]);
+    expect(poPaperParts(damaged, PROFILE).detailsAfter).toEqual([]);
+  });
+
+  it("with only the e-mail filled the one row is the e-mail's", () => {
+    expect(jumpOf({ supplierContact: "", supplierPhone: "", supplierEmail: "a@b.co" }).detailsAfter).toEqual(["supplierEmail"]);
+  });
+
+  it("the items' table head leads to the items", () => {
+    expect(jumpOf().items).toBe("items");
+  });
+
+  it("each item row is keyed by its row number (from 1) and leads to item:<id>", () => {
+    expect(jumpOf({ items: NICE_ITEMS }).rows).toEqual({ 1: "item:a", 2: "item:b" });
+    // …the very numbers the paper gives its rows
+    expect(poPaperParts(po({ items: NICE_ITEMS }), PROFILE).figures.groups[0].rows.map((r) => r.number)).toEqual([1, 2]);
+  });
+
+  it("no items: no row entries (an empty map)", () => {
+    expect(jumpOf({ items: [] }).rows).toEqual({});
+  });
+
+  it("an entry with no id, an empty id or an id that is not text is left out — its neighbours keep their own numbers", () => {
+    const rows = poPaperJump(
+      old({
+        items: [
+          item({ id: "a" }),
+          { name: "ไม่มี id", qty: 1, unitPrice: 1 },
+          item({ id: "" }),
+          item({ id: 7 as unknown as string }),
+          item({ id: "e" }),
+        ],
+      }),
+    ).rows;
+    expect(rows).toEqual({ 1: "item:a", 5: "item:e" });
+  });
+
+  it("items that are not a list, or entries that are not items (null, numbers, text) never throw — they have no entry", () => {
+    for (const items of [undefined, null, "x", 5, {}]) expect(poPaperJump(old({ items })).rows).toEqual({});
+    expect(poPaperJump(old({ items: [null, 7, "x", item({ id: "d" })] })).rows).toEqual({ 4: "item:d" });
+  });
+
+  it("the totals, the note and the signatures lead to their own fields", () => {
+    const jump = jumpOf();
+    expect(jump.totals).toBe("totals");
+    expect(jump.note).toBe("note");
+    expect(jump.signatures).toEqual(["supplier", "approver"]);
+  });
+
+  it("the date box of OUR block leads to the approved date; the supplier's date box leads nowhere", () => {
+    const jump = jumpOf();
+    expect(jump.signatureDates).toEqual([undefined, "approvedDate"]);
+    expect(jump.signatureDates).toHaveLength(2);
+    expect(jump.signatureDates?.[0]).toBeUndefined();
+  });
+
+  it("the logo is fixed on a PO: no logo target", () => {
+    expect(jumpOf()).not.toHaveProperty("logo");
+  });
+
+  it("names nothing but the parts the paper has: exactly these keys", () => {
+    expect(Object.keys(jumpOf()).sort()).toEqual(["buyer", "details", "detailsAfter", "items", "note", "rows", "signatureDates", "signatures", "totals"]);
+  });
+
+  it("a PO that is nothing at all (an empty object) still gives its jump", () => {
+    const jump = poPaperJump({} as unknown as PoState);
+    expect(jump.details).toHaveLength(4);
+    expect(jump.detailsAfter).toEqual([]);
+    expect(jump.rows).toEqual({});
+    expect(jump.signatures).toEqual(["supplier", "approver"]);
+  });
+
+  it("the jump never depends on the date being filled, or on the approver", () => {
+    expect(jumpOf({ approvedDate: "2026-12-17" })).toEqual(jumpOf({ approvedDate: "" }));
+    expect(jumpOf({ approverName: "" })).toEqual(jumpOf({ approverName: "คุณสมศรี" }));
   });
 });

@@ -51,7 +51,7 @@ const PO: PoState = {
 };
 const PROFILE = { address: "93 ซอยงามวงศ์วาน 6 แยก 19 ถนนงามวงศ์วาน\nตำบลบางเขน อำเภอเมืองนนทบุรี จ.นนทบุรี 11000", phone: "0620129895" };
 
-const paper = (over: Partial<PoState> = {}, props: { cancelled?: boolean; printable?: boolean } = {}) => (
+const paper = (over: Partial<PoState> = {}, props: { cancelled?: boolean; printable?: boolean; jumps?: boolean } = {}) => (
   <PurchaseOrderPaper po={{ ...PO, ...over }} profile={PROFILE} {...props} />
 );
 
@@ -218,16 +218,38 @@ describe("PurchaseOrderPaper — the items and the totals", () => {
     expect(original().getByTestId("po-baht-text").textContent).toMatch(/^\(.+\)$/);
   });
 
-  it("หมายเหตุ is the PO's note — and the payment / delivery terms are never printed", () => {
+  it("หมายเหตุ holds the payment terms, the delivery terms and then the PO's note, a line each (since 2026-12-17)", () => {
     render(paper());
     const note = sheet().querySelector(".bn-note") as HTMLElement;
+    expect(note.textContent).toContain("เงื่อนไขการชำระเงิน: ชำระเงิน 100% ก่อนส่งมอบสินค้า");
+    expect(note.textContent).toContain("เงื่อนไขการส่งมอบ: 30-45 วัน หลังยืนยันคำสั่งซื้อ");
     expect(note.textContent).toContain("ส่งของตอนเช้า");
-    expect(root().textContent).not.toContain("ก่อนส่งมอบสินค้า");
-    expect(root().textContent).not.toContain("30-45");
+    // The text under the หมายเหตุ label is ONE paragraph that keeps its line breaks.
+    const body = note.querySelector("p.whitespace-pre-line") as HTMLElement;
+    expect(body.textContent).toBe("เงื่อนไขการชำระเงิน: ชำระเงิน 100% ก่อนส่งมอบสินค้า\nเงื่อนไขการส่งมอบ: 30-45 วัน หลังยืนยันคำสั่งซื้อ\nส่งของตอนเช้า");
   });
 
-  it("no note: no หมายเหตุ block", () => {
+  it("the terms alone (no note typed) still make the หมายเหตุ block", () => {
     render(paper({ note: "" }));
+    const note = sheet().querySelector(".bn-note") as HTMLElement;
+    expect(note).not.toBeNull();
+    expect((note.querySelector("p.whitespace-pre-line") as HTMLElement).textContent).toBe(
+      "เงื่อนไขการชำระเงิน: ชำระเงิน 100% ก่อนส่งมอบสินค้า\nเงื่อนไขการส่งมอบ: 30-45 วัน หลังยืนยันคำสั่งซื้อ",
+    );
+  });
+
+  it("the note alone (no terms) is as before: just the note", () => {
+    render(paper({ paymentTerms: "", deliveryTerms: "" }));
+    const note = sheet().querySelector(".bn-note") as HTMLElement;
+    expect((note.querySelector("p.whitespace-pre-line") as HTMLElement).textContent).toBe("ส่งของตอนเช้า");
+    expect(root().textContent).not.toContain("เงื่อนไข");
+  });
+
+  it("no terms and no note (or only blanks): no หมายเหตุ block", () => {
+    render(paper({ note: "", paymentTerms: "", deliveryTerms: "" }));
+    expect(sheet().querySelector(".bn-note")).toBeNull();
+    cleanup();
+    render(paper({ note: "  ", paymentTerms: " \u00a0 ", deliveryTerms: "\n" }));
     expect(sheet().querySelector(".bn-note")).toBeNull();
   });
 });
@@ -285,5 +307,191 @@ describe("PurchaseOrderPaper — cancelled, and the handle", () => {
     const ref = createRef<PurchaseOrderPaperHandle>();
     render(<PurchaseOrderPaper po={PO} profile={PROFILE} ref={ref} />);
     expect(typeof ref.current?.prepareForPrint).toBe("function");
+  });
+});
+
+// ── Step P.1: click-to-jump regions (`jumps`) and the date beside the approver's signature (`approvedDate`) ─────────────────────────────
+describe("PurchaseOrderPaper — `jumps`: where a click on each part leads", () => {
+  /** The attribute of an element, or null when it has none. */
+  const jumpOf = (el: Element | null | undefined) => (el ? el.getAttribute("data-jump") : "<no such element>");
+  /** Every element of the ORIGINAL's sheet that carries a data-jump. */
+  const jumpers = () => [...sheet().querySelectorAll("[data-jump]")];
+  /** [the dt's jump, the dd's jump] of each row of a details list. */
+  const pairs = (box: HTMLElement) => [...box.querySelectorAll("dt")].map((dt) => [jumpOf(dt), jumpOf(dt.nextElementSibling)]);
+  /** The two date boxes of a signature block: the second `.bn-sig-box` of its pair. */
+  const dateBox = (block: HTMLElement) => block.querySelectorAll(".bn-sig-pair > .bn-sig-box")[1] as HTMLElement;
+
+  it("WITHOUT `jumps` (the default) no element of the paper has a data-jump — in the sheets or in the measuring copy", () => {
+    const { container } = render(paper({ approvedDate: "2026-12-17" }));
+    expect(container.querySelectorAll("[data-jump]").length).toBe(0);
+    expect(container.innerHTML).not.toContain("data-jump");
+  });
+
+  it("`jumps={false}` says the same as leaving it out: the very same markup", () => {
+    const html = (p: ReturnType<typeof paper>) => {
+      cleanup();
+      return render(p).container.innerHTML;
+    };
+    expect(html(paper({}, { jumps: false }))).toBe(html(paper()));
+  });
+
+  it("the supplier's block (.bn-customer) leads to the supplier section", () => {
+    render(paper({}, { jumps: true }));
+    expect(jumpOf(sheet().querySelector(".bn-customer"))).toBe("supplier");
+  });
+
+  it("each row of the ruled box leads to its field — on the label (dt) AND on the value (dd)", () => {
+    render(paper({}, { jumps: true }));
+    expect(pairs(detailsBox())).toEqual([
+      ["docNo", "docNo"],
+      ["docDate", "docDate"],
+      ["deliveryDate", "deliveryDate"],
+      ["issuedBy", "issuedBy"],
+    ]);
+  });
+
+  it("the rows under the box (filled ones) lead to the supplier's contact, phone and e-mail fields", () => {
+    render(paper({}, { jumps: true }));
+    expect(pairs(afterBox() as HTMLElement)).toEqual([
+      ["supplierContact", "supplierContact"],
+      ["supplierPhone", "supplierPhone"],
+      ["supplierEmail", "supplierEmail"],
+    ]);
+  });
+
+  it("with only the e-mail filled, the one row under the box is the e-mail's — each row leads to ITS field, not to its place", () => {
+    render(paper({ supplierContact: "", supplierPhone: "" }, { jumps: true }));
+    expect(pairs(afterBox() as HTMLElement)).toEqual([["supplierEmail", "supplierEmail"]]);
+  });
+
+  it("with nothing filled there is no second group, and so nothing of it carries a jump", () => {
+    render(paper({ supplierContact: "", supplierPhone: "", supplierEmail: "" }, { jumps: true }));
+    expect(afterBox()).toBeNull();
+  });
+
+  it("the items' table head leads to the items — the table itself does not", () => {
+    render(paper({}, { jumps: true }));
+    const table = sheet().querySelector("table.bn-items") as HTMLElement;
+    expect(jumpOf(table.querySelector("thead"))).toBe("items");
+    expect(table.hasAttribute("data-jump")).toBe(false);
+  });
+
+  it("each item's row leads to item:<id>", () => {
+    render(paper({}, { jumps: true }));
+    const rows = [...sheet().querySelectorAll("tr.bn-row")];
+    expect(rows.map((tr) => jumpOf(tr))).toEqual(["item:i1", "item:i2"]);
+  });
+
+  it("the totals lead to the totals field, the note (when there is one) to the note", () => {
+    render(paper({}, { jumps: true }));
+    expect(jumpOf(original().getByTestId("po-paper-totals"))).toBe("totals");
+    expect(jumpOf(sheet().querySelector(".bn-note"))).toBe("note");
+  });
+
+  it("both signature blocks lead somewhere: the supplier's to the supplier section, ours to the approver", () => {
+    render(paper({}, { jumps: true }));
+    const [left, right] = [...signatures().children] as HTMLElement[];
+    expect(jumpOf(left)).toBe("supplier");
+    expect(jumpOf(right)).toBe("approver");
+    // The row that holds them is no region itself.
+    expect(signatures().hasAttribute("data-jump")).toBe(false);
+  });
+
+  it("the approver's DATE box leads to the approved-date field; the supplier's date box has none of its own", () => {
+    render(paper({}, { jumps: true }));
+    const [left, right] = [...signatures().children] as HTMLElement[];
+    expect(jumpOf(dateBox(right))).toBe("approvedDate");
+    expect(dateBox(left).hasAttribute("data-jump")).toBe(false);
+    // A click on the date box finds the date's value first; a click on the rest of the block finds the block's.
+    expect((dateBox(right).querySelector(".bn-sig-line") as HTMLElement).closest("[data-jump]")?.getAttribute("data-jump")).toBe("approvedDate");
+    expect((right.querySelector("p") as HTMLElement).closest("[data-jump]")?.getAttribute("data-jump")).toBe("approver");
+    expect((dateBox(left).querySelector(".bn-sig-line") as HTMLElement).closest("[data-jump]")?.getAttribute("data-jump")).toBe("supplier");
+  });
+
+  it("the paper has no logo target (the PO's logo is fixed)", () => {
+    render(paper({}, { jumps: true }));
+    expect(jumpOf(sheet().querySelector("img.bn-logo-above"))).toBeNull();
+  });
+
+  it("the measuring copy never carries a data-jump, with `jumps` on", () => {
+    const { container } = render(paper({ approvedDate: "2026-12-17" }, { jumps: true }));
+    const measurer = container.querySelector('[data-testid="po-measurer"]') as HTMLElement;
+    expect(measurer).not.toBeNull();
+    expect(measurer.querySelectorAll("[data-jump]")).toHaveLength(0);
+    expect(measurer.innerHTML).not.toContain("data-jump");
+    expect(jumpers().length).toBeGreaterThan(10);
+  });
+
+  it("a cancelled PO's paper can carry the jumps too (the page decides when to ask)", () => {
+    render(paper({}, { jumps: true, cancelled: true }));
+    expect(jumpOf(sheet().querySelector(".bn-customer"))).toBe("supplier");
+  });
+
+  it("a new object for the same PO makes the same jumps (the jump is memoised on the PO, and changes no measure)", () => {
+    const { rerender } = render(paper({}, { jumps: true }));
+    const before = measure.mock.calls.length;
+    rerender(<PurchaseOrderPaper po={{ ...PO }} profile={PROFILE} jumps />);
+    expect(measure.mock.calls.length).toBe(before);
+    expect(jumpOf(sheet().querySelector(".bn-customer"))).toBe("supplier");
+  });
+
+  it("an item added later gets its own row jump (the jump follows the PO)", () => {
+    const { rerender } = render(paper({}, { jumps: true }));
+    rerender(<PurchaseOrderPaper po={{ ...PO, items: [...PO.items, item({ id: "i3", name: "ที่สาม" })] }} profile={PROFILE} jumps />);
+    expect([...sheet().querySelectorAll("tr.bn-row")].map((tr) => jumpOf(tr))).toEqual(["item:i1", "item:i2", "item:i3"]);
+  });
+});
+
+describe("PurchaseOrderPaper — the approver's date (approvedDate)", () => {
+  const dateBoxes = () => [...signatures().children].map((block) => block.querySelectorAll(".bn-sig-pair > .bn-sig-box")[1] as HTMLElement);
+  const whens = () => [...signatures().querySelectorAll(".bn-sig-when")];
+
+  it("a filled date is printed as dd/mm/yyyy over the วันที่ line of OUR block (ผู้อนุมัติ)", () => {
+    render(paper({ approvedDate: "2026-12-17" }));
+    const [left, right] = [...signatures().children] as HTMLElement[];
+    expect(right.querySelector(".bn-sig-when")?.textContent).toBe("17/12/2026");
+    expect(left.querySelector(".bn-sig-when")).toBeNull();
+    expect(whens()).toHaveLength(1);
+  });
+
+  it("it sits in the date box (the second box of the pair), which wears `bn-sig-signed` for it — and the line still says วันที่", () => {
+    render(paper({ approvedDate: "2026-12-17" }));
+    const [, ourDate] = dateBoxes();
+    expect(ourDate.classList.contains("bn-sig-signed")).toBe(true);
+    expect(ourDate.querySelector(".bn-sig-when")?.textContent).toBe("17/12/2026");
+    expect(ourDate.textContent).toContain("วันที่");
+  });
+
+  it("not filled, or not a date: nothing is drawn on either date line", () => {
+    for (const approvedDate of [undefined, "", "   ", "not a date", "2026-02-30"]) {
+      cleanup();
+      render(paper({ approvedDate }));
+      expect(whens(), String(approvedDate)).toHaveLength(0);
+      for (const box of dateBoxes()) expect(box.classList.contains("bn-sig-signed"), String(approvedDate)).toBe(false);
+    }
+  });
+
+  it("it is printed with no approver picked as well (a hand-signed PO)", () => {
+    render(paper({ approvedDate: "2026-12-17", approverId: undefined, approverName: undefined, approverSignatureUrl: undefined }));
+    const right = signatures().children[1] as HTMLElement;
+    expect(right.querySelector(".bn-sig-when")?.textContent).toBe("17/12/2026");
+    expect(right.querySelector("img")).toBeNull();
+  });
+
+  it("with the picture too: both stand on OUR block, the date in the date box and the picture in the sign box", () => {
+    render(paper({ approvedDate: "2026-12-17" }));
+    const right = signatures().children[1] as HTMLElement;
+    expect(right.querySelectorAll("img[data-bn-signature]")).toHaveLength(1);
+    expect(right.querySelector(".bn-sig-when")?.textContent).toBe("17/12/2026");
+  });
+
+  it("a PO without the date prints exactly the markup it printed before the key existed", () => {
+    const html = (over: Partial<PoState>) => {
+      cleanup();
+      return render(paper(over)).container.innerHTML;
+    };
+    expect(html({ approvedDate: undefined })).toBe(html({ approvedDate: "" }));
+    // (the stylesheet names the class too, so it is the element that must be missing, not the word)
+    expect(document.querySelector(".bn-sig-when")).toBeNull();
   });
 });

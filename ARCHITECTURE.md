@@ -3592,10 +3592,17 @@ see "The old /billing is removed" below). Files:
     stylesheet gives it a box exactly 59.1 px tall and at most 280 px wide (`LOGO_PRINT_HEIGHT_PX` / `LOGO_PRINT_MAX_WIDTH_PX` of
     `lib/quotationLogo.ts`; `object-fit: contain; object-position: left center`), so the heading measures the same before the picture has
     loaded and a wide or tall upload keeps its proportions. The quotation's page also passes `jump` (a `SheetPaperJump`:
-    `buyer`, `logo`, `details[]`, `items`, `rows` by row number, `totals`, `note`, and `signatures[]` by block (three blocks only) — each a target string or
-    undefined): it becomes a `data-jump` attribute on the customer block, each details row's `dt` and `dd`,
+    `buyer`, `logo`, `details[]`, `detailsAfter[]`, `items`, `rows` by row number, `totals`, `note`, `signatures[]` by block and
+    `signatureDates[]` by block — each a target string or
+    undefined): it becomes a `data-jump` attribute on the customer block, each details row's `dt` and `dd` (and each row
+    under the box, `detailsAfter`, the same way),
     the table's `thead`, each item row and its picture row (every piece of a split row), the totals and the note
-    of the ORIGINAL's sheets — never the measuring copy, and never nested. It is not part of `dataKey` (an
+    of the ORIGINAL's sheets — never the measuring copy, and never nested (one exception below). `signatures[]` puts it on the
+    block's outer `div` on EVERY foot (`.bn-sig-3` on the three-block one; since step P.1 also the block's own `div` on the one- and
+    two-block feet, which used to ignore it; a one-block foot reads entry 0), and `signatureDates[]` on the DATE box (the second
+    `.bn-sig-box` of the pair) of the one- and two-block feet — the three-block foot ignores it. The date box lies INSIDE its block, so
+    a click on it finds its own value first through `closest()` and the rest of the block finds the block's: the one part inside
+    another, on purpose (the purchase order's approver date, §8i). Tests: `pages/sheetPaperFootJump.test.tsx`. It is not part of `dataKey` (an
     attribute changes no size, so nothing is measured again), and where it is absent — every accounting paper —
     no attribute is written and the markup is byte for byte what it was (the hash tests). The paper is
     [`QuotationPaper.tsx`](./app/quotation/QuotationPaper.tsx) in the owner's purple (`QUOTATION_PURPLE` = #462279, 2026-12-13; it was the sample's orange #f49739; §8, step I). What
@@ -4578,7 +4585,7 @@ once the customer has paid the whole PO.
   and "หน้า x/y · ส่งออกโดย … · when" on every page. File
   `commission-payout_<from>_<to>.pdf`.
 
-### 8i. ใบสั่งซื้อ — the purchase order (`/purchase-order`, steps D.1–D.2, 2026-12-17)
+### 8i. ใบสั่งซื้อ — the purchase order (`/purchase-order`, steps D.1–D.2 and P.1, 2026-12-17)
 Admin-only builder ([`page.tsx`](./app/purchase-order/page.tsx)), the same shape as /quotation (§8): the form on
 the left, the live A4 paper on the right. **A PO is never edited in place once saved** — `?id=` is always
 view-only; an issued one changes only by ยกเลิกใบนี้ (cancel: it stops counting, the row stays) or ออกใบใหม่แทนใบนี้
@@ -4600,7 +4607,10 @@ and e-mail like every other field). A `page.tsx` exports only its page, so the p
   ใบสั่งซื้อทุกใบ") stands in its place, as on the quotation (§8). The `companyTaxId` key stays in `PoState` and in
   `emptyState()` ("" for a new PO; an old PO has its own value): it is still stored and POSTed exactly as before, the
   paper just never reads it. The supplier contact's name prints with
-  คุณ (`withKhun`, display only); the terms are not printed. The page hands the paper `po`, `profile` and
+  คุณ (`withKhun`, display only). **หมายเหตุ also prints the terms** (the owner, 2026-12-17; the first paper left them out): the
+  note string is `เงื่อนไขการชำระเงิน: <paymentTerms>`, `เงื่อนไขการส่งมอบ: <deliveryTerms>`, then the PO's own note as typed — each
+  line only when filled (terms trimmed, a blank or whitespace-only one is left out; a missing key or a non-text value reads as blank),
+  joined with a line break, so the block is there when ANY of the three is filled and gone when all three are blank. The page hands the paper `po`, `profile` and
   `cancelled` (a cancelled PO carries the ยกเลิก stamp, `po-void-mark`; a superseded one has none — the page has
   its banner). The old hand-made `#po-sheet` with its html2canvas clones, measuring and page numbers is gone;
   `SheetPaper` measures and deals the sheets itself.
@@ -4632,9 +4642,29 @@ and e-mail like every other field). A `page.tsx` exports only its page, so the p
   whether there is a picture); choosing that stored row again changes nothing. A reopened PO is read-only, so it
   has no picker — its paper shows what was saved. The server drops a picture that is not ours
   (`withoutForeignPoPictures`, `app/lib/poPictures.ts`), since the paper goes to a supplier.
+- **วันที่อนุมัติ, the missing-list and click-to-jump (step P.1, 2026-12-17 — the pure parts; the page is wired in step P.2).**
+  - `approvedDate` (`PoState`, OPTIONAL like `supplierEmail`: yyyy-mm-dd, typed on the form) is printed as dd/mm/yyyy on the
+    วันที่ line of ผู้อนุมัติ — `signatures[1].dateText`, only when `isValidDateString` says it is a real date (anything else, or
+    nothing, leaves the key out and the line blank to be written by hand), and whether or not an approver is picked. The supplier's
+    block never gets one. No DB change: a saved PO is one JSON blob, and an old one reads as empty.
+  - [`poChecks.ts`](./app/purchase-order/poChecks.ts) (pure, as the quotation's `quoteChecks.ts`; `PoProblem` IS `QuoteProblem`, so
+    the same summary bar can list them). `poBlockers(po)` is what holds a save, a print and a PDF back — ONLY two things: no supplier
+    name, no items at all. `poProblems(po)` is everything missing, blockers first, then: เลขที่/วันที่, วันที่ต้องการรับสินค้า,
+    ผู้สั่งซื้อ, the supplier's contact / phone / address / tax id, each item (`name:<id>`, `qty:<id>`, `price:<id>`, as the quotation
+    writes them; an id that is missing or repeated is keyed by its row number, `name:#3`, so keys stay unique), the payment terms and
+    the delivery terms (target "terms"), and last วันที่อนุมัติ (target "approver"). All of those after the blockers only WARN. The
+    e-mail and the approver PERSON (nobody picked = sign by hand) are never flagged. It never throws on odd JSON.
+  - `poPaperJump(po)` (in `poPaper.ts`, pure) gives the `jump` of SheetPaper: `buyer` → "supplier"; the four rows of the box →
+    docNo, docDate, deliveryDate, issuedBy; the rows under the box → supplierContact / supplierPhone / supplierEmail, one per row
+    `poPaperParts` prints (both read ONE helper, so the lists cannot drift apart); `items`; each row by its number → `item:<id>` (no
+    entry for an id that is not a non-empty text); `totals`; `note` (the terms and the note are one block); `signatures` →
+    ["supplier", "approver"]; `signatureDates` → [undefined, "approvedDate"]. `PurchaseOrderPaper` takes `jumps` (default false)
+    and passes `poPaperJump(po)` (memoised) only when true, as `QuotationPaper` does; a viewed PO has none.
+  - The page's own wiring (the summary bar, the click handler, the date box on the form, the save gate on `poBlockers`) comes in P.2.
 - Tests: `pages/purchaseOrder.test.tsx` (the page — paper, profile, both buttons and their order, e-mail,
-  approver), `pages/purchaseOrderPaper.test.tsx` (the paper), `lib/poPaper.test.ts` (the parts),
-  `lib/poApprover.test.ts` (the picker's rules), `api/purchase-orders.test.ts` (the routes).
+  approver), `pages/purchaseOrderPaper.test.tsx` (the paper, incl. `jumps` and the approver's date), `lib/poPaper.test.ts`
+  (the parts, the terms in หมายเหตุ, `poPaperJump`), `lib/poChecks.test.ts` (the missing-list), `pages/sheetPaperFootJump.test.tsx`
+  (SheetPaper's foot and `detailsAfter` jumps), `lib/poApprover.test.ts` (the picker's rules), `api/purchase-orders.test.ts` (the routes).
 
 ### 9. Email (contact form) + lead persistence
 [`app/lib/mailer.ts`](./app/lib/mailer.ts) sends via SMTP (`nodemailer`, Gmail by

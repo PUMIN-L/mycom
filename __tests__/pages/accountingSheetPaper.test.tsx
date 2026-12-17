@@ -2618,10 +2618,16 @@ describe("SheetPaper — three signature blocks", () => {
       expect(row().querySelectorAll("[data-jump]")).toHaveLength(0);
     });
 
-    it("two blocks never carry one, whatever the jump says (the accounting papers)", () => {
-      render(<SheetPaper {...props({ jump: { signatures: ["a", "b", "c"] } })} />);
+    // Step P.1 changed this: the `signatures` jump now applies on the one- and two-block feet too (the purchase order's editor), so a
+    // two-block foot carries one only when the jump names it — the accounting papers never pass a jump, so theirs carry none.
+    // The one- and two-block feet's jump is guarded in sheetPaperFootJump.test.tsx.
+    it("two blocks carry none when the jump names none of them (the accounting papers pass no jump at all)", () => {
+      render(<SheetPaper {...props({ jump: { buyer: "customer" } })} />);
       expect(row().querySelectorAll("[data-jump]")).toHaveLength(0);
       expect(row().innerHTML).not.toContain("data-jump");
+      cleanup();
+      render(<SheetPaper {...props()} />);
+      expect(row().querySelectorAll("[data-jump]")).toHaveLength(0);
     });
 
     it("the jump is not part of what is measured", () => {
