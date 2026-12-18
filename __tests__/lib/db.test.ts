@@ -40,14 +40,14 @@ process.env.DB_USER = 'tester';
 process.env.DB_PASSWORD = 'pw';
 process.env.DB_NAME = 'testdb';
 
-// A version SELECT result that MATCHES SCHEMA_VERSION (69) → bootstrap fast-path,
+// A version SELECT result that MATCHES SCHEMA_VERSION (70) → bootstrap fast-path,
 // skipping DDL. Value is a string because settings stores VARCHAR values.
 //
 // ⚠️ This constant only ever goes UP, in step with db.ts. The bootstrap's fast
 // path is `stored >= SCHEMA_VERSION`, so a number the live database has already
 // recorded can never trigger a migration again — reusing one silently skips the
 // entire migration in production (that is how v33 was burned).
-const SCHEMA_VERSION = '69';
+const SCHEMA_VERSION = '70';
 const SCHEMA_MATCH: [Array<{ value: string }>, unknown[]] = [[{ value: SCHEMA_VERSION }], []];
 // An empty result → no schema_version row / no admin row → full bootstrap.
 const EMPTY: [unknown[], unknown[]] = [[], []];
@@ -2468,6 +2468,89 @@ describe('v69 — a supplier\'s e-mail', () => {
     mockConnection.query.mockResolvedValue(SCHEMA_MATCH);
     await dbNow.getDbConnection();
     expect(indexOfSql('ALTER TABLE suppliers')).toBe(-1);
+  });
+});
+
+// ── v70: a credit note's "กำไรลดไปเท่าไหร่" ──────────────────────────────────────
+// The owner (2026-12-18): on the commission screen a credit note gets how much profit it really took (0 .. its amount, ex VAT).
+// One nullable column on sales_records — NULL means the full credit amount — added by an ALTER only, after the sales_records
+// table exists (the table's CREATE is unchanged, as for v33's quotationId and v51's dealId). DECIMAL(12,2) like totalAmount.
+describe('v70 — a credit note\'s profit loss', () => {
+  const ALTER = 'ALTER TABLE sales_records ADD COLUMN IF NOT EXISTS creditProfitLoss DECIMAL(12,2) DEFAULT NULL';
+  const normalised = () => bootstrapSql().map((s) => s.replace(/\s+/g, ' ').trim());
+
+  it('adds the column — nullable, NULL by default, the same type as totalAmount — after the sales_records table exists', async () => {
+    const db = await freshImport();
+    mockConnection.query.mockResolvedValue(EMPTY);
+    await db.getDbConnection();
+    const sql = normalised();
+    const create = sql.findIndex((s) => /CREATE TABLE IF NOT EXISTS sales_records \(/.test(s));
+    const alter = sql.indexOf(ALTER);
+    expect(create).toBeGreaterThanOrEqual(0);
+    expect(alter).toBeGreaterThan(create);
+    expect(ALTER).toContain('DECIMAL(12,2)');
+    expect(ALTER).not.toContain('NOT NULL');
+    // totalAmount is DECIMAL(12,2) too — the loss is in the same unit as the credit it belongs to.
+    expect(sql[create]).toContain('totalAmount DECIMAL(12,2)');
+    // The CREATE is unchanged: a fresh database gets the column the way an existing one does.
+    expect(sql[create]).not.toContain('creditProfitLoss');
+  });
+
+  it('is purely additive: the only statement touching it is that one ADD COLUMN — no UPDATE of existing sales, no DROP, no index', async () => {
+    const db = await freshImport();
+    mockConnection.query.mockResolvedValue(EMPTY);
+    await db.getDbConnection();
+    const sql = normalised();
+    expect(sql.filter((s) => /\bcreditProfitLoss\b/.test(s))).toEqual([ALTER]);
+    expect(sql.some((s) => /^UPDATE `?sales_records`? SET/.test(s) && /creditProfitLoss/.test(s))).toBe(false);
+    expect(sql.some((s) => /^ALTER TABLE sales_records DROP/.test(s))).toBe(false);
+  });
+
+  it('a database that already has the column (a benign duplicate-column error) goes on to the version stamp', async () => {
+    const dupColumn = { code: 'ER_DUP_FIELDNAME', message: 'Duplicate column name' };
+    const db = await freshImport();
+    mockConnection.query.mockImplementation((sql: string) =>
+      /ALTER TABLE sales_records ADD COLUMN IF NOT EXISTS creditProfitLoss/.test(String(sql)) ? Promise.reject(dupColumn) : Promise.resolve(EMPTY),
+    );
+    await db.getDbConnection();
+    expect(mockConnection.query).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO settings'), [SCHEMA_VERSION]);
+  });
+
+  it('any other error from the ALTER is not swallowed — and the version is not stamped', async () => {
+    const fatal = { code: 'ER_ACCESS_DENIED_ERROR', message: 'denied' };
+    const db = await freshImport();
+    mockConnection.query.mockImplementation((sql: string) =>
+      /ALTER TABLE sales_records ADD COLUMN IF NOT EXISTS creditProfitLoss/.test(String(sql)) ? Promise.reject(fatal) : Promise.resolve(EMPTY),
+    );
+    await expect(db.getDbConnection()).rejects.toBe(fatal);
+    expect(mockConnection.query).not.toHaveBeenCalledWith(expect.stringContaining('INSERT INTO settings'), [SCHEMA_VERSION]);
+  });
+
+  it('is stamped after the ALTER — and a database already at 69 runs the migration (the fast path is only for >= the current version)', async () => {
+    expect(Number(SCHEMA_VERSION)).toBeGreaterThanOrEqual(70);
+    const db = await freshImport();
+    mockConnection.query.mockResolvedValue(EMPTY);
+    await db.getDbConnection();
+    const at = indexOfSql(ALTER);
+    const stampAt = mockConnection.query.mock.calls.findIndex((c) => Array.isArray(c[1]) && c[1][0] === SCHEMA_VERSION);
+    expect(at).toBeGreaterThanOrEqual(0);
+    expect(stampAt).toBeGreaterThan(at);
+
+    // At 69 the version SELECT answers 69 — below 70, so the whole DDL (this ALTER included) runs.
+    mockConnection.query.mockClear();
+    const db69 = await freshImport();
+    mockConnection.query.mockImplementation((sql: string) =>
+      /FROM settings WHERE name = 'schema_version'/.test(String(sql)) ? Promise.resolve([[{ value: '69' }], []]) : Promise.resolve(EMPTY),
+    );
+    await db69.getDbConnection();
+    expect(indexOfSql(ALTER)).toBeGreaterThanOrEqual(0);
+
+    // At the current version the fast path is taken: nothing is altered.
+    mockConnection.query.mockClear();
+    const dbNow = await freshImport();
+    mockConnection.query.mockResolvedValue(SCHEMA_MATCH);
+    await dbNow.getDbConnection();
+    expect(indexOfSql('creditProfitLoss')).toBe(-1);
   });
 });
 

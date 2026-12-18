@@ -21,6 +21,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 vi.mock("@/app/lib/db", () => ({ query: vi.fn(), withTransaction: vi.fn() }));
 import { query } from "@/app/lib/db";
 import { commissionCosts, commissionCostsFor, commissionMonth } from "@/app/lib/accounting/commissionData";
+import { commissionMonthSheets } from "@/app/lib/accounting/commissionExport";
 
 const baht = (n: number) => Math.round(n * 100);
 const po = (id: string, issueDate: string, commissionOf: string | null, status = "issued") => ({
@@ -617,6 +618,199 @@ describe("a debit note's sale in the PO's profit — never waiting for its cost"
       );
       const [dn] = (await commissionCosts("C"))!.deliveries;
       expect(dn).toMatchObject({ debit: true, salesSatang: baht(10_000), costSatang: baht(4_000), profitSatang: baht(6_000), costMissing: false });
+    });
+  });
+});
+
+// The owner, 2026-12-18: a credit note (ใบลดหนี้) gets "กำไรลดไปเท่าไหร่" — how much profit it really took (0 .. its amount,
+// ex VAT; schema v70, sales_records.creditProfitLoss). Blank = the full credit comes off the profit, exactly as before — and
+// a credit never waits for a cost. With a loss typed, the credit's counted cost is total + loss (so profit = −loss) and its
+// stored cost / cost rows are not counted. The month's loop and poCostsOf must agree.
+describe("a credit note's profit loss (v70)", () => {
+  const PO = [po("A", "2026-11-03", "ford")];
+  const ONE_LINE = [line("A", 1, 1)];
+  const PAID = [inv("A", 1_070_000, 1_070_000)];
+  /** A's delivery (100,000 less 20,000 cost) and a credit note of 1,000.00 — its loss as given (undefined = column NULL / absent). */
+  const credit = (loss: string | null | undefined, extra: Record<string, unknown> = {}) => ({
+    ...sale("cn1", "A", "-1000.00", "0.00"),
+    ...(loss === undefined ? {} : { creditProfitLoss: loss }),
+    ...extra,
+  });
+  const monthOf = async (sales: unknown[], more: { payouts?: unknown[] } = {}) => {
+    install({ pos: PO, lines: ONE_LINE, invoices: PAID, sales, ...more });
+    return (await commissionMonth("2026-11"))!.rows[0];
+  };
+  const DELIVERY = sale("a1", "A", "100000.00", "20000.00");
+
+  it("all three sales reads select the column", async () => {
+    await commissionMonth("2026-11");
+    expect(calls.find((c) => /FROM sales_records sr/.test(c.sql))!.sql).toMatch(/\bsr\.creditProfitLoss\b/);
+    calls = [];
+    install();
+    vi.mocked(query).mockImplementation(
+      route([
+        [/FROM acc_documents WHERE id = \?/, () => [{ id: "A", docType: "SO", customerPoNo: "PO-A" }]],
+        [/FROM sales_records sr/, () => []],
+      ]) as never
+    );
+    await commissionCosts("A");
+    await commissionCostsFor([{ id: "A", customerPoNo: "PO-A" }]);
+    const reads = calls.filter((c) => /FROM sales_records sr/.test(c.sql));
+    expect(reads).toHaveLength(2);
+    for (const r of reads) expect(r.sql).toMatch(/\bsr\.creditProfitLoss\b/);
+  });
+
+  it("blank (NULL, or a driver that leaves the key out): the full credit comes off the profit, as before", async () => {
+    for (const blank of [undefined, null]) {
+      const r = await monthOf([DELIVERY, credit(blank)]);
+      expect(r).toMatchObject({ salesSatang: baht(99_000), costSatang: baht(20_000), profitSatang: baht(79_000), costMissing: false });
+    }
+  });
+
+  it("a loss typed: only that much comes off the profit — the credit's cost is total + loss, so profit = −loss", async () => {
+    const r = await monthOf([DELIVERY, credit("300.00")]);
+    expect(r).toMatchObject({ salesSatang: baht(99_000), costSatang: baht(19_300), profitSatang: baht(79_700), costMissing: false });
+    // 79,700 on the first step (27% / 23%), the company keeps the rest.
+    expect(r).toMatchObject({ fordSatang: baht(21_519), torSatang: baht(18_331), companySatang: baht(39_850) });
+  });
+
+  it("a loss of 0.00 is a real answer: the goods came back whole, the credit takes nothing off the profit", async () => {
+    const r = await monthOf([DELIVERY, credit("0.00")]);
+    expect(r).toMatchObject({ profitSatang: baht(80_000), costSatang: baht(19_000) });
+  });
+
+  it("the whole credit as the loss is the same as blank", async () => {
+    const r = await monthOf([DELIVERY, credit("1000.00")]);
+    expect(r).toMatchObject({ profitSatang: baht(79_000), costSatang: baht(20_000) });
+  });
+
+  it("with a loss typed the credit sale's own stored cost and cost rows (ค่าคอม too) are NOT counted; without, they are, as before", async () => {
+    // A stray cost of 400.00 on the credit sale, 100.00 of it a ค่าคอมมิชชั่น row.
+    const stray = { costAmount: "400.00", commissionCost: "100.00" };
+    expect(await monthOf([DELIVERY, credit("300.00", stray)])).toMatchObject({ profitSatang: baht(79_700), costSatang: baht(19_300) });
+    expect(await monthOf([DELIVERY, credit(null, stray)])).toMatchObject({ profitSatang: baht(78_700), costSatang: baht(20_300) });
+  });
+
+  it("a credit never waits for a cost, blank or not: the PO stays payable, nothing held back", async () => {
+    for (const loss of [undefined, "300.00"]) {
+      const r = await monthOf([DELIVERY, credit(loss)]);
+      expect(r).toMatchObject({ costMissing: false, commissionStatus: "payable" });
+    }
+  });
+
+  it("a loss on a sale that is not a credit is ignored — the stored cost is counted", async () => {
+    const r = await monthOf([{ ...DELIVERY, creditProfitLoss: "300.00" }]);
+    expect(r).toMatchObject({ profitSatang: baht(80_000), costSatang: baht(20_000) });
+  });
+
+  it("a PO already marked paid: what was paid stays locked and the change shows as a difference", async () => {
+    // Paid 21,330 / 18,170 while the credit was blank (profit 79,000); the loss typed afterwards makes it 79,700.
+    const paid = { id: "pay-A", salesOrderId: "A", kind: "ford", profitSatang: baht(79_000), fordSatang: baht(21_330), torSatang: baht(18_170), companySatang: baht(39_500), paidDate: "2026-11-24", createdBy: "admin" };
+    const r = await monthOf([DELIVERY, credit("300.00")], { payouts: [paid] });
+    expect(r.commissionStatus).toBe("paid");
+    expect(r.payout).toMatchObject({ fordSatang: baht(21_330), torSatang: baht(18_170) });
+    expect([r.differenceFordSatang, r.differenceTorSatang]).toEqual([baht(189), baht(161)]);
+  });
+
+  describe("commissionCosts / commissionCostsFor — the per-delivery breakdown", () => {
+    const SALES = (loss: string | null | undefined, cost = "0.00") => [
+      { id: "a1", dealId: "A", saleDate: "2026-11-10", invoiceRef: "INV2026110001", totalAmount: "100000.00", costAmount: "20000.00", fromDebitNote: 0 },
+      { id: "cn1", dealId: "A", saleDate: "2026-11-15", invoiceRef: "CN2026110001", totalAmount: "-1000.00", costAmount: cost, fromDebitNote: 0, ...(loss === undefined ? {} : { creditProfitLoss: loss }) },
+    ];
+    const installCosts = (sales: unknown[], costRows: unknown[] = []) =>
+      vi.mocked(query).mockImplementation(
+        route([
+          [/FROM acc_documents WHERE id = \?/, () => [{ id: "A", docType: "SO", customerPoNo: "PO-A" }]],
+          [/FROM sales_records sr/, () => sales],
+          [/FROM sales_record_items/, () => [{ id: "i1", salesRecordId: "a1", productName: "เครื่องชั่ง A", qty: 1, costAmount: "20000.00" }]],
+          [/FROM sale_cost_items/, () => costRows],
+        ]) as never
+      );
+
+    it("a credit with a loss typed: its delivery carries the stored loss, and its counted cost and profit; the totals count them", async () => {
+      installCosts(SALES("300.00"));
+      const [d1, cn] = (await commissionCosts("A"))!.deliveries;
+      expect(d1).toMatchObject({ credit: false, creditLossSatang: null, costSatang: baht(20_000), profitSatang: baht(80_000) });
+      expect(cn).toMatchObject({ saleId: "cn1", credit: true, salesSatang: baht(-1_000), creditLossSatang: baht(300), costSatang: baht(-700), profitSatang: baht(-300), costMissing: false, storedCostSatang: 0 });
+      expect((await commissionCosts("A"))!.totals).toEqual({ salesSatang: baht(99_000), costSatang: baht(19_300), profitSatang: baht(79_700), notCountedSatang: 0, waitingCostSalesSatang: 0 });
+    });
+
+    it("blank: creditLossSatang is null, the credit's cost and profit as before (the full credit off)", async () => {
+      for (const blank of [undefined, null]) {
+        installCosts(SALES(blank));
+        const c = (await commissionCosts("A"))!;
+        expect(c.deliveries[1]).toMatchObject({ credit: true, creditLossSatang: null, costSatang: 0, profitSatang: baht(-1_000) });
+        expect(c.totals.profitSatang).toBe(baht(79_000));
+      }
+    });
+
+    it("a loss of 0.00 is kept as 0 (not blank)", async () => {
+      installCosts(SALES("0.00"));
+      const cn = (await commissionCosts("A"))!.deliveries[1];
+      expect(cn).toMatchObject({ creditLossSatang: 0, costSatang: baht(-1_000), profitSatang: 0 });
+    });
+
+    it("the items and cost rows of the credit are still listed as stored — but with a loss typed they are not counted", async () => {
+      installCosts(SALES("300.00", "100.00"), [
+        { id: "k1", salesRecordId: "cn1", costType: "other", label: "", note: "", amount: "60.00" },
+        { id: "k2", salesRecordId: "cn1", costType: "commission", label: "", note: "", amount: "40.00" },
+      ]);
+      const cn = (await commissionCosts("A"))!.deliveries[1];
+      expect(cn.costs.map((c) => [c.id, c.amountSatang, c.counted])).toEqual([["k1", baht(60), true], ["k2", baht(40), false]]);
+      expect(cn).toMatchObject({ creditLossSatang: baht(300), costSatang: baht(-700), profitSatang: baht(-300), storedCostSatang: baht(100) });
+    });
+
+    it("a loss stored on a sale that is not a credit is not reported (null) and not counted", async () => {
+      installCosts([{ id: "a1", dealId: "A", saleDate: "2026-11-10", invoiceRef: "INV1", totalAmount: "100000.00", costAmount: "20000.00", fromDebitNote: 0, creditProfitLoss: "300.00" }]);
+      const [d] = (await commissionCosts("A"))!.deliveries;
+      expect(d).toMatchObject({ credit: false, creditLossSatang: null, costSatang: baht(20_000), profitSatang: baht(80_000) });
+    });
+
+    it("commissionCostsFor reads the loss the same way", async () => {
+      installCosts(SALES("300.00"));
+      const out = await commissionCostsFor([{ id: "A", customerPoNo: "PO-A" }]);
+      expect(out.A.deliveries[1]).toMatchObject({ creditLossSatang: baht(300), costSatang: baht(-700), profitSatang: baht(-300) });
+      expect(out.A.totals.profitSatang).toBe(baht(79_700));
+    });
+  });
+
+  describe("everything that reads the figures agrees", () => {
+    const SALES = [
+      { id: "a1", dealId: "A", saleDate: "2026-11-10", invoiceRef: "INV2026110001", totalAmount: "100000.00", costAmount: "20000.00", commissionCost: "0.00", fromDebitNote: 0 },
+      { id: "cn1", dealId: "A", saleDate: "2026-11-15", invoiceRef: "CN2026110001", totalAmount: "-1000.00", costAmount: "0.00", commissionCost: "0.00", fromDebitNote: 0, creditProfitLoss: "300.00" },
+    ];
+    const installBoth = () =>
+      vi.mocked(query).mockImplementation(
+        route([
+          [/FROM acc_commission_rates/, () => []],
+          [/FROM acc_documents WHERE docType = 'SO' AND issueDate >= \?/, () => PO],
+          [/FROM acc_document_lines/, () => ONE_LINE],
+          [/docType = 'INV' AND status = 'issued' AND salesOrderId IN/, () => PAID],
+          [/FROM acc_documents WHERE id = \?/, () => [{ id: "A", docType: "SO", customerPoNo: "PO-A" }]],
+          [/FROM sales_records sr/, () => SALES],
+          [/FROM sales_record_items/, () => [{ id: "i1", salesRecordId: "a1", productName: "เครื่องชั่ง A", qty: 1, costAmount: "20000.00" }]],
+          [/FROM sale_cost_items/, () => []],
+          [/salesOrderId IS NULL/, () => [{ n: 0 }]],
+        ]) as never
+      );
+
+    it("the month's loop and the PO's breakdown give the same sales, cost and profit", async () => {
+      installBoth();
+      const row = (await commissionMonth("2026-11"))!.rows[0];
+      const costs = (await commissionCosts("A"))!;
+      expect(costs.totals).toMatchObject({ salesSatang: row.salesSatang, costSatang: row.costSatang, profitSatang: row.profitSatang });
+      expect(row.profitSatang).toBe(baht(79_700));
+    });
+
+    it("the workbook prints the same: the PO's profit on the month sheet, and the counted profit and cost on the costs sheet", async () => {
+      installBoth();
+      const month = (await commissionMonth("2026-11"))!;
+      const costs = await commissionCostsFor([{ id: "A", customerPoNo: "PO-A" }]);
+      const sheets = commissionMonthSheets(month, costs);
+      const summary = sheets.find((s) => s.name === "สรุปรายเดือน")!;
+      expect(summary.rows[0]).toMatchObject({ "เลขที่ PO": "PO-A", "กำไร": 79_700 });
+      const detail = sheets.find((s) => s.name === "รายละเอียดต้นทุน")!;
+      expect(detail.rows.find((r) => r["การส่งของ"] === "รวม PO นี้")).toMatchObject({ "ประเภท": "กำไรที่นับ", "รายการ": "ยอดขาย 99,000.00 − ต้นทุน 19,300.00", "จำนวนเงิน": 79_700 });
     });
   });
 });

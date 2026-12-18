@@ -13,7 +13,7 @@ import { repairTruncatedRichText } from "./sanitizeHtml";
 // did not lower the 33 already written to `settings`, so the next change to
 // reuse 33 was skipped entirely and its tables were never created in
 // production. Reverting a migration means moving FORWARD to a new number.
-const SCHEMA_VERSION = 69;
+const SCHEMA_VERSION = 70;
 
 type DbPool = ReturnType<typeof mysql.createPool>;
 
@@ -2086,6 +2086,25 @@ async function bootstrapSchemaOnce(): Promise<void> {
     ]) {
       try {
         await connection.query(statement);
+      } catch (error) {
+        if (!isBenignSchemaError(error)) throw error;
+      }
+    }
+
+    // ── v70: a credit note's "กำไรลดไปเท่าไหร่" (the owner, 2026-12-18) ─────────
+    // On the commission screen a credit note (ใบลดหนี้) gets how much profit it
+    // really took — 0 up to its own amount, ex VAT, the same unit as
+    // totalAmount, so DECIMAL(12,2) like it (§8h). It lives on the credit
+    // note's SALE (a sales_records row with a NEGATIVE totalAmount, in the PO's
+    // deal) and is NULL until someone types it: NULL means the full credit
+    // amount, exactly as before. An ALTER only, like v33's quotationId and
+    // v51's dealId — the CREATE TABLE above is unchanged, so a fresh database
+    // gets the column the way an existing one does; here, after the
+    // sales_records table exists. Nothing existing is altered and the bootstrap
+    // writes nothing into it.
+    for (const columnDef of ["ADD COLUMN IF NOT EXISTS creditProfitLoss DECIMAL(12,2) DEFAULT NULL"]) {
+      try {
+        await connection.query(`ALTER TABLE sales_records ${columnDef}`);
       } catch (error) {
         if (!isBenignSchemaError(error)) throw error;
       }

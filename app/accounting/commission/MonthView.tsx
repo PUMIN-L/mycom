@@ -17,6 +17,7 @@ import { deliveryTitles } from "../../lib/accounting/commissionPayoutPaper";
 import { COMMISSION_STATUS_LABELS, type CommissionMonth, type PoCosts } from "../../lib/accounting/commissionTypes";
 import { downloadExcel } from "../../lib/xlsxExport";
 import CostEditor from "./CostEditor";
+import CreditLossEditor from "./CreditLossEditor";
 
 // The commission month (ARCHITECTURE.md §8h): the customer POs of the month (by
 // PO date) in the ladder's order — whose, profit, place on the ladder, the
@@ -133,11 +134,11 @@ export default function MonthView() {
     setNotice({ text, warn: false });
     setReloadKey((n) => n + 1);
   };
-  /** A delivery's costs saved: the PO's costs as they are now, and the month worked out again. */
-  const costsSaved = (poId: string, data: CostsAnswer) => {
+  /** A delivery's costs (or a credit note's "กำไรลดไปเท่าไหร่") saved: the PO's costs as they are now, and the month worked out again. */
+  const costsSaved = (poId: string, data: CostsAnswer, text = "บันทึกต้นทุนแล้ว — คำนวณกำไรและค่าคอมใหม่แล้ว") => {
     setCosts((c) => ({ ...c, [poId]: { status: "ok", data } }));
     setEditingSale(null);
-    setNotice({ text: "บันทึกต้นทุนแล้ว — คำนวณกำไรและค่าคอมใหม่แล้ว", warn: false });
+    setNotice({ text, warn: false });
     setReloadKey((n) => n + 1);
   };
 
@@ -358,7 +359,7 @@ function MonthBody({
   assigning: string | null;
   editingSale: string | null;
   onEditCosts: (saleId: string | null) => void;
-  onCostsSaved: (poId: string, costs: CostsAnswer) => void;
+  onCostsSaved: (poId: string, costs: CostsAnswer, notice?: string) => void;
   onChoose: (id: string, value: string) => void;
   onAssign: (id: string) => void;
   onOpen: (id: string) => void;
@@ -491,7 +492,7 @@ function MonthBody({
                             paid={r.commissionStatus === "paid"}
                             editingSale={editingSale}
                             onEdit={onEditCosts}
-                            onSaved={(saved) => onCostsSaved(r.id, saved)}
+                            onSaved={(saved, notice) => onCostsSaved(r.id, saved, notice)}
                             onRetry={() => onOpen(r.id)}
                           />
                         </td>
@@ -726,7 +727,9 @@ function UndoDialog({ row, payout, onCancel, onSaved }: { row: MonthRow; payout:
   );
 }
 
-/** What a PO's profit is made of — by delivery, the totals the commission counts; each delivery's costs edited right here. */
+const CREDIT_LOSS_SAVED = "บันทึกกำไรที่ลดแล้ว — คำนวณกำไรและค่าคอมใหม่แล้ว";
+
+/** What a PO's profit is made of — by delivery, the totals the commission counts; each delivery's costs (a credit note's loss) edited right here. */
 function CostsPanel({
   id,
   load,
@@ -741,7 +744,7 @@ function CostsPanel({
   paid: boolean;
   editingSale: string | null;
   onEdit: (saleId: string | null) => void;
-  onSaved: (costs: CostsAnswer) => void;
+  onSaved: (costs: CostsAnswer, notice?: string) => void;
   onRetry: () => void;
 }) {
   if (load.status === "loading") return <Spinner className="h-4 w-4 text-sky-600" />;
@@ -760,10 +763,15 @@ function CostsPanel({
       {deliveries.length === 0 && <p className="text-gray-500">ยังไม่มีการส่งของจาก PO นี้ จึงยังไม่มีต้นทุน</p>}
       {deliveries.map((d, index) => {
         const title = titles[index];
-        if (editingSale === d.saleId && !d.credit) {
+        if (editingSale === d.saleId) {
           return (
             <div key={d.saleId} data-testid={`delivery-${d.saleId}`}>
-              <CostEditor poId={id} delivery={d} title={title} paid={paid} onSaved={onSaved} onCancel={() => onEdit(null)} />
+              {d.credit ? (
+                // A credit note has no cost of its own — what is edited is how much profit it really took.
+                <CreditLossEditor poId={id} delivery={d} title={title} paid={paid} onSaved={(costs) => onSaved(costs, CREDIT_LOSS_SAVED)} onCancel={() => onEdit(null)} />
+              ) : (
+                <CostEditor poId={id} delivery={d} title={title} paid={paid} onSaved={onSaved} onCancel={() => onEdit(null)} />
+              )}
             </div>
           );
         }
@@ -771,13 +779,17 @@ function CostsPanel({
           <div key={d.saleId} data-testid={`delivery-${d.saleId}`} className="space-y-1">
             <p className="font-semibold text-gray-800">
               {title} · {d.invoiceRef || "—"} · {formatDisplayDate(d.saleDate)} · ยอดขาย {formatSatang(d.salesSatang)}{" "}
-              {/* A credit note has no cost of its own to edit. */}
-              {!d.credit && (
-                <button type="button" onClick={() => onEdit(d.saleId)} className="ml-1 text-xs font-semibold text-sky-700 hover:underline">
-                  แก้ต้นทุน
-                </button>
-              )}
+              {/* A credit note has no cost of its own to edit — its "กำไรลดไปเท่าไหร่" is. */}
+              <button type="button" onClick={() => onEdit(d.saleId)} className="ml-1 text-xs font-semibold text-sky-700 hover:underline">
+                {d.credit ? "แก้กำไรที่ลด" : "แก้ต้นทุน"}
+              </button>
             </p>
+            {d.credit && (
+              // Muted, not an alarm: a blank is a normal answer ("the full credit comes off the profit", as before).
+              <p data-testid={`credit-loss-${d.saleId}`} className="text-xs text-gray-500 tabular-nums">
+                {d.creditLossSatang == null ? `กำไรลดลงเต็มจำนวน ${formatSatang(-d.salesSatang)} (ยังไม่ได้กรอก)` : `กำไรลดลง ${formatSatang(d.creditLossSatang)}`}
+              </p>
+            )}
             {d.costMissing && (
               <p className="inline-block rounded border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-800">ยังไม่กรอกต้นทุน — ครั้งนี้ยังไม่นับ</p>
             )}

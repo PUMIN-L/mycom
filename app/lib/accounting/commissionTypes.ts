@@ -130,11 +130,19 @@ export interface DeliveryCosts {
   /** A debit note's sale — positive, in the PO's deal; its cost starts at 0 and is never "waiting for cost". */
   debit: boolean;
   salesSatang: number;
+  /** The cost the commission counts. A credit note with a loss typed counts total + loss (its profit is then −loss) — see creditLossRules.ts. */
   costSatang: number;
+  /** salesSatang − costSatang: the profit the commission counts for this delivery. */
   profitSatang: number;
   costMissing: boolean;
   /** The cost as the sale stores it (ค่าคอม rows included) — an edit checks nobody changed it meanwhile. */
   storedCostSatang: number;
+  /**
+   * A credit note's "กำไรลดไปเท่าไหร่" as stored (schema v70, the owner 2026-12-18): how much profit it really took, 0 .. its
+   * amount, ex VAT — the credit editor checks nobody changed it meanwhile. Null when it is blank (the full credit amount comes
+   * off the profit, as before) and for any sale that is not a credit note.
+   */
+  creditLossSatang: number | null;
   items: CostLine[];
   costs: OtherCost[];
 }

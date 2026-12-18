@@ -53,6 +53,7 @@ const costs = (poId: string, deliveries: { credit: boolean; debit?: boolean }[])
     profitSatang: 0,
     costMissing: false,
     storedCostSatang: 0,
+    creditLossSatang: null,
     items: [],
     costs: [],
   })),

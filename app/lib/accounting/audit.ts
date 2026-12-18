@@ -42,6 +42,8 @@ export type AuditAction =
   | "commission.payout.void"
   /** A delivery's costs edited on the commission screen — before → after (§8h). */
   | "commission.cost"
+  /** A credit note's "กำไรลดไปเท่าไหร่" edited on the commission screen — before → after (§8h, schema v70). */
+  | "commission.creditLoss"
   /** The owner's one-time clean-up: the old hand-typed /dashboard sales deleted (lib/manualSalesPurge.ts). */
   | "sales.purge";
 

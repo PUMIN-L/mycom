@@ -2606,7 +2606,9 @@ see "The old /billing is removed" below). Files:
   a series/month gives its number back (`releaseDocNoIfLatest`).
 - **Audit log** (`acc_audit_log`, [`audit.ts`](./app/lib/accounting/audit.ts)):
   one short line per action, appended only — no UPDATE/DELETE path. Kept
-  small: a summary of what changed, never a copy of the document.
+  small: a summary of what changed, never a copy of the document. The
+  commission's (§8h): `commission.owner`, `.rates`, `.payout`, `.payout.void`,
+  `.cost` and `.creditLoss` (a credit note's "กำไรลดไปเท่าไหร่", schema v70).
 - **Customers' tax fields** — `companies.taxId / branchCode / whtPercent`
   (nullable). The /customers company form has a "ข้อมูลภาษี" section: a tax
   ID is only WARNED about (a buyer abroad has its own kind), a branch must be
@@ -4499,8 +4501,9 @@ once the customer has paid the whole PO.
   full with no sale at all — as `totals.costMissing`. A held-back PO's amounts go
   to waiting, `recordPayout` refuses it the same way (409), and a paid-out mark
   is NOT flagged by it (`paidButNot` keeps to the PO's OWN status, so an earlier
-  payout is not marked because another PO lacks its cost now). Credit notes
-  change nothing (a negative sale already lowers the profit). Totals per person
+  payout is not marked because another PO lacks its cost now). A credit note's
+  negative sale lowers the profit by its full amount — unless its "กำไรลดไปเท่าไหร่"
+  was typed (below). Totals per person
   split into payable now and waiting; invoices of the month not from a PO are
   counted and said (no commission).
 - **The month's screen** — sub-tab "สรุปรายเดือน", the page's first
@@ -4516,7 +4519,8 @@ once the customer has paid the whole PO.
   old `product_cost` rows left out as the dashboard leaves them), the
   "ค่าคอมมิชชั่น" rows shown but not deducted, a delivery with no cost flagged,
   then ยอดขาย − ต้นทุน = กำไร as the commission counts it, and "แก้ต้นทุน" on
-  each delivery (not a credit note) — edited right there, see below.
+  each delivery (not a credit note — that one gets "แก้กำไรที่ลด" instead, below) —
+  edited right there, see below.
 - **Costs edited on the commission screen (the owner, 2026-11-26; no schema
   change)** — the delivery's editor
   ([`CostEditor.tsx`](./app/accounting/commission/CostEditor.tsx)): each product
@@ -4544,6 +4548,45 @@ once the customer has paid the whole PO.
   change before → after, the delivery's cost before → after). Answers the PO's
   costs; the month is read again, the screen keeping what it shows until then
   (no jump to the top). The same figures sent back are "ไม่มีอะไรเปลี่ยน".
+- **A credit note's "กำไรลดไปเท่าไหร่" (schema v70; the owner, 2026-12-18; the credit note's own document is NOT changed).** A credit
+  note's sale is ONE `sales_records` row with a NEGATIVE `totalAmount` (ex VAT, `creditSaleLines`, §8g) in the PO's deal, its
+  `costAmount` normally 0, so it took its FULL amount off the PO's profit (`total − cost`) — even when the goods came back and
+  can be sold again. The new column `sales_records.creditProfitLoss DECIMAL(12,2) NULL` (the type of `totalAmount`) says how much
+  profit the credit really took: **0 up to the credit's amount, ex VAT** (the unit of every profit on this screen); **NULL (never
+  typed) = the full credit amount**, exactly as before — it never holds a payout back and is never "waiting for cost" (a credit
+  never waits). The field lives on the **commission screen** only: a line under the credit's title ("กำไรลดลง 300.00", or, while
+  blank, "กำไรลดลงเต็มจำนวน 1,000.00 (ยังไม่ได้กรอก)" in a muted colour — not an alarm) and the button "แก้กำไรที่ลด" where an
+  ordinary delivery has "แก้ต้นทุน" (which a credit still never gets: `editDeliveryCosts` still refuses it), sharing the one
+  `editingSale` state — one editor at a time. [`CreditLossEditor.tsx`](./app/accounting/commission/CreditLossEditor.tsx), modelled
+  on `CostEditor`: one number box "กำไรลดไปเท่าไหร่ (บาท ไม่รวม VAT)" starting at the stored value (empty = blank; a stored 0.00 shows
+  "0.00"), the credit's amount in its hint, the problems of `creditLossProblems` under it as it is typed (บันทึก off while there is
+  one), an empty box saved = null, "ใช้เต็มจำนวน" (only when a figure is stored; sends null), the same `paid` note as the cost editor.
+  /dashboard is NOT part of this and keeps today's figures. **The rule is pure** in
+  [`creditLossRules.ts`](./app/lib/accounting/creditLossRules.ts): `creditCostSatang(total, storedCost, loss)` — a credit
+  (`total < 0`) with a loss typed counts cost = `total + loss`, so its profit `total − cost` is exactly `−loss`, and its stored
+  cost and cost rows (ค่าคอม rows too) are NOT counted; anything else counts its stored cost (a loss on a sale that is not a credit is
+  ignored); `lossSatangOfColumn` (NULL = null, 0.00 = 0), `cleanCreditLossEdit` (never throws; both figures must be present — null is
+  a figure — and whole satang), `creditLossProblems` (not negative; not above the credit's amount), `creditLossDetail` (the history
+  line). [`commissionData.ts`](./app/lib/accounting/commissionData.ts) selects `sr.creditProfitLoss` in ALL THREE sales reads (the
+  month, `commissionCosts`, `commissionCostsFor`) and counts a credit's cost with `creditCostSatang` in BOTH places that work a profit
+  out — the month's loop (the ladder, the payouts) and `poCostsOf` (the breakdown) — so they keep agreeing;
+  `DeliveryCosts.creditLossSatang` is the stored value (null when blank or not a credit) and a credit delivery's `costSatang` /
+  `profitSatang` are the counted ones, its items and cost rows still listed as stored. The workbook, the payout paper and
+  `recordPayout` read those same figures and needed no change (the credit's loss itself is not printed on them — only its effect on
+  the PO's profit line). `PUT /api/accounting/commission/orders/[id]/credit-loss { saleId, expectedLossSatang, lossSatang }` →
+  `editCreditLoss` ([`commissionCreditLoss.ts`](./app/lib/accounting/commissionCreditLoss.ts)): the body cleaned (400
+  "ข้อมูลกำไรที่ลดไม่ถูกต้อง") → the PO a customer PO (404) → in ONE transaction the sale LOCKED (a locking read) → one of THIS PO's (404) → a credit
+  note (409) → its stored loss still what the editor opened with (409 — never overwrite an edit made meanwhile) → in range (400, the
+  first problem) → not the same as stored (400 "ไม่มีอะไรเปลี่ยน") → `UPDATE sales_records SET creditProfitLoss` (NULL = back to the
+  full amount) and ONE `commission.creditLoss` line in the PO's history ("ใบลดหนี้ CN-001: กำไรที่ลด เต็มจำนวน 1,000.00 → 300.00");
+  it answers the PO's costs, and the screen reads the month again. A PO already marked paid may still be edited: nothing here reads the
+  payouts, so what was paid stays locked and the change shows as ส่วนต่างหลังจ่าย. **A preview deploy never bootstraps**, so on a
+  preview the commission month and a PO's costs (which now SELECT the column) fail against the live database until production's first
+  cold start after the merge runs v70. Tests: `lib/accountingCreditLossRules.test.ts` (the rules), `lib/accountingCommissionCreditLoss.test.ts`
+  (every refusal, the save, the clear, the audit line, a paid PO), `api/accountingCommissionCreditLoss.test.ts` (the route and its gate),
+  `pages/accountingCommissionCreditLoss.test.tsx` (both lines, the buttons, the editor), the credit-loss group of
+  `lib/accountingCommissionData.test.ts` (the month and the breakdown agree, a paid PO's difference, the workbook) and the v70 cases of
+  `lib/db.test.ts`.
 - **Paid-out marks (schema v60)** — `acc_commission_payouts`, one row per
   mark with the amounts **LOCKED** as they were when it was paid (kind, PO
   month, profit counted, ladder range, the three shares, rate set id, paid
@@ -5898,6 +5941,7 @@ the public pages follow; `__tests__/components/MobileLayout.test.tsx` pins them:
 - **v67** adds the column `acc_documents.buyerNoTaxId TINYINT(1) NOT NULL DEFAULT 0` (§8g, "Customer tax id — or the tick": the tick "ลูกค้าไม่มีเลขผู้เสียภาษี" that lets a document be issued without the customer's tax id) — an `ALTER TABLE … ADD COLUMN IF NOT EXISTS`, additive only, nothing existing altered and nothing written by the bootstrap; the column is also in the base `CREATE TABLE`. A deploy that meets a database without the column (a Vercel preview on the live database before production's first cold start) fails on it until v67 has run.
 - **v68** adds four columns to `acc_documents` — `signerId VARCHAR(255)`, `signerName VARCHAR(255)` (utf8mb4), `signatureUrl VARCHAR(1000)` and `signDate VARCHAR(10)`, all `DEFAULT NULL` (§8g, "Our side's signature and date on a paper": whose signature picture prints over OUR sign line, and the date beside it) — each an `ALTER TABLE … ADD COLUMN IF NOT EXISTS`, additive only, nothing existing altered and nothing written by the bootstrap; the four are also in the base `CREATE TABLE`. A preview deploy of the branch never bootstraps (above), so it meets the live database WITHOUT the columns until production's first cold start after the merge runs v68 — saving a signature or asking whether a picture is in use would fail on that preview until then.
 - **v69** adds the column `suppliers.email VARCHAR(255) DEFAULT NULL` (§8e "E-mail", §8i "The supplier's half of a save": a supplier's e-mail, which picking the supplier on a purchase order fills the PO's contact e-mail from) — an `ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS`, additive only, nothing existing altered and nothing written by the bootstrap; the base `CREATE TABLE suppliers` is unchanged (as for v41's `address` / `taxId`), so a fresh database gets the column the way an existing one does. Not in `PLAIN_TEXT_COLUMNS` (that is the v44 backfill of rows written before `sanitizePlainText` stopped escaping; a column added after it has no such rows). A preview deploy of the branch never bootstraps (above), so it meets the live database WITHOUT the column until production's first cold start after the merge runs v69 — reading suppliers (`SELECT *`) works, but adding a supplier, or saving one with an e-mail, would fail on that preview until then (a purchase order's own save is not affected: it is saved all the same, and says the supplier list was not updated).
+- **v70** adds the column `sales_records.creditProfitLoss DECIMAL(12,2) DEFAULT NULL` (§8h "A credit note's กำไรลดไปเท่าไหร่": on a credit note's sale — a negative `totalAmount` — how much profit the credit really took, 0 up to its amount ex VAT; NULL = the full credit amount, as before) — an `ALTER TABLE sales_records ADD COLUMN IF NOT EXISTS`, additive only, nothing existing altered and nothing written by the bootstrap, run after the `sales_records` table exists; the base `CREATE TABLE sales_records` is unchanged (as for v33's `quotationId` and v51's `dealId`), so a fresh database gets the column the way an existing one does. A preview deploy of the branch never bootstraps (above), so it meets the live database WITHOUT the column until production's first cold start after the merge runs v70 — and the commission month (`commissionMonth`) and a PO's costs (`commissionCosts` / `commissionCostsFor`) SELECT the column, so on that preview the commission screen fails, not just the new editor, until then.
 - Tables (`db.ts` is the authoritative list): `users`, `product_categories`,
   `products`, `product_specs`, `contents`, `documents`, `settings`, `quotations`,
   `used_docnos`, `contact_messages`, `revisions`, plus the CRM/sales family —

@@ -6,6 +6,7 @@ import { monthRange } from "./exportRules";
 import { orderStatusOf, type OrderStatus } from "./orderRules";
 import { owedSatang } from "./creditRules";
 import { signedDecimalToSatang } from "./money";
+import { creditCostSatang, lossSatangOfColumn } from "./creditLossRules";
 import { commissionKindOf, monthCommission, rateSetForMonth, type CommissionKind } from "./commission";
 import { currentRateSets } from "./commissionRates";
 import type {
@@ -51,6 +52,10 @@ export type {
 // "month-cost-missing". A paid-out mark stays "paid", and its `paidButNot` keeps
 // to the PO's OWN status — an earlier payout is not flagged because another PO
 // of the month lacks cost now.
+//
+// A credit note's sale (negative) takes its full amount off the PO's profit — unless its "กำไรลดไปเท่าไหร่" (v70, the owner
+// 2026-12-18) was typed: then it takes exactly that (creditLossRules.ts — its counted cost is total + loss, and its stored
+// cost and cost rows are not counted). A credit never waits for a cost. The month's loop and poCostsOf below both count it so.
 //
 // Every joined column carries its table: companies has a salespersonId too.
 // The shapes are in commissionTypes.ts (the browser draws them too).
@@ -142,7 +147,7 @@ export async function commissionMonth(month: string): Promise<CommissionMonth | 
   );
   const salesOf = groupBy(
     await rows(
-      `SELECT sr.id, sr.dealId, sr.totalAmount, sr.costAmount, COALESCE(c.commissionCost, 0) AS commissionCost,
+      `SELECT sr.id, sr.dealId, sr.totalAmount, sr.costAmount, sr.creditProfitLoss, COALESCE(c.commissionCost, 0) AS commissionCost,
               EXISTS (SELECT 1 FROM acc_documents dn WHERE dn.salesRecordId = sr.id AND dn.docType = 'DN') AS fromDebitNote
          FROM sales_records sr
          LEFT JOIN (SELECT salesRecordId, SUM(amount) AS commissionCost FROM sale_cost_items WHERE costType = 'commission' GROUP BY salesRecordId) c
@@ -193,7 +198,9 @@ export async function commissionMonth(month: string): Promise<CommissionMonth | 
     let costMissing = false;
     for (const s of sales) {
       const total = signedDecimalToSatang(s.totalAmount);
-      const cost = signedDecimalToSatang(s.costAmount) - signedDecimalToSatang(s.commissionCost);
+      // A credit note with its "กำไรลดไปเท่าไหร่" typed counts exactly that off the profit (its stored cost is not counted);
+      // blank, its stored cost as before — and a credit never waits for a cost (total < 0 below).
+      const cost = creditCostSatang(total, signedDecimalToSatang(s.costAmount) - signedDecimalToSatang(s.commissionCost), lossSatangOfColumn(s.creditProfitLoss));
       salesSatang += total;
       costSatang += cost;
       // A debit note's sale starts with cost 0 (the owner types it later): it is never "waiting for its cost" — it counts at once.
@@ -314,7 +321,7 @@ export async function commissionCosts(id: string): Promise<PoCosts | null> {
   const [po] = await rows("SELECT id, docType, customerPoNo FROM acc_documents WHERE id = ? LIMIT 1", [id]);
   if (!po || po.docType !== "SO") return null;
   const sales = await rows(
-    "SELECT sr.id, DATE_FORMAT(sr.saleDate, '%Y-%m-%d') AS saleDate, sr.invoiceRef, sr.totalAmount, sr.costAmount, EXISTS (SELECT 1 FROM acc_documents dn WHERE dn.salesRecordId = sr.id AND dn.docType = 'DN') AS fromDebitNote FROM sales_records sr WHERE sr.dealId = ? ORDER BY sr.saleDate ASC, sr.createdAt ASC",
+    "SELECT sr.id, DATE_FORMAT(sr.saleDate, '%Y-%m-%d') AS saleDate, sr.invoiceRef, sr.totalAmount, sr.costAmount, sr.creditProfitLoss, EXISTS (SELECT 1 FROM acc_documents dn WHERE dn.salesRecordId = sr.id AND dn.docType = 'DN') AS fromDebitNote FROM sales_records sr WHERE sr.dealId = ? ORDER BY sr.saleDate ASC, sr.createdAt ASC",
     [id]
   );
   const { itemsOf, costsOf } = await saleDetails(sales.map((s) => String(s.id)));
@@ -331,7 +338,7 @@ export async function commissionCostsFor(pos: { id: string; customerPoNo: string
   const ids = pos.map((p) => p.id);
   const salesOf = groupBy(
     await rows(
-      `SELECT sr.id, sr.dealId, DATE_FORMAT(sr.saleDate, '%Y-%m-%d') AS saleDate, sr.invoiceRef, sr.totalAmount, sr.costAmount, EXISTS (SELECT 1 FROM acc_documents dn WHERE dn.salesRecordId = sr.id AND dn.docType = 'DN') AS fromDebitNote FROM sales_records sr WHERE sr.dealId IN (${marks(ids.length)}) ORDER BY sr.saleDate ASC, sr.createdAt ASC`,
+      `SELECT sr.id, sr.dealId, DATE_FORMAT(sr.saleDate, '%Y-%m-%d') AS saleDate, sr.invoiceRef, sr.totalAmount, sr.costAmount, sr.creditProfitLoss, EXISTS (SELECT 1 FROM acc_documents dn WHERE dn.salesRecordId = sr.id AND dn.docType = 'DN') AS fromDebitNote FROM sales_records sr WHERE sr.dealId IN (${marks(ids.length)}) ORDER BY sr.saleDate ASC, sr.createdAt ASC`,
       ids
     ),
     "dealId"
@@ -371,7 +378,14 @@ function poCostsOf(
         counted: costType !== "commission",
       };
     });
-    const cost = items.reduce((sum, i) => sum + i.costSatang, 0) + costs.reduce((sum, c) => sum + (c.counted ? c.amountSatang : 0), 0);
+    const storedLoss = lossSatangOfColumn(s.creditProfitLoss);
+    // The cost the commission counts. A credit note with its loss typed counts total + loss (its profit is then −loss); the
+    // items and cost rows above stay listed as they are stored.
+    const cost = creditCostSatang(
+      total,
+      items.reduce((sum, i) => sum + i.costSatang, 0) + costs.reduce((sum, c) => sum + (c.counted ? c.amountSatang : 0), 0),
+      storedLoss
+    );
     // A debit note's sale starts with cost 0 and counts at once — only an ordinary delivery waits for its cost.
     const debit = isFromDebitNote(s.fromDebitNote);
     const costMissing = total > 0 && cost <= 0 && !debit;
@@ -393,6 +407,7 @@ function poCostsOf(
       profitSatang: total - cost,
       costMissing,
       storedCostSatang: signedDecimalToSatang(s.costAmount),
+      creditLossSatang: total < 0 ? storedLoss : null,
       items,
       costs,
     };
