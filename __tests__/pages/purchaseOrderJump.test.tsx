@@ -10,7 +10,7 @@
  * What the paper prints is guarded in purchaseOrderPaper.test.tsx; the missing-list itself in lib/poChecks.test.ts; the rest of the page in
  * purchaseOrder.test.tsx.
  */
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within, configure } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const pushMock = vi.fn();
@@ -37,6 +37,17 @@ vi.mock("@/app/quotation/paperPdf", () => ({
 }));
 
 import PurchaseOrderPage from "@/app/purchase-order/page";
+
+// Under the full parallel run with coverage (the pre-push hook) a starved
+// worker has missed testing-library's 1 s default wait, e.g. for a save that
+// is still running. A few tests here wait for something to go away (a
+// `queryBy...` to turn null); that wait ends the moment it is gone, and no
+// test relies on a wait running out to prove something never appears, so a
+// longer ceiling costs the passing tests nothing. The test's own limit is
+// raised with it: a test that chains several 5 s waits can outlast even the
+// project's 15 s default.
+configure({ asyncUtilTimeout: 5_000 });
+vi.setConfig({ testTimeout: 30_000 });
 
 const SIG_A = "https://res.cloudinary.com/demo/image/upload/v1/samples/mycom/signatures/aaa111.png";
 const SIG_B = "https://res.cloudinary.com/demo/image/upload/v2/samples/mycom/signatures/bbb222.png";

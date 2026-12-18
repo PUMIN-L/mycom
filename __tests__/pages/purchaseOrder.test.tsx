@@ -17,7 +17,7 @@
  * Step P.4: the list of saved POs left this page for /purchase-order/saved (pages/purchaseOrderSaved.test.tsx). Here: the toolbar button that leads
  * there, and that the old list under the paper — and the call that fed it — are gone.
  */
-import { render, screen, fireEvent, waitFor, act, within } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, act, within, configure } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const pushMock = vi.fn();
@@ -54,6 +54,15 @@ vi.mock("@/app/quotation/paperPdf", () => ({
 import PurchaseOrderPage from "@/app/purchase-order/page";
 import { COMPANY } from "@/app/quotation/quoteCompany";
 import { formatTaxId } from "@/app/lib/thaiTaxId";
+
+// Under the full parallel run with coverage (the pre-push hook) a starved
+// worker has missed testing-library's 1 s default wait, e.g. for a save that
+// is still running. No test in this file waits for something to NOT appear
+// through `waitFor`, so a longer ceiling costs the passing tests nothing. The
+// test's own limit is raised with it: a test that chains several 5 s waits
+// can outlast even the project's 15 s default.
+configure({ asyncUtilTimeout: 5_000 });
+vi.setConfig({ testTimeout: 30_000 });
 
 const SIG_A = "https://res.cloudinary.com/demo/image/upload/v1/samples/mycom/signatures/aaa111.png";
 const SIG_B = "https://res.cloudinary.com/demo/image/upload/v2/samples/mycom/signatures/bbb222.png";

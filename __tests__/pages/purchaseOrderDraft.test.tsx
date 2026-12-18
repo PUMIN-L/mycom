@@ -9,7 +9,7 @@
  *     since is never restored; ทิ้ง forgets the draft; a save (or leaving on purpose) removes it;
  *   • quotation drafts and purchase-order drafts never meet; logout clears the PO bucket (components/AuthLogoutDrafts.test.tsx).
  */
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within, configure } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { DRAFTS_STORAGE_KEY } from "@/app/quotation/quoteDraft";
 import { PO_DRAFTS_STORAGE_KEY, poDraftTimeLabel } from "@/app/purchase-order/poDraft";
@@ -33,6 +33,17 @@ vi.mock("@/app/quotation/paperPdf", () => ({
 }));
 
 import PurchaseOrderPage from "@/app/purchase-order/page";
+
+// Under the full parallel run with coverage (the pre-push hook) a starved
+// worker has missed testing-library's 1 s default wait, e.g. for a save that
+// is still running. A few tests here wait for a draft or the restore banner
+// to go away; that wait ends the moment it is gone, and no test relies on a
+// wait running out to prove something never appears, so a longer ceiling
+// costs the passing tests nothing. The test's own limit is raised with it: a
+// test that chains several 5 s waits can outlast even the project's 15 s
+// default.
+configure({ asyncUtilTimeout: 5_000 });
+vi.setConfig({ testTimeout: 30_000 });
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -121,7 +132,7 @@ describe("the autosave", () => {
     const quotationBefore = localStorage.getItem(DRAFTS_STORAGE_KEY);
     await freshPo();
     typeSupplier();
-    await waitFor(() => expect(storedDrafts()["u1/new"]).toBeDefined(), { timeout: 3000 });
+    await waitFor(() => expect(storedDrafts()["u1/new"]).toBeDefined());
     const d = storedDrafts()["u1/new"];
     expect(d.state.supplierCompany).toBe("บริษัท ทดสอบ จำกัด");
     expect(Number.isNaN(Date.parse(d.savedAt))).toBe(false);
@@ -135,7 +146,7 @@ describe("the autosave", () => {
   it("a number the admin typed by hand is kept as 'not issued by the page'", async () => {
     await freshPo();
     fireEvent.change(docNoBox(), { target: { value: "PO-TYPED-1" } });
-    await waitFor(() => expect(storedDrafts()["u1/new"]).toBeDefined(), { timeout: 3000 });
+    await waitFor(() => expect(storedDrafts()["u1/new"]).toBeDefined());
     expect(storedDrafts()["u1/new"].autoDocNo).toBe(false);
     expect(storedDrafts()["u1/new"].state.docNo).toBe("PO-TYPED-1");
   });
@@ -155,7 +166,7 @@ describe("the autosave", () => {
     typeSupplier("กข");
     typeSupplier("กขค");
     expect(storedDrafts()["u1/new"]).toBeUndefined();
-    await waitFor(() => expect(storedDrafts()["u1/new"]).toBeDefined(), { timeout: 3000 });
+    await waitFor(() => expect(storedDrafts()["u1/new"]).toBeDefined());
     await settle(700);
     expect(setItem.mock.calls.filter(([k]) => k === PO_DRAFTS_STORAGE_KEY)).toHaveLength(1);
     expect(storedDrafts()["u1/new"].state.supplierCompany).toBe("กขค");
@@ -175,14 +186,14 @@ describe("the autosave", () => {
     window.dispatchEvent(new Event("pagehide"));
     expect(storedDrafts()["u1/new"]).toBeDefined();
     typeSupplier("");
-    await waitFor(() => expect(storedDrafts()["u1/new"]).toBeUndefined(), { timeout: 3000 });
+    await waitFor(() => expect(storedDrafts()["u1/new"]).toBeUndefined());
   });
 
   it("a replacement is its own document: its draft is 'supersede:<id of the old PO>', not 'new'", async () => {
     await openViewed();
     await startReplacement();
     typeSupplier("บริษัท แทนที่ จำกัด");
-    await waitFor(() => expect(storedDrafts()["u1/supersede:po1"]).toBeDefined(), { timeout: 3000 });
+    await waitFor(() => expect(storedDrafts()["u1/supersede:po1"]).toBeDefined());
     expect(storedDrafts()["u1/supersede:po1"].state.supplierCompany).toBe("บริษัท แทนที่ จำกัด");
     expect(storedDrafts()["u1/new"]).toBeUndefined();
   });
@@ -246,7 +257,7 @@ describe("a draft found when a PO is opened", () => {
     expect(Object.keys(storedDrafts()).sort()).toEqual(["new", "u2/new"]);
     // …and the autosave of this user writes only its own key.
     typeSupplier();
-    await waitFor(() => expect(storedDrafts()["u1/new"]).toBeDefined(), { timeout: 3000 });
+    await waitFor(() => expect(storedDrafts()["u1/new"]).toBeDefined());
     expect(Object.keys(storedDrafts()).sort()).toEqual(["new", "u1/new", "u2/new"]);
   });
 
@@ -348,7 +359,7 @@ describe("กู้คืน", () => {
     fireEvent.click(screen.getByRole("button", { name: "📄 ใบสั่งซื้อที่บันทึกไว้" }));
     expect(screen.queryByText("มีการเปลี่ยนแปลงที่ยังไม่ได้บันทึก")).not.toBeNull();
     // It is kept again from the restored state — under the PO's new id, not the old one.
-    await waitFor(() => expect(storedDrafts()["u1/new"].state.id).not.toBe("old-id"), { timeout: 3000 });
+    await waitFor(() => expect(storedDrafts()["u1/new"].state.id).not.toBe("old-id"));
     expect(storedDrafts()["u1/new"].state.supplierCompany).toBe("บริษัท ร่าง จำกัด");
   });
 
@@ -414,7 +425,7 @@ describe("ทิ้ง", () => {
     await screen.findByTestId("po-draft-offer");
     fireEvent.click(discardButton());
     typeSupplier("บริษัท ใหม่ จำกัด");
-    await waitFor(() => expect(storedDrafts()["u1/new"]?.state.supplierCompany).toBe("บริษัท ใหม่ จำกัด"), { timeout: 3000 });
+    await waitFor(() => expect(storedDrafts()["u1/new"]?.state.supplierCompany).toBe("บริษัท ใหม่ จำกัด"));
   });
 });
 
@@ -423,7 +434,7 @@ describe("the draft goes when its work is saved, or thrown away on purpose", () 
     const { createCalls } = await freshPo();
     typeSupplier();
     fireEvent.change(screen.getByLabelText("ชื่อรายการ 1"), { target: { value: "น็อต" } });
-    await waitFor(() => expect(storedDrafts()["u1/new"]).toBeDefined(), { timeout: 3000 });
+    await waitFor(() => expect(storedDrafts()["u1/new"]).toBeDefined());
     fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
     fireEvent.click(await screen.findByRole("button", { name: "บันทึกต่อ" }));
     await waitFor(() => expect(createCalls).toHaveLength(1));
@@ -437,7 +448,7 @@ describe("the draft goes when its work is saved, or thrown away on purpose", () 
     const { createCalls } = await freshPo({ createResponses: [{ status: 500, body: { error: "x" } }] });
     typeSupplier();
     fireEvent.change(screen.getByLabelText("ชื่อรายการ 1"), { target: { value: "น็อต" } });
-    await waitFor(() => expect(storedDrafts()["u1/new"]).toBeDefined(), { timeout: 3000 });
+    await waitFor(() => expect(storedDrafts()["u1/new"]).toBeDefined());
     fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
     fireEvent.click(await screen.findByRole("button", { name: "บันทึกต่อ" }));
     await waitFor(() => expect(createCalls).toHaveLength(1));
@@ -449,7 +460,7 @@ describe("the draft goes when its work is saved, or thrown away on purpose", () 
     const { supersedeCalls } = await openViewed();
     await startReplacement();
     typeSupplier("บริษัท แทนที่ จำกัด");
-    await waitFor(() => expect(storedDrafts()["u1/supersede:po1"]).toBeDefined(), { timeout: 3000 });
+    await waitFor(() => expect(storedDrafts()["u1/supersede:po1"]).toBeDefined());
     fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
     fireEvent.click(await screen.findByRole("button", { name: "บันทึกต่อ" }));
     await waitFor(() => expect(supersedeCalls).toHaveLength(1));
@@ -459,7 +470,7 @@ describe("the draft goes when its work is saved, or thrown away on purpose", () 
   it("leaving with ออกโดยไม่บันทึก removes it", async () => {
     await freshPo();
     typeSupplier();
-    await waitFor(() => expect(storedDrafts()["u1/new"]).toBeDefined(), { timeout: 3000 });
+    await waitFor(() => expect(storedDrafts()["u1/new"]).toBeDefined());
     fireEvent.click(screen.getByRole("button", { name: "📄 ใบสั่งซื้อที่บันทึกไว้" }));
     fireEvent.click(screen.getByRole("button", { name: /ออกโดยไม่บันทึก/ }));
     expect(pushMock).toHaveBeenCalledWith("/purchase-order/saved");
@@ -469,7 +480,7 @@ describe("the draft goes when its work is saved, or thrown away on purpose", () 
   it("starting a new PO with ออกโดยไม่บันทึก removes it, and it does not come back from the half second still to run", async () => {
     await freshPo();
     typeSupplier();
-    await waitFor(() => expect(storedDrafts()["u1/new"]).toBeDefined(), { timeout: 3000 });
+    await waitFor(() => expect(storedDrafts()["u1/new"]).toBeDefined());
     typeSupplier("บริษัท พิมพ์ต่อ จำกัด");
     fireEvent.click(screen.getByRole("button", { name: "+ สร้างใบใหม่" }));
     fireEvent.click(screen.getByRole("button", { name: /ออกโดยไม่บันทึก/ }));

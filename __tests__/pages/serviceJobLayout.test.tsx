@@ -9,10 +9,19 @@
  * The jumps, the bar, the pop-up and the gates have their own file (serviceJobJump); the rest of the page (the serial number is never typed, save-first, the
  * number is the server's) is in serviceJobSheet.
  */
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within, configure } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import ServiceJobPage from '@/app/service-job/page';
 import { SECTION, PICKER, INPUT, LABEL, DATE_INPUT } from '@/app/quotation/formStyles';
+
+// Under the full parallel run with coverage (the pre-push hook) a starved
+// worker has missed testing-library's 1 s default wait, e.g. for a save that
+// is still running. No test in this file waits for something to NOT appear
+// through `waitFor`, so a longer ceiling costs the passing tests nothing. The
+// test's own limit is raised with it: a test that chains several 5 s waits
+// can outlast even the project's 15 s default.
+configure({ asyncUtilTimeout: 5_000 });
+vi.setConfig({ testTimeout: 30_000 });
 
 const replace = vi.fn();
 const push = vi.fn();

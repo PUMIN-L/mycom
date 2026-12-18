@@ -12,9 +12,20 @@
  *   • ticking a row, or its bin, does not also open it;
  *   • a PO of ANY status can be deleted.
  */
-import { render, screen, fireEvent, waitFor, within, cleanup } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within, cleanup, configure } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import SavedPurchaseOrdersPage from "@/app/purchase-order/saved/page";
+
+// Under the full parallel run with coverage (the pre-push hook) a starved
+// worker has missed testing-library's 1 s default wait, e.g. for a delete that
+// is still running. One test here waits for a row to go away (a `queryBy...`
+// turning null); that wait ends the moment the row is gone, and no test relies
+// on a wait running out to prove something never appears, so a longer ceiling
+// costs the passing tests nothing. The test's own limit is raised with it: a
+// test that chains several 5 s waits can outlast even the project's 15 s
+// default.
+configure({ asyncUtilTimeout: 5_000 });
+vi.setConfig({ testTimeout: 30_000 });
 
 const push = vi.fn();
 const replace = vi.fn();

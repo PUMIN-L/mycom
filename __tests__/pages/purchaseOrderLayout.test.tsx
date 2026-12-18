@@ -7,7 +7,7 @@
  *   • a saved PO viewed alone has no form and no tabs, and its paper sits in the CENTRE.
  * The leave guard, the product picker and the drafts have their own files (purchaseOrderGuard / purchaseOrderProducts / purchaseOrderDraft).
  */
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within, configure } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { SECTION } from "@/app/quotation/formStyles";
 import { SAVED_PO, stubPoFetch } from "../helpers/poPageFetch";
@@ -30,6 +30,15 @@ vi.mock("@/app/quotation/paperPdf", () => ({
 }));
 
 import PurchaseOrderPage from "@/app/purchase-order/page";
+
+// Under the full parallel run with coverage (the pre-push hook) a starved
+// worker has missed testing-library's 1 s default wait, e.g. for a save that
+// is still running. No test in this file waits for something to NOT appear
+// through `waitFor`, so a longer ceiling costs the passing tests nothing. The
+// test's own limit is raised with it: a test that chains several 5 s waits
+// can outlast even the project's 15 s default.
+configure({ asyncUtilTimeout: 5_000 });
+vi.setConfig({ testTimeout: 30_000 });
 
 beforeEach(() => {
   vi.clearAllMocks();

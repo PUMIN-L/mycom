@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within, act, configure } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import ServiceJobPage from '@/app/service-job/page';
 import { descriptionLines } from '@/app/service-job/jobSheetParts';
@@ -24,6 +24,15 @@ import { descriptionLines } from '@/app/service-job/jobSheetParts';
  * off the page, by the paper's test ids (`job-paper`, `job-sheet`,
  * `job-paper-docs`, `job-signatures`).
  */
+
+// Under the full parallel run with coverage (the pre-push hook) a starved
+// worker has missed testing-library's 1 s default wait, e.g. for a save that
+// is still running. No test in this file waits for something to NOT appear
+// through `waitFor`, so a longer ceiling costs the passing tests nothing. The
+// test's own limit is raised with it: a test that chains several 5 s waits
+// can outlast even the project's 15 s default.
+configure({ asyncUtilTimeout: 5_000 });
+vi.setConfig({ testTimeout: 30_000 });
 
 const replace = vi.fn();
 const push = vi.fn();
