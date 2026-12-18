@@ -814,3 +814,81 @@ describe("a credit note's profit loss (v70)", () => {
     });
   });
 });
+
+// The third kind (the owner, 2026-12-18): ลูกค้าติดต่อมาเอง — flat 25 / 25, not counted in the month's ladder (the owner's
+// answer), otherwise a PO like the rest: the same statuses, the same totals.
+describe("commissionMonth — a ลูกค้าติดต่อมาเอง PO", () => {
+  const DIRECT_POS = [po("A", "2026-11-03", "ford"), po("D", "2026-11-04", "direct"), po("B", "2026-11-10", "ford")];
+  const DIRECT_LINES = ["A", "D", "B"].map((id) => line(id, 1, 1));
+  const DIRECT_INVOICES = [inv("A", 8_560_000, 8_560_000), inv("D", 13_910_000, 13_910_000), inv("B", 21_400_000, 21_400_000)];
+  const DIRECT_SALES = [
+    sale("a1", "A", "100000.00", "20000.00"), // profit 80,000
+    sale("d1", "D", "130000.00", "30000.00"), // profit 100,000
+    sale("b1", "B", "200000.00", "50000.00"), // profit 150,000
+  ];
+  const installDirect = (m: { sales?: unknown[]; invoices?: unknown[]; payouts?: unknown[] } = {}) =>
+    install({ pos: DIRECT_POS, lines: DIRECT_LINES, invoices: m.invoices ?? DIRECT_INVOICES, sales: m.sales ?? DIRECT_SALES, payouts: m.payouts });
+  const rowsOf = async () => new Map((await commissionMonth("2026-11"))!.rows.map((r) => [r.id, r]));
+
+  it("is read as 'direct' and worked out flat 25 / 25 on its profit, with no place on the ladder", async () => {
+    installDirect();
+    const r = await rowsOf();
+    expect(r.get("D")).toMatchObject({
+      kind: "direct",
+      profitSatang: baht(100_000),
+      countedSatang: baht(100_000),
+      fordSatang: baht(25_000),
+      torSatang: baht(25_000),
+      companySatang: baht(50_000),
+      ladderFromSatang: null,
+      ladderToSatang: null,
+      slices: [],
+      commissionStatus: "payable",
+    });
+  });
+
+  it("the ลูกค้าฟอร์ด POs of the month climb the ladder as if it were not there: A 0 → 80,000, B 80,000 → 230,000", async () => {
+    installDirect();
+    const r = await rowsOf();
+    expect(r.get("A")).toMatchObject({ ladderFromSatang: 0, ladderToSatang: baht(80_000), fordSatang: baht(21_600), torSatang: baht(18_400), companySatang: baht(40_000) });
+    expect(r.get("B")).toMatchObject({ ladderFromSatang: baht(80_000), ladderToSatang: baht(230_000), fordSatang: baht(47_000), torSatang: baht(28_000), companySatang: baht(75_000) });
+  });
+
+  it("its status follows the same rules: it waits for the customer to pay like any PO", async () => {
+    installDirect({ invoices: [inv("A", 8_560_000, 8_560_000), inv("D", 13_910_000, 0), inv("B", 21_400_000, 21_400_000)] });
+    expect((await rowsOf()).get("D")).toMatchObject({ kind: "direct", commissionStatus: "awaiting-payment", fordSatang: baht(25_000) });
+  });
+
+  it("the month's totals add its shares to each person's — payable now — and the company's", async () => {
+    installDirect();
+    const m = (await commissionMonth("2026-11"))!;
+    expect(m.totals.ford).toEqual({ totalSatang: baht(93_600), paidSatang: 0, payableSatang: baht(93_600), waitingSatang: 0, differenceSatang: 0 });
+    expect(m.totals.tor).toEqual({ totalSatang: baht(71_400), paidSatang: 0, payableSatang: baht(71_400), waitingSatang: 0, differenceSatang: 0 });
+    expect(m.totals.companySatang).toBe(baht(165_000));
+    expect(m.totals.profitSatang).toBe(baht(330_000));
+    expect(m.totals.unassigned).toBe(0);
+  });
+
+  it("marked paid: what was locked is kept, and the difference since is worked out as for the others", async () => {
+    const payout = { id: "pay-D", salesOrderId: "D", profitSatang: baht(100_000), fordSatang: baht(24_000), torSatang: baht(26_000), companySatang: baht(50_000), paidDate: "2026-11-24", createdBy: "admin" };
+    installDirect({ payouts: [payout] });
+    const d = (await rowsOf()).get("D")!;
+    expect(d).toMatchObject({ commissionStatus: "paid", differenceFordSatang: baht(1_000), differenceTorSatang: baht(-1_000), paidButNot: null });
+    expect(d.payout).toMatchObject({ id: "pay-D", fordSatang: baht(24_000), torSatang: baht(26_000) });
+  });
+
+  it("the month's Excel lists it as flat, outside the ladder, with the table's 25 / 25", async () => {
+    installDirect();
+    const sheets = commissionMonthSheets((await commissionMonth("2026-11"))!, null);
+    const summary = sheets.find((s) => s.name === "สรุปรายเดือน")!;
+    expect(summary.rows.find((r) => r["เลขที่ PO"] === "PO-D")).toMatchObject({ "ค่าคอมของ": "ลูกค้าติดต่อมาเอง", "ช่วงในบันได": "", "ฟอร์ด": 25_000, "พี่ต่อ": 25_000 });
+    const ladder = sheets.find((s) => s.name === "ขั้นบันได")!;
+    expect(ladder.rows.find((r) => r["เลขที่ PO"] === "PO-D")).toMatchObject({
+      "กำไรสะสมจาก": "อัตราคงที่ ไม่อยู่ในขั้นบันได",
+      "% ฟอร์ด": "25%",
+      "% พี่ต่อ": "25%",
+      "% บริษัท": "50%",
+      "กำไรในช่วงนี้": 100_000,
+    });
+  });
+});

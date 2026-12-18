@@ -9,17 +9,23 @@
  *    PO-date order, each slice at its own step's rates (27/23 up to 100,000,
  *    32/18 up to 300,000, 34/16 up to 500,000, 37/13 beyond);
  *  • a ลูกค้าพี่ต่อ deal is flat 15/35 and does not move the ladder;
+ *  • a ลูกค้าติดต่อมาเอง deal (the customer contacted us on their own — the owner,
+ *    2026-12-18) is flat 25/25 and does not move the ladder either;
  *  • a PO nobody chose, a loss, or a profit not known yet takes nothing.
  */
 import { describe, it, expect } from "vitest";
 import {
+  COMMISSION_KIND_LABELS,
+  COMMISSION_KIND_REQUIRED,
   DEFAULT_COMMISSION_RULES,
   FIRST_EFFECTIVE_MONTH,
+  commissionKindOf,
   ladderSlices,
   monthCommission,
   rateRulesProblems,
   rateSetForMonth,
   splitAmount,
+  withRuleDefaults,
   type CommissionPoInput,
   type RateRules,
   type RateSet,
@@ -192,16 +198,102 @@ describe("another table", () => {
       { upToSatang: null, fordBp: 2000, torBp: 2000 },
     ],
     torFlat: { fordBp: 500, torBp: 500 },
+    directFlat: { fordBp: 2000, torBp: 3000 },
   };
   it("uses the steps and rates it is given", () => {
-    const r = byId(monthCommission([po("f", "2026-11-01", "ford", 1_500), po("t", "2026-11-02", "tor", 1_000)], rules));
+    const r = byId(
+      monthCommission([po("f", "2026-11-01", "ford", 1_500), po("t", "2026-11-02", "tor", 1_000), po("d", "2026-11-03", "direct", 1_000)], rules)
+    );
     expect([r.get("f")!.fordSatang, r.get("f")!.torSatang, r.get("f")!.companySatang]).toEqual([baht(200), baht(200), baht(1_100)]);
     expect([r.get("t")!.fordSatang, r.get("t")!.torSatang, r.get("t")!.companySatang]).toEqual([baht(50), baht(50), baht(900)]);
+    // The ลูกค้าติดต่อมาเอง deal reads ITS row of the table, not พี่ต่อ's.
+    expect([r.get("d")!.fordSatang, r.get("d")!.torSatang, r.get("d")!.companySatang]).toEqual([baht(200), baht(300), baht(500)]);
+  });
+});
+
+// The owner, 2026-12-18: a third kind of deal — the customer contacted us on their own. ฟอร์ด 25% and พี่ต่อ 25% (the company
+// keeps 50%), flat, outside the month's ladder exactly like a ลูกค้าพี่ต่อ deal.
+describe("a ลูกค้าติดต่อมาเอง deal — flat 25 / 25, outside the ladder", () => {
+  it("is a kind with its own label, and anything else is still not one", () => {
+    expect(commissionKindOf("direct")).toBe("direct");
+    expect(commissionKindOf("ford")).toBe("ford");
+    expect(commissionKindOf("tor")).toBe("tor");
+    for (const bad of [null, undefined, "", "Direct", "boss", 1, ["direct"], {}]) expect(commissionKindOf(bad)).toBeNull();
+    expect(COMMISSION_KIND_LABELS).toEqual({ ford: "ลูกค้าฟอร์ด", tor: "ลูกค้าพี่ต่อ", direct: "ลูกค้าติดต่อมาเอง" });
+    expect(COMMISSION_KIND_REQUIRED).toBe("กรุณาเลือกว่าเป็นค่าคอมของลูกค้าฟอร์ด ลูกค้าพี่ต่อ หรือลูกค้าติดต่อมาเอง");
+  });
+
+  it("the owner's table has its row: 25 / 25", () => {
+    expect(DEFAULT_COMMISSION_RULES.directFlat).toEqual({ fordBp: 2500, torBp: 2500 });
+  });
+
+  it("profit 100,000 → ฟอร์ด 25,000, พี่ต่อ 25,000, บริษัท 50,000", () => {
+    const [r] = monthCommission([po("D", "2026-11-05", "direct", 100_000)], DEFAULT_COMMISSION_RULES);
+    expect(r.kind).toBe("direct");
+    expect(r.countedSatang).toBe(baht(100_000));
+    expect([r.fordSatang, r.torSatang, r.companySatang]).toEqual([baht(25_000), baht(25_000), baht(50_000)]);
+  });
+
+  it("takes no place and no slice on the ladder", () => {
+    const [r] = monthCommission([po("D", "2026-11-05", "direct", 700_000)], DEFAULT_COMMISSION_RULES);
+    expect([r.ladderFromSatang, r.ladderToSatang]).toEqual([null, null]);
+    expect(r.slices).toEqual([]);
+    // A big profit does not climb anything: still exactly 25 / 25.
+    expect([r.fordSatang, r.torSatang, r.companySatang]).toEqual([baht(175_000), baht(175_000), baht(350_000)]);
+  });
+
+  it("ลูกค้าฟอร์ด POs of the month get exactly the figures they would without it (the owner: not counted in the ladder)", () => {
+    const fords = [po("A", "2026-11-03", "ford", 80_000), po("B", "2026-11-10", "ford", 150_000), po("C", "2026-11-20", "ford", 400_000)];
+    const without = byId(monthCommission(fords, DEFAULT_COMMISSION_RULES));
+    // Direct deals before, between and after them — and a big one in the middle.
+    const withDirect = byId(
+      monthCommission(
+        [...fords, po("D1", "2026-11-01", "direct", 60_000), po("D2", "2026-11-05", "direct", 100_000), po("D3", "2026-11-15", "direct", 900_000), po("D4", "2026-11-28", "direct", 5_000)],
+        DEFAULT_COMMISSION_RULES
+      )
+    );
+    for (const id of ["A", "B", "C"]) expect(withDirect.get(id)).toEqual(without.get(id));
+    // The worked example of the ladder: ฟอร์ด 21,600 / 47,000 / 138,500, พี่ต่อ 18,400 / 28,000 / 61,500.
+    expect(["A", "B", "C"].map((id) => withDirect.get(id)!.fordSatang)).toEqual([baht(21_600), baht(47_000), baht(138_500)]);
+    expect(["A", "B", "C"].map((id) => withDirect.get(id)!.torSatang)).toEqual([baht(18_400), baht(28_000), baht(61_500)]);
+    expect([withDirect.get("C")!.ladderFromSatang, withDirect.get("C")!.ladderToSatang]).toEqual([baht(230_000), baht(630_000)]);
+    // And each direct deal is flat 25 / 25 on its own profit.
+    for (const [id, profit] of [["D1", 60_000], ["D2", 100_000], ["D3", 900_000], ["D4", 5_000]] as const) {
+      const d = withDirect.get(id)!;
+      expect([d.fordSatang, d.torSatang, d.companySatang]).toEqual([baht(profit / 4), baht(profit / 4), baht(profit / 2)]);
+    }
+  });
+
+  it("a loss, a profit of 0, or a profit not known yet takes nothing — and leaves the ladder alone", () => {
+    const r = byId(
+      monthCommission(
+        [po("L", "2026-11-01", "direct", -50_000), po("Z", "2026-11-02", "direct", 0), po("U", "2026-11-03", "direct", null), po("A", "2026-11-04", "ford", 80_000)],
+        DEFAULT_COMMISSION_RULES
+      )
+    );
+    for (const id of ["L", "Z", "U"]) {
+      const x = r.get(id)!;
+      expect(x.kind).toBe("direct");
+      expect([x.fordSatang, x.torSatang, x.companySatang, x.countedSatang]).toEqual([0, 0, 0, 0]);
+      expect([x.ladderFromSatang, x.ladderToSatang, x.slices]).toEqual([null, null, []]);
+    }
+    expect([r.get("A")!.ladderFromSatang, r.get("A")!.ladderToSatang]).toEqual([0, baht(80_000)]);
+  });
+
+  it("rounds like the others: each share half up, the company keeps the rest, the three add up", () => {
+    // 333.33 × 25% = 83.3325 → 83.33 for each; the company 166.67.
+    const [r] = monthCommission([po("D", "2026-11-05", "direct", 333.33)], DEFAULT_COMMISSION_RULES);
+    expect([r.fordSatang, r.torSatang, r.companySatang]).toEqual([8_333, 8_333, 16_667]);
+    expect(r.fordSatang + r.torSatang + r.companySatang).toBe(33_333);
   });
 });
 
 describe("rateSetForMonth — a set starts on the 1st of a month (the owner's rule)", () => {
-  const custom: RateRules = { ladder: [{ upToSatang: null, fordBp: 3000, torBp: 2000 }], torFlat: { fordBp: 1500, torBp: 3500 } };
+  const custom: RateRules = {
+    ladder: [{ upToSatang: null, fordBp: 3000, torBp: 2000 }],
+    torFlat: { fordBp: 1500, torBp: 3500 },
+    directFlat: { fordBp: 2500, torBp: 2500 },
+  };
   const sets: RateSet[] = [
     { id: "s1", effectiveMonth: "2029-04", rules: custom },
     { id: "s0", effectiveMonth: FIRST_EFFECTIVE_MONTH, rules: DEFAULT_COMMISSION_RULES },
@@ -271,5 +363,88 @@ describe("rateRulesProblems", () => {
     const flatBad = valid();
     flatBad.torFlat = { fordBp: -1, torBp: 3500 };
     expect(rateRulesProblems(flatBad)).toContain("ดีลลูกค้าพี่ต่อ: % ของฟอร์ดต้องอยู่ระหว่าง 0–100 (ทศนิยมไม่เกิน 2 ตำแหน่ง)");
+  });
+
+  // The third row (the owner, 2026-12-18): ลูกค้าติดต่อมาเอง, judged like ลูกค้าพี่ต่อ's, under its own name.
+  it("ลูกค้าติดต่อมาเอง: any two shares from 0 to 100% that do not pass 100% together", () => {
+    for (const ok of [{ fordBp: 2500, torBp: 2500 }, { fordBp: 0, torBp: 0 }, { fordBp: 10_000, torBp: 0 }, { fordBp: 3333, torBp: 6667 }]) {
+      const rules = valid();
+      rules.directFlat = ok;
+      expect(rateRulesProblems(rules)).toEqual([]);
+    }
+  });
+
+  it("ลูกค้าติดต่อมาเอง: each 0–100 with at most 2 decimals, ฟอร์ด + พี่ต่อ not over 100 — in its own words", () => {
+    const over = valid();
+    over.directFlat = { fordBp: 7000, torBp: 4000 };
+    expect(rateRulesProblems(over)).toEqual(["ดีลลูกค้าติดต่อมาเอง: ฟอร์ดกับพี่ต่อรวมกันเกิน 100%"]);
+    const negative = valid();
+    negative.directFlat = { fordBp: -1, torBp: 2500 };
+    expect(rateRulesProblems(negative)).toEqual(["ดีลลูกค้าติดต่อมาเอง: % ของฟอร์ดต้องอยู่ระหว่าง 0–100 (ทศนิยมไม่เกิน 2 ตำแหน่ง)"]);
+    const frac = valid();
+    frac.directFlat = { fordBp: 2500, torBp: 12.5 };
+    expect(rateRulesProblems(frac)).toEqual(["ดีลลูกค้าติดต่อมาเอง: % ของพี่ต่อต้องอยู่ระหว่าง 0–100 (ทศนิยมไม่เกิน 2 ตำแหน่ง)"]);
+    const high = valid();
+    high.directFlat = { fordBp: 2500, torBp: 10_001 };
+    expect(rateRulesProblems(high)).toEqual(["ดีลลูกค้าติดต่อมาเอง: % ของพี่ต่อต้องอยู่ระหว่าง 0–100 (ทศนิยมไม่เกิน 2 ตำแหน่ง)"]);
+    // A ลูกค้าพี่ต่อ row that is wrong is still named as its own.
+    const torOver = valid();
+    torOver.torFlat = { fordBp: 7000, torBp: 4000 };
+    expect(rateRulesProblems(torOver)).toEqual(["ดีลลูกค้าพี่ต่อ: ฟอร์ดกับพี่ต่อรวมกันเกิน 100%"]);
+  });
+
+  it("ลูกค้าติดต่อมาเอง: a row that is not a row is not a table", () => {
+    for (const bad of [null, "x", 5, true]) {
+      expect(rateRulesProblems({ ...valid(), directFlat: bad })).toEqual(["ตารางอัตราไม่ถูกต้อง"]);
+    }
+    // Without the row at all it is not a whole table by itself: whoever reads a stored one fills it in first (withRuleDefaults).
+    const old: Record<string, unknown> = { ...valid() };
+    delete old.directFlat;
+    expect(rateRulesProblems(old)).toEqual(["ตารางอัตราไม่ถูกต้อง"]);
+  });
+});
+
+// A set saved — or a change asked for — before the third kind existed has no directFlat. It is still the owner's table:
+// the row reads 25 / 25 until someone changes it.
+describe("withRuleDefaults — a table from before ลูกค้าติดต่อมาเอง", () => {
+  const stored = (): Record<string, unknown> => {
+    const old = JSON.parse(JSON.stringify(DEFAULT_COMMISSION_RULES)) as Record<string, unknown>;
+    delete old.directFlat;
+    return old;
+  };
+
+  it("fills the missing row with 25 / 25 — and the table is then a valid one", () => {
+    const filled = withRuleDefaults(stored());
+    expect(filled).toEqual(DEFAULT_COMMISSION_RULES);
+    expect(rateRulesProblems(filled)).toEqual([]);
+  });
+
+  it("keeps what the table already says: the owner's edited ladder and ลูกค้าพี่ต่อ row", () => {
+    const old = { ...stored(), torFlat: { fordBp: 2000, torBp: 3000 } };
+    expect(withRuleDefaults(old)).toEqual({ ...DEFAULT_COMMISSION_RULES, torFlat: { fordBp: 2000, torBp: 3000 } });
+  });
+
+  it("leaves a row that is there alone — good or bad — so that it is judged as it is", () => {
+    const custom = { ...stored(), directFlat: { fordBp: 3000, torBp: 2000 } };
+    expect(withRuleDefaults(custom)).toEqual(custom);
+    const bad = { ...stored(), directFlat: { fordBp: 9000, torBp: 9000 } };
+    expect(rateRulesProblems(withRuleDefaults(bad))).toEqual(["ดีลลูกค้าติดต่อมาเอง: ฟอร์ดกับพี่ต่อรวมกันเกิน 100%"]);
+    for (const nonsense of [null, "x", 5]) {
+      expect(rateRulesProblems(withRuleDefaults({ ...stored(), directFlat: nonsense }))).toEqual(["ตารางอัตราไม่ถูกต้อง"]);
+    }
+  });
+
+  it("never changes what it was given, and the default it fills in is not shared", () => {
+    const old = stored();
+    const filled = withRuleDefaults(old) as RateRules;
+    expect("directFlat" in old).toBe(false);
+    expect(filled).not.toBe(old);
+    filled.directFlat.fordBp = 1;
+    expect(DEFAULT_COMMISSION_RULES.directFlat).toEqual({ fordBp: 2500, torBp: 2500 });
+  });
+
+  it("anything that is not a table is given back as it is (to be refused as one)", () => {
+    for (const nothing of [null, undefined, "x", 5, true, []]) expect(withRuleDefaults(nothing)).toBe(nothing);
+    expect(rateRulesProblems(withRuleDefaults(null))).toEqual(["ตารางอัตราไม่ถูกต้อง"]);
   });
 });

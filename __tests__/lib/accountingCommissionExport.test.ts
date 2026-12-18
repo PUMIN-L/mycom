@@ -264,3 +264,49 @@ describe("commissionMonthSheets", () => {
     expect(commissionMonthFilename("2026-11")).toBe("commission_2026-11.xlsx");
   });
 });
+
+// The third kind (the owner, 2026-12-18): ลูกค้าติดต่อมาเอง — flat, outside the ladder, listed the way ลูกค้าพี่ต่อ is.
+describe("commissionMonthSheets — a ลูกค้าติดต่อมาเอง PO", () => {
+  const A = MONTH.rows[0];
+  const D = row({
+    id: "D", issueDate: "2026-11-08", kind: "direct", profitSatang: baht(100_000), countedSatang: baht(100_000),
+    fordSatang: baht(25_000), torSatang: baht(25_000), companySatang: baht(50_000),
+  });
+  const month = (rules = DEFAULT_COMMISSION_RULES): CommissionMonth => ({ ...MONTH, rateSet: { ...MONTH.rateSet, rules }, rows: [A, D] });
+  const sheetOf = (m: CommissionMonth, name: string) => commissionMonthSheets(m, null).find((s) => s.name === name)!;
+
+  it("สรุปรายเดือน: named by its own label, and not on the ladder", () => {
+    const rows = sheetOf(month(), "สรุปรายเดือน").rows;
+    expect(rows[1]).toMatchObject({ "เลขที่ PO": "PO-D", "ค่าคอมของ": "ลูกค้าติดต่อมาเอง", "กำไร": 100_000, "ช่วงในบันได": "", "ฟอร์ด": 25_000, "พี่ต่อ": 25_000, "บริษัท": 50_000 });
+  });
+
+  it("ขั้นบันได: listed as flat, outside the ladder — with the 25 / 25 of the table, then in the totals", () => {
+    const s = sheetOf(month(), "ขั้นบันได");
+    expect(s.rows).toEqual([
+      { "เลขที่ PO": "PO-A", "ลูกค้า": "ลูกค้า A", "ค่าคอมของ": "ลูกค้าฟอร์ด", "กำไรสะสมจาก": 0, "ถึง": 80_000, "กำไรในช่วงนี้": 80_000, "% ฟอร์ด": "27%", "% พี่ต่อ": "23%", "% บริษัท": "50%", "ฟอร์ด": 21_600, "พี่ต่อ": 18_400, "บริษัท": 40_000 },
+      { "เลขที่ PO": "PO-D", "ลูกค้า": "ลูกค้า D", "ค่าคอมของ": "ลูกค้าติดต่อมาเอง", "กำไรสะสมจาก": "อัตราคงที่ ไม่อยู่ในขั้นบันได", "ถึง": "", "กำไรในช่วงนี้": 100_000, "% ฟอร์ด": "25%", "% พี่ต่อ": "25%", "% บริษัท": "50%", "ฟอร์ด": 25_000, "พี่ต่อ": 25_000, "บริษัท": 50_000 },
+      { "เลขที่ PO": "", "ลูกค้า": "รวม", "ค่าคอมของ": "", "กำไรสะสมจาก": "", "ถึง": "", "กำไรในช่วงนี้": 180_000, "% ฟอร์ด": "", "% พี่ต่อ": "", "% บริษัท": "", "ฟอร์ด": 46_600, "พี่ต่อ": 43_400, "บริษัท": 90_000 },
+    ]);
+  });
+
+  it("ขั้นบันได: the percentages are those of the table's own ลูกค้าติดต่อมาเอง row — not ลูกค้าพี่ต่อ's", () => {
+    const rules = { ...DEFAULT_COMMISSION_RULES, torFlat: { fordBp: 1500, torBp: 3500 }, directFlat: { fordBp: 2000, torBp: 3000 } };
+    const direct = sheetOf(month(rules), "ขั้นบันได").rows[1];
+    expect([direct["% ฟอร์ด"], direct["% พี่ต่อ"], direct["% บริษัท"]]).toEqual(["20%", "30%", "50%"]);
+  });
+
+  it("ขั้นบันได: the heading says how each kind of deal is worked out — ลูกค้าติดต่อมาเอง included", () => {
+    expect(sheetOf(month(), "ขั้นบันได").title).toEqual([
+      "ขั้นบันไดค่าคอม — PO เดือนพฤศจิกายน 2569",
+      "ลูกค้าฟอร์ด: แต่ละ PO รับช่วงของกำไรสะสมของเดือนที่ตัวเองอยู่ แต่ละช่วงคิดตามอัตราของขั้นนั้น",
+      "ลูกค้าพี่ต่อ: อัตราคงที่ ฟอร์ด 15% · พี่ต่อ 35% · บริษัท 50%",
+      "ลูกค้าติดต่อมาเอง: อัตราคงที่ ฟอร์ด 25% · พี่ต่อ 25% · บริษัท 50%",
+    ]);
+  });
+
+  it("a ลูกค้าติดต่อมาเอง PO with no profit is not listed on the ladder sheet (as for ลูกค้าพี่ต่อ)", () => {
+    const loss = row({ id: "L", kind: "direct", profitSatang: baht(-1_000), countedSatang: 0 });
+    const rows = sheetOf({ ...month(), rows: [A, loss] }, "ขั้นบันได").rows;
+    expect(rows.map((r) => r["เลขที่ PO"])).toEqual(["PO-A", ""]);
+  });
+});

@@ -7,10 +7,10 @@ import { notifyCommissionOwnerChanged } from "../../../../../lib/accounting/comm
 
 type Ctx = { params: Promise<{ id: string }> };
 
-// PUT /api/accounting/sales-orders/[id]/commission — { commissionOf: "ford" | "tor" }:
-// whose commission a customer PO is (ARCHITECTURE.md §8h). A SWITCH from one
-// person to the other emails the owner's fixed inbox (the owner, 2026-11-25);
-// the first choice does not. The email goes after the change is saved and a
+// PUT /api/accounting/sales-orders/[id]/commission — { commissionOf: "ford" | "tor" | "direct" }:
+// whose commission a customer PO is — ลูกค้าฟอร์ด, ลูกค้าพี่ต่อ or ลูกค้าติดต่อมาเอง
+// (ARCHITECTURE.md §8h). A SWITCH from one kind to another (any two) emails the
+// owner's fixed inbox (the owner, 2026-11-25); the first choice does not. The email goes after the change is saved and a
 // failed one never undoes it: `emailSent` is true / false, or null when none
 // was due.
 export const PUT = withRoute("บันทึกค่าคอมของ PO ไม่สำเร็จ", async (request: NextRequest, { params }: Ctx) => {

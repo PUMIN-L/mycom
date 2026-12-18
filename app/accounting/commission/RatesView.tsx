@@ -321,7 +321,7 @@ function wholeBahtToSatang(text: string): number | null {
 }
 
 /** The editor's fields as a table — or what is wrong with them, in Thai. */
-function readEditor(rows: Row[], flat: { ford: string; tor: string }): { rules: RateRules | null; problems: string[] } {
+function readEditor(rows: Row[], flat: { ford: string; tor: string }, directFlat: RateRules["directFlat"]): { rules: RateRules | null; problems: string[] } {
   const problems: string[] = [];
   const pct = (where: string, who: string, text: string) => {
     const bp = percentTextToBp(text);
@@ -337,7 +337,8 @@ function readEditor(rows: Row[], flat: { ford: string; tor: string }): { rules: 
   });
   const torFlat = { fordBp: pct("ดีลลูกค้าพี่ต่อ", "ฟอร์ด", flat.ford), torBp: pct("ดีลลูกค้าพี่ต่อ", "พี่ต่อ", flat.tor) };
   if (problems.length > 0) return { rules: null, problems };
-  const rules: RateRules = { ladder, torFlat };
+  // The ลูกค้าติดต่อมาเอง row has no field here yet (step M.2): it goes on as the set had it.
+  const rules: RateRules = { ladder, torFlat, directFlat };
   const ruleProblems = rateRulesProblems(rules);
   return ruleProblems.length > 0 ? { rules: null, problems: ruleProblems } : { rules, problems: [] };
 }
@@ -384,7 +385,7 @@ function RateEditor({
   const [serverError, setServerError] = useState<string | null>(null);
   const months = useMemo(() => startMonths(sets), [sets]);
 
-  const read = readEditor(rows, flat);
+  const read = readEditor(rows, flat, base.directFlat);
   const monthProblem = editing.kind === "new" && !month ? "เลือกเดือนที่เริ่มใช้" : null;
   const change: RateChange | null = read.rules && month ? { kind: "save", effectiveMonth: month, rules: read.rules } : null;
   const changeProblems = change ? rateChangeProblems(change, sets) : [];

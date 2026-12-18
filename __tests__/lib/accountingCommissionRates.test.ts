@@ -96,6 +96,67 @@ describe("loadRates — the sets in force, and the history", () => {
     expect(err).toHaveBeenCalled();
     err.mockRestore();
   });
+
+  // The third row (ลูกค้าติดต่อมาเอง, the owner 2026-12-18) did not exist when these sets were saved: they have no directFlat.
+  // They are still the table in force — and the row reads the owner's 25 / 25.
+  describe("a set saved before ลูกค้าติดต่อมาเอง existed", () => {
+    const withoutDirect = (r: RateRules): string => {
+      const old = JSON.parse(JSON.stringify(r)) as Record<string, unknown>;
+      delete old.directFlat;
+      return JSON.stringify(old);
+    };
+
+    it("is still in force, and its ลูกค้าติดต่อมาเอง row is 25 / 25", async () => {
+      const err = vi.spyOn(console, "error").mockImplementation(() => {});
+      stored = [{ ...row("a", FIRST_EFFECTIVE_MONTH, null, "2026-11-25T01:00:00.000Z"), rulesJson: withoutDirect(edited()) }];
+      const state = await loadRates();
+      expect(state.sets).toHaveLength(1);
+      // Its own id: the stored set, not the owner's table standing in for a missing one.
+      expect([state.sets[0].id, state.sets[0].savedBy]).toEqual(["a", "admin"]);
+      expect(state.sets[0].rules).toEqual(edited());
+      expect(state.sets[0].rules.ladder[1].fordBp).toBe(3300);
+      expect(state.sets[0].rules.directFlat).toEqual({ fordBp: 2500, torBp: 2500 });
+      expect(err).not.toHaveBeenCalled();
+      err.mockRestore();
+    });
+
+    it("every old set of every month reads so — the later months too", async () => {
+      stored = [
+        { ...row("a", FIRST_EFFECTIVE_MONTH, null, "2026-11-25T01:00:00.000Z"), rulesJson: withoutDirect(copy()) },
+        { ...row("c", "2029-04", null, "2026-11-25T03:00:00.000Z"), rulesJson: withoutDirect(edited()) },
+      ];
+      const state = await loadRates();
+      expect(state.sets.map((s) => [s.id, s.effectiveMonth, s.rules.directFlat])).toEqual([
+        ["a", FIRST_EFFECTIVE_MONTH, { fordBp: 2500, torBp: 2500 }],
+        ["c", "2029-04", { fordBp: 2500, torBp: 2500 }],
+      ]);
+    });
+
+    it("a set that has the row keeps its own figures", async () => {
+      const custom = copy();
+      custom.directFlat = { fordBp: 3000, torBp: 2000 };
+      stored = [row("a", FIRST_EFFECTIVE_MONTH, custom, "2026-11-25T01:00:00.000Z")];
+      expect((await loadRates()).sets[0].rules.directFlat).toEqual({ fordBp: 3000, torBp: 2000 });
+    });
+
+    it("a set whose ลูกค้าติดต่อมาเอง row is wrong is left out, like one whose ลูกค้าพี่ต่อ row is", async () => {
+      const err = vi.spyOn(console, "error").mockImplementation(() => {});
+      const bad = copy();
+      bad.directFlat = { fordBp: 7000, torBp: 4000 };
+      const badTor = copy();
+      badTor.torFlat = { fordBp: 7000, torBp: 4000 };
+      stored = [
+        row("a", FIRST_EFFECTIVE_MONTH, copy(), "2026-11-25T01:00:00.000Z"),
+        row("b", "2029-04", bad, "2026-11-25T02:00:00.000Z"),
+        row("c", "2030-01", badTor, "2026-11-25T03:00:00.000Z"),
+        { ...row("d", "2031-01", null, "2026-11-25T04:00:00.000Z"), rulesJson: JSON.stringify({ ...copy(), directFlat: "x" }) },
+      ];
+      const state = await loadRates();
+      expect(state.sets.map((s) => s.id)).toEqual(["a"]);
+      expect(err).toHaveBeenCalledTimes(3);
+      err.mockRestore();
+    });
+  });
 });
 
 describe("requestRatesCode — asking for the code", () => {
@@ -124,6 +185,26 @@ describe("requestRatesCode — asking for the code", () => {
     bad.ladder[0].fordBp = 9000;
     await expect(requestRatesCode({ ...change, rules: bad }, actor)).rejects.toMatchObject({ status: 400, message: "ขั้นที่ 1: ฟอร์ดกับพี่ต่อรวมกันเกิน 100%" });
     await expect(requestRatesCode({ ...change, rules: copy() }, actor)).rejects.toMatchObject({ status: 400, message: "ตารางนี้เหมือนเดิม ไม่มีอะไรเปลี่ยน" });
+    expect(claimOtpIssue).not.toHaveBeenCalled();
+    expect(sendSystemHtmlEmail).not.toHaveBeenCalled();
+  });
+
+  it("a change of the ลูกค้าติดต่อมาเอง row alone is a change worth a code — and the email shows that row, before → after", async () => {
+    const rules = copy();
+    rules.directFlat = { fordBp: 2500, torBp: 3000 };
+    await expect(requestRatesCode({ ...change, rules }, actor)).resolves.toEqual({ allowed: true });
+    const state = JSON.parse(settings.get(STATE)!);
+    expect(state.pending.rules.directFlat).toEqual({ fordBp: 2500, torBp: 3000 });
+    const [, , html] = vi.mocked(sendSystemHtmlEmail).mock.calls[0];
+    expect(html).toContain("ดีลลูกค้าติดต่อมาเอง");
+    expect(html).toContain("25% → 30%");
+    expect(html).toContain("50% → 45%");
+  });
+
+  it("a ลูกค้าติดต่อมาเอง row over 100% together: refused in Thai before a code is used up", async () => {
+    const rules = copy();
+    rules.directFlat = { fordBp: 7000, torBp: 4000 };
+    await expect(requestRatesCode({ ...change, rules }, actor)).rejects.toMatchObject({ status: 400, message: "ดีลลูกค้าติดต่อมาเอง: ฟอร์ดกับพี่ต่อรวมกันเกิน 100%" });
     expect(claimOtpIssue).not.toHaveBeenCalled();
     expect(sendSystemHtmlEmail).not.toHaveBeenCalled();
   });
@@ -177,6 +258,40 @@ describe("confirmRatesChange — typing the code", () => {
     expect(html).toContain("32% → 33%");
     expect(result.summaryEmailSent).toBe(true);
     expect(Array.isArray(result.sets)).toBe(true);
+  });
+
+  // A code asked for before this deploy was stored with a change that has no ลูกค้าติดต่อมาเอง row: it is still saved, the row
+  // at the owner's 25 / 25 — never refused because a row it could not know about is missing.
+  it("a change stored before ลูกค้าติดต่อมาเอง existed (no row for it): saved, that row 25 / 25", async () => {
+    const old = JSON.parse(JSON.stringify(pending.rules)) as Record<string, unknown>;
+    delete old.directFlat;
+    asked({ pending: { kind: "save", effectiveMonth: FIRST_EFFECTIVE_MONTH, rules: old } });
+    const result = await confirmRatesChange("123456", actor);
+    expect(inserts()).toHaveLength(1);
+    const params = inserts()[0][1] as unknown[];
+    expect(JSON.parse(String(params[2]))).toEqual(pending.rules);
+    expect(JSON.parse(String(params[2])).directFlat).toEqual({ fordBp: 2500, torBp: 2500 });
+    expect(result.summaryEmailSent).toBe(true);
+    // The summary email lists the tables now in force, the ลูกค้าติดต่อมาเอง row in each.
+    const [, , html] = vi.mocked(sendSystemHtmlEmail).mock.calls[0];
+    expect(html).toContain("ดีลลูกค้าติดต่อมาเอง");
+  });
+
+  it("a change with its own ลูกค้าติดต่อมาเอง row: that row is what is saved", async () => {
+    const rules = edited();
+    rules.directFlat = { fordBp: 3000, torBp: 2000 };
+    asked({ pending: { kind: "save", effectiveMonth: FIRST_EFFECTIVE_MONTH, rules } });
+    await confirmRatesChange("123456", actor);
+    expect(JSON.parse(String((inserts()[0][1] as unknown[])[2])).directFlat).toEqual({ fordBp: 3000, torBp: 2000 });
+  });
+
+  it("a stored change whose ลูกค้าติดต่อมาเอง row is wrong is refused, saves nothing, and the code is withdrawn", async () => {
+    const rules = edited();
+    rules.directFlat = { fordBp: 7000, torBp: 4000 };
+    asked({ pending: { kind: "save", effectiveMonth: FIRST_EFFECTIVE_MONTH, rules } });
+    await expect(confirmRatesChange("123456", actor)).rejects.toMatchObject({ status: 409, message: "ดีลลูกค้าติดต่อมาเอง: ฟอร์ดกับพี่ต่อรวมกันเกิน 100%" });
+    expect(settings.get(STATE)).toBe("");
+    expect(inserts()).toHaveLength(0);
   });
 
   it("a wrong code: refused, the guess counted, the code kept", async () => {

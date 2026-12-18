@@ -1,7 +1,8 @@
 // The commission month as an Excel workbook (ARCHITECTURE.md §8h) — pure,
 // for the browser (downloadExcel writes the file; nothing is kept):
 //  • "สรุปรายเดือน" — every PO of the month as the screen shows it, a รวม row;
-//  • "ขั้นบันได" — how each PO's commission was worked out, slice by slice;
+//  • "ขั้นบันได" — how each PO's commission was worked out, slice by slice (a ลูกค้าพี่ต่อ or
+//    ลูกค้าติดต่อมาเอง PO is flat — at its own row of the rate set — and not on the ladder);
 //  • "รายละเอียดต้นทุน" — what each PO's profit is made of, line by line.
 // Money in baht as numbers (#,##0.00 in Excel, still numbers to add up).
 
@@ -112,18 +113,20 @@ function summarySheet(data: CommissionMonth, label: string): ExcelSheet {
 
 function ladderSheet(data: CommissionMonth, label: string): ExcelSheet {
   const flat = data.rateSet.rules.torFlat;
+  const directFlat = data.rateSet.rules.directFlat;
   const pct = (fordBp: number, torBp: number) => ({ "% ฟอร์ด": formatPercent(fordBp), "% พี่ต่อ": formatPercent(torBp), "% บริษัท": formatPercent(BP_WHOLE - fordBp - torBp) });
   const sum = { amount: 0, ford: 0, tor: 0, company: 0 };
   const rows: Record<string, unknown>[] = [];
   for (const r of data.rows) {
     const po = { "เลขที่ PO": r.customerPoNo, "ลูกค้า": r.buyerName, "ค่าคอมของ": kindLabel(r) };
-    if (r.kind === "tor" && r.countedSatang > 0) {
+    if ((r.kind === "tor" || r.kind === "direct") && r.countedSatang > 0) {
+      const rates = r.kind === "tor" ? flat : directFlat;
       rows.push({
         ...po,
         "กำไรสะสมจาก": "อัตราคงที่ ไม่อยู่ในขั้นบันได",
         "ถึง": "",
         "กำไรในช่วงนี้": baht(r.countedSatang),
-        ...pct(flat.fordBp, flat.torBp),
+        ...pct(rates.fordBp, rates.torBp),
         "ฟอร์ด": baht(r.fordSatang),
         "พี่ต่อ": baht(r.torSatang),
         "บริษัท": baht(r.companySatang),
@@ -175,6 +178,7 @@ function ladderSheet(data: CommissionMonth, label: string): ExcelSheet {
       `ขั้นบันไดค่าคอม — PO เดือน${label}`,
       "ลูกค้าฟอร์ด: แต่ละ PO รับช่วงของกำไรสะสมของเดือนที่ตัวเองอยู่ แต่ละช่วงคิดตามอัตราของขั้นนั้น",
       `ลูกค้าพี่ต่อ: อัตราคงที่ ฟอร์ด ${formatPercent(flat.fordBp)} · พี่ต่อ ${formatPercent(flat.torBp)} · บริษัท ${formatPercent(BP_WHOLE - flat.fordBp - flat.torBp)}`,
+      `ลูกค้าติดต่อมาเอง: อัตราคงที่ ฟอร์ด ${formatPercent(directFlat.fordBp)} · พี่ต่อ ${formatPercent(directFlat.torBp)} · บริษัท ${formatPercent(BP_WHOLE - directFlat.fordBp - directFlat.torBp)}`,
     ],
     rows,
     moneyColumns: LADDER_MONEY,

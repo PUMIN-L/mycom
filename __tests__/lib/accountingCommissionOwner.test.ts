@@ -1,7 +1,8 @@
 // @vitest-environment node
 //
 // setSalesOrderCommission — whose commission a customer PO is (the owner,
-// 2026-11-25): "ลูกค้าฟอร์ด" or "ลูกค้าพี่ต่อ", chosen by hand on the PO —
+// 2026-11-25): "ลูกค้าฟอร์ด" or "ลูกค้าพี่ต่อ" — and, from 2026-12-18, "ลูกค้าติดต่อมาเอง"
+// (the customer contacted us on their own) — chosen by hand on the PO —
 // not its salesperson, not the company's เซลล์ผู้ดูแล. The PO is locked to
 // change it; every change is in the history; its updatedAt (what an edit of
 // its lines checks) is left alone.
@@ -82,6 +83,53 @@ describe("setSalesOrderCommission", () => {
     expect(change.from).toBe("tor");
   });
 
+  // The third choice (the owner, 2026-12-18): the customer contacted us on their own.
+  it("ลูกค้าติดต่อมาเอง: the first choice is written as 'direct', in the history in its own words", async () => {
+    locked();
+    const change = await setSalesOrderCommission("so1", "direct", actor);
+    expect(updates()).toHaveLength(1);
+    expect(updates()[0][0]).toBe("UPDATE acc_documents SET commissionOf = ? WHERE id = ?");
+    expect(updates()[0][1]).toEqual(["direct", "so1"]);
+    expect(writeAudit).toHaveBeenCalledWith(
+      conn,
+      expect.objectContaining({ action: "commission.owner", documentId: "so1", docNo: "PO-6611", detail: "ค่าคอมของ: ยังไม่เลือก → ลูกค้าติดต่อมาเอง" })
+    );
+    expect([change.from, change.to]).toEqual([null, "direct"]);
+  });
+
+  it("a switch to and from ลูกค้าติดต่อมาเอง says from whom, whichever way", async () => {
+    locked({ commissionOf: "ford" });
+    const toDirect = await setSalesOrderCommission("so1", "direct", actor);
+    expect(updates()[0][1]).toEqual(["direct", "so1"]);
+    expect(writeAudit).toHaveBeenLastCalledWith(conn, expect.objectContaining({ detail: "ค่าคอมของ: ลูกค้าฟอร์ด → ลูกค้าติดต่อมาเอง" }));
+    expect([toDirect.from, toDirect.to]).toEqual(["ford", "direct"]);
+
+    locked({ commissionOf: "direct" });
+    const toTor = await setSalesOrderCommission("so1", "tor", actor);
+    expect(writeAudit).toHaveBeenLastCalledWith(conn, expect.objectContaining({ detail: "ค่าคอมของ: ลูกค้าติดต่อมาเอง → ลูกค้าพี่ต่อ" }));
+    expect([toTor.from, toTor.to]).toEqual(["direct", "tor"]);
+
+    locked({ commissionOf: "direct" });
+    await setSalesOrderCommission("so1", "ford", actor);
+    expect(writeAudit).toHaveBeenLastCalledWith(conn, expect.objectContaining({ detail: "ค่าคอมของ: ลูกค้าติดต่อมาเอง → ลูกค้าฟอร์ด" }));
+  });
+
+  it("ลูกค้าติดต่อมาเอง chosen again writes nothing", async () => {
+    locked({ commissionOf: "direct" });
+    const change = await setSalesOrderCommission("so1", "direct", actor);
+    expect(updates()).toHaveLength(0);
+    expect(writeAudit).not.toHaveBeenCalled();
+    expect([change.from, change.to]).toEqual(["direct", "direct"]);
+  });
+
+  it("not switched to or from ลูกค้าติดต่อมาเอง while its commission is marked paid", async () => {
+    locked({ commissionOf: "direct" }, [{ id: "pay1" }]);
+    await expect(setSalesOrderCommission("so1", "ford", actor)).rejects.toMatchObject({ status: 409, message: "จ่ายค่าคอมของ PO นี้แล้ว — ยกเลิกการบันทึกจ่ายก่อน" });
+    locked({ commissionOf: "tor" }, [{ id: "pay1" }]);
+    await expect(setSalesOrderCommission("so1", "direct", actor)).rejects.toMatchObject({ status: 409 });
+    expect(updates()).toHaveLength(0);
+  });
+
   it("locks the PO to change it", async () => {
     locked();
     await setSalesOrderCommission("so1", "ford", actor);
@@ -113,10 +161,10 @@ describe("setSalesOrderCommission", () => {
     expect(updates()).toHaveLength(0);
   });
 
-  it("refuses anyone but the two — before reading anything", async () => {
+  it("refuses anyone but the three — before reading anything", async () => {
     await expect(setSalesOrderCommission("so1", "boss" as never, actor)).rejects.toMatchObject({
       status: 400,
-      message: "กรุณาเลือกว่าเป็นค่าคอมของลูกค้าฟอร์ดหรือลูกค้าพี่ต่อ",
+      message: "กรุณาเลือกว่าเป็นค่าคอมของลูกค้าฟอร์ด ลูกค้าพี่ต่อ หรือลูกค้าติดต่อมาเอง",
     });
     expect(conn.query).not.toHaveBeenCalled();
   });

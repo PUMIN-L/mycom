@@ -138,6 +138,50 @@ describe("payoutReport", () => {
     expect(calls.find((c) => /FROM acc_commission_rates/.test(c.sql))!.params).toEqual(["r2"]);
   });
 
+  // The third kind (the owner, 2026-12-18): a mark of a ลูกค้าติดต่อมาเอง PO says 'direct' and is read back as that.
+  it("a mark of a ลูกค้าติดต่อมาเอง PO is read back as 'direct', with no place on the ladder", async () => {
+    const direct = mark({
+      id: "pay-D", salesOrderId: "D", customerPoNo: "PO-D", kind: "direct", ladderFromSatang: null, ladderToSatang: null,
+      profitSatang: String(baht(100_000)), fordSatang: String(baht(25_000)), torSatang: String(baht(25_000)), companySatang: String(baht(50_000)),
+    });
+    vi.mocked(query).mockImplementation(route([[/FROM acc_commission_payouts p/, () => [direct]]]) as never);
+    vi.mocked(commissionMonth).mockResolvedValue({ rows: [{ id: "D", payout: { id: "pay-D" }, fordSatang: baht(25_000), torSatang: baht(25_000), paidButNot: null }] } as never);
+    const r = await payoutReport("2026-11-01", "2026-11-30", OPTIONS);
+    expect(r.rows[0]).toMatchObject({ id: "pay-D", kind: "direct", ladderFromSatang: null, ladderToSatang: null, fordSatang: baht(25_000), torSatang: baht(25_000), companySatang: baht(50_000), changedSince: false });
+  });
+
+  // A set saved before ลูกค้าติดต่อมาเอง existed has no directFlat: the paper that lists the rates a mark was worked out with
+  // must still show it — with the 25 / 25 that applied — not leave it out as unreadable.
+  it("a rate set saved before ลูกค้าติดต่อมาเอง existed is still listed, its ลูกค้าติดต่อมาเอง row 25 / 25", async () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    const old: Record<string, unknown> = JSON.parse(JSON.stringify(R2_RULES));
+    delete old.directFlat;
+    vi.mocked(query).mockImplementation(
+      route([
+        [/FROM acc_commission_payouts p/, () => [MARKS[2]]],
+        [/FROM acc_commission_rates WHERE id IN/, () => [{ id: "r2", effectiveMonth: "2026-10", rulesJson: JSON.stringify(old) }]],
+      ]) as never
+    );
+    const r = await payoutReport("2026-10-01", "2026-10-31", OPTIONS);
+    expect(r.rateSets).toEqual([{ id: "r2", effectiveMonth: "2026-10", rules: { ...R2_RULES, directFlat: { fordBp: 2500, torBp: 2500 } } }]);
+    expect(err).not.toHaveBeenCalled();
+    err.mockRestore();
+  });
+
+  it("a rate set whose ลูกค้าติดต่อมาเอง row is wrong is left out of the summary, like any unreadable one", async () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(query).mockImplementation(
+      route([
+        [/FROM acc_commission_payouts p/, () => [MARKS[2]]],
+        [/FROM acc_commission_rates WHERE id IN/, () => [{ id: "r2", effectiveMonth: "2026-10", rulesJson: JSON.stringify({ ...R2_RULES, directFlat: { fordBp: 7000, torBp: 4000 } }) }]],
+      ]) as never
+    );
+    const r = await payoutReport("2026-10-01", "2026-10-31", OPTIONS);
+    expect(r.rateSets).toEqual([]);
+    expect(err).toHaveBeenCalledTimes(1);
+    err.mockRestore();
+  });
+
   it("the company for the header, who exported it and when", async () => {
     const r = await payoutReport("2026-11-01", "2026-11-30", OPTIONS);
     expect(r.seller.name).toBe("บริษัท ทดสอบ จำกัด");

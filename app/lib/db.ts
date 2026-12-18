@@ -1874,7 +1874,8 @@ async function bootstrapSchemaOnce(): Promise<void> {
 
     // ── v58: ค่าคอมมิชชั่น — whose commission a customer PO is (§8h) ─────────
     // 'ford' | 'tor' (ลูกค้าฟอร์ด / ลูกค้าพี่ต่อ), chosen by hand on the PO —
-    // the owner, 2026-11-25. NULL until chosen.
+    // the owner, 2026-11-25. NULL until chosen. From 2026-12-18 a third value,
+    // 'direct' (ลูกค้าติดต่อมาเอง), fits the same VARCHAR(10) — no schema change.
     for (const statement of [
       "ALTER TABLE acc_documents ADD COLUMN IF NOT EXISTS commissionOf VARCHAR(10) DEFAULT NULL",
     ]) {

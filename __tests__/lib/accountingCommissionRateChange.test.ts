@@ -18,6 +18,7 @@ import {
   percentTextToBp,
   rateChangeProblems,
   rateChangeTable,
+  rateSetTable,
   sameRules,
 } from "@/app/lib/accounting/commissionRateChange";
 
@@ -78,12 +79,49 @@ describe("cleanRateChange — the shape the browser sends", () => {
     expect(cleanRateChange({ kind: "remove", effectiveMonth: "2029-04", extra: 1 })).toEqual({ kind: "remove", effectiveMonth: "2029-04" });
   });
   it("drops anything not in a step", () => {
-    const body = { kind: "save", effectiveMonth: "0000-00", rules: { ladder: [{ upToSatang: null, fordBp: 1, torBp: 2, evil: "x" }], torFlat: { fordBp: 3, torBp: 4, x: 1 }, y: 2 } };
-    expect(cleanRateChange(body)).toEqual({ kind: "save", effectiveMonth: "0000-00", rules: { ladder: [{ upToSatang: null, fordBp: 1, torBp: 2 }], torFlat: { fordBp: 3, torBp: 4 } } });
+    const body = {
+      kind: "save",
+      effectiveMonth: "0000-00",
+      rules: { ladder: [{ upToSatang: null, fordBp: 1, torBp: 2, evil: "x" }], torFlat: { fordBp: 3, torBp: 4, x: 1 }, directFlat: { fordBp: 5, torBp: 6, z: 1 }, y: 2 },
+    };
+    expect(cleanRateChange(body)).toEqual({
+      kind: "save",
+      effectiveMonth: "0000-00",
+      rules: { ladder: [{ upToSatang: null, fordBp: 1, torBp: 2 }], torFlat: { fordBp: 3, torBp: 4 }, directFlat: { fordBp: 5, torBp: 6 } },
+    });
   });
   it("is null for anything else", () => {
     for (const bad of [null, "x", {}, { kind: "edit", effectiveMonth: "2029-04" }, { kind: "save", effectiveMonth: 1 }, { kind: "save", effectiveMonth: "2029-04" }, { kind: "save", effectiveMonth: "2029-04", rules: { ladder: "x", torFlat: {} } }]) {
       expect(cleanRateChange(bad)).toBeNull();
+    }
+  });
+
+  // A change asked for before the third kind existed (stored with its code, waiting for the owner to type it), or sent by an
+  // editor that has no ลูกค้าติดต่อมาเอง row yet, has no directFlat: it means "leave that row at the owner's 25 / 25".
+  it("no ลูกค้าติดต่อมาเอง row in it: the owner's 25 / 25 is filled in", () => {
+    const oldRules = JSON.parse(JSON.stringify(DEFAULT_COMMISSION_RULES)) as Record<string, unknown>;
+    delete oldRules.directFlat;
+    const cleaned = cleanRateChange({ kind: "save", effectiveMonth: "2029-04", rules: oldRules });
+    expect(cleaned).toEqual({ kind: "save", effectiveMonth: "2029-04", rules: DEFAULT_COMMISSION_RULES });
+    expect(cleaned?.kind === "save" && cleaned.rules.directFlat).toEqual({ fordBp: 2500, torBp: 2500 });
+    // It is a whole table now: it can be saved.
+    expect(rateChangeProblems(cleaned!, [FIRST])).toEqual(["ตารางนี้เหมือนเดิม ไม่มีอะไรเปลี่ยน"]);
+    const edited = copy();
+    edited.ladder[1].fordBp = 3300;
+    edited.ladder[1].torBp = 1700;
+    const oldEdit = JSON.parse(JSON.stringify(edited)) as Record<string, unknown>;
+    delete oldEdit.directFlat;
+    expect(rateChangeProblems(cleanRateChange({ kind: "save", effectiveMonth: "2029-04", rules: oldEdit })!, [FIRST])).toEqual([]);
+  });
+  it("a ลูกค้าติดต่อมาเอง row that is there is kept as it is — and its figures are judged, not cleaned", () => {
+    const body = { kind: "save", effectiveMonth: "2029-04", rules: { ...copy(), directFlat: { fordBp: 7000, torBp: 4000 } } };
+    const cleaned = cleanRateChange(body)!;
+    expect(cleaned.kind === "save" && cleaned.rules.directFlat).toEqual({ fordBp: 7000, torBp: 4000 });
+    expect(rateChangeProblems(cleaned, [FIRST])).toEqual(["ดีลลูกค้าติดต่อมาเอง: ฟอร์ดกับพี่ต่อรวมกันเกิน 100%"]);
+  });
+  it("a ลูกค้าติดต่อมาเอง row that is not a row is not a change", () => {
+    for (const bad of [null, "x", 5, true]) {
+      expect(cleanRateChange({ kind: "save", effectiveMonth: "2029-04", rules: { ...copy(), directFlat: bad } })).toBeNull();
     }
   });
 });
@@ -101,6 +139,24 @@ describe("rateChangeProblems", () => {
     rules.ladder[0].fordBp = 9000;
     expect(rateChangeProblems({ kind: "save", effectiveMonth: "2029-04", rules }, [FIRST])).toContain("ขั้นที่ 1: ฟอร์ดกับพี่ต่อรวมกันเกิน 100%");
     expect(rateChangeProblems({ kind: "save", effectiveMonth: "2029-4", rules: copy() }, [FIRST])).toEqual(["เดือนที่เริ่มใช้ไม่ถูกต้อง"]);
+  });
+
+  it("a ลูกค้าติดต่อมาเอง row changed alone is a real change — the same row is nothing", () => {
+    const rules = copy();
+    rules.directFlat = { fordBp: 3000, torBp: 2000 };
+    expect(rateChangeProblems({ kind: "save", effectiveMonth: "2029-04", rules }, [FIRST])).toEqual([]);
+    expect(rateChangeProblems({ kind: "save", effectiveMonth: FIRST_EFFECTIVE_MONTH, rules }, [FIRST])).toEqual([]);
+  });
+
+  it("a ลูกค้าติดต่อมาเอง row over 100% together, or out of range, is refused in its own words", () => {
+    const over = copy();
+    over.directFlat = { fordBp: 6000, torBp: 5000 };
+    expect(rateChangeProblems({ kind: "save", effectiveMonth: "2029-04", rules: over }, [FIRST])).toEqual(["ดีลลูกค้าติดต่อมาเอง: ฟอร์ดกับพี่ต่อรวมกันเกิน 100%"]);
+    const out = copy();
+    out.directFlat = { fordBp: 2500, torBp: -5 };
+    expect(rateChangeProblems({ kind: "save", effectiveMonth: "2029-04", rules: out }, [FIRST])).toEqual([
+      "ดีลลูกค้าติดต่อมาเอง: % ของพี่ต่อต้องอยู่ระหว่าง 0–100 (ทศนิยมไม่เกิน 2 ตำแหน่ง)",
+    ]);
   });
 
   it("a step ends on a whole baht", () => {
@@ -141,6 +197,19 @@ describe("applyRateChange", () => {
     expect(sameRules(copy(), copy())).toBe(true);
     expect(sameRules(copy(), changed)).toBe(false);
   });
+  it("sameRules: a change of the ลูกค้าติดต่อมาเอง row alone is a change — either of its two figures", () => {
+    for (const directFlat of [{ fordBp: 2600, torBp: 2500 }, { fordBp: 2500, torBp: 2400 }]) {
+      const other = copy();
+      other.directFlat = directFlat;
+      expect(sameRules(copy(), other)).toBe(false);
+      expect(sameRules(other, copy())).toBe(false);
+    }
+    // And the ลูกค้าพี่ต่อ row is not mixed up with it.
+    const swapped = copy();
+    swapped.torFlat = { fordBp: 2500, torBp: 2500 };
+    swapped.directFlat = { fordBp: 1500, torBp: 3500 };
+    expect(sameRules(copy(), swapped)).toBe(false);
+  });
 });
 
 describe("rateChangeTable — before → after, what changed standing out", () => {
@@ -156,10 +225,35 @@ describe("rateChangeTable — before → after, what changed standing out", () =
     expect(t.rows[0]).toEqual(["0 – 100,000", "27%", "23%", "50%"]);
     expect(t.rows[1]).toEqual(["100,001 – 300,000", { text: "32% → 33%", highlight: true }, { text: "18% → 17%", highlight: true }, "50%"]);
     expect(t.rows[4]).toEqual(["ดีลลูกค้าพี่ต่อ", "15%", { text: "35% → 36%", highlight: true }, { text: "50% → 49%", highlight: true }]);
+    // The ลูกค้าติดต่อมาเอง row follows, unchanged here, so nothing stands out in it.
+    expect(t.rows[5]).toEqual(["ดีลลูกค้าติดต่อมาเอง", "25%", "25%", "50%"]);
+    expect(t.rows).toHaveLength(6);
+  });
+
+  it("the ลูกค้าติดต่อมาเอง row: what changed in it stands out; the company's share follows", () => {
+    const rules = copy();
+    rules.directFlat = { fordBp: 2600, torBp: 2500 };
+    const t = rateChangeTable({ kind: "save", effectiveMonth: FIRST_EFFECTIVE_MONTH, rules }, [FIRST]);
+    expect(t.rows.at(-1)).toEqual(["ดีลลูกค้าติดต่อมาเอง", { text: "25% → 26%", highlight: true }, "25%", { text: "50% → 49%", highlight: true }]);
+    // Nothing else moved.
+    expect(t.rows[4]).toEqual(["ดีลลูกค้าพี่ต่อ", "15%", "35%", "50%"]);
+    // Both figures at once.
+    const both = copy();
+    both.directFlat = { fordBp: 3000, torBp: 2000 };
+    expect(rateChangeTable({ kind: "save", effectiveMonth: "2029-04", rules: both }, [FIRST]).rows.at(-1)).toEqual([
+      "ดีลลูกค้าติดต่อมาเอง",
+      { text: "25% → 30%", highlight: true },
+      { text: "25% → 20%", highlight: true },
+      "50%",
+    ]);
   });
 
   it("a new set: compared with what applied to that month before; a step added or taken away shows", () => {
-    const rules: RateRules = { ladder: [{ upToSatang: 20_000_000, fordBp: 3000, torBp: 2000 }, { upToSatang: null, fordBp: 3500, torBp: 1500 }], torFlat: { fordBp: 1500, torBp: 3500 } };
+    const rules: RateRules = {
+      ladder: [{ upToSatang: 20_000_000, fordBp: 3000, torBp: 2000 }, { upToSatang: null, fordBp: 3500, torBp: 1500 }],
+      torFlat: { fordBp: 1500, torBp: 3500 },
+      directFlat: { fordBp: 2500, torBp: 2500 },
+    };
     const t = rateChangeTable({ kind: "save", effectiveMonth: "2029-04", rules }, [FIRST]);
     expect(t.title).toBe("ตั้งแต่เดือนเมษายน 2572 — เพิ่มชุดใหม่");
     expect(t.rows[0][0]).toEqual({ text: "0 – 200,000 (เดิม 0 – 100,000)", highlight: true });
@@ -167,7 +261,8 @@ describe("rateChangeTable — before → after, what changed standing out", () =
     // The old table's steps 3 and 4 are gone.
     expect(t.rows[2][0]).toEqual({ text: "300,001 – 500,000 — ลบขั้นนี้", highlight: true });
     expect(t.rows[3][0]).toEqual({ text: "เกิน 500,000 — ลบขั้นนี้", highlight: true });
-    expect(t.rows.at(-1)).toEqual(["ดีลลูกค้าพี่ต่อ", "15%", "35%", "50%"]);
+    expect(t.rows.at(-2)).toEqual(["ดีลลูกค้าพี่ต่อ", "15%", "35%", "50%"]);
+    expect(t.rows.at(-1)).toEqual(["ดีลลูกค้าติดต่อมาเอง", "25%", "25%", "50%"]);
   });
 
   it("a removal: the set that goes, as it was", () => {
@@ -175,5 +270,15 @@ describe("rateChangeTable — before → after, what changed standing out", () =
     const t = rateChangeTable({ kind: "remove", effectiveMonth: "2029-04" }, [FIRST, later]);
     expect(t.title).toBe("ตั้งแต่เดือนเมษายน 2572 — ลบชุดนี้");
     expect(t.rows[0]).toEqual(["0 – 100,000", "27%", "23%", "50%"]);
+    expect(t.rows.at(-2)).toEqual(["ดีลลูกค้าพี่ต่อ", "15%", "35%", "50%"]);
+    expect(t.rows.at(-1)).toEqual(["ดีลลูกค้าติดต่อมาเอง", "25%", "25%", "50%"]);
+  });
+
+  it("every set listed in an email carries the ลูกค้าติดต่อมาเอง row too", () => {
+    const set: RateSet = { id: "r1", effectiveMonth: "2029-04", rules: { ...copy(), directFlat: { fordBp: 2000, torBp: 3000 } } };
+    const t = rateSetTable(set);
+    expect(t.title).toBe("ตั้งแต่เดือนเมษายน 2572");
+    expect(t.rows).toHaveLength(6);
+    expect(t.rows.at(-1)).toEqual(["ดีลลูกค้าติดต่อมาเอง", "20%", "30%", "50%"]);
   });
 });
