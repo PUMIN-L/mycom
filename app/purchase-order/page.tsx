@@ -1842,6 +1842,14 @@ export default function PurchaseOrderPage() {
           outline: 2px dashed rgb(251 146 60 / 0.6);
           outline-offset: 2px;
         }
+        @media print {
+          /* A printed page is narrower than xl, so the max-xl: classes apply in print too: in the แก้ไข view the pane is fixed and 10000px off-screen,
+             and the paper's print root is absolute (placed against the nearest positioned ancestor — this pane), so it would print blank. */
+          #po-preview-pane {
+            position: static !important; left: auto !important; top: auto !important;
+            width: auto !important; max-height: none !important; overflow: visible !important;
+          }
+        }
       `}</style>
     </div>
   );

@@ -4807,6 +4807,7 @@ prop that differs, and the service job sheet uses it too, §13) and
     `max-sm:sticky`). The other view is hidden by CLASS only — the form `max-xl:hidden`, the paper `max-xl:fixed max-xl:-left-[10000px] max-xl:w-[900px] max-xl:invisible` —
     **never display:none: the paper measures its own copy to cut its sheets.** `switchView` remembers the page's scroll in each view and `useLayoutEffect([view])` goes back
     there; `jumpTo` (a click on the paper, the bar's list) calls `switchView("edit")` first. A PO that is only looked at has no form, so no tabs. At xl and up nothing changes.
+    **In print the pane is static again** (the page's `@media print { #po-preview-pane { position: static !important; … } }`, as the quotation's): a printed page is narrower than xl, so the `max-xl:` classes apply there too, and the paper's absolute print root would otherwise land off the page and print blank.
   - *A saved PO viewed alone is centred.* The layout container (`data-testid="po-layout"`) is `flex flex-col items-center` when `isReadOnly` and the two-column grid with
     `items-start` otherwise — the unconditional `items-start` that pushed a viewed paper to the left is gone (a test pins the classes).
   - *The leave guard* (`useLeaveGuard` / `LeaveGuardModal`, as /service-job): **editing only** — a new PO or a replacement, never a viewed PO. The guard's data is

@@ -272,6 +272,21 @@ describe("below xl a tablist shows the form or the paper, one at a time", () => 
     await waitFor(() => expect(screen.getByRole("tablist", { name: "มุมมอง" })).toBeInTheDocument());
     expect(tab("edit").getAttribute("aria-selected")).toBe("true");
   });
+
+  it("printing is not lost to the off-screen pane: the page's print rule puts the pane back in the flow", async () => {
+    stubPoFetch();
+    render(<PurchaseOrderPage />);
+    await freshPo();
+    // Below xl the pane is `position: fixed` at -10000px in the แก้ไข view, and a printed page is always narrower than xl — so the max-xl: classes
+    // apply in print too. The paper's print root is absolute (against the nearest positioned ancestor), so without this rule it lands 10000px off the
+    // page and the page opens on แก้ไข, prints blank. The pane must be an ordinary box again in print, as the quotation's and the job sheet's are.
+    const css = [...document.querySelectorAll("style")].map((s) => s.textContent ?? "").join("\n");
+    const rule = css.match(/@media print\s*\{[^@]*#po-preview-pane\s*\{([^}]*)\}/);
+    expect(rule, "a print rule for #po-preview-pane").not.toBeNull();
+    for (const decl of ["position: static !important", "left: auto !important", "top: auto !important", "width: auto !important", "max-height: none !important", "overflow: visible !important"]) {
+      expect(rule![1], decl).toContain(decl);
+    }
+  });
 });
 
 // ── A saved PO viewed alone sits in the centre ───────────────────────────────
