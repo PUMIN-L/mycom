@@ -1,0 +1,93 @@
+# Work status: what is done, cancelled, on hold, or waiting on the owner
+
+**Read this before you start a task. Update it when a task ends or changes.**
+It exists so an AI that picks up the work later is not confused about what was left half-way.
+- How the code works: [`ARCHITECTURE.md`](./ARCHITECTURE.md).
+- How work is done (the 8-step loop, Opus plans and checks while Sonnet writes): [`AGENTS.md`](./AGENTS.md).
+
+The owner is not technical and works in Thai. Report to them in Thai, plainly.
+
+Last updated: 2026-12-18 (Bangkok), when the commits below were pushed to `main`.
+
+---
+
+## Live state
+
+- `main` is the live site (Vercel deploys it). Push only when the owner says "push main". The pre-push hook runs the whole suite with coverage.
+- Working branch: `work-queue-dec10`. It is pushed with `git push origin work-queue-dec10:refs/heads/main`.
+- `SCHEMA_VERSION` = **70** (`app/lib/db.ts`):
+  - v69 = `suppliers.email`;
+  - v70 = `sales_records.creditProfitLoss`.
+  - A new schema change is v71.
+- There is **no test database**. Step 7 of the work loop (try it on a test DB) is always skipped, and the report must say so. `.env.local` may point at the LIVE database: never run `next dev`, `next start` or `next build` against it, and never connect to it.
+- Full suite at the last push: 515 files / 12,730 tests, all passing.
+
+## Done in December 2026 (all live after the 2026-12-18 pushes)
+
+Purchase order page `/purchase-order` (owner: make it as easy as the quotation):
+- P.1 `8390cea`: an approval date, the missing-list, click-to-jump on the paper.
+- P.2 `9af477e`: click-to-jump, the missing-list bar, and the save / print / PDF gates. Only "no supplier" and "no items" block.
+- P.3 `71e9833`: a supplier typed on a PO joins the supplier list on save. A changed picked supplier gets the checkbox "อัปเดตข้อมูลผู้ขายในรายชื่อด้วย". Suppliers get an e-mail column (schema v69).
+- P.4 `2f0a575`: the saved POs have their own page, `/purchase-order/saved`.
+- P.5 `fc8b58d`:
+  - numbered sections, and edit / preview tabs below `xl`;
+  - a leave guard;
+  - a catalog product picker;
+  - browser drafts (offered back with กู้คืน / ทิ้ง).
+- `5a1d6bf`: printing from the edit view printed a blank page. The fix is an `@media print` rule for `#po-preview-pane`.
+- `eae0b6e`: the draft autosave timer could write back the draft of a PO that was just saved. The timer now writes only while `draftPayloadRef` still holds its own payload.
+- `12a4b97`: 5 s `waitFor` ceilings in the PO and service-job page tests.
+
+Service job page `/service-job`:
+- S.1 `e598bb2`: click-to-jump, the missing-list bar, and the save / print / PDF gates.
+- S.2 `d334784`: numbered sections, and edit / preview tabs below `xl`.
+
+Commission (`/accounting`, the commission tab):
+- `f5ad188` (schema v70): a credit note's "กำไรลดไปเท่าไหร่" can be typed on the commission screen. Blank means the whole credit note amount is lost profit (the owner's choice).
+
+Accounting papers:
+- `7780575`: the new PROFINLAB logo (`BUILTIN_LOGO_URL`, fixed) sits ABOVE our company's name, as on the quotation. It is on:
+  - the invoice / tax invoice, the receipt, the billing note, the credit note and the debit note;
+  - the commission payout summary PDF.
+  The website's small logo beside the name (`SellerLogo`) is now only SheetPaper's unused fallback.
+
+## Cancelled: do NOT restart unless the owner asks
+
+- **Task M, a third commission kind "ลูกค้าติดต่อมาเอง"** (ฟอร์ด 25% / พี่ต่อ 25% flat, outside the ladder).
+  - The owner asked for it on 2026-12-18. The same day, while step M.2 was being reviewed, they cancelled it: "หยุดทำลูกค้าติดต่อมาเอง ไม่เอาแล้ว".
+  - Step M.1 (`802b7ee`) was reverted by `d18ed13`. Both commits are in `main`, and together they change nothing.
+  - The unfinished screen work (M.2) was never committed. It is only in a local `git stash` on the owner's PC, named "task M.2 commission direct kind - screens, cancelled by the owner 2026-12-18". Another machine or a cloud session will not have it.
+  - The commission program has exactly two kinds: `ford` (ลูกค้าฟอร์ด, the ladder) and `tor` (ลูกค้าพี่ต่อ, flat 15 / 35).
+
+## Decided by the owner (do not ask again)
+
+- The rule "every PO of the month must have its cost typed before any commission of that month is paid" applies to **ALL POs**, not only Ford's (2026-12-18: "ทุก po"). It is already built that way; no change is needed.
+- A blank "กำไรที่ลด" on a credit note counts as the full credit note amount.
+- The default approver is filled in on a new PO. The PO terms are printed with no default text, and a warning shows when they are blank.
+
+## On hold
+
+- **50 ทวิ** (the withholding-tax certificate): on hold by the owner. If it is restarted, its schema change is v71.
+
+## Offered to the owner, not requested (do not build unless asked)
+
+- Print the credit note's "กำไรลดลง X" line in the commission Excel and PDF. Today the totals are right, but that line is not shown.
+- A locked service job could open on the "ดูตัวอย่าง" tab on a phone.
+
+## Not yet checked on a real device
+
+- The PO and service-job pages' tabs on a phone. They were checked in tests and in headless Chrome, not on a real phone.
+
+## The owner's own to-dos (outside the code; remind them when relevant)
+
+- Fix the placeholder phone number 0888888888 and the house number in `/settings`.
+- Maintenance mode is still ON. See [`MAINTENANCE-MODE-REMOVAL.md`](./MAINTENANCE-MODE-REMOVAL.md) before removing it.
+- Set `CRON_SECRET`.
+- Turn on 2FA on the site, Gmail, GitHub, Vercel, TiDB and Cloudinary.
+- Set up database backups.
+
+## Known test quirk
+
+- `__tests__/pages/productSpecsPage.test.tsx` has failed once in a full run (scrollTop 0 vs 40). It passes alone and on a re-run. It is not related to recent work.
+- If a test fails twice the same way under the pre-push hook, do not blame slowness. Run the full suite with `--coverage` and `DEBUG_PRINT_LIMIT=300000` to see the whole DOM. That is how the draft-timer bug (`eae0b6e`) was found.
+- Run vitest from PowerShell, not Git Bash: from Git Bash every test file fails, and it is not a code bug.

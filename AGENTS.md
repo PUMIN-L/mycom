@@ -10,6 +10,9 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 ## Project specifics
 
+- **Read [`WORK_STATUS.md`](./WORK_STATUS.md) first** — what is done, cancelled
+  (do not restart it), on hold, decided, and waiting on the owner. Update it when a
+  task ends or changes, so the next AI is not confused about what was left half-way.
 - **Read [`ARCHITECTURE.md`](./ARCHITECTURE.md) before changing anything** — it's the
   map of the codebase (routes, stores, auth model, DB bootstrap, gotchas).
 - **Tests must pass before you push.** A pre-push hook runs `vitest run` and blocks
