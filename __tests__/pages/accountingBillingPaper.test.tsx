@@ -132,7 +132,12 @@ describe("one print root, both copies", () => {
   it("the room the corner took on the seller's row is gone too (our logo + name use the whole width)", () => {
     const { container } = render(paper());
     const logo = container.querySelector("img")!;
+    // The owner moved the logo ABOVE our name on 2026-12-18: it stands straight in the heading's left column (no row of its own, so no
+    // room kept at the end of a row), and neither it nor the block with the name carries the old `pr-12`.
+    expect(logo).toHaveClass("bn-logo-above");
+    expect(logo.parentElement).toHaveClass("bn-head-left");
     expect(logo.parentElement!.className).not.toMatch(/pr-12/);
+    expect(logo.nextElementSibling!.className).not.toMatch(/pr-12/);
   });
 
   it("the copy is for the printer only (hidden on screen, a new page when printed); the original is the screen's paper", () => {
@@ -276,10 +281,23 @@ describe("the heading: our company, and the right-hand block", () => {
     expect(left).not.toMatch(/69\.3px/);
     expect(px(left, "padding-top")).toBeGreaterThanOrEqual(0);
     expect(Math.abs(px(left, "padding-top") - px(rule(".billing-paper .bn-title"), "margin-top"))).toBeLessThanOrEqual(6);
-    // The logo image has ~6 pt of clear space above the penguin: a small nudge up brings the penguin and the first text line both within 2 pt of the title top.
-    const nudge = px(rule(".billing-paper .bn-head-left img"), "margin-top");
-    expect(nudge).toBeLessThan(0);
-    expect(nudge).toBeGreaterThanOrEqual(-6);
+    // The owner moved the logo ABOVE our name on 2026-12-18 (as on the quotation), so the block now OPENS with the picture: the left
+    // column's first child is the `img.bn-logo-above`, and the name's lines follow it. (Round 3 nudged the beside-the-name logo up 4 px
+    // with `.bn-head-left img`; that rule is still in the stylesheet, dormant, and the more specific `.bn-logo-above` rule, written after
+    // it, wins over it.)
+    const { container } = render(paper());
+    const column = container.querySelector('[data-testid="billing-copy-original"] .bn-head-left') as HTMLElement;
+    const logo = column.firstElementChild as HTMLElement;
+    expect(logo.tagName).toBe("IMG");
+    expect(logo).toHaveClass("bn-logo-above");
+    expect(logo.nextElementSibling!.textContent).toContain(SELLER.name);
+    // The picture is lifted by a negative top margin, which puts its top within 6 px of the heading's top edge — still level with the title,
+    // not at the sample's lower y — and the 4 px nudge of the old rule is left as it was.
+    const lift = px(rule(".billing-paper .bn-head-left .bn-logo-above"), "margin-top");
+    expect(lift).toBeLessThan(0);
+    expect(Math.abs(px(left, "padding-top") + lift)).toBeLessThanOrEqual(6);
+    expect(px(rule(".billing-paper .bn-head-left img"), "margin-top")).toBe(-4);
+    expect(BILLING_PAPER_CSS.indexOf(".billing-paper .bn-head-left .bn-logo-above {")).toBeGreaterThan(BILLING_PAPER_CSS.indexOf(".billing-paper .bn-head-left img {"));
     // The customer keeps its gap under the seller block; the right block does not move.
     expect(rule(".billing-paper .bn-customer")).toMatch(/margin-top:\s*13\.5px/);
     expect(rule(".billing-paper .bn-title")).toMatch(/margin-top:\s*12\.1px/);

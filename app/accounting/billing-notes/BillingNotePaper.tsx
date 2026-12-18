@@ -5,6 +5,7 @@ import { formatSlashDate } from "../../lib/dateFormat";
 import { billingCreditOf } from "../../lib/accounting/billingRules";
 import { billingPaperFigures, type PaperInvoiceIn } from "../../lib/accounting/billingPaperTotals";
 import type { SellerProfile } from "../../lib/accounting/types";
+import { BUILTIN_LOGO_URL } from "../../lib/quotationLogo";
 import SheetPaper, { type SheetPaperHandle } from "../SheetPaper";
 import { BILLING_PURPLE } from "./billingPaperStyle";
 import { ourSignatureOf } from "../paperSignature";
@@ -80,6 +81,7 @@ export default function BillingNotePaper({
         { party: `ในนาม ${seller.name || "—"}`, role: BILLING_OUR_SIGN_ROLE, ...ourSignatureOf(doc) },
       ]}
       voided={doc.status === "void"}
+      logoAbove={BUILTIN_LOGO_URL}
       ref={ref}
     />
   );

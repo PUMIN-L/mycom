@@ -9,6 +9,7 @@ import { adjustmentPaperFigures } from "../../lib/accounting/adjustmentPaperTota
 import type { PaperInvoiceIn } from "../../lib/accounting/billingPaperTotals";
 import { paperLinesOf } from "../../lib/accounting/paperLines";
 import { serviceBaseSatang } from "../../lib/accounting/paymentRules";
+import { BUILTIN_LOGO_URL } from "../../lib/quotationLogo";
 import type { SellerProfile } from "../../lib/accounting/types";
 import SheetPaper, { type SheetPaperHandle, type SheetPaperRow } from "../SheetPaper";
 import { CREDIT_NOTE_NAVY } from "../billing-notes/billingPaperStyle";
@@ -148,6 +149,7 @@ export default function CreditNotePaper({
       ]}
       voided={voided}
       printable={printable}
+      logoAbove={BUILTIN_LOGO_URL}
       ref={ref}
     />
   );

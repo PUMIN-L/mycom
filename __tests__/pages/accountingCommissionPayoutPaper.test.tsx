@@ -8,12 +8,13 @@
  *  • every page: หน้า x/y, who exported it and when;
  *  • the cost breakdown under each PO when it was switched on.
  */
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { describe, it, expect } from "vitest";
 import { PayoutPaperPages } from "@/app/accounting/commission/CommissionPayoutPaper";
 import { paperUnits } from "@/app/lib/accounting/commissionPayoutPaper";
 import type { PayoutReport, PoCosts } from "@/app/lib/accounting/commissionTypes";
 import { DEFAULT_COMMISSION_RULES } from "@/app/lib/accounting/commission";
+import { BUILTIN_LOGO_URL } from "@/app/lib/quotationLogo";
 
 const REPORT: PayoutReport = {
   from: "2026-11-01",
@@ -87,7 +88,60 @@ describe("the payout summary paper", () => {
     ]) {
       expect(page).toHaveTextContent(text);
     }
-    expect(page.querySelector("img")).toHaveAttribute("src", "/images/profin-logo-3.png");
+    // One picture on the page: the company's logo (its place and size are guarded in the logo test below).
+    expect(page.querySelectorAll("img")).toHaveLength(1);
+    expect(page.querySelector("img")).toHaveAttribute("src", BUILTIN_LOGO_URL);
+  });
+
+  // The owner (2026-12-18): every accounting paper — and this one — carries the new PROFINLAB logo ABOVE our company's name, as the
+  // quotation does, not the website's small logo beside it.
+  describe("the company logo", () => {
+    const logoOf = (page: HTMLElement) => page.querySelector("img") as HTMLImageElement;
+    const nameOf = (page: HTMLElement) => within(page).getByText("บริษัท ทดสอบ จำกัด");
+
+    it("is the built-in PROFINLAB logo — fixed, not the website's small one", () => {
+      render(<PayoutPaperPages report={REPORT} units={paperUnits(REPORT)} pages={[{ units: [0, 1], tail: true }]} />);
+      const page = screen.getByTestId("paper-page-1");
+      expect(logoOf(page)).toHaveAttribute("src", BUILTIN_LOGO_URL);
+      expect(logoOf(page)).toHaveAttribute("alt", "โลโก้บริษัท");
+      expect(page.querySelector('img[src="/images/profin-logo-3.png"]')).toBeNull();
+      expect(page.innerHTML).not.toContain("profin-logo-3");
+    });
+
+    it("is ABOVE the seller's name, not beside it: before the name in the document, in the same column, with no flex row between them", () => {
+      render(<PayoutPaperPages report={REPORT} units={paperUnits(REPORT)} pages={[{ units: [0, 1], tail: true }]} />);
+      const page = screen.getByTestId("paper-page-1");
+      const logo = logoOf(page);
+      const name = nameOf(page);
+      // DOCUMENT_POSITION_FOLLOWING: the name comes after the logo.
+      expect(logo.compareDocumentPosition(name) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      // One column holds the picture and the seller's lines, one under the other: that column is not a row.
+      expect(name.parentElement).toBe(logo.parentElement);
+      expect(logo.parentElement!.className).not.toMatch(/\bflex\b/);
+      // The picture comes first in the column, and the address and the tax ID are under the name as before.
+      expect(logo.parentElement!.firstElementChild).toBe(logo);
+      expect(logo.parentElement).toHaveTextContent("เลขที่ 1 กรุงเทพฯ");
+      expect(logo.parentElement).toHaveTextContent("เลขประจำตัวผู้เสียภาษี 0-1055-55000-00-0");
+    });
+
+    it("has a FIXED height (48 px, as wide as its shape needs, at most 200 px), so the header measures the same before the picture has loaded", () => {
+      render(<PayoutPaperPages report={REPORT} units={paperUnits(REPORT)} pages={[{ units: [0, 1], tail: true }]} />);
+      const style = logoOf(screen.getByTestId("paper-page-1")).style;
+      expect(style.height).toBe("48px");
+      expect(style.width).toBe("auto");
+      expect(style.maxWidth).toBe("200px");
+      expect(style.display).toBe("block");
+      expect(style.marginBottom).toBe("2.5mm");
+      // Kept at the left and in its own proportions inside that box (a wide or a tall picture never stretches).
+      expect(style.objectFit).toBe("contain");
+      expect(style.objectPosition).toBe("left center");
+    });
+
+    it("is on the first page only — a later page has the short header and no picture", () => {
+      render(<PayoutPaperPages report={REPORT} units={paperUnits(REPORT)} pages={[{ units: [0], tail: false }, { units: [1], tail: true }]} />);
+      expect(screen.getByTestId("paper-page-1").querySelectorAll("img")).toHaveLength(1);
+      expect(screen.getByTestId("paper-page-2").querySelectorAll("img")).toHaveLength(0);
+    });
   });
 
   it("two pages: the short header and the table's head again; the totals and signatures on the last only; every page numbered", () => {

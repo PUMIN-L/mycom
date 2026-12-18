@@ -16,6 +16,7 @@ import type { SheetPaperHandle } from "@/app/accounting/SheetPaper";
 import { measureBillingPaper } from "@/app/accounting/billing-notes/measureBillingPaper";
 import { BILLING_PAPER_CSS, INVOICE_BLUE } from "@/app/accounting/billing-notes/billingPaperStyle";
 import { PAPER_PRINT_CSS } from "@/app/accounting/paperPrint";
+import { BUILTIN_LOGO_URL } from "@/app/lib/quotationLogo";
 import { describeOurSignature } from "../helpers/ourSignatureOnPaper";
 
 // jsdom has no layout: without a measure the paper is one sheet per copy.
@@ -143,11 +144,17 @@ describe("a printable paper: ต้นฉบับ then สำเนา, in the 
     expect(container.innerHTML).not.toMatch(/#754595|rgb\(117, 69, 149\)/i);
   });
 
-  it("the logo is in front of our name, as on every paper (the billing note's layout)", () => {
+  // The owner moved it on 2026-12-18 (it was the website's small logo BESIDE our name on every accounting paper): the new PROFINLAB
+  // logo ABOVE the name, as on the quotation. The rule is guarded for all five papers in accountingPaperLogo.test.tsx.
+  it("the logo is ABOVE our name, as on the quotation: the built-in PROFINLAB logo, before the name, not beside it", () => {
     render(paper());
     const logo = within(document.querySelector('[data-testid="invoice-copy-original"]') as HTMLElement).getByRole("img", { name: "โลโก้บริษัท" });
     const name = original().getByTestId("invoice-seller-name");
+    expect(logo).toHaveClass("bn-logo-above");
+    expect(logo).toHaveAttribute("src", BUILTIN_LOGO_URL);
     expect(logo.compareDocumentPosition(name) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(logo.parentElement).toHaveClass("bn-head-left");
+    expect(logo.closest(".flex")).toBeNull();
     expect(name).toHaveTextContent("บริษัท โปรฟิน แล็บสเกล จำกัด (สำนักงานใหญ่)");
   });
 });

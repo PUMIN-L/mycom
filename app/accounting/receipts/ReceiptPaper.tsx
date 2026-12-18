@@ -6,6 +6,7 @@ import { formatSatang } from "../../lib/accounting/money";
 import { receiptTitle } from "../../lib/accounting/paymentRules";
 import { receiptPaperFigures, type ReceiptPaysRef } from "../../lib/accounting/receiptPaperTotals";
 import type { SellerProfile } from "../../lib/accounting/types";
+import { BUILTIN_LOGO_URL } from "../../lib/quotationLogo";
 import SheetPaper, { type SheetPaperHandle, type SheetPaperRow, type SheetPaperTable, type SheetPaperTableColumn, type SheetPaperTableRow } from "../SheetPaper";
 import { RECEIPT_COLUMN_WIDTHS, RECEIPT_GREEN, RECEIPT_PAY } from "../billing-notes/billingPaperStyle";
 import { ourSignatureOf } from "../paperSignature";
@@ -150,6 +151,7 @@ export default function ReceiptPaper({
         { party: `ในนาม ${seller.name || "—"}`, role: RECEIPT_OUR_SIGN_ROLE, ...ourSignatureOf(doc) },
       ]}
       voided={doc.status === "void"}
+      logoAbove={BUILTIN_LOGO_URL}
       ref={ref}
     />
   );

@@ -197,8 +197,11 @@ export const PAPER_FONT_FACE_CSS = `@font-face { font-family: "CS ChatThai"; src
  * THE TITLE (round 3, the owner 2026-12-08; the sample starts it ~40 pt lower):
  * the title's glyphs top out at 47 pt, the first text line's at 46.5 and the
  * penguin's at 48.5 (the logo image has ~6 pt of clear space above it, so it is
- * nudged up 4 px); the customer follows it up keeping its gap, the right block
- * does not move, and the table starts under whichever column is taller. The
+ * nudged up 4 px — the website's small logo BESIDE the name, which no paper draws
+ * any more: since 2026-12-18 the new logo stands ABOVE the name on every paper, see
+ * `.bn-logo-above` below, and that 4 px nudge rule is dormant); the customer follows
+ * it up keeping its gap, the right block does not move, and the table starts under
+ * whichever column is taller. The
  * table is a fixed layout in the sample's nine column widths; the totals are
  * three groups (รวมเป็นเงิน…; the tax rows; the rows that take off) in a 230 pt
  * box on the right, the amount in words on the left 10 pt below the grand total.
@@ -220,8 +223,11 @@ export const PAPER_FONT_FACE_CSS = `@font-face { font-family: "CS ChatThai"; src
  * sheet with no copy (`.bn-single`: the details box rises where there is no copy word; `.bn-sheet-last`: no page break after
  * the last sheet, so no blank page is printed). There is no corner triangle on it (the owner took it off, 2026-12-13).
  *
- * Only the quotation's paper carries `.bn-logo-above` (the owner's new PROFINLAB logo, ABOVE our company's name as on the owner's FlowAccount sample,
- * 2026-12-16 — every accounting paper keeps the website's logo beside the name, and its markup never has the class). Measured from the
+ * Every paper that prints carries `.bn-logo-above` (the owner's new PROFINLAB logo, ABOVE our company's name as on the owner's FlowAccount sample:
+ * the quotation, the purchase order and the job sheet from 2026-12-16 / 17, and since the owner's word of 2026-12-18 the five accounting papers —
+ * invoice / tax invoice, receipt, billing note, credit note, debit note — with the built-in logo, fixed). The website's small logo BESIDE the name
+ * is what a paper draws only when it passes no logo (SheetPaper's `logoAbove`), which none does now; its rule, `.billing-paper .bn-head-left img`
+ * (round 3's 4 px nudge up), is left in place and dormant — the rule below is more specific, and written after it, so it wins. Measured from the
  * owner's sample PDF (QT202612070001): the penguin's visible top is at 31.75 pt and it is 44.04 pt tall; our company's name has its baseline
  * at 96.9 pt. The picture is cropped to the logo (4 px of clear space in 1230), so its height 59.1 px = 44.3 pt shows a 44.04 pt penguin; the
  * left column's content starts at 61 px (the 12.7 mm = 48 px margin + 13 px padding), so margin-top −18.85 px puts the picture's top at
@@ -232,9 +238,8 @@ export const PAPER_FONT_FACE_CSS = `@font-face { font-family: "CS ChatThai"; src
  * `object-fit: contain` in it and kept at the left (`object-position: left center`), so a wide or a tall picture keeps its proportions and
  * never pushes into the right-hand column. Those two numbers come from lib/quotationLogo.ts, the same ones the settings page's paper preview
  * draws the logo with; the built-in logo (202 px wide) is not changed by the bound. The rule is ONE line holding the class name, which is how
- * the CSS-hash test of the accounting papers leaves it out. (The job sheet's and the purchase order's papers carry the class too, with the
- * built-in logo.)
- * Everything under the heading now starts where the sample has it (it used to start about 55 pt higher, with the logo beside the name).
+ * the CSS-hash test of the accounting papers leaves it out. (Every paper but the quotation carries the built-in logo in it; the quotation its own.)
+ * On the quotation everything under the heading now starts where the sample has it (it used to start about 55 pt higher, with the logo beside the name).
  *
  * The accounting papers' two-block foot may carry OUR side's signature picture and date (the owner, 2026-12-16): a block's picture stands on
  * its sign line (`.bn-sig-over`, a holder that is the box's first child) and its date text sits on its วันที่ line (`.bn-sig-when`). Both are

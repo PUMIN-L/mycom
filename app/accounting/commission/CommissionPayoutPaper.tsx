@@ -20,7 +20,7 @@ import {
   type PayoutSummary,
 } from "../../lib/accounting/commissionPayoutPaper";
 import type { PayoutReport } from "../../lib/accounting/commissionTypes";
-import SellerLogo from "../SellerLogo";
+import { BUILTIN_LOGO_URL } from "../../lib/quotationLogo";
 
 // The commission payout summary on A4 (ARCHITECTURE.md §8h, the owner's
 // "สวยแล้วดูง่าย"): the company and the paid range on top, three cards — what
@@ -39,6 +39,14 @@ const NAVY = "#0f172a";
 const GREY = "#64748b";
 const LINE = "#e2e8f0";
 const ZEBRA = "#f8fafc";
+/**
+ * The company logo's box above our name (the owner, 2026-12-18: the new PROFINLAB logo, as on the quotation, not the website's small one
+ * beside the name). The height is FIXED so the first header measures the same before the picture has loaded (the header's height places
+ * the pages); the width follows the picture's shape, at most this wide. 48 px is the quotation's logo-to-name proportion on this
+ * paper's 13 px name.
+ */
+const LOGO_HEIGHT_PX = 48;
+const LOGO_MAX_WIDTH_PX = 200;
 /** The page's margins, in mm; the footer sits in the bottom one. */
 const PAD_X = 12;
 const PAD_TOP = 12;
@@ -85,18 +93,30 @@ function FirstHeader({ report, summary }: { report: PayoutReport; summary: Payou
   return (
     <div data-paper-first-header="" style={{ paddingBottom: "3mm" }}>
       <div className="flex justify-between items-start gap-4" style={{ borderBottom: `2px solid ${NAVY}`, paddingBottom: "3mm" }}>
-        <div className="flex items-start gap-3 min-w-0">
-          <SellerLogo />
-          <div className="min-w-0">
-            <p className="text-[13px] font-bold">{seller.name || "—"}</p>
-            {seller.address && <p className="text-[9px] whitespace-pre-line" style={{ color: GREY }}>{spaceAddressLabels(seller.address)}</p>}
-            {seller.taxId && (
-              <p className="text-[9px] tabular-nums" style={{ color: GREY }}>
-                เลขประจำตัวผู้เสียภาษี {formatTaxId(seller.taxId)}
-                {seller.branchCode && <> · {branchLabel(seller.branchCode)}</>}
-              </p>
-            )}
-          </div>
+        <div className="min-w-0">
+          {/* ABOVE our name, one column over the other; a plain <img> (a PDF page wants the file itself), the built-in logo — fixed, whatever the quotation logo library's default is. */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={BUILTIN_LOGO_URL}
+            alt="โลโก้บริษัท"
+            style={{
+              display: "block",
+              width: "auto",
+              height: `${LOGO_HEIGHT_PX}px`,
+              maxWidth: `${LOGO_MAX_WIDTH_PX}px`,
+              objectFit: "contain",
+              objectPosition: "left center",
+              marginBottom: "2.5mm",
+            }}
+          />
+          <p className="text-[13px] font-bold">{seller.name || "—"}</p>
+          {seller.address && <p className="text-[9px] whitespace-pre-line" style={{ color: GREY }}>{spaceAddressLabels(seller.address)}</p>}
+          {seller.taxId && (
+            <p className="text-[9px] tabular-nums" style={{ color: GREY }}>
+              เลขประจำตัวผู้เสียภาษี {formatTaxId(seller.taxId)}
+              {seller.branchCode && <> · {branchLabel(seller.branchCode)}</>}
+            </p>
+          )}
         </div>
         <div className="text-right shrink-0">
           <p className="text-[18px] font-bold" style={{ color: NAVY }}>สรุปการจ่ายค่าคอมมิชชั่น</p>

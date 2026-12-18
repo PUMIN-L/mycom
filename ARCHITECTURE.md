@@ -1834,7 +1834,9 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
       difference is left as it is: the box has one more row (ยืนราคา), so its
       bottom rule is one row lower than the sample's. (The logo sat BESIDE the
       company's name, as on every accounting paper, until the owner's new
-      PROFINLAB logo went ABOVE the name on 2026-12-16 — the quotation only,
+      PROFINLAB logo went ABOVE the name on 2026-12-16 — the quotation first (the
+      purchase order, the job sheet and, on 2026-12-18, the five accounting papers
+      followed),
       `SheetPaper`'s `logoAbove` / `.bn-logo-above` (the quotation's OWN logo since
       step E.3 — see "The logo on the quotation"), placed as in the sample, so
       everything under the heading now starts where the sample has it; it used
@@ -3119,12 +3121,17 @@ see "The old /billing is removed" below). Files:
     billing note's page; the page is `wide` so the sheet can grow on screen. A paper that is
     only looked at is `printable={false}` — an invoice issued elsewhere (no print button) and the
     editor's preview (a grey "ร่าง" stamp, no copy word): no print root, no print stylesheet and
-    no copy, so Ctrl+P there prints the page as it is. Every paper of the module (invoice,
-    receipt, billing note, credit note) puts the website's own logo in front of
-    our company's name ([`SellerLogo.tsx`](./app/accounting/SellerLogo.tsx) — a
-    plain `<img>`, 11 mm wide); the quotation's, the job sheet's and the purchase order's
-    papers are the exceptions — the owner's new PROFINLAB logo sits ABOVE the name there
-    (`SheetPaper`'s `logoAbove`, 2026-12-16 / 17, see below). All four print with
+    no copy, so Ctrl+P there prints the page as it is. Every paper of the module (invoice / tax
+    invoice, receipt, billing note, credit note, debit note) — like the quotation's, the job sheet's
+    and the purchase order's — has the owner's new PROFINLAB logo (`BUILTIN_LOGO_URL`,
+    `/images/profinlab-logo-wordmark.png`, FIXED: it does not follow the quotation-logo library's default)
+    ABOVE our company's name (`SheetPaper`'s `logoAbove`, see below). That is the owner's word of
+    2026-12-18 ("เอกสารทางบัญชีทั้งหมดให้ย้าย logo บริษัทไปข้างบนชื่อบริษัทเรา เหมือนกับใบเสนอราคา");
+    from 2026-11-20 to 2026-12-17 the accounting papers drew the website's own small logo BESIDE the name
+    ([`SellerLogo.tsx`](./app/accounting/SellerLogo.tsx) — a plain `<img>`, 11 mm wide). That file stays, but only as
+    SheetPaper's fallback for a paper that passes no `logoAbove` (the website's logo beside the name); no paper
+    does now. The commission payout paper (§8h, not a SheetPaper) has the same logo above its company's name.
+    All of them print with
     ONE stylesheet, [`paperPrint.ts`](./app/accounting/paperPrint.ts) (the invoice, the receipt and the billing
     note add their sheet rules after it, `BILLING_PAPER_CSS`): the PAGE has
     no margin, so the browser has nowhere to print its date, time and page title
@@ -3611,12 +3618,15 @@ see "The old /billing is removed" below). Files:
     `td:nth-child(6)` rule (5.33px of right padding, meant for the discount) would land on ภาษี / มูลค่า, which sat past the sixth place and
     had 9.33px — so that cell gets an inline `padding-right: 9.33px` (written only then: the stylesheet and every default markup stay as they
     were, the hash tests). The documents' `table` ignores it. The quotation page asks for it through `QuotationPaper`'s `discountColumn`
-    (§8, step I: only when no line has a discount, and only from what goes out). **`logoAbove`** (an address, 2026-12-16; absent on every
-    accounting paper) draws a plain `<img class="bn-logo-above">` straight in the heading's left column, ABOVE our company's lines, in place
+    (§8, step I: only when no line has a discount, and only from what goes out). **`logoAbove`** (an address, 2026-12-16; every paper that prints
+    passes one since 2026-12-18) draws a plain `<img class="bn-logo-above">` straight in the heading's left column, ABOVE our company's lines, in place
     of the website's `SellerLogo` beside them (the lines are one variable, used by both branches, so they are the same either way); the
     quotation passes ITS OWN logo (`quotationLogoSrc(quote.logoUrl)`: an uploaded logo as Cloudinary's `cloudinaryResized(src, 1000)` copy, else
     the built-in `QUOTATION_LOGO_SRC` = `BUILTIN_LOGO_URL`, `/images/profinlab-logo-wordmark.png`, 5232 x 1530); the job sheet's and the
-    purchase order's papers pass `BUILTIN_LOGO_URL`. It is on every sheet and in the measuring copy, carries `data-jump={jump.logo}` on the
+    purchase order's papers — and, since 2026-12-18, the invoice's, receipt's, billing note's, credit note's and debit note's — pass `BUILTIN_LOGO_URL`
+    (fixed). **Without it SheetPaper still draws the website's logo beside the name — a fallback no paper uses now** (the SheetPaper tests
+    guard that default directly, and the stylesheet's `.billing-paper .bn-head-left img` nudge for it is dormant: the `.bn-logo-above` rule is more specific and comes after it).
+    It is on every sheet and in the measuring copy, carries `data-jump={jump.logo}` on the
     sheets only (never the measuring copy) and no `data-bn-picture` (so the print never waits for it), is part of `dataKey`, and the
     stylesheet gives it a box exactly 59.1 px tall and at most 280 px wide (`LOGO_PRINT_HEIGHT_PX` / `LOGO_PRINT_MAX_WIDTH_PX` of
     `lib/quotationLogo.ts`; `object-fit: contain; object-position: left center`), so the heading measures the same before the picture has
@@ -3743,9 +3753,9 @@ see "The old /billing is removed" below). Files:
     It went live at the bottom LEFT first (1b8d27c, beside "หน้าที่ n/N"); the owner
     moved it to the right the same day. An inline `<svg>` in `BILLING_PURPLE`,
     absolutely placed (`right`, from the 210 mm sheet's edge), so it takes no room
-    and moves nothing; not drawn in the measurer. **The heading**: seller (our logo BESIDE our name, as before — on the
-    quotation's paper alone the owner's new PROFINLAB logo sits ABOVE the name instead, `logoAbove` /
-    `.bn-logo-above`, in a box 59.1 px tall and at most 280 px wide, the quotation's own logo since step E.3, 2026-12-16) and
+    and moves nothing; not drawn in the measurer. **The heading**: seller (the owner's new PROFINLAB logo ABOVE our name since 2026-12-18 — `logoAbove` /
+    `.bn-logo-above`, in a box 59.1 px tall and at most 280 px wide, as on the quotation (2026-12-16); until then the
+    website's small logo sat BESIDE the name, as round 3 below describes) and
     customer on the left, the title block 79.7 mm wide on the right (its edge 7.3 mm
     inside the margin) with rules above and below its five rows; no rule under the
     heading. **Round 3 (2026-12-08)**: the seller block (logo, name, address, tax ID,
@@ -3757,7 +3767,9 @@ see "The old /billing is removed" below). Files:
     the right block does not move, and the table starts under whichever column is
     taller (so about 40 pt higher than FlowAccount's 239.9 pt: 18 rows fit a sheet
     where theirs holds 16, and the totals stay on page 1 up to 13 rows where theirs
-    up to 12 — the paginator measures `bodyTop`, nothing is hard-coded).
+    up to 12 — the paginator measures `bodyTop`, nothing is hard-coded). (That 4 px
+    nudge was for the website's logo beside the name; since 2026-12-18 the logo is above the
+    name and `.bn-logo-above`'s own margins place it, so the nudge rule is dormant.)
     **The address breaks at the district** (round 3): after `spaceAddressLabels`
     (which is shared and unchanged) the paper runs the seller's and the customer's
     address through [`breakAtDistrict`](./app/lib/accounting/billingAddress.ts) — one
@@ -4654,7 +4666,11 @@ once the customer has paid the whole PO.
   padding, never margin; `accountingCommissionProperties.test.ts` checks the
   breaks and the calculator against a separate reference on random months),
   then each A4 page is painted —
-  the company and the range, three cards (ฟอร์ดได้รับ / พี่ต่อได้รับ from which
+  the company (the built-in PROFINLAB logo, `BUILTIN_LOGO_URL`, ABOVE its name since the
+  owner's word of 2026-12-18, as on the quotation: a plain `<img>` with a FIXED height of
+  48 px, at most 200 px wide, so `[data-paper-first-header]` measures the same before the
+  picture has loaded; the `whenDrawn` wait — fonts, then each `<img>`'s `decode()`, at most
+  5 s — is the one it always had, so the logo is in the PDF) and the range, three cards (ฟอร์ดได้รับ / พี่ต่อได้รับ from which
   deals, รวมจ่าย), the table (navy head on every page, zebra rows, the ladder
   range under the customer), รวม, อัตราที่ใช้คิด, the notes, three signatures,
   and "หน้า x/y · ส่งออกโดย … · when" on every page. File

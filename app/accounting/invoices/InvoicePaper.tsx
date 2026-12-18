@@ -7,6 +7,7 @@ import { invoiceTitle, type DocLineInput } from "../../lib/accounting/invoiceRul
 import { billingPaperFigures, type PaperInvoiceIn } from "../../lib/accounting/billingPaperTotals";
 import { paperLinesOf } from "../../lib/accounting/paperLines";
 import { serviceBaseSatang } from "../../lib/accounting/paymentRules";
+import { BUILTIN_LOGO_URL } from "../../lib/quotationLogo";
 import type { SellerProfile } from "../../lib/accounting/types";
 import SheetPaper, { type SheetPaperHandle, type SheetPaperRow } from "../SheetPaper";
 import { INVOICE_BLUE } from "../billing-notes/billingPaperStyle";
@@ -142,6 +143,7 @@ export default function InvoicePaper({
       voided={voided}
       draft={draft}
       printable={printable}
+      logoAbove={BUILTIN_LOGO_URL}
       ref={ref}
     />
   );

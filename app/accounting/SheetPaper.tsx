@@ -316,12 +316,14 @@ export interface SheetPaperProps {
    */
   discountColumn?: boolean;
   /**
-   * The address of a logo drawn ABOVE our company's name, in place of the website's logo that sits BESIDE it — the quotation's paper (the
-   * owner, 2026-12-16: the new PROFINLAB logo, placed as on the owner's FlowAccount sample). It is a plain `<img class="bn-logo-above">` straight in
+   * The address of a logo drawn ABOVE our company's name, in place of the website's logo that sits BESIDE it. Every paper that prints passes one now:
+   * the quotation (the owner, 2026-12-16: the new PROFINLAB logo, placed as on the owner's FlowAccount sample; its OWN logo since step E.3), the
+   * purchase order and the job sheet (the built-in logo) and — since the owner's word of 2026-12-18 — the five accounting papers (invoice / tax
+   * invoice, receipt, billing note, credit note, debit note: the built-in logo, fixed). It is a plain `<img class="bn-logo-above">` straight in
    * the heading's left column, over our company's lines (the stylesheet gives it a fixed height, so the heading measures the same before the
    * picture has loaded); it is on every sheet and in the measuring copy (the heading's height is measured), carries `data-jump={jump.logo}`
-   * on the sheets only (step E.3: a click on it leads to the quotation's logo picker) and is not an item's picture, so the print never waits for it. Part of what is measured, so a change measures again. Absent (the default, every
-   * accounting paper): the website's logo beside the name, the markup exactly as it always was.
+   * on the sheets only (step E.3: a click on it leads to the quotation's logo picker) and is not an item's picture, so the print never waits for it. Part of what is measured, so a change measures again. Absent (the default): the website's
+   * logo beside the name (`SellerLogo`), the markup exactly as it was before the logo moved above the name — a fallback no paper uses any more.
    */
   logoAbove?: string;
   /**
@@ -492,7 +494,7 @@ interface PaperContext {
   taxColumns: boolean;
   /** The items' table has ส่วนลด (every accounting paper) — or not (the quotation's, when no line has a discount). The measuring copy has the same. */
   discountColumn: boolean;
-  /** The logo above our company's name (the quotation's, 2026-12-16) — or none: the website's logo beside it (every accounting paper). The measuring copy has the same. */
+  /** The logo above our company's name (every paper that prints, since 2026-12-18) — or none: the website's logo beside it (a fallback no paper uses any more). The measuring copy has the same. */
   logoAbove: string | undefined;
   /** The click-to-jump regions, when the paper has any (the sheets only — see `SheetPaperJump`). */
   jump: SheetPaperJump | undefined;
@@ -1091,7 +1093,7 @@ function Heading({ ctx, original, ids, jump }: { ctx: PaperContext; original: bo
       <div className="bn-head-left min-w-0">
         {logoAbove ? (
           <>
-            {/* The quotation's logo, ABOVE our name (the owner, 2026-12-16). It leads to the logo picker when the paper has a jump.logo (E.3); never an item picture (no data-bn-picture). */}
+            {/* The logo ABOVE our name — the quotation's (the owner, 2026-12-16), then the purchase order's, the job sheet's and the five accounting papers' (2026-12-18). It leads to the logo picker when the paper has a jump.logo (E.3); never an item picture (no data-bn-picture). */}
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={logoAbove} alt="โลโก้บริษัท" className="bn-logo-above" data-jump={jump?.logo} />
             {sellerLines}
