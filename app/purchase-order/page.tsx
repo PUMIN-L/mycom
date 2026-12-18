@@ -369,7 +369,7 @@ export default function PurchaseOrderPage() {
   /** กู้คืน is waiting for a fresh number: a second press does nothing. */
   const restoringRef = useRef(false);
   /** The draft the autosave is about to write (its half second still to run) — also flushed when the page is hidden or closed, and dropped when the PO is saved
-   *  or left on purpose. */
+   *  or left on purpose. The timer writes only while the ref still holds ITS payload, so emptying the ref is what stops a half second that is still to run. */
   const draftPayloadRef = useRef<{ key: string; draft: QuoteDraft<PoState> } | null>(null);
 
   // ── The warning before leaving with unsaved work (useLeaveGuard, step P.5) ──
@@ -526,13 +526,17 @@ export default function PurchaseOrderPage() {
     };
     draftPayloadRef.current = payload;
     const t = setTimeout(() => {
+      // Only if this payload is still the one waiting. A save or a leave on purpose (handleSave, discardWork) and the flush below all empty the ref, and the
+      // cleanup that clears this timer only runs when React commits the NEXT render — a timer that comes due before that must not bring the draft back.
+      if (draftPayloadRef.current !== payload) return;
       saveDraft(storage, payload.key, payload.draft, Date.now(), PO_DRAFTS_STORAGE_KEY);
       draftPayloadRef.current = null;
     }, 500);
     return () => clearTimeout(t);
   }, [po, isDirty, isReadOnly, draftOffer, draftReady, draftCtx, owner]);
 
-  // The last half-second of typing, when the tab is hidden or closed before the timer above fires.
+  // The last half-second of typing, when the tab is hidden or closed before the timer above fires. It empties the ref once it has written, so that timer, if it
+  // comes due after all, finds nothing waiting and writes nothing a second time.
   useEffect(() => {
     const flush = () => {
       const p = draftPayloadRef.current;
@@ -928,8 +932,9 @@ export default function PurchaseOrderPage() {
           "error"
         );
       }
-      // Saved: nothing is left to lose and nothing to keep — the draft goes (and a half second still to run must not bring it back), and from here on the PO
-      // is only looked at, which the guard reads as clean.
+      // Saved: nothing is left to lose and nothing to keep — the draft goes, and from here on the PO is only looked at, which the guard reads as clean.
+      // Emptying the ref first is what stops a half second still to run (the autosave timer writes only while the ref holds its payload): the effect's
+      // cleanup would clear that timer too, but only when React commits the next render, and the timer can come due before that.
       draftPayloadRef.current = null;
       removeDraft(browserStorage(), poDraftKey(draftCtx, owner), Date.now(), PO_DRAFTS_STORAGE_KEY);
       takeSnapshot(toSave, true);
@@ -998,7 +1003,7 @@ export default function PurchaseOrderPage() {
 
   /** ออกโดยไม่บันทึก: left without saving, on purpose — its draft goes too. */
   function discardWork() {
-    draftPayloadRef.current = null; // a half second still to run must not keep it
+    draftPayloadRef.current = null; // stops a half second still to run: the autosave timer writes only while the ref holds its payload
     removeDraft(browserStorage(), poDraftKey(draftCtx, owner), Date.now(), PO_DRAFTS_STORAGE_KEY);
     // A new PO is made a moment from now (it needs a number from the server); until then the old one is thrown away, so it is clean — the autosave must not
     // keep it again meanwhile. (Leaving the page: `confirmLeave` does this.)

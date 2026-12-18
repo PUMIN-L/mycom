@@ -9,7 +9,7 @@
  *     since is never restored; ทิ้ง forgets the draft; a save (or leaving on purpose) removes it;
  *   • quotation drafts and purchase-order drafts never meet; logout clears the PO bucket (components/AuthLogoutDrafts.test.tsx).
  */
-import { render, screen, fireEvent, waitFor, within, configure } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within, configure, act, cleanup } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { DRAFTS_STORAGE_KEY } from "@/app/quotation/quoteDraft";
 import { PO_DRAFTS_STORAGE_KEY, poDraftTimeLabel } from "@/app/purchase-order/poDraft";
@@ -487,6 +487,106 @@ describe("the draft goes when its work is saved, or thrown away on purpose", () 
     await waitFor(() => expect(supplierBox().value).toBe(""));
     await settle();
     expect(storedDrafts()["u1/new"]).toBeUndefined();
+    expect(offer()).toBeNull();
+  });
+});
+
+// The half second of the LAST edit can still be running when the work is saved, or thrown away. The timer is only cancelled when React commits the next render
+// (the effect's cleanup), so these tests put the timer's moment exactly between "the draft was removed" and "React commits": only the setTimeout of the page is
+// faked (testing-library's waits poll with it, so none is used while it is), and it is put back in `finally`. Whatever waits for something is done before.
+describe("the half second still to run when the work is saved, or thrown away", () => {
+  /** Run `body` with the page's timeouts faked, so the autosave's half second is ours to advance — and always real again after. */
+  async function withFakeTimeouts(body: () => Promise<void>) {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await body();
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+  /** Let every promise that is already settled run what waits for it (React's own work inside `act` is queued until `act` ends). */
+  async function flushPromises() {
+    for (let i = 0; i < 50; i++) await Promise.resolve();
+  }
+  /** A supplier of the list: nothing to add or update, so the PO's own POST is the only request of a save. */
+  async function pickListedSupplier(name: string) {
+    fireEvent.click(screen.getByText("ค้นหาซัพพลายเออร์..."));
+    const panel = document.querySelector<HTMLElement>("[data-dropdown-panel]")!;
+    fireEvent.click(await within(panel).findByText(name));
+    await waitFor(() => expect(supplierBox().value).toBe(name));
+  }
+
+  it("a successful save: the half second that comes due after the answer but before React renders does not bring the draft back", async () => {
+    let answerPost!: () => void;
+    const holdCreate = new Promise<void>((resolve) => {
+      answerPost = resolve;
+    });
+    const { createCalls } = await freshPo({ holdCreate });
+    await pickListedSupplier("บริษัท ข จำกัด");
+    fireEvent.change(screen.getByLabelText("ชื่อรายการ 1"), { target: { value: "น็อต" } });
+    // Nothing is left running: the draft of those edits is already kept.
+    await waitFor(() => expect(storedDrafts()["u1/new"]?.state.items[0].name).toBe("น็อต"));
+
+    await withFakeTimeouts(async () => {
+      // The last edit: its half second is a fake one now, and the save follows at once.
+      fireEvent.change(screen.getByLabelText("ชื่อรายการ 1"), { target: { value: "น็อตหกเหลี่ยม" } });
+      fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
+      fireEvent.click(screen.getByRole("button", { name: "บันทึกต่อ" }));
+      await act(async () => {
+        await flushPromises();
+      });
+      // The PO's POST is on its way and not answered.
+      expect(createCalls).toHaveLength(1);
+      expect(vi.getTimerCount()).toBeGreaterThan(0);
+      await act(async () => {
+        answerPost();
+        // The save goes on: the draft is removed…
+        await flushPromises();
+        expect(storedDrafts()["u1/new"]).toBeUndefined();
+        // …and the half second comes due before React has rendered the saved PO.
+        vi.advanceTimersByTime(600);
+      });
+    });
+
+    expect(screen.getByRole("button", { name: /ออกใบใหม่แทนใบนี้/ })).toBeInTheDocument();
+    expect(storedDrafts()["u1/new"]).toBeUndefined();
+    // A new visit is offered no draft of the PO that is saved.
+    cleanup();
+    await freshPo();
+    await settle(300);
+    expect(offer()).toBeNull();
+    expect(storedDrafts()["u1/new"]).toBeUndefined();
+  });
+
+  it("leaving with ออกโดยไม่บันทึก: the half second that comes due after the draft was removed writes nothing", async () => {
+    await freshPo();
+    typeSupplier("บริษัท ก่อนหน้า จำกัด");
+    await waitFor(() => expect(storedDrafts()["u1/new"]).toBeDefined());
+
+    // What the draft is at two moments of the click, as seen from inside it.
+    const seen: { beforeTimer?: unknown; timers?: number; afterTimer?: unknown } = {};
+    await withFakeTimeouts(async () => {
+      typeSupplier("บริษัท พิมพ์ต่อ จำกัด");
+      fireEvent.click(screen.getByRole("button", { name: "📄 ใบสั่งซื้อที่บันทึกไว้" }));
+      // The page leaves (the "push") AFTER the draft was removed and BEFORE React renders what the click changed: that is the moment the half second comes
+      // due. The render that follows removes a draft again, so only a look right then shows whether the timer wrote one.
+      pushMock.mockImplementationOnce(() => {
+        seen.beforeTimer = storedDrafts()["u1/new"];
+        seen.timers = vi.getTimerCount();
+        vi.advanceTimersByTime(600);
+        seen.afterTimer = storedDrafts()["u1/new"];
+      });
+      fireEvent.click(screen.getByRole("button", { name: /ออกโดยไม่บันทึก/ }));
+    });
+
+    expect(pushMock).toHaveBeenCalledWith("/purchase-order/saved");
+    expect(seen.timers).toBeGreaterThan(0); // the half second was still to run
+    expect(seen.beforeTimer).toBeUndefined();
+    expect(seen.afterTimer).toBeUndefined();
+    expect(storedDrafts()["u1/new"]).toBeUndefined();
+    cleanup();
+    await freshPo();
+    await settle(300);
     expect(offer()).toBeNull();
   });
 });

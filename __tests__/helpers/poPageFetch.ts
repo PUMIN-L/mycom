@@ -60,6 +60,8 @@ export interface PoFetchOptions {
   defaultApprover?: unknown;
   /** The default-approver answer waits for this. */
   holdDefault?: Promise<void>;
+  /** The POST that saves a NEW PO (`createCalls` has it already) is answered only when this is settled. */
+  holdCreate?: Promise<void>;
   /** The numbers the day's ledger already holds (every one of them counts as taken). */
   usedDocNos?: string[];
   createResponses?: Array<{ status: number; body: unknown }>;
@@ -75,6 +77,7 @@ export function stubPoFetch({
   salespeople = SALESPEOPLE,
   defaultApprover = { salespersonId: null },
   holdDefault,
+  holdCreate,
   usedDocNos = [],
   createResponses = [{ status: 200, body: { id: "created" } }],
   supersedeResponses = [{ status: 200, body: { id: "new-po" } }],
@@ -110,6 +113,7 @@ export function stubPoFetch({
     }
     if (url === "/api/purchase-orders" && init?.method === "POST") {
       createCalls.push(JSON.parse(String(init.body)));
+      if (holdCreate) await holdCreate;
       const next = createResponses.shift() ?? { status: 200, body: { id: "created" } };
       return answer(next.body, next.status);
     }
