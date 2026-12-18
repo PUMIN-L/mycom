@@ -5580,6 +5580,29 @@ page; every rule above — the serial never typed, the งานที่ทำ 
   save / print / PDF, the question on a new or changed sheet and never on a reprint, a locked sheet). `serviceJobSheet.test.tsx`: the contact fixture now has a phone (a save with the
   main contact's phone missing asks), and the "validation problem" test reads the pop-up.
 
+**The form like the quotation's (step S.2, 2026-12-18; the second half of "ใบงานบริการด้วยทำให้ใช้งานง่ายเหมือนใบเสนอราคา").** The purchase order's step P.5 (§8i) on `page.tsx`;
+every rule above, and every id, `aria-label` and test id of S.1, is untouched.
+- **Numbered sections.** The three cards are the quotation's `SECTION` with `SectionHeading` (the round orange badge, `data-testid="section-badge"`, `aria-hidden`):
+  1 ลูกค้า (`job-section-customer`), 2 ข้อมูลใบงาน (`job-section-info`), 3 เครื่องในใบงานนี้ (`job-section-machines`; its "N เครื่อง" count is the heading's `actions`). The boxes wear
+  the shared `formStyles`: `LABEL` on every label, `PICKER` on every dropdown (the red `PROBLEM_BOX` appended as before), `INPUT` on the technician, `DATE_INPUT` on the DatePicker
+  (the red ring is still the `job-date-box` wrapper's, now `rounded-lg`), `HINT` on the small print. The local `inputCls` / `labelCls` are gone.
+- **Edit / preview tabs below xl** (the PO's and the quotation's, copied): `view` state, a `role="tablist"` "มุมมอง" with `#job-tab-edit` / `#job-tab-preview` (`aria-controls` the two
+  panes `#job-edit-pane` / `#job-preview-pane`, roving `tabIndex`, ←/→/Home/End), in the toolbar (`xl:hidden`; below sm the toolbar is `max-sm:contents` and only the strip is
+  `max-sm:sticky`). The other view is hidden by CLASS only — the form `max-xl:hidden`, the paper's pane `max-xl:fixed max-xl:-left-[10000px] max-xl:top-0 max-xl:w-[900px]
+  max-xl:invisible` — **never display:none: the paper measures its own copy to cut its sheets.** `switchView` remembers the page's scroll in each view and `useLayoutEffect([view])`
+  goes back there; `jumpTo` (a click on the paper, the bar's list, the pop-ups' ไปกรอก and กลับไปแก้) calls `switchView("edit")` first (an unknown target does nothing, so it does not
+  switch either). At xl and up nothing changes.
+- **A locked sheet keeps its look**: the same two-column grid (`data-testid="job-layout"`, `xl:grid-cols-[420px_1fr]`, `items-start`) with the form read-only (disabled fieldsets, the
+  amber notice, no bar) beside its paper — it is NOT centred like a viewed PO — so it has the tabs too, opening on แก้ไข (the notice and the read-only form). It has no jumps, so a click
+  on its paper never switches the tab.
+- **The paper's column** (`#job-preview-pane`) keeps `overflow-x-auto xl:sticky xl:top-[90px] xl:max-h-[calc(100vh-100px)] xl:overflow-y-auto`; the tab strip is `xl:hidden`, so the
+  toolbar is no taller at xl and the 90 px still clears it.
+- **Printing.** The paper's print root is `position: absolute` (§8g, `PAPER_PRINT_CSS`) — placed against the nearest positioned ancestor — and a print page is narrower than xl, so
+  in the แก้ไข view the pane would be `position: fixed` at -10000px *while printing* and the paper would land off the page. The page's `<style>` therefore has
+  `@media print { #job-preview-pane { position: static !important; left/top/width: auto; max-height: none; overflow: visible } }`, the quotation's `#quote-preview-pane` rule.
+- Tests: `pages/serviceJobLayout.test.tsx` (S.2: the numbered headings and badges and the shared styles; the tabs — classes, keys, scroll memory, a jump from the preview back to
+  แก้ไข by a click on the paper and by the pop-up's ไปกรอก, the toolbar, the print rule; the paper's sticky classes; a locked sheet's layout, tabs and no jumps).
+
 ### 14. SEO — public pages, links and metadata
 
 **Metadata: every public page uses [`pageMetadata()`](./app/lib/pageMetadata.ts).**

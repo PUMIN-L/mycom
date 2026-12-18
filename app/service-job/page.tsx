@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef } from "react";
 import AdminHomeButton from "../components/AdminHomeButton";
 import { useRouter } from "next/navigation";
 import { useAuth } from "../context/AuthContext";
@@ -10,7 +10,8 @@ import DatePicker from "../components/DatePicker";
 import { useLeaveGuard, LeaveGuardModal } from "../components/LeaveGuard";
 import MissingListBar from "../components/MissingListBar";
 import RequiredDialog from "../components/RequiredDialog";
-import { FOCUS_RING, PROBLEM_BOX, PROBLEM_TEXT } from "../quotation/formStyles";
+import { DATE_INPUT, FOCUS_RING, HINT, INPUT, LABEL, PICKER, PROBLEM_BOX, PROBLEM_TEXT, SECTION } from "../quotation/formStyles";
+import SectionHeading from "../quotation/SectionHeading";
 import { paperToPdf } from "../quotation/paperPdf";
 import { usePrintFileTitle } from "../accounting/usePrintFileTitle";
 import JobSheetPaper, { type JobSheetPaperHandle } from "./JobSheetPaper";
@@ -75,6 +76,12 @@ import type { ServiceJob, ServiceJobStatus } from "../lib/types";
 //     only when the press WILL SAVE: the save button always, print and PDF when
 //     the sheet is new or changed (`requestAction`). A locked sheet (closed or
 //     cancelled) never asks and never blocks.
+//
+// Step S.2 (2026-12-18), the other half of the same request — the FORM like the quotation's (the purchase order's step P.5, none of the rules above moved):
+//   • the form is three NUMBERED sections (SectionHeading, the quotation's shared form styles on every box);
+//   • below xl a tablist — แก้ไข | ดูตัวอย่าง — shows the form or the paper, one at a time (`view`, `switchView`): only CSS classes hide the other pane, the
+//     paper is never display:none (it measures its own copy), and a jump (`jumpTo`) brings the form back. A locked sheet has the tabs too — its form
+//     (read-only) still sits beside its paper — and the paper's column keeps its sticky scroll at xl and up.
 
 // Our ADDRESS and PHONE as the sheet prints them are the admin-editable ones
 // from the company profile in /settings (GET /api/settings/company-profile);
@@ -231,6 +238,15 @@ export default function ServiceJobPage() {
   const [askFor, setAskFor] = useState<JobAction | null>(null);
   /** The pop-up of the four blockers (no company, contact, date or machine) is open. */
   const [showRequired, setShowRequired] = useState(false);
+
+  // Below xl (1280px) the form and the paper do not fit side by side: one shows at a time, picked by the tabs in the toolbar (step S.2, as on the quotation and
+  // the purchase order). Only CSS classes hide the other (the paper is never display:none — it measures its own hidden copy to cut its sheets), so at xl and up
+  // this changes nothing. UI only, never saved — and the same for a locked sheet, whose form is still there beside the paper.
+  const [view, setView] = useState<"edit" | "preview">("edit");
+  // The page's scroll position in each view, and the one to go back to: hiding the form shrinks the page, so without this "แก้ไข" would reopen at the top of
+  // a long form.
+  const viewScrollRef = useRef({ edit: 0, preview: 0 });
+  const pendingScrollRef = useRef<number | null>(null);
 
   const [confirmSwitchParty, setConfirmSwitchParty] = useState<
     { kind: "company"; value: string } | { kind: "customer"; value: string } | null
@@ -497,6 +513,14 @@ export default function ServiceJobPage() {
     el.focus({ preventScroll: true });
     if (typeof el.scrollIntoView === "function") el.scrollIntoView({ block: "center", behavior: "smooth" });
   }, [focusRequest]);
+
+  // A tab was picked: put the page back where that view was left. A layout effect, so it runs before the focus effect above — a jump's own scroll to its box
+  // comes after this one.
+  useLayoutEffect(() => {
+    const y = pendingScrollRef.current;
+    pendingScrollRef.current = null;
+    if (y !== null && y !== window.scrollY) window.scrollTo(0, y);
+  }, [view]);
 
   // ── Dropdown options ──────────────────────────────────────────────────────
   const companyOptions = useMemo(
@@ -793,7 +817,26 @@ export default function ServiceJobPage() {
     } else {
       return;
     }
+    // Below xl the form may be hidden behind the ดูตัวอย่าง tab: it is switched back to แก้ไข in the same render, so the box is there to focus.
+    switchView("edit");
     setFocusRequest({ id, section });
+  }
+
+  /** Show the other view (below xl), remembering where the page was scrolled in the one being left and going back to where the other was. */
+  function switchView(next: "edit" | "preview") {
+    if (next === view) return;
+    viewScrollRef.current[view] = window.scrollY;
+    pendingScrollRef.current = viewScrollRef.current[next];
+    setView(next);
+  }
+
+  /** The tabs' arrow keys: with two tabs, either arrow goes to the other; Home and End to the first and the last. */
+  function onViewTabKeyDown(e: { key: string; preventDefault: () => void }) {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+    e.preventDefault();
+    const next = e.key === "Home" ? "edit" : e.key === "End" ? "preview" : view === "edit" ? "preview" : "edit";
+    switchView(next);
+    document.getElementById(`job-tab-${next}`)?.focus();
   }
 
   /** The admin picked a problem in the bar's list — or pressed กลับไปแก้ / ไปกรอก: take them to its box, and mark every box that lacks something. */
@@ -966,10 +1009,6 @@ export default function ServiceJobPage() {
     );
   }
 
-  const inputCls =
-    "w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-orange-500 text-sm";
-  const labelCls = "block text-xs font-semibold text-gray-600 mb-1";
-
   return (
     <>
       <div className="min-h-screen bg-gray-100">
@@ -1020,8 +1059,11 @@ export default function ServiceJobPage() {
         )}
 
         {/* ── Toolbar ── */}
-        <div className="sticky top-0 z-20 bg-white border-b border-gray-200 shadow-sm">
-          <div className="max-w-[1400px] mx-auto px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
+        {/* Below sm (a phone) this whole bar would take a third of a screen, so there it is `display: contents`: its own box is gone, the row is plain page
+            content that scrolls away, and only the แก้ไข | ดูตัวอย่าง strip stays pinned (`max-sm:sticky`, against the page container this bar sits in). From
+            sm up nothing differs: the bar is sticky, the tabs inside it. (The quotation's and the purchase order's toolbars, the same way.) */}
+        <div className="sticky top-0 z-20 bg-white border-b border-gray-200 shadow-sm max-sm:contents">
+          <div className="max-w-[1400px] mx-auto px-4 py-3 flex items-center justify-between gap-3 flex-wrap max-sm:bg-white max-sm:border-b max-sm:border-gray-200">
             <div className="flex items-baseline gap-3 flex-wrap">
               <h1 className="text-xl font-bold text-gray-900">
                 🔧 {jobId ? "ใบงานบริการ" : "สร้างใบงานบริการ"}
@@ -1084,11 +1126,45 @@ export default function ServiceJobPage() {
               </button>
             </div>
           </div>
+          {/* Below xl: the form or the paper, one at a time. In the toolbar so the tabs stay in view while either is scrolled. At xl and up both sit side by side
+              and there is nothing to pick. A locked sheet has them too: its form (read-only) is still beside its paper. */}
+          <div className="xl:hidden border-t border-gray-100 max-sm:sticky max-sm:top-0 max-sm:z-20 max-sm:bg-white/95 max-sm:backdrop-blur max-sm:border-b max-sm:border-gray-200 max-sm:shadow-sm">
+            <div className="max-w-[1400px] mx-auto px-4 py-2">
+              <div role="tablist" aria-label="มุมมอง" className="flex w-full gap-1 rounded-xl bg-gray-100 p-1 sm:inline-flex sm:w-auto">
+                {([
+                  { key: "edit", label: "แก้ไข", pane: "job-edit-pane" },
+                  { key: "preview", label: "ดูตัวอย่าง", pane: "job-preview-pane" },
+                ] as const).map((t) => (
+                  <button
+                    key={t.key}
+                    id={`job-tab-${t.key}`}
+                    type="button"
+                    role="tab"
+                    aria-selected={view === t.key}
+                    aria-controls={t.pane}
+                    tabIndex={view === t.key ? 0 : -1}
+                    onClick={() => switchView(t.key)}
+                    onKeyDown={onViewTabKeyDown}
+                    className={`flex-1 sm:flex-none px-5 py-1.5 rounded-lg text-sm font-semibold transition ${FOCUS_RING} ${
+                      view === t.key ? "bg-white text-orange-600 shadow-sm" : "text-gray-600 hover:text-gray-900"
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
         </div>
 
-        <div className="max-w-[1400px] mx-auto px-4 py-6 grid grid-cols-1 xl:grid-cols-[420px_1fr] gap-6 items-start">
+        {/* The same two columns for every sheet — a locked one (closed or cancelled) too: its form is shown read-only beside its paper. Stacked below xl, where the
+            tabs above pick which of the two shows. */}
+        <div
+          data-testid="job-layout"
+          className="max-w-[1400px] mx-auto px-4 py-6 grid grid-cols-1 xl:grid-cols-[420px_1fr] gap-6 items-start"
+        >
           {/* ══ LEFT: the form ══ */}
-          <div className="space-y-4">
+          <div id="job-edit-pane" className={`space-y-4 min-w-0 ${view === "preview" ? "max-xl:hidden" : ""}`}>
             {locked && (
               <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800">
                 {status === "completed" ? (
@@ -1136,23 +1212,23 @@ export default function ServiceJobPage() {
                 middle of this white form. The disabled state is a
                 <fieldset disabled> wrapper — the component has no `disabled`
                 prop. */}
-            <section id="job-section-customer" className="bg-white rounded-xl shadow-sm border border-gray-200 p-5 space-y-3">
-              <h2 className="font-bold text-gray-800">ลูกค้า</h2>
+            <section id="job-section-customer" className={SECTION}>
+              <SectionHeading n={1}>ลูกค้า</SectionHeading>
               <fieldset disabled={locked} className="space-y-3 disabled:opacity-60">
                 <div>
-                  <label className={labelCls}>บริษัทลูกค้า *</label>
+                  <label className={LABEL}>บริษัทลูกค้า *</label>
                   <SearchableDropdown
                     id="job-company"
                     options={companyOptions}
                     value={companyId}
                     onChange={requestCompany}
                     placeholder="เลือกบริษัท..."
-                    buttonClassName={`${inputCls} h-[38px] ${redBox("company")}`}
+                    buttonClassName={`${PICKER} ${redBox("company")}`}
                   />
                   {redLine("company")}
                 </div>
                 <div>
-                  <label className={labelCls}>ผู้ติดต่อ *</label>
+                  <label className={LABEL}>ผู้ติดต่อ *</label>
                   <fieldset disabled={!companyId} className="disabled:opacity-60">
                     <SearchableDropdown
                       id="job-contact"
@@ -1160,7 +1236,7 @@ export default function ServiceJobPage() {
                       value={customerId}
                       onChange={requestCustomer}
                       placeholder={companyId ? "เลือกผู้ติดต่อ..." : "เลือกบริษัทก่อน"}
-                      buttonClassName={`${inputCls} h-[38px] ${redBox("contact")} ${redBox("contactPhone")}`}
+                      buttonClassName={`${PICKER} ${redBox("contact")} ${redBox("contactPhone")}`}
                     />
                   </fieldset>
                   {redLine("contact")}
@@ -1172,7 +1248,7 @@ export default function ServiceJobPage() {
                   )}
                 </div>
                 <div>
-                  <label className={labelCls}>ผู้ติดต่อเพิ่มเติม</label>
+                  <label className={LABEL}>ผู้ติดต่อเพิ่มเติม</label>
                   <fieldset disabled={!customerId} className="disabled:opacity-60">
                     <SearchableDropdown
                       options={customerOptions.filter(
@@ -1185,7 +1261,7 @@ export default function ServiceJobPage() {
                         }
                       }}
                       placeholder={customerId ? "เลือกผู้ติดต่อเพิ่ม..." : "เลือกผู้ติดต่อหลักก่อน"}
-                      buttonClassName={`${inputCls} h-[38px]`}
+                      buttonClassName={PICKER}
                     />
                   </fieldset>
                   {additionalContacts.length > 0 && (
@@ -1217,8 +1293,8 @@ export default function ServiceJobPage() {
             </section>
 
             {/* ── วันที่ + ช่าง ───────────────────────────────────────────── */}
-            <section id="job-section-info" className="bg-white rounded-xl shadow-sm border border-gray-200 p-5 space-y-3">
-              <h2 className="font-bold text-gray-800">ข้อมูลใบงาน</h2>
+            <section id="job-section-info" className={SECTION}>
+              <SectionHeading n={2}>ข้อมูลใบงาน</SectionHeading>
               <fieldset disabled={locked} className="space-y-3 disabled:opacity-60">
                 {/* เลขที่ใบงาน — READ-ONLY, on purpose.
                     The number is not a field the admin owns: it is a claim on
@@ -1230,14 +1306,14 @@ export default function ServiceJobPage() {
                     the server mints it — and this block exists so the admin
                     can still SEE what the sheet will carry before he prints. */}
                 <div>
-                  <label className={labelCls}>เลขที่ใบงาน (JOB NO.)</label>
+                  <label className={LABEL}>เลขที่ใบงาน (JOB NO.)</label>
                   <div
                     data-testid="job-no"
                     className="w-full px-3 py-2 border border-gray-200 bg-gray-50 rounded-lg text-sm font-mono font-bold text-gray-800"
                   >
                     {jobNo || nextJobNoPreview || "—"}
                   </div>
-                  <p className="text-xs text-gray-500 mt-1">
+                  <p className={`mt-1 ${HINT}`}>
                     {jobNo
                       ? "ระบบออกเลขที่นี้ให้แล้ว และแก้ไขไม่ได้ — เลขที่เดียวกันนี้อยู่บนกระดาษที่ช่างถือไป"
                       : nextJobNoPreview
@@ -1246,11 +1322,12 @@ export default function ServiceJobPage() {
                   </p>
                 </div>
                 <div>
-                  <label className={labelCls}>วันที่เข้าบริการ *</label>
+                  <label className={LABEL}>วันที่เข้าบริการ *</label>
                   {/* The red ring is on this wrapper: the DatePicker's own box has its classes inside the component. */}
-                  <div data-testid="job-date-box" className={markText.has("jobDate") ? "rounded-xl ring-2 ring-red-300" : ""}>
+                  <div data-testid="job-date-box" className={markText.has("jobDate") ? "rounded-lg ring-2 ring-red-300" : ""}>
                     <DatePicker
                       id="job-date"
+                      className={DATE_INPUT}
                       selected={jobDate ? new Date(`${jobDate}T00:00:00`) : null}
                       onChange={(date) => setJobDate(date ? toLocalDateString(date) : "")}
                       placeholderText="เลือกวันที่"
@@ -1259,15 +1336,15 @@ export default function ServiceJobPage() {
                   {redLine("jobDate")}
                 </div>
                 <div>
-                  <label className={labelCls}>ชื่อช่างผู้ปฏิบัติงาน (ไม่บังคับ)</label>
+                  <label className={LABEL}>ชื่อช่างผู้ปฏิบัติงาน (ไม่บังคับ)</label>
                   <input
                     id="job-technician"
-                    className={inputCls}
+                    className={INPUT}
                     value={technicianName}
                     onChange={(e) => setTechnicianName(e.target.value)}
                     placeholder="เว้นว่างไว้ก็ได้ — ให้ช่างเขียนชื่อเองบนกระดาษ"
                   />
-                  <p className="text-xs text-gray-500 mt-1">
+                  <p className={`mt-1 ${HINT}`}>
                     ถ้าเว้นว่าง เอกสารที่พิมพ์ออกมาจะมี
                     <span className="font-semibold">เส้นบรรทัดว่าง</span>
                     ให้ช่างเขียนชื่อเองหน้างาน
@@ -1277,14 +1354,13 @@ export default function ServiceJobPage() {
             </section>
 
             {/* ── เครื่อง ─────────────────────────────────────────────────── */}
-            <section id="job-section-machines" className="bg-white rounded-xl shadow-sm border border-gray-200 p-5 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="font-bold text-gray-800">เครื่องในใบงานนี้</h2>
-                <span className="text-xs text-gray-500">{picked.length} เครื่อง</span>
-              </div>
+            <section id="job-section-machines" className={SECTION}>
+              <SectionHeading n={3} actions={<span className={HINT}>{picked.length} เครื่อง</span>}>
+                เครื่องในใบงานนี้
+              </SectionHeading>
               <fieldset disabled={locked} className="space-y-3 disabled:opacity-60">
                 <div>
-                  <label className={labelCls}>เพิ่มเครื่อง</label>
+                  <label className={LABEL}>เพิ่มเครื่อง</label>
                   <fieldset disabled={!customerId || equipmentsLoading} className="disabled:opacity-60">
                     <SearchableDropdown
                       id="job-add-machine"
@@ -1298,7 +1374,7 @@ export default function ServiceJobPage() {
                             ? "กำลังโหลดเครื่อง..."
                             : "เลือกเครื่องเพื่อเพิ่มลงในใบ..."
                       }
-                      buttonClassName={`${inputCls} h-[38px] ${redBox("machines")}`}
+                      buttonClassName={`${PICKER} ${redBox("machines")}`}
                     />
                   </fieldset>
                   {redLine("machines")}
@@ -1384,8 +1460,16 @@ export default function ServiceJobPage() {
               The paper (JobSheetPaper, on the shared SheetPaper) draws its own
               A4 sheets, scaled to fit this column, so there is no white box
               round it here. It is the print root: พิมพ์ and Ctrl+P print it and
-              nothing else, and ดาวน์โหลด PDF makes its image PDF. */}
-          <div className="overflow-x-auto xl:sticky xl:top-[90px] xl:max-h-[calc(100vh-100px)] xl:overflow-y-auto rounded-sm">
+              nothing else, and ดาวน์โหลด PDF makes its image PDF.
+              Below xl, in the แก้ไข view, the pane is moved off-screen and made invisible — NEVER display:none: the paper measures its own copy (its width, its
+              rows' heights) to cut its sheets, and a box that is not laid out measures 0. Invisible also takes it out of the tab order and the reading. At xl
+              and up the pane keeps its sticky scroll. */}
+          <div
+            id="job-preview-pane"
+            className={`min-w-0 overflow-x-auto xl:sticky xl:top-[90px] xl:max-h-[calc(100vh-100px)] xl:overflow-y-auto rounded-sm ${
+              view === "edit" ? "max-xl:fixed max-xl:-left-[10000px] max-xl:top-0 max-xl:w-[900px] max-xl:invisible" : ""
+            }`}
+          >
             {/* The click-to-jump and its hover hint are for a sheet that can still be edited: the paper carries the data-jump parts (`jumps`) and this wrapper reads
                 them. A locked sheet (closed or cancelled) has neither. */}
             <div id="job-paper-live" className={locked ? "" : "job-preview-live"} onClick={locked ? undefined : onSheetClick}>
@@ -1413,6 +1497,15 @@ export default function ServiceJobPage() {
           .job-preview-live [data-jump]:hover {
             outline: 2px dashed rgb(251 146 60 / 0.6);
             outline-offset: 2px;
+          }
+          /* Printing: the paper is the print root and is placed (absolute) against the nearest positioned ancestor. Below xl the pane is fixed and off-screen in the
+             แก้ไข view (and sticky at xl) — and a print page is narrower than xl — so in print it is an ordinary box again, or the paper would land 10000px to the left
+             of the page. (The quotation's page does the same.) */
+          @media print {
+            #job-preview-pane {
+              position: static !important; left: auto !important; top: auto !important;
+              width: auto !important; max-height: none !important; overflow: visible !important;
+            }
           }
         `}</style>
       </div>
