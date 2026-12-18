@@ -4427,7 +4427,7 @@ see "The old /billing is removed" below). Files:
 Part of the accounting module (same gate: admin + two-factor, no-store). The
 owner's rules: the company always keeps 50% of a deal's profit; the other 50%
 goes to ฟอร์ด and พี่ต่อ by the kind of deal **chosen by hand on each PO**
-(ลูกค้าฟอร์ด / ลูกค้าพี่ต่อ / ลูกค้าติดต่อมาเอง — not the PO's salesperson, not the company's
+(ลูกค้าฟอร์ด / ลูกค้าพี่ต่อ — not the PO's salesperson, not the company's
 เซลล์ผู้ดูแล). Everything runs by the PO's date; a commission may be PAID only
 once the customer has paid the whole PO.
 
@@ -4439,19 +4439,18 @@ once the customer has paid the whole PO.
   commission may be paid, never how much. Each takes the slice of the running
   profit it spans, every slice at its own step's rates (`ladderSlices` —
   "100,000 แรก × 27% + 200,000 ถัดมา × 32%"). ลูกค้าพี่ต่อ POs are flat
-  (`torFlat`) and so are ลูกค้าติดต่อมาเอง POs (`directFlat`, below) — neither moves the
-  ladder; a PO not chosen yet, a loss, or a
+  (`torFlat`) and do not move the ladder; a PO not chosen yet, a loss, or a
   profit not known yet takes nothing. Each share is its percentage rounded
   half up (`mulDivRound`) and the company keeps the rest, so the three add up
   to the profit exactly (`splitAmount`).
 - `DEFAULT_COMMISSION_RULES` is the owner's table (27/23 up to 100,000, 32/18
-  up to 300,000, 34/16 up to 500,000, 37/13 beyond; ลูกค้าพี่ต่อ 15/35; ลูกค้าติดต่อมาเอง 25/25).
+  up to 300,000, 34/16 up to 500,000, 37/13 beyond; ลูกค้าพี่ต่อ 15/35).
   `rateSetForMonth` picks a month's set — **a set starts on the 1st of a
   month** (the owner's rule), so a month is one set; `rateRulesProblems` says
   in Thai what stops a table being saved. `accountingCommission.test.ts` runs
   the owner's own example table (profit 50,000 … 600,000) row by row.
 - **Whose commission a PO is (schema v58)** — `acc_documents.commissionOf`
-  ('ford' | 'tor' | 'direct', NULL until chosen), a "ค่าคอมของ" row on the PO's page with a
+  ('ford' | 'tor', NULL until chosen), a "ค่าคอมของ" row on the PO's page with a
   window to choose (SearchableDropdown); `PUT
   /api/accounting/sales-orders/[id]/commission` → `setSalesOrderCommission`
   ([`commissionOwner.ts`](./app/lib/accounting/commissionOwner.ts)): the PO
@@ -4461,7 +4460,7 @@ once the customer has paid the whole PO.
   ([`commissionEmails.ts`](./app/lib/accounting/commissionEmails.ts) —
   `COMMISSION_EMAIL` = `PASSWORD_OTP_EMAIL`, the owner's choice): never the
   contact email, which an admin session can change. A PO **switched** from one
-  kind to another (any two of the three) is emailed (PO, customer, PO date, from → to, who, when —
+  person to the other is emailed (PO, customer, PO date, from → to, who, when —
   no money); the first choice is not. The email goes after the change is
   saved; a failed one never undoes it (`emailSent: false`, the page says so).
   The look is the shared designed email (§9).
@@ -4641,7 +4640,7 @@ once the customer has paid the whole PO.
   [`commissionExport.ts`](./app/lib/accounting/commissionExport.ts) builds three
   sheets for `downloadExcel`: สรุปรายเดือน (every PO, what was paid and the
   difference, a รวม row, the totals per person above), ขั้นบันได (slice by
-  slice at each step's rates; ลูกค้าพี่ต่อ and ลูกค้าติดต่อมาเอง flat), รายละเอียดต้นทุน (line by line).
+  slice at each step's rates; ลูกค้าพี่ต่อ flat), รายละเอียดต้นทุน (line by line).
   **PDF** — sub-tab "สรุปการจ่าย"
   ([`PayoutsView.tsx`](./app/accounting/commission/PayoutsView.tsx)): a range of
   PAID dates (this month first; เดือนนี้ / เดือนที่แล้ว), what was paid in it,
@@ -4676,32 +4675,6 @@ once the customer has paid the whole PO.
   range under the customer), รวม, อัตราที่ใช้คิด, the notes, three signatures,
   and "หน้า x/y · ส่งออกโดย … · when" on every page. File
   `commission-payout_<from>_<to>.pdf`.
-- **A third kind — ลูกค้าติดต่อมาเอง (the customer contacted us on their own; the owner, 2026-12-18; step M.1 is the
-  server side, the screens are step M.2; NO schema change, no `SCHEMA_VERSION` bump).** Value `direct`
-  (`CommissionKind` = 'ford' | 'tor' | 'direct'; `acc_documents.commissionOf` and `acc_commission_payouts.kind` are
-  VARCHAR(10) and take it as they are), label `COMMISSION_KIND_LABELS.direct` "ลูกค้าติดต่อมาเอง". **Flat, default ฟอร์ด 25% /
-  พี่ต่อ 25%, the company 50%**: a third row of the rate table, `RateRules.directFlat` (`DEFAULT_COMMISSION_RULES.directFlat` =
-  { fordBp: 2500, torBp: 2500 }), **editable like the other rows** — behind the same emailed 6-digit code, versioned by start
-  month like every set; judged like `torFlat` by `rateRulesProblems` (each 0–100, at most 2 decimals, the two together not
-  over 100%, named "ดีลลูกค้าติดต่อมาเอง"); the emails' tables (`rateChangeTable`, `rateSetTable`) carry the row,
-  before → after when it changed, and `sameRules` compares it, so changing only that row is a change. **Outside the ladder,
-  exactly like ลูกค้าพี่ต่อ** (the owner's answer): `monthCommission` gives it `directFlat`'s shares, `ladderFromSatang` /
-  `ladderToSatang` null, no slices, and it does NOT move `running` — the ลูกค้าฟอร์ด POs of the month get exactly the figures
-  they would without it (a property test on random months checks that). **Old sets and pending changes have no `directFlat`**:
-  `withRuleDefaults` ([`commission.ts`](./app/lib/accounting/commission.ts)) fills it with 25 / 25 when it is MISSING (a row
-  that is there is left alone and judged), and runs BEFORE the check wherever a table is read or taken in — `loadRates` (and
-  `rateSetsUsed` in `commissionReport.ts`, for the PDF's "อัตราที่ใช้คิด"), and `cleanRateChange` (a code asked for before this
-  deploy, or a change sent by an editor that has no third row yet). Without it `rateRulesProblems` — which now needs the row —
-  would drop every saved set as unreadable and every month would fall back to the default table. A row that is present
-  but not a row (null, a string) is not a change at all (`cleanRateChange` → null, the route's 400). Choosing it follows the rules
-  of the other two (any kind to any other until the PO's commission is marked paid, 409; a switch emails the owner, the first
-  choice does not); the flip email's note ("…และของ PO ลูกค้าฟอร์ดใบอื่นในเดือนเดียวกัน อาจเปลี่ยนตาม…") is true only when
-  ลูกค้าฟอร์ด is on one side, so a switch between ลูกค้าพี่ต่อ and ลูกค้าติดต่อมาเอง says only that this PO's commission may
-  change. A payout of such a PO stores `kind = 'direct'`, no ladder range; `payoutSummary` gives each person a
-  `fromDirectSatang` beside `fromFordSatang` / `fromTorSatang` (it used to be `else` → ลูกค้าฟอร์ด), `rateSetLines` a `direct`
-  line; the Excel's "ขั้นบันได" lists such a PO as "อัตราคงที่ ไม่อยู่ในขั้นบันได" with `directFlat`'s percentages. Tests:
-  the `direct` groups of `accountingCommission*.test.ts` (lib, api). **Not yet (M.2):** the rate editor's third row, the
-  chooser's third option on the PO page and the month screen, the third source on the payout screen and the paper.
 
 ### 8i. ใบสั่งซื้อ — the purchase order (`/purchase-order` and `/purchase-order/saved`, steps D.1–D.2 and P.1–P.5, 2026-12-17)
 Admin-only builder ([`page.tsx`](./app/purchase-order/page.tsx)), the same shape as /quotation (§8): the form on

@@ -9,32 +9,24 @@ import { effectiveMonthLabel, formatPercent, ladderRowViews } from "./commission
 import { BP_WHOLE } from "./commission";
 import type { DeliveryCosts, PayoutRateSet, PayoutReport, PayoutReportRow, PoCosts } from "./commissionTypes";
 
-/** What a person got, and from which kind of deal: ลูกค้าฟอร์ด, ลูกค้าพี่ต่อ or ลูกค้าติดต่อมาเอง (the three add up to the total). */
-export interface PersonPayout {
-  totalSatang: number;
-  fromFordSatang: number;
-  fromTorSatang: number;
-  fromDirectSatang: number;
-}
-
 export interface PayoutSummary {
   count: number;
   profitSatang: number;
   companySatang: number;
-  ford: PersonPayout;
-  tor: PersonPayout;
+  ford: { totalSatang: number; fromFordSatang: number; fromTorSatang: number };
+  tor: { totalSatang: number; fromFordSatang: number; fromTorSatang: number };
   /** ฟอร์ด + พี่ต่อ. */
   bothSatang: number;
 }
 
-/** What each person got — from ลูกค้าฟอร์ด, ลูกค้าพี่ต่อ and ลูกค้าติดต่อมาเอง deals — the company's share, the profit. */
+/** What each person got — from ลูกค้าฟอร์ด deals and from ลูกค้าพี่ต่อ deals — the company's share, the profit. */
 export function payoutSummary(rows: readonly PayoutReportRow[]): PayoutSummary {
   const s: PayoutSummary = {
     count: rows.length,
     profitSatang: 0,
     companySatang: 0,
-    ford: { totalSatang: 0, fromFordSatang: 0, fromTorSatang: 0, fromDirectSatang: 0 },
-    tor: { totalSatang: 0, fromFordSatang: 0, fromTorSatang: 0, fromDirectSatang: 0 },
+    ford: { totalSatang: 0, fromFordSatang: 0, fromTorSatang: 0 },
+    tor: { totalSatang: 0, fromFordSatang: 0, fromTorSatang: 0 },
     bothSatang: 0,
   };
   for (const r of rows) {
@@ -45,9 +37,6 @@ export function payoutSummary(rows: readonly PayoutReportRow[]): PayoutSummary {
     if (r.kind === "tor") {
       s.ford.fromTorSatang += r.fordSatang;
       s.tor.fromTorSatang += r.torSatang;
-    } else if (r.kind === "direct") {
-      s.ford.fromDirectSatang += r.fordSatang;
-      s.tor.fromDirectSatang += r.torSatang;
     } else {
       s.ford.fromFordSatang += r.fordSatang;
       s.tor.fromFordSatang += r.torSatang;
@@ -147,13 +136,12 @@ export function paginatePaper(units: readonly { height: number; keepWithNext: bo
 }
 
 /** A rate set as the owner's table writes it — for the "อัตราที่ใช้คิด" box. */
-export function rateSetLines(set: PayoutRateSet): { title: string; ladder: string[]; tor: string; direct: string } {
+export function rateSetLines(set: PayoutRateSet): { title: string; ladder: string[]; tor: string } {
   const shares = (fordBp: number, torBp: number) => `ฟอร์ด ${formatPercent(fordBp)} · พี่ต่อ ${formatPercent(torBp)} · บริษัท ${formatPercent(BP_WHOLE - fordBp - torBp)}`;
   return {
     title: effectiveMonthLabel(set.effectiveMonth),
     ladder: ladderRowViews(set.rules.ladder).map((r) => `${r.label}: ${shares(r.fordBp, r.torBp)}`),
     tor: shares(set.rules.torFlat.fordBp, set.rules.torFlat.torBp),
-    direct: shares(set.rules.directFlat.fordBp, set.rules.directFlat.torBp),
   };
 }
 

@@ -6,12 +6,10 @@ import { writeAudit } from "./audit";
 import { getAccDocument, type AccDocument } from "./documents";
 import { COMMISSION_KIND_LABELS, COMMISSION_KIND_REQUIRED, commissionKindOf, type CommissionKind } from "./commission";
 
-// Whose commission a customer PO is (ARCHITECTURE.md §8h): "ลูกค้าฟอร์ด",
-// "ลูกค้าพี่ต่อ" or — the owner, 2026-12-18 — "ลูกค้าติดต่อมาเอง" (the customer
-// contacted us on their own), chosen by hand on the PO (the owner, 2026-11-25) —
-// not the PO's salesperson, not the company's เซลล์ผู้ดูแล. NULL until chosen; a PO
-// not chosen yet is left off the ladder and cannot be paid. Any kind can be
-// switched to any other (until its commission is marked paid).
+// Whose commission a customer PO is (ARCHITECTURE.md §8h): "ลูกค้าฟอร์ด" or
+// "ลูกค้าพี่ต่อ", chosen by hand on the PO (the owner, 2026-11-25) — not the
+// PO's salesperson, not the company's เซลล์ผู้ดูแล. NULL until chosen; a PO
+// not chosen yet is left off the ladder and cannot be paid.
 
 interface Actor {
   userId: string;

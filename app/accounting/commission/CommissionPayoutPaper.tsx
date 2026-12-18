@@ -6,7 +6,7 @@ import { formatDisplayDate, formatDisplayDateTime } from "../../lib/dateFormat";
 import { branchLabel, formatTaxId } from "../../lib/thaiTaxId";
 import { spaceAddressLabels } from "../../lib/thaiAddressSpacing";
 import { formatSatang } from "../../lib/accounting/money";
-import { COMMISSION_KIND_LABELS, type CommissionKind } from "../../lib/accounting/commission";
+import { COMMISSION_KIND_LABELS } from "../../lib/accounting/commission";
 import { formatWholeBaht } from "../../lib/accounting/commissionRateChange";
 import {
   paginatePaper,
@@ -159,7 +159,7 @@ function NextHeader({ report }: { report: PayoutReport }) {
   );
 }
 
-function KindTag({ kind }: { kind: CommissionKind | null }) {
+function KindTag({ kind }: { kind: "ford" | "tor" | null }) {
   return (
     <span className="inline-block text-[9px] font-semibold whitespace-nowrap" style={{ border: `1px solid #94a3b8`, borderRadius: "1mm", padding: "0.2mm 1.2mm" }}>
       {kind ? COMMISSION_KIND_LABELS[kind] : "—"}

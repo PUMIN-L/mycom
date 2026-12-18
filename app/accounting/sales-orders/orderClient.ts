@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import { errorMessageOf } from "../../lib/apiErrorMessage";
-import type { CommissionKind } from "../../lib/accounting/commission";
 import type { OrderStatus } from "../../lib/accounting/orderRules";
 import type { PlanItemStatus, PlanStage } from "../../lib/accounting/depositRules";
 import type { DocLineInput } from "../../lib/accounting/invoiceRules";
@@ -43,7 +42,7 @@ export interface OrderDetailView {
     updatedAt: string;
     isTaxInvoice: boolean;
     /** Whose commission it is (§8h) — absent from an older answer, null until chosen. */
-    commissionOf?: CommissionKind | null;
+    commissionOf?: "ford" | "tor" | null;
     lines: (DocLineInput & { id: string; amountSatang: number; deliveredQty: number })[];
   };
   orderStatus: OrderStatus;

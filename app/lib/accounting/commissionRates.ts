@@ -7,7 +7,7 @@ import { getSetting, setSetting } from "../settingsStore";
 import { claimOtpIssue, clearOtpAttempts, OTP_TOO_MANY_ATTEMPTS, resetOtpAttempts, takeOtpAttempt } from "../otpAttempts";
 import { isMailConfigured } from "../mailer";
 import { writeAudit } from "./audit";
-import { DEFAULT_COMMISSION_RULES, FIRST_EFFECTIVE_MONTH, rateRulesProblems, withRuleDefaults, type RateRules, type RateSet } from "./commission";
+import { DEFAULT_COMMISSION_RULES, FIRST_EFFECTIVE_MONTH, rateRulesProblems, type RateRules, type RateSet } from "./commission";
 import { cleanRateChange, effectiveMonthLabel, rateChangeProblems, type RateChange } from "./commissionRateChange";
 import { notifyRatesChanged, sendRatesCodeEmail } from "./commissionEmails";
 
@@ -69,16 +69,13 @@ export async function loadRates(): Promise<RatesState> {
       byMonth.delete(month);
       continue;
     }
-    // A set saved before ลูกค้าติดต่อมาเอง existed has no row for it: it reads the owner's 25 / 25 — filled in BEFORE it is checked,
-    // or every set saved so far would be left out as unreadable and the months would fall back to the owner's table.
     let rules: RateRules | null = null;
     try {
-      const read = withRuleDefaults(JSON.parse(String(r.rulesJson)));
-      rules = rateRulesProblems(read).length === 0 ? (read as RateRules) : null;
+      rules = JSON.parse(String(r.rulesJson)) as RateRules;
     } catch {
       rules = null;
     }
-    if (!rules) {
+    if (!rules || rateRulesProblems(rules).length > 0) {
       console.error(`[commission] rate set ${String(r.id)} cannot be read — left out`);
       continue;
     }

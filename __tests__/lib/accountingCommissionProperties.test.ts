@@ -70,16 +70,14 @@ function randomRules(r: () => number): RateRules {
     return { upToSatang: up, fordBp, torBp };
   });
   const fordBp = int(r, 0, BP_WHOLE);
-  const torFlat = { fordBp, torBp: int(r, 0, BP_WHOLE - fordBp) };
-  const directBp = int(r, 0, BP_WHOLE);
-  return { ladder, torFlat, directFlat: { fordBp: directBp, torBp: int(r, 0, BP_WHOLE - directBp) } };
+  return { ladder, torFlat: { fordBp, torBp: int(r, 0, BP_WHOLE - fordBp) } };
 }
 function randomMonth(r: () => number, count: number): CommissionPoInput[] {
   return Array.from({ length: count }, (_, i) => ({
     id: `p${i}`,
     issueDate: `2026-11-${String(int(r, 1, 30)).padStart(2, "0")}`,
     createdAt: `2026-11-01T0${int(r, 0, 9)}:00:00.000Z`,
-    kind: pick(r, ["ford", "ford", "tor", "direct", null] as const),
+    kind: pick(r, ["ford", "ford", "tor", null] as const),
     profitSatang: pick(r, [null, -int(r, 1, 50_000_000), 0, int(r, 1, 100_000_000), int(r, 1, 100_000_000), int(r, 1, 3_000)]),
   }));
 }
@@ -88,7 +86,6 @@ describe("the calculator against a separate reference — random months, random 
   it("every PO: its place on the month's running profit, its shares, the three adding up — whatever the input order", () => {
     const r = rng(20261125);
     let fordPos = 0;
-    let directPos = 0;
     for (let month = 0; month < 600; month++) {
       const rules = randomRules(r);
       const pos = randomMonth(r, int(r, 0, 25));
@@ -115,37 +112,16 @@ describe("the calculator against a separate reference — random months, random 
           expect(at).toBe(running + counted);
           running += counted;
           fordPos += 1;
-        } else if (p.kind === "tor" || p.kind === "direct") {
-          // Flat, outside the ladder: ลูกค้าพี่ต่อ at its row of the table, ลูกค้าติดต่อมาเอง at its own.
-          const flat = p.kind === "tor" ? rules.torFlat : rules.directFlat;
+        } else if (p.kind === "tor") {
           expect([o.ladderFromSatang, o.ladderToSatang, o.slices]).toEqual([null, null, []]);
-          const ford = share(counted, flat.fordBp);
-          expect([o.fordSatang, o.torSatang]).toEqual([ford, Math.min(share(counted, flat.torBp), counted - ford)]);
-          if (p.kind === "direct") directPos += 1;
+          const ford = share(counted, rules.torFlat.fordBp);
+          expect([o.fordSatang, o.torSatang]).toEqual([ford, Math.min(share(counted, rules.torFlat.torBp), counted - ford)]);
         } else {
           expect([o.fordSatang, o.torSatang, o.companySatang, o.ladderFromSatang]).toEqual([0, 0, 0, null]);
         }
       });
     }
     expect(fordPos).toBeGreaterThan(2_000);
-    expect(directPos).toBeGreaterThan(1_000);
-  });
-
-  it("ลูกค้าติดต่อมาเอง POs never move the ladder: take them out and every other PO of the month is exactly as it was", () => {
-    const r = rng(20261218);
-    let months = 0;
-    for (let month = 0; month < 400; month++) {
-      const rules = randomRules(r);
-      const pos = randomMonth(r, int(r, 1, 25));
-      const withDirect = monthCommission(pos, rules).filter((o) => o.kind !== "direct");
-      const without = monthCommission(
-        pos.filter((p) => p.kind !== "direct"),
-        rules
-      );
-      expect(withDirect).toEqual(without);
-      if (pos.some((p) => p.kind === "direct")) months += 1;
-    }
-    expect(months).toBeGreaterThan(300);
   });
 
   it("the month's ลูกค้าฟอร์ด shares come to the owner's table on the whole month's profit — within a satang a slice", () => {

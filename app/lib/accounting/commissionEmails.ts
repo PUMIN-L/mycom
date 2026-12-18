@@ -22,7 +22,7 @@ export interface BuiltEmail {
   text: string;
 }
 
-/** A PO's commission switched from one kind of customer to another (ลูกค้าฟอร์ด, ลูกค้าพี่ต่อ, ลูกค้าติดต่อมาเอง). */
+/** A PO's commission switched from one person to the other. */
 export interface OwnerChange {
   customerPoNo: string;
   buyerName: string;
@@ -32,17 +32,6 @@ export interface OwnerChange {
   username: string;
   /** When — an ISO instant, shown in Thai time. */
   at: string;
-}
-
-/**
- * The note under the change. Only ลูกค้าฟอร์ด POs are on the month's ladder, so a switch that has ลูกค้าฟอร์ด on either side can
- * change the other ลูกค้าฟอร์ด POs of the month too; one between the flat kinds (ลูกค้าพี่ต่อ, ลูกค้าติดต่อมาเอง) changes this PO's
- * commission only — the email says no more than is true.
- */
-function changeNote(c: Pick<OwnerChange, "from" | "to">): string {
-  return c.from === "ford" || c.to === "ford"
-    ? "ค่าคอมของ PO ใบนี้ และของ PO ลูกค้าฟอร์ดใบอื่นในเดือนเดียวกัน อาจเปลี่ยนตาม ดูได้ที่หน้า ค่าคอมมิชชั่น ในระบบบัญชี"
-    : "ค่าคอมของ PO ใบนี้อาจเปลี่ยนตาม ดูได้ที่หน้า ค่าคอมมิชชั่น ในระบบบัญชี";
 }
 
 /** What the owner is told when a PO changes hands — no money in it (the screen has the figures). */
@@ -63,7 +52,7 @@ export function commissionOwnerChangedEmail(c: OwnerChange): BuiltEmail {
           ["เวลา", `${formatDisplayDateTime(c.at)} (เวลาไทย)`],
         ],
       },
-      { kind: "note", text: changeNote(c) },
+      { kind: "note", text: "ค่าคอมของ PO ใบนี้ และของ PO ลูกค้าฟอร์ดใบอื่นในเดือนเดียวกัน อาจเปลี่ยนตาม ดูได้ที่หน้า ค่าคอมมิชชั่น ในระบบบัญชี" },
     ],
     warning: IF_NOT_YOU,
   });

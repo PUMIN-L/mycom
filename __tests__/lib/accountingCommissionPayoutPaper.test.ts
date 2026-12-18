@@ -71,36 +71,10 @@ describe("payoutSummary", () => {
       count: 3,
       profitSatang: baht(580_000),
       companySatang: baht(290_000),
-      ford: { totalSatang: baht(175_100), fromFordSatang: baht(160_100), fromTorSatang: baht(15_000), fromDirectSatang: 0 },
-      tor: { totalSatang: baht(114_900), fromFordSatang: baht(79_900), fromTorSatang: baht(35_000), fromDirectSatang: 0 },
+      ford: { totalSatang: baht(175_100), fromFordSatang: baht(160_100), fromTorSatang: baht(15_000) },
+      tor: { totalSatang: baht(114_900), fromFordSatang: baht(79_900), fromTorSatang: baht(35_000) },
       bothSatang: baht(290_000),
     });
-  });
-
-  // The third kind (the owner, 2026-12-18): a ลูกค้าติดต่อมาเอง deal is its own source of a person's pay. It must not fall into
-  // the ลูกค้าฟอร์ด figure (which is where "anything but ลูกค้าพี่ต่อ" used to go).
-  it("a ลูกค้าติดต่อมาเอง deal's shares go to their own figure — not to ลูกค้าฟอร์ด's, not to ลูกค้าพี่ต่อ's", () => {
-    const s = payoutSummary([
-      row({ id: "A", kind: "ford", profitSatang: baht(80_000), fordSatang: baht(21_600), torSatang: baht(18_400), companySatang: baht(40_000) }),
-      row({ id: "T", kind: "tor", profitSatang: baht(100_000), fordSatang: baht(15_000), torSatang: baht(35_000), companySatang: baht(50_000) }),
-      row({ id: "D", kind: "direct", profitSatang: baht(100_000), fordSatang: baht(25_000), torSatang: baht(25_000), companySatang: baht(50_000) }),
-      row({ id: "E", kind: "direct", profitSatang: baht(40_000), fordSatang: baht(10_000), torSatang: baht(10_000), companySatang: baht(20_000) }),
-    ]);
-    expect(s).toEqual({
-      count: 4,
-      profitSatang: baht(320_000),
-      companySatang: baht(160_000),
-      ford: { totalSatang: baht(71_600), fromFordSatang: baht(21_600), fromTorSatang: baht(15_000), fromDirectSatang: baht(35_000) },
-      tor: { totalSatang: baht(88_400), fromFordSatang: baht(18_400), fromTorSatang: baht(35_000), fromDirectSatang: baht(35_000) },
-      bothSatang: baht(160_000),
-    });
-    // Each person's three sources add up to what they got.
-    for (const p of [s.ford, s.tor]) expect(p.fromFordSatang + p.fromTorSatang + p.fromDirectSatang).toBe(p.totalSatang);
-  });
-
-  it("a mark whose kind is not known (an old row) still counts under ลูกค้าฟอร์ด, as it did", () => {
-    const s = payoutSummary([row({ id: "X", kind: null, profitSatang: baht(1_000), fordSatang: baht(270), torSatang: baht(230), companySatang: baht(500) })]);
-    expect([s.ford.fromFordSatang, s.tor.fromFordSatang, s.ford.fromDirectSatang, s.tor.fromDirectSatang]).toEqual([baht(270), baht(230), 0, 0]);
   });
 
   it("nothing paid in the range: all 0", () => {
@@ -108,8 +82,8 @@ describe("payoutSummary", () => {
       count: 0,
       profitSatang: 0,
       companySatang: 0,
-      ford: { totalSatang: 0, fromFordSatang: 0, fromTorSatang: 0, fromDirectSatang: 0 },
-      tor: { totalSatang: 0, fromFordSatang: 0, fromTorSatang: 0, fromDirectSatang: 0 },
+      ford: { totalSatang: 0, fromFordSatang: 0, fromTorSatang: 0 },
+      tor: { totalSatang: 0, fromFordSatang: 0, fromTorSatang: 0 },
       bothSatang: 0,
     });
   });
@@ -234,16 +208,8 @@ describe("the small things on the paper", () => {
         "เกิน 500,000: ฟอร์ด 37% · พี่ต่อ 13% · บริษัท 50%",
       ],
       tor: "ฟอร์ด 15% · พี่ต่อ 35% · บริษัท 50%",
-      direct: "ฟอร์ด 25% · พี่ต่อ 25% · บริษัท 50%",
     });
     expect(rateSetLines({ id: "r2", effectiveMonth: "2027-01", rules: DEFAULT_COMMISSION_RULES }).title).toBe("ตั้งแต่เดือนมกราคม 2570");
-  });
-
-  it("the rates box's ลูกค้าติดต่อมาเอง line is the set's own row — not ลูกค้าพี่ต่อ's", () => {
-    const rules = { ...DEFAULT_COMMISSION_RULES, directFlat: { fordBp: 2000, torBp: 3000 } };
-    const lines = rateSetLines({ id: "r3", effectiveMonth: "2027-02", rules });
-    expect(lines.direct).toBe("ฟอร์ด 20% · พี่ต่อ 30% · บริษัท 50%");
-    expect(lines.tor).toBe("ฟอร์ด 15% · พี่ต่อ 35% · บริษัท 50%");
   });
 
   it("the payment range, and the file name carrying it", () => {

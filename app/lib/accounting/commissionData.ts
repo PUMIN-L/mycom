@@ -57,10 +57,6 @@ export type {
 // 2026-12-18) was typed: then it takes exactly that (creditLossRules.ts — its counted cost is total + loss, and its stored
 // cost and cost rows are not counted). A credit never waits for a cost. The month's loop and poCostsOf below both count it so.
 //
-// Whose a PO is — ลูกค้าฟอร์ด, ลูกค้าพี่ต่อ or ลูกค้าติดต่อมาเอง — is read as chosen: only ลูกค้าฟอร์ด climbs the ladder, the other two
-// are flat at their own rows of the month's rate set and take no room on it (commission.ts). Everything else here — the profit, the
-// status, the paid-out marks, the totals — is the same for all three.
-//
 // Every joined column carries its table: companies has a salespersonId too.
 // The shapes are in commissionTypes.ts (the browser draws them too).
 

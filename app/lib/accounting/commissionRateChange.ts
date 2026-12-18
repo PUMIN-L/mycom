@@ -13,7 +13,6 @@ import {
   FIRST_EFFECTIVE_MONTH,
   rateRulesProblems,
   rateSetForMonth,
-  withRuleDefaults,
   type FlatRates,
   type LadderStep,
   type RateRules,
@@ -77,29 +76,23 @@ const pick = (o: Record<string, unknown>): Partial<LadderStep> => ({
   torBp: o.torBp as number,
 });
 
-/**
- * The change the browser sent, reduced to its fields — null when it is not one. Its figures are judged by rateChangeProblems.
- * A table with no ลูกค้าติดต่อมาเอง row (sent by an editor from before it existed, or stored with a code asked for before then)
- * gets the owner's 25 / 25 for it (withRuleDefaults); a row that is there but is not a row makes it no change at all.
- */
+/** The change the browser sent, reduced to its fields — null when it is not one. Its figures are judged by rateChangeProblems. */
 export function cleanRateChange(body: unknown): RateChange | null {
   if (!body || typeof body !== "object") return null;
   const b = body as Record<string, unknown>;
   if (typeof b.effectiveMonth !== "string") return null;
   if (b.kind === "remove") return { kind: "remove", effectiveMonth: b.effectiveMonth };
   if (b.kind !== "save" || !b.rules || typeof b.rules !== "object") return null;
-  const rules = withRuleDefaults(b.rules) as Record<string, unknown>;
-  if (!Array.isArray(rules.ladder) || !rules.torFlat || typeof rules.torFlat !== "object" || !rules.directFlat || typeof rules.directFlat !== "object") return null;
+  const rules = b.rules as Record<string, unknown>;
+  if (!Array.isArray(rules.ladder) || !rules.torFlat || typeof rules.torFlat !== "object") return null;
   if (rules.ladder.some((s) => !s || typeof s !== "object")) return null;
   const flat = rules.torFlat as Record<string, unknown>;
-  const direct = rules.directFlat as Record<string, unknown>;
   return {
     kind: "save",
     effectiveMonth: b.effectiveMonth,
     rules: {
       ladder: rules.ladder.map((s) => pick(s as Record<string, unknown>) as LadderStep),
       torFlat: { fordBp: flat.fordBp as number, torBp: flat.torBp as number },
-      directFlat: { fordBp: direct.fordBp as number, torBp: direct.torBp as number },
     },
   };
 }
@@ -107,11 +100,7 @@ export function cleanRateChange(body: unknown): RateChange | null {
 /** The same figures? */
 export function sameRules(a: RateRules, b: RateRules): boolean {
   const norm = (r: RateRules) =>
-    JSON.stringify({
-      ladder: r.ladder.map((s) => [s.upToSatang, s.fordBp, s.torBp]),
-      torFlat: [r.torFlat.fordBp, r.torFlat.torBp],
-      directFlat: [r.directFlat.fordBp, r.directFlat.torBp],
-    });
+    JSON.stringify({ ladder: r.ladder.map((s) => [s.upToSatang, s.fordBp, s.torBp]), torFlat: [r.torFlat.fordBp, r.torFlat.torBp] });
   return norm(a) === norm(b);
 }
 
@@ -151,7 +140,6 @@ export interface RateTable {
 
 const HEAD = ["ช่วงกำไรสะสมของเดือน (บาท)", "ฟอร์ด", "พี่ต่อ", "บริษัท"];
 const FLAT_LABEL = "ดีลลูกค้าพี่ต่อ";
-const DIRECT_LABEL = "ดีลลูกค้าติดต่อมาเอง";
 const companyBp = (r: FlatRates) => BP_WHOLE - r.fordBp - r.torBp;
 
 /** A cell for a rate: "before → after", highlighted, when it changed. */
@@ -165,7 +153,6 @@ function plainRows(rules: RateRules): EmailCell[][] {
   return [
     ...ladderRowViews(rules.ladder).map((r) => [r.label, formatPercent(r.fordBp), formatPercent(r.torBp), formatPercent(r.companyBp)]),
     [FLAT_LABEL, formatPercent(rules.torFlat.fordBp), formatPercent(rules.torFlat.torBp), formatPercent(companyBp(rules.torFlat))],
-    [DIRECT_LABEL, formatPercent(rules.directFlat.fordBp), formatPercent(rules.directFlat.torBp), formatPercent(companyBp(rules.directFlat))],
   ];
 }
 
@@ -207,12 +194,6 @@ export function rateChangeTable(change: RateChange, sets: readonly RateSet[]): R
     rateCell(before.torFlat.fordBp, change.rules.torFlat.fordBp),
     rateCell(before.torFlat.torBp, change.rules.torFlat.torBp),
     rateCell(companyBp(before.torFlat), companyBp(change.rules.torFlat)),
-  ]);
-  rows.push([
-    DIRECT_LABEL,
-    rateCell(before.directFlat.fordBp, change.rules.directFlat.fordBp),
-    rateCell(before.directFlat.torBp, change.rules.directFlat.torBp),
-    rateCell(companyBp(before.directFlat), companyBp(change.rules.directFlat)),
   ]);
   return { title: `${label} — ${isNew ? "เพิ่มชุดใหม่" : "แก้ชุดนี้"}`, head: HEAD, rows, alignRight: [1, 2, 3] };
 }

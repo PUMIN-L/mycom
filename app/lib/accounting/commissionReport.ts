@@ -3,7 +3,7 @@ import type { RowDataPacket } from "mysql2";
 import { query } from "../db";
 import { ApiError } from "../apiHelpers";
 import { isValidDateString } from "../dateFormat";
-import { commissionKindOf, DEFAULT_COMMISSION_RULES, FIRST_EFFECTIVE_MONTH, rateRulesProblems, withRuleDefaults, type RateRules } from "./commission";
+import { commissionKindOf, DEFAULT_COMMISSION_RULES, FIRST_EFFECTIVE_MONTH, rateRulesProblems, type RateRules } from "./commission";
 import { commissionCostsFor, commissionMonth } from "./commissionData";
 import { getSellerProfile } from "./settings";
 import type { CommissionMonthRow, PayoutRateSet, PayoutReport, PayoutReportRow } from "./commissionTypes";
@@ -97,15 +97,13 @@ async function rateSetsUsed(rows: readonly PayoutReportRow[]): Promise<PayoutRat
       ids
     );
     for (const s of stored) {
-      // A set from before ลูกค้าติดต่อมาเอง existed has no row for it: it is listed with the 25 / 25 that applied (as loadRates reads it).
       let rules: RateRules | null = null;
       try {
-        const read = withRuleDefaults(JSON.parse(String(s.rulesJson)));
-        rules = rateRulesProblems(read).length === 0 ? (read as RateRules) : null;
+        rules = JSON.parse(String(s.rulesJson)) as RateRules;
       } catch {
         rules = null;
       }
-      if (!rules) {
+      if (!rules || rateRulesProblems(rules).length > 0) {
         console.error(`[commission] rate set ${String(s.id)} cannot be read — left out of the summary`);
         continue;
       }

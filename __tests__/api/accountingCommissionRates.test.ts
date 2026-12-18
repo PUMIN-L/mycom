@@ -69,32 +69,6 @@ describe("POST /api/accounting/commission/rates/otp", () => {
     expect((await res.json()).error).toBe("ขอรหัส OTP ถี่เกินไป กรุณารออีก 42 วินาที แล้วลองใหม่");
   });
 
-  // The editor of today has no ลูกค้าติดต่อมาเอง row (it comes with the next screen): what it sends has no directFlat, which
-  // means "leave that row at the owner's 25 / 25" — it must still be a change that can be asked for.
-  it("a change from an editor with no ลูกค้าติดต่อมาเอง row: asked for with that row at 25 / 25", async () => {
-    const old: Record<string, unknown> = { ...DEFAULT_COMMISSION_RULES };
-    delete old.directFlat;
-    const res = await POST(req("/api/accounting/commission/rates/otp", "POST", { change: { kind: "save", effectiveMonth: "2029-04", rules: old } }));
-    expect(res.status).toBe(200);
-    expect(requestRatesCode).toHaveBeenCalledWith({ kind: "save", effectiveMonth: "2029-04", rules: DEFAULT_COMMISSION_RULES }, ACTOR);
-  });
-
-  it("a change with a ลูกค้าติดต่อมาเอง row of its own: passed on with that row", async () => {
-    const rules = { ...DEFAULT_COMMISSION_RULES, directFlat: { fordBp: 3000, torBp: 2000, extra: 1 } };
-    await POST(req("/api/accounting/commission/rates/otp", "POST", { change: { kind: "save", effectiveMonth: "2029-04", rules } }));
-    expect(requestRatesCode).toHaveBeenCalledWith(
-      { kind: "save", effectiveMonth: "2029-04", rules: { ...DEFAULT_COMMISSION_RULES, directFlat: { fordBp: 3000, torBp: 2000 } } },
-      ACTOR
-    );
-  });
-
-  it("a ลูกค้าติดต่อมาเอง row that is not a row: 400 in Thai, no code", async () => {
-    const res = await POST(req("/api/accounting/commission/rates/otp", "POST", { change: { kind: "save", effectiveMonth: "2029-04", rules: { ...DEFAULT_COMMISSION_RULES, directFlat: "x" } } }));
-    expect(res.status).toBe(400);
-    expect((await res.json()).error).toBe("ข้อมูลตารางอัตราไม่ถูกต้อง");
-    expect(requestRatesCode).not.toHaveBeenCalled();
-  });
-
   it("a change that is not a table: 400 in Thai, no code", async () => {
     const res = await POST(req("/api/accounting/commission/rates/otp", "POST", { change: { kind: "edit" } }));
     expect(res.status).toBe(400);

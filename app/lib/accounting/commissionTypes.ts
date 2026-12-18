@@ -2,7 +2,7 @@
 // code: the server works them out (commissionData.ts, commissionReport.ts)
 // and the browser draws them (the month screen, the Excel, the PDF).
 
-import type { CommissionKind, CommissionPoResult, RateRules } from "./commission";
+import type { CommissionPoResult, RateRules } from "./commission";
 import type { OrderStatus } from "./orderRules";
 import type { SellerProfile } from "./types";
 
@@ -166,7 +166,7 @@ export interface PayoutReportRow {
   buyerName: string;
   /** The PO's date. */
   issueDate: string;
-  kind: CommissionKind | null;
+  kind: "ford" | "tor" | null;
   profitSatang: number;
   ladderFromSatang: number | null;
   ladderToSatang: number | null;

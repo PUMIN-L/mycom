@@ -70,52 +70,6 @@ describe("commissionOwnerChangedEmail", () => {
   });
 });
 
-// The note under the change. The ladder note is true only when ลูกค้าฟอร์ด is one side of the switch: a ลูกค้าฟอร์ด PO is on
-// the month's ladder, so moving one on or off it can change the other ลูกค้าฟอร์ด POs of the month. A switch between ลูกค้าพี่ต่อ
-// and ลูกค้าติดต่อมาเอง (neither is on the ladder) changes this PO's commission only — and the email says only that.
-describe("commissionOwnerChangedEmail — ลูกค้าติดต่อมาเอง and the note under the change", () => {
-  const LADDER_NOTE = "ค่าคอมของ PO ใบนี้ และของ PO ลูกค้าฟอร์ดใบอื่นในเดือนเดียวกัน อาจเปลี่ยนตาม ดูได้ที่หน้า ค่าคอมมิชชั่น ในระบบบัญชี";
-  const SHORT_NOTE = "ค่าคอมของ PO ใบนี้อาจเปลี่ยนตาม ดูได้ที่หน้า ค่าคอมมิชชั่น ในระบบบัญชี";
-  const kinds = ["ford", "tor", "direct"] as const;
-  const pairs = kinds.flatMap((from) => kinds.filter((to) => to !== from).map((to) => [from, to] as const));
-
-  it("names the new kind in the subject, and the change in both the html and the text", () => {
-    const email = commissionOwnerChangedEmail({ ...CHANGE, from: "ford", to: "direct" });
-    expect(email.subject).toBe("แจ้งเตือน: PO PO-6611 เปลี่ยนเป็นค่าคอมของ ลูกค้าติดต่อมาเอง");
-    expect(email.html).toMatch(/ลูกค้าฟอร์ด[\s\S]*→[\s\S]*ลูกค้าติดต่อมาเอง/);
-    expect(email.text).toContain("ค่าคอมของ: ลูกค้าฟอร์ด → ลูกค้าติดต่อมาเอง");
-    const back = commissionOwnerChangedEmail({ ...CHANGE, from: "direct", to: "tor" });
-    expect(back.subject).toBe("แจ้งเตือน: PO PO-6611 เปลี่ยนเป็นค่าคอมของ ลูกค้าพี่ต่อ");
-    expect(back.text).toContain("ค่าคอมของ: ลูกค้าติดต่อมาเอง → ลูกค้าพี่ต่อ");
-  });
-
-  it("the ladder note when ลูกค้าฟอร์ด is on either side of the switch — in the html and in the text", () => {
-    for (const [from, to] of pairs.filter(([f, t]) => f === "ford" || t === "ford")) {
-      const email = commissionOwnerChangedEmail({ ...CHANGE, from, to });
-      expect(email.html, `${from} → ${to}`).toContain(LADDER_NOTE);
-      expect(email.text, `${from} → ${to}`).toContain(LADDER_NOTE);
-    }
-  });
-
-  it("a shorter, true note when neither side is ลูกค้าฟอร์ด: only this PO's commission changes", () => {
-    for (const [from, to] of [["tor", "direct"], ["direct", "tor"]] as const) {
-      const email = commissionOwnerChangedEmail({ ...CHANGE, from, to });
-      expect(email.html, `${from} → ${to}`).toContain(SHORT_NOTE);
-      expect(email.text, `${from} → ${to}`).toContain(SHORT_NOTE);
-      expect(email.html).not.toContain("ลูกค้าฟอร์ดใบอื่น");
-      expect(email.text).not.toContain("ลูกค้าฟอร์ดใบอื่น");
-    }
-  });
-
-  it("still no money in it, and still the warning", () => {
-    for (const [from, to] of pairs) {
-      const email = commissionOwnerChangedEmail({ ...CHANGE, from, to });
-      expect(email.html).not.toMatch(/บาท|฿/);
-      expect(email.html).toContain("ถ้าไม่ใช่คุณเป็นคนเปลี่ยน");
-    }
-  });
-});
-
 describe("the rate table's two emails", () => {
   const before: RateSet[] = [{ id: "r0", effectiveMonth: FIRST_EFFECTIVE_MONTH, rules: JSON.parse(JSON.stringify(DEFAULT_COMMISSION_RULES)) }];
   const rules: RateRules = JSON.parse(JSON.stringify(DEFAULT_COMMISSION_RULES));
@@ -138,24 +92,6 @@ describe("the rate table's two emails", () => {
     expect(email.html).toMatch(/อย่าบอกรหัสนี้กับใคร/);
     expect(email.text).toContain("รหัสยืนยัน: 482913");
     expect(email.text).toContain("100,001 – 300,000 | 32% → 33% | 18% → 17% | 50%");
-  });
-
-  it("the ลูกค้าติดต่อมาเอง row is in the code email, before → after when it changed — and in every table listed after the save", () => {
-    const direct: RateRules = JSON.parse(JSON.stringify(DEFAULT_COMMISSION_RULES));
-    direct.directFlat = { fordBp: 3000, torBp: 2000 };
-    const directChange = { kind: "save" as const, effectiveMonth: FIRST_EFFECTIVE_MONTH, rules: direct };
-    const code = commissionRatesCodeEmail({ otp: "482913", change: directChange, before, username: "admin", at: "2026-11-25T08:30:00.000Z", minutes: 15 });
-    expect(code.html).toContain("ดีลลูกค้าติดต่อมาเอง");
-    expect(code.html).toMatch(/background-color: #fef3c7[^>]*>25% → 30%/);
-    expect(code.html).toMatch(/background-color: #fef3c7[^>]*>25% → 20%/);
-    expect(code.text).toContain("ดีลลูกค้าติดต่อมาเอง | 25% → 30% | 25% → 20% | 50%");
-    // Nothing else of the table moved: no other rate is marked.
-    expect(code.text).toContain("ดีลลูกค้าพี่ต่อ | 15% | 35% | 50%");
-
-    const saved = commissionRatesChangedEmail({ change: directChange, before, after: [{ id: "r1", effectiveMonth: FIRST_EFFECTIVE_MONTH, rules: direct }], username: "admin", at: "2026-11-25T08:30:00.000Z" });
-    expect(saved.html).toContain("25% → 30%");
-    // The tables in force: the plain row, as it now stands.
-    expect(saved.text).toContain("ดีลลูกค้าติดต่อมาเอง | 30% | 20% | 50%");
   });
 
   it("after the change: who, when, what changed — and every table now in force", () => {

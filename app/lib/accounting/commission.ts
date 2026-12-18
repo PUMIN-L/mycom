@@ -2,17 +2,13 @@
 // paid-out marks) and the browser (the rate editor) work it out the same way.
 // Money in whole satang, rates in basis points (2700 = 27.00%).
 //
-// The owner's rules (2026-11-25, and the third kind 2026-12-18):
+// The owner's rules (2026-11-25):
 //  • the company always takes 50% of a deal's profit; the other 50% goes to
 //    ฟอร์ด and พี่ต่อ by the kind of deal chosen on the PO — a ลูกค้าฟอร์ด deal
-//    by a step ladder, a ลูกค้าพี่ต่อ deal flat (15 / 35), a ลูกค้าติดต่อมาเอง deal
-//    (the customer contacted us on their own) flat as well (25 / 25) — each flat
-//    kind has its own row in the rate table;
+//    by a step ladder, a ลูกค้าพี่ต่อ deal flat;
 //  • the ladder is the MONTH's running profit — the PO's month — adding up the
 //    ลูกค้าฟอร์ด POs in PO-date order, unpaid ones too: a customer paying
-//    decides WHEN a commission may be paid, never how much; a flat deal (ลูกค้าพี่ต่อ
-//    or ลูกค้าติดต่อมาเอง) is outside the ladder: it takes no room on it and does
-//    not change what a ลูกค้าฟอร์ด PO gets;
+//    decides WHEN a commission may be paid, never how much;
 //  • each PO takes the slice of the running profit it spans, every slice at its
 //    own step's rates ("100,000 แรก × 27% + 200,000 ถัดมา × 32%");
 //  • a PO nobody chose for, a loss, or a profit not known yet takes nothing;
@@ -20,7 +16,7 @@
 
 import { mulDivRound } from "./money";
 
-export type CommissionKind = "ford" | "tor" | "direct";
+export type CommissionKind = "ford" | "tor";
 
 /** 100.00% in basis points. */
 export const BP_WHOLE = 10_000;
@@ -32,14 +28,13 @@ export const FIRST_EFFECTIVE_MONTH = "0000-00";
 export const COMMISSION_KIND_LABELS: Record<CommissionKind, string> = {
   ford: "ลูกค้าฟอร์ด",
   tor: "ลูกค้าพี่ต่อ",
-  direct: "ลูกค้าติดต่อมาเอง",
 };
 
-export const COMMISSION_KIND_REQUIRED = "กรุณาเลือกว่าเป็นค่าคอมของลูกค้าฟอร์ด ลูกค้าพี่ต่อ หรือลูกค้าติดต่อมาเอง";
+export const COMMISSION_KIND_REQUIRED = "กรุณาเลือกว่าเป็นค่าคอมของลูกค้าฟอร์ดหรือลูกค้าพี่ต่อ";
 
 /** A stored or sent choice, or null for anything else. */
 export function commissionKindOf(value: unknown): CommissionKind | null {
-  return value === "ford" || value === "tor" || value === "direct" ? value : null;
+  return value === "ford" || value === "tor" ? value : null;
 }
 
 export interface LadderStep {
@@ -59,8 +54,6 @@ export interface RateRules {
   ladder: LadderStep[];
   /** ลูกค้าพี่ต่อ deals. */
   torFlat: FlatRates;
-  /** ลูกค้าติดต่อมาเอง deals — the customer contacted us on their own (the owner, 2026-12-18). */
-  directFlat: FlatRates;
 }
 
 export interface RateSet {
@@ -80,21 +73,7 @@ export const DEFAULT_COMMISSION_RULES: RateRules = {
     { upToSatang: null, fordBp: 3700, torBp: 1300 },
   ],
   torFlat: { fordBp: 1500, torBp: 3500 },
-  directFlat: { fordBp: 2500, torBp: 2500 },
 };
-
-/**
- * A table as it was stored or asked for before ลูกค้าติดต่อมาเอง existed has no `directFlat`: it is still the owner's table, that row
- * reading the default 25 / 25. Anything that reads a stored table — or a change stored with a code — runs it through this BEFORE
- * checking it, or every set saved so far would be left out as unreadable. A row that IS there is left alone (good or bad: it is
- * judged as it is); anything that is not a table is given back as it came, to be refused as one. Never changes what it is given.
- */
-export function withRuleDefaults(rules: unknown): unknown {
-  if (!rules || typeof rules !== "object" || Array.isArray(rules)) return rules;
-  const r = rules as Record<string, unknown>;
-  if (r.directFlat !== undefined) return rules;
-  return { ...r, directFlat: { ...DEFAULT_COMMISSION_RULES.directFlat } };
-}
 
 export interface CommissionSplit {
   fordSatang: number;
@@ -164,7 +143,7 @@ export interface CommissionPoResult extends CommissionSplit {
   kind: CommissionKind | null;
   /** What it counts for: its profit when it has a kind and the profit is above 0, else 0. */
   countedSatang: number;
-  /** A ลูกค้าฟอร์ด PO's place on the month's running profit; null for the others (the flat kinds are outside the ladder). */
+  /** A ลูกค้าฟอร์ด PO's place on the month's running profit; null for the others. */
   ladderFromSatang: number | null;
   ladderToSatang: number | null;
   /** The ladder slices it took (ลูกค้าฟอร์ด POs only). */
@@ -202,9 +181,7 @@ export function monthCommission(pos: readonly CommissionPoInput[], rules: RateRu
       );
       return { id: p.id, kind: p.kind, countedSatang: counted, ladderFromSatang: from, ladderToSatang: running, slices, ...total };
     }
-    // The flat kinds: each at its own row of the table, no place on the ladder — `running` is not touched.
-    if (p.kind === "tor" || p.kind === "direct") {
-      const flat = p.kind === "tor" ? rules.torFlat : rules.directFlat;
+    if (p.kind === "tor") {
       return {
         id: p.id,
         kind: p.kind,
@@ -212,7 +189,7 @@ export function monthCommission(pos: readonly CommissionPoInput[], rules: RateRu
         ladderFromSatang: null,
         ladderToSatang: null,
         slices: [],
-        ...splitAmount(counted, flat.fordBp, flat.torBp),
+        ...splitAmount(counted, rules.torFlat.fordBp, rules.torFlat.torBp),
       };
     }
     return { id: p.id, kind: null, countedSatang: 0, ladderFromSatang: null, ladderToSatang: null, slices: [], ...NOTHING };
@@ -249,15 +226,12 @@ function ratesProblems(where: string, rates: Partial<FlatRates> | null | undefin
  * be saved. At least one step and at most MAX_LADDER_STEPS; every step but the
  * last ends on a whole baht, higher than the one before; the last has no
  * ceiling; each percentage 0–100 with at most 2 decimals; ฟอร์ด + พี่ต่อ not
- * over 100%. The two flat rows (ลูกค้าพี่ต่อ, ลูกค้าติดต่อมาเอง) are both needed: a
- * table from before the second existed goes through withRuleDefaults first.
+ * over 100%.
  */
 export function rateRulesProblems(rules: unknown): string[] {
   if (!rules || typeof rules !== "object") return ["ตารางอัตราไม่ถูกต้อง"];
   const r = rules as Partial<RateRules>;
-  if (!Array.isArray(r.ladder) || !r.torFlat || typeof r.torFlat !== "object" || !r.directFlat || typeof r.directFlat !== "object") {
-    return ["ตารางอัตราไม่ถูกต้อง"];
-  }
+  if (!Array.isArray(r.ladder) || !r.torFlat || typeof r.torFlat !== "object") return ["ตารางอัตราไม่ถูกต้อง"];
   const ladder = r.ladder as unknown[];
   const problems: string[] = [];
   if (ladder.length === 0) problems.push("ต้องมีอย่างน้อย 1 ขั้น");
@@ -282,6 +256,5 @@ export function rateRulesProblems(rules: unknown): string[] {
     problems.push(...ratesProblems(where, step));
   });
   problems.push(...ratesProblems("ดีลลูกค้าพี่ต่อ", r.torFlat));
-  problems.push(...ratesProblems("ดีลลูกค้าติดต่อมาเอง", r.directFlat));
   return problems;
 }
