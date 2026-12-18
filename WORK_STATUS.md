@@ -69,6 +69,41 @@ Accounting papers:
 
 - **50 ทวิ** (the withholding-tax certificate): on hold by the owner. If it is restarted, its schema change is v71.
 
+## Planned, waiting on the owner's go (do NOT start until told)
+
+The owner asked for these two plans on 2026-12-18 and said "เก็บแผนไว้ก่อน เดี๋ยวบอกให้ทำ". Nothing has been built.
+
+1. **Remove maintenance mode** (โหมดปรับปรุง).
+   - **Before the deploy:** the owner must fix the placeholder phone 0888888888 and the house number in `/settings`, because the footer shows them to everyone the moment the mode is gone.
+   - **Suggested trial:** switch the mode off in `/settings` first. That can be undone at once; removing the code cannot.
+   - [`MAINTENANCE-MODE-REMOVAL.md`](./MAINTENANCE-MODE-REMOVAL.md) is **out of date**. Besides its list:
+     - delete `__tests__/api/settings-maintenance-otp.test.ts` and `__tests__/lib/maintenanceConfig.test.ts`;
+     - drop the two overlay cases in `__tests__/lib/siteThaiFont.test.ts`;
+     - remove `maintenanceOn={false}` from `ClientNavigation`, `MobileLayout` and ten `Showcase*.test.tsx` files;
+     - remove the `isMaintenanceMode`-only `settingsStore` mocks in six page tests and `pageMetadata.test.ts`;
+     - update `ARCHITECTURE.md` in 3 places: the font section, the OTP list ("Five …/otp routes" becomes four), and the overlay `/index` paragraph, which goes.
+   - **Move, do not delete,** the OTP burst-attack test in `__tests__/api/lockout-burst.test.ts`. It uses the maintenance route today; point it at another OTP route.
+   - **Keep:**
+     - `otpAttempts.ts`;
+     - "maintenance" where it means ซ่อมบำรุง (`translations.ts`, `ProductsJsonLd.tsx`);
+     - `/catalog` in the sitemap;
+     - `useAuth` in `Footer`.
+   - **No schema bump.**
+2. **SEO after the removal.** The technical base is already done (ARCHITECTURE §14), so most of the work is facts and content.
+   - **A, the owner:**
+     - Search Console: submit the sitemap, request indexing of `/`, `/contact` and `/catalog`, and take a baseline;
+     - a Google Business Profile as a service-area business, with the same name and phone as the site, plus customer reviews.
+   - **B, code and content:**
+     - B1: `sameAs` URLs;
+     - B2: real facts and an FAQ on the 3 service pages;
+     - B3: a read-only audit of every page (thin text, duplicate titles, alt text, broken links), then fill the thin showcase pages;
+     - B4: measure speed with PageSpeed first, then fix;
+     - B5: internal links between services, categories and showcase;
+     - B6: knowledge articles.
+   - **C, off-site:** brand and distributor links, Facebook, YouTube.
+   - **Ask the owner first** for the Facebook / YouTube / Business Profile URLs, the service facts (standards, years, customers that may be named, brands), who writes articles, and who holds Search Console.
+   - **Never invent facts, reviews or prices; never change existing URLs.**
+
 ## Offered to the owner, not requested (do not build unless asked)
 
 - Print the credit note's "กำไรลดลง X" line in the commission Excel and PDF. Today the totals are right, but that line is not shown.
