@@ -4932,14 +4932,19 @@ fields go into structured `{name,address}` objects to prevent header injection.
 
 - LINE contact is the company's **LINE Official Account** (owner, 2026-12-16):
   one add-friend link (`LINE_URL`) and the owner's QR image (`LINE_QR_IMAGE`),
-  both in [`contact.ts`](./app/lib/contact.ts). The old personal LINE ID is gone
+  both in [`contact.ts`](./app/lib/contact.ts). The Official Account's own ID,
+  `LINE_OA_ID` = `@598bhfvv` (owner, 2026-12-19; the same account `LINE_URL`
+  opens), is shown as "LINE ID: …" in the QR pop-up (`LineQrModal`, between the
+  QR and the button) and in the LINE card of `/contact` (in the text column, so a
+  phone, which hides the QR, shows it too); never on the maintenance screen
+  (`MaintenanceOverlay.test.tsx` checks). The old PERSONAL LINE ID is gone
   from the site, and `__tests__/lib/lineOfficialOnly.test.ts` keeps it (and the
   `line://` link, and the online QR generator) out of `app/` and `next.config.ts`.
 - **The `/contact` page** (redesigned 2026-12-17,
   [`Contact.tsx`](./app/components/Contact.tsx)). Top to bottom: a header band
   (title, two "trust chips" — on-site service nationwide, business hours — and
-  product photos); the contact channels (the **LINE Official card** with the QR
-  and an add-friend link to `LINE_URL`, the phone card with `tel:` links, left
+  product photos); the contact channels (the **LINE Official card** with the QR,
+  the `LINE_OA_ID` and an add-friend link to `LINE_URL`, the phone card with `tel:` links, left
   out when the phone is blank, and the email card); the navy **company card**
   (legal name, formatted tax id, address when there is one, business hours, and
   the nationwide-service note); and the form (every field has a visible label tied

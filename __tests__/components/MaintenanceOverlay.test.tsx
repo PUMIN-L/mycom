@@ -21,7 +21,7 @@ import { renderToString } from "react-dom/server";
 import { hydrateRoot, type Root } from "react-dom/client";
 import MaintenanceOverlay from "@/app/components/MaintenanceOverlay";
 import { SITE_LEGAL_NAME, SITE_NAME } from "@/app/lib/site";
-import { LINE_URL, LINE_QR_IMAGE, CONTACT_EMAIL } from "@/app/lib/contact";
+import { LINE_URL, LINE_OA_ID, LINE_QR_IMAGE, CONTACT_EMAIL } from "@/app/lib/contact";
 
 let mockPathname = "/";
 vi.mock("next/navigation", () => ({
@@ -205,7 +205,9 @@ describe("MaintenanceOverlay — content served during a long maintenance window
     const { container } = render(<MaintenanceOverlay initialEnabled={initialEnabled} />);
     const html = container.innerHTML;
 
-    for (const value of [LINE_URL, LINE_QR_IMAGE, CONTACT_EMAIL]) {
+    for (const value of [LINE_URL, LINE_OA_ID, LINE_QR_IMAGE, CONTACT_EMAIL]) {
+      // A guard on an undefined value would pass for the wrong reason.
+      expect(value, "the contact value under test must exist").toBeTruthy();
       expect(html, `${value} must not appear on the maintenance screen`).not.toContain(value);
     }
     expect(html).not.toMatch(/tel:|mailto:|line:\/\//);

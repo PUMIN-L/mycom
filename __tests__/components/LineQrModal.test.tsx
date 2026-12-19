@@ -1,7 +1,7 @@
 import { render, screen, fireEvent } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import LineQrModal from '@/app/components/LineQrModal';
-import { LINE_URL } from '@/app/lib/contact';
+import { LINE_URL, LINE_OA_ID } from '@/app/lib/contact';
 
 describe('LineQrModal', () => {
   beforeEach(() => {
@@ -45,12 +45,31 @@ describe('LineQrModal', () => {
     expect(screen.getAllByRole('link')).toHaveLength(1);
   });
 
-  it('shows no LINE ID and no copy button — the personal ID is gone', () => {
+  it("shows the Official Account's own LINE ID, between the QR and the add-friend link", () => {
     render(<LineQrModal isOpen={true} onClose={vi.fn()} />);
 
-    expect(screen.queryByRole('button', { name: /คัดลอก/ })).not.toBeInTheDocument();
-    expect(screen.queryByText(/@puminkmutnb/)).not.toBeInTheDocument();
-    expect(screen.queryByText('LINE ID')).not.toBeInTheDocument();
+    const label = screen.getByText('LINE ID:');
+    const id = screen.getByText(LINE_OA_ID);
+    expect(LINE_OA_ID).toBe('@598bhfvv');
+    // The ID is its own element, so one click (select-all) selects it whole.
+    expect(label).toContainElement(id);
+    expect(id.tagName).toBe('SPAN');
+    expect(id.getAttribute('class')).toContain('select-all');
+
+    // In document order: the QR, then the ID line, then the green link.
+    const qr = screen.getByRole('img', { name: 'LINE Official QR Code' });
+    const link = screen.getByRole('link', { name: 'เพิ่มเพื่อน LINE Official' });
+    expect(qr.compareDocumentPosition(label) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(label.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('has no copy button and still no personal LINE ID', () => {
+    const { container } = render(<LineQrModal isOpen={true} onClose={vi.fn()} />);
+
+    expect(screen.queryByRole('button', { name: /คัดลอก|copy/i })).not.toBeInTheDocument();
+    // The close button is the only button.
+    expect(screen.getAllByRole('button')).toHaveLength(1);
+    expect(container.innerHTML).not.toMatch(/puminkmutnb/);
   });
 
   it('calls onClose when close button is clicked', () => {

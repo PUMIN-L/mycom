@@ -3,8 +3,10 @@
 // LINE / email shown everywhere stay in sync.
 //
 // LINE is the company's LINE Official Account (owner, 2026-12-16): one add-friend
-// link and the owner's own QR image of it. There is no personal LINE ID any
-// more — __tests__/lib/lineOfficialOnly.test.ts keeps it out of the source.
+// link and the owner's own QR image of it. There is no PERSONAL LINE ID any
+// more — __tests__/lib/lineOfficialOnly.test.ts keeps it out of the source. The
+// Official Account's own ID (LINE_OA_ID) is shown beside the QR, for a visitor
+// who cannot scan it.
 //
 // Pure constants only — safe to import from server and client components.
 
@@ -13,6 +15,13 @@
  * phone it opens the LINE app.
  */
 export const LINE_URL = "https://lin.ee/ucMv0v9";
+
+/**
+ * The LINE Official Account's own ID — what a visitor types in the LINE app's
+ * friend search when the QR cannot be scanned. It is the same account LINE_URL
+ * opens (not a personal LINE ID).
+ */
+export const LINE_OA_ID = "@598bhfvv";
 
 /** The owner's QR image of LINE_URL, a file in public/ (served as it is). */
 export const LINE_QR_IMAGE = "/images/line-oa-qr.png";

@@ -1,7 +1,7 @@
 "use client";
 import React, { useEffect } from "react";
 import Image from "next/image";
-import { LINE_URL, LINE_QR_IMAGE } from "../lib/contact";
+import { LINE_URL, LINE_OA_ID, LINE_QR_IMAGE } from "../lib/contact";
 
 interface LineQrModalProps {
   isOpen: boolean;
@@ -59,7 +59,7 @@ export default function LineQrModal({ isOpen, onClose }: LineQrModalProps) {
         </p>
 
         {/* QR Code Container */}
-        <div className="relative mx-auto w-[200px] h-[200px] bg-white p-3 rounded-2xl border-2 border-dashed border-[#06C755]/30 shadow-inner flex items-center justify-center mb-5 group">
+        <div className="relative mx-auto w-[200px] h-[200px] bg-white p-3 rounded-2xl border-2 border-dashed border-[#06C755]/30 shadow-inner flex items-center justify-center mb-4 group">
           {/* The owner's QR file, served as it is (unoptimized): a QR must stay sharp. */}
           <Image
             src={LINE_QR_IMAGE}
@@ -71,6 +71,12 @@ export default function LineQrModal({ isOpen, onClose }: LineQrModalProps) {
             priority
           />
         </div>
+
+        {/* The Official Account's own ID, for a visitor who cannot scan the QR. select-all: one click selects it whole. */}
+        <p className="text-base text-gray-500 mb-4">
+          LINE ID:{" "}
+          <span className="select-all font-bold text-gray-900">{LINE_OA_ID}</span>
+        </p>
 
         {/* One plain link: the Official Account's add-friend page, in a new tab */}
         <a

@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { useT } from "../i18n/LanguageContext";
 import { translations } from "../i18n/translations";
 import Image from "next/image";
-import { LINE_URL, LINE_QR_IMAGE, COMPANY_LEGAL_NAME, COMPANY_TAX_ID } from "../lib/contact";
+import { LINE_URL, LINE_OA_ID, LINE_QR_IMAGE, COMPANY_LEGAL_NAME, COMPANY_TAX_ID } from "../lib/contact";
 import { CONTACT_HONEYPOT_FIELD } from "../lib/contactSpamGuard";
 import { formatTaxId } from "../lib/thaiTaxId";
 // Type only: contactShowcase reads the product store, which must stay out of the browser bundle.
@@ -182,10 +182,18 @@ export default function Contact({ email, phone, address, photos = [] }: ContactP
               </div>
 
               <div className="mt-5 flex flex-1 items-center gap-5">
-                <p className="flex-1 text-[var(--text-secondary)] leading-relaxed">
-                  {t(translations.contact.lineText)}
-                </p>
-                {/* A QR cannot be scanned from the phone showing it, so a phone gets the button only. */}
+                <div className="flex-1 min-w-0">
+                  <p className="text-[var(--text-secondary)] leading-relaxed">
+                    {t(translations.contact.lineText)}
+                  </p>
+                  {/* The Official Account's own ID — in this column, not in the QR box below, because
+                      a phone hides the QR and is where the ID helps most. Reads the same in every language. */}
+                  <p className="mt-3 text-base text-[var(--text-muted)]">
+                    LINE ID:{" "}
+                    <span className="select-all whitespace-nowrap font-bold text-[var(--brand-navy)]">{LINE_OA_ID}</span>
+                  </p>
+                </div>
+                {/* A QR cannot be scanned from the phone showing it, so a phone gets the ID and the button. */}
                 <div className="hidden sm:block shrink-0 text-center">
                   <div className="rounded-2xl border border-gray-200 bg-white p-2 shadow-sm">
                     {/* The owner's QR file, served as it is (unoptimized): a QR must stay sharp. */}

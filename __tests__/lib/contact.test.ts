@@ -5,6 +5,7 @@ import path from 'path';
 import * as contact from '@/app/lib/contact';
 import {
   LINE_URL,
+  LINE_OA_ID,
   LINE_QR_IMAGE,
   LINE_QR_SIZE,
   CONTACT_EMAIL,
@@ -19,6 +20,10 @@ describe('contact', () => {
   describe('constants', () => {
     it('LINE_URL is the add-friend link of the LINE Official Account', () => {
       expect(LINE_URL).toBe('https://lin.ee/ucMv0v9');
+    });
+
+    it("LINE_OA_ID is the LINE Official Account's own ID, the one a visitor types in LINE's friend search", () => {
+      expect(LINE_OA_ID).toBe('@598bhfvv');
     });
 
     it('CONTACT_EMAIL is unchanged', () => {

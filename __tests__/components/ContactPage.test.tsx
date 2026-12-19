@@ -3,7 +3,8 @@
  * photos, the contact channels (the LINE Official Account first), the company
  * card and the form.
  *
- * Owner's rules this pins: LINE is the Official Account only (no LINE ID); the
+ * Owner's rules this pins: LINE is the Official Account only (no PERSONAL LINE ID;
+ * the Official Account's own ID, LINE_OA_ID, is shown in its card); the
  * business hours, legal name and tax id are shown; the photos come from the
  * products; and NO MAP — this is a service-area business, customers never come
  * to the premises. The form's behaviour is unchanged, so its tests live next to
@@ -21,7 +22,7 @@ vi.mock("@/app/i18n/LanguageContext", () => ({
 }));
 
 import Contact from "@/app/components/Contact";
-import { LINE_URL, LINE_QR_IMAGE } from "@/app/lib/contact";
+import { LINE_URL, LINE_OA_ID, LINE_QR_IMAGE } from "@/app/lib/contact";
 import { translations } from "@/app/i18n/translations";
 import { formatTaxId } from "@/app/lib/thaiTaxId";
 import type { ContactProductPhoto } from "@/app/lib/contactShowcase";
@@ -101,6 +102,55 @@ describe("Contact page — LINE Official Account", () => {
     renderContact();
     expect(screen.getByText("แนะนำ")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "LINE Official" })).toBeInTheDocument();
+  });
+
+  describe("the Official Account's own LINE ID", () => {
+    const lineCard = () => screen.getByRole("heading", { name: "LINE Official" }).closest(".rounded-3xl") as HTMLElement;
+
+    it("is shown in the LINE card as 'LINE ID:' and the ID, in its own select-all span", () => {
+      renderContact();
+      expect(LINE_OA_ID).toBe("@598bhfvv");
+      const label = within(lineCard()).getByText("LINE ID:");
+      const id = within(lineCard()).getByText(LINE_OA_ID);
+      expect(label).toContainElement(id);
+      expect(id.tagName).toBe("SPAN");
+      expect(classesOf(id)).toEqual(
+        expect.arrayContaining(["select-all", "font-bold", "whitespace-nowrap", "text-[var(--brand-navy)]"])
+      );
+      expect(classesOf(label)).toEqual(expect.arrayContaining(["text-base", "text-[var(--text-muted)]"]));
+    });
+
+    it("sits in the text column under the card's paragraph, NOT in the QR box that a phone hides", () => {
+      renderContact();
+      const label = within(lineCard()).getByText("LINE ID:");
+      // A phone cannot scan its own screen: it is where the ID helps most, so it must not be in `hidden sm:block`.
+      expect(label.closest(".hidden")).toBeNull();
+      const qrBox = screen.getByRole("img", { name: "LINE Official QR Code" }).closest(".hidden") as HTMLElement;
+      expect(qrBox).not.toContainElement(label);
+
+      const paragraph = screen.getByText(translations.contact.lineText.th);
+      expect(classesOf(paragraph)).toContain("leading-relaxed");
+      const column = paragraph.parentElement as HTMLElement;
+      expect(classesOf(column)).toEqual(expect.arrayContaining(["flex-1", "min-w-0"]));
+      expect(column).toContainElement(label);
+      expect(classesOf(label)).toContain("mt-3");
+      // The ID line comes right after the paragraph, and the QR box is the column's sibling.
+      expect(paragraph.compareDocumentPosition(label) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(column.nextElementSibling).toBe(qrBox);
+    });
+
+    it.each(["en", "zh"] as const)("reads 'LINE ID:' in %s too", (lang) => {
+      state.lang = lang;
+      renderContact();
+      expect(within(lineCard()).getByText("LINE ID:")).toBeInTheDocument();
+      expect(within(lineCard()).getByText(LINE_OA_ID)).toBeInTheDocument();
+    });
+
+    it("adds no copy button and no second link", () => {
+      renderContact();
+      expect(within(lineCard()).queryByRole("button")).toBeNull();
+      expect(within(lineCard()).getAllByRole("link")).toHaveLength(1);
+    });
   });
 
   it("has no personal LINE ID anywhere, and no QR modal to open", () => {
