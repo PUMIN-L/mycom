@@ -2,7 +2,8 @@
  * Ready-made conditions on the quotation builder: a row of chips above the
  * condition cards — the three ready-made texts plus the conditions of quotations
  * this admin saved from this browser — each a click away from being added.
- * A NEW quotation starts with no condition (and no หมายเหตุ block on its paper);
+ * A NEW quotation starts with no condition (and, on its paper, no bullet: the หมายเหตุ block it
+ * shows while being made is only the editor's hint for an empty note — quotationNoteHint.test.tsx);
  * an old saved one with no `conditions` list at all still opens with the three.
  * (The rules for what is remembered and offered: __tests__/lib/conditionPresets.test.ts.)
  */
@@ -130,6 +131,8 @@ const chipNames = () =>
     .filter((n) => n.startsWith("เพิ่มเงื่อนไข "));
 /** The headings of the paper's note block: ["หมายเหตุ"], or none. (There is no "เงื่อนไข" heading any more — the conditions are bullets under หมายเหตุ.) */
 const sheetHeadings = () => (noteBlock() ? [noteBlock()!.querySelector("p")?.textContent?.trim() ?? ""] : []);
+/** The block is the editor's hint for an EMPTY หมายเหตุ (drawn while the quotation is being made, never printed) — not a note with something in it. */
+const noteBlockIsOnlyTheHint = () => noteBlock()?.getAttribute("data-testid") === "quotation-note-hint" && noteBlock()!.classList.contains("print:hidden");
 
 /** A new quotation that starts with no condition, then the three ready-made texts
  *  added the way a salesperson does — one click on each chip. For the tests that
@@ -181,12 +184,13 @@ afterEach(() => {
 });
 
 describe("a new quotation starts with no condition", () => {
-  it("has no condition card, and the paper says nothing about conditions — no bullet, no หมายเหตุ block at all", async () => {
+  it("has no condition card, and the paper says nothing about conditions — no bullet; its หมายเหตุ is only the editor's hint for an empty one", async () => {
     await openNew();
     expect(cards()).toHaveLength(0);
     expect(document.querySelectorAll("#quote-conditions .rounded-xl.bg-gray-50")).toHaveLength(0);
     expect(sheetConditions()).toEqual([]);
-    expect(sheetHeadings()).toEqual([]);
+    expect(sheetHeadings()).toEqual(["หมายเหตุ"]);
+    expect(noteBlockIsOnlyTheHint()).toBe(true);
     expect(paper().textContent).not.toContain("เงื่อนไข");
     // The area itself is still there, with "เพิ่มเงื่อนไข" to write one.
     expect(document.getElementById("quote-conditions")).not.toBeNull();
@@ -211,27 +215,31 @@ describe("a new quotation starts with no condition", () => {
     fireEvent.click(chip(PAYMENT)!);
     expect(cards()).toEqual([[PAYMENT.label, PAYMENT.value]]);
     expect(sheetHeadings()).toEqual(["หมายเหตุ"]);
+    expect(noteBlockIsOnlyTheHint()).toBe(false); // a real หมายเหตุ now, with the bullet
     expect(sheetConditions()).toEqual([`• ${text(PAYMENT)}`]);
     // It is on the quotation now, so it is off the offer; the other two stay, in order.
     expect(chipNames()).toEqual([DELIVERY, WARRANTY].map((d) => `เพิ่มเงื่อนไข ${text(d)}`));
     expect(screen.getByTestId("quote-status").textContent).toBe("ยังไม่ได้บันทึก");
   });
 
-  it("taking its only condition away takes หมายเหตุ off the paper again", async () => {
+  it("taking its only condition away takes its bullet off the paper again: หมายเหตุ is only the editor's hint once more", async () => {
     await openNew();
     fireEvent.click(chip(WARRANTY)!);
     expect(sheetHeadings()).toEqual(["หมายเหตุ"]);
+    expect(noteBlockIsOnlyTheHint()).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: `ลบเงื่อนไข ${WARRANTY.label}` }));
     expect(cards()).toHaveLength(0);
-    expect(sheetHeadings()).toEqual([]);
+    expect(sheetConditions()).toEqual([]);
+    expect(noteBlockIsOnlyTheHint()).toBe(true);
     expect(paper().textContent).not.toContain("เงื่อนไข");
   });
 
-  it("a blank card added by hand prints nothing either (no bare heading)", async () => {
+  it("a blank card added by hand prints nothing either (no bare heading, no bullet — only the editor's hint)", async () => {
     await openNew();
     fireEvent.click(screen.getByRole("button", { name: "เพิ่มเงื่อนไข" }));
     expect(cards()).toEqual([["", ""]]);
-    expect(sheetHeadings()).toEqual([]);
+    expect(sheetConditions()).toEqual([]);
+    expect(noteBlockIsOnlyTheHint()).toBe(true);
   });
 
   it("an untouched new quotation is still a new, unsaved-free one: no draft, status ใบใหม่", async () => {

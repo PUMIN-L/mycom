@@ -20,6 +20,7 @@ import { withKhun } from "../lib/personName";
 import { VAT_RATE, computeQuoteTotals, round2 } from "../lib/quotationTotals";
 import { COMPANY } from "./quoteCompany";
 import { formatPhone } from "./formatPhone";
+import { quoteNoteText } from "./quoteNote";
 import type { QuoteState } from "./quoteTypes";
 import { signatureOf } from "./signatures";
 
@@ -208,14 +209,8 @@ export function quotePaperParts(q: QuoteState): QuotePaperParts {
   };
 
   // ── หมายเหตุ: the conditions that have text, one bullet each; then — after an EMPTY line — the note. Each part only when filled.
-  const bullets = (Array.isArray(q.conditions) ? q.conditions : [])
-    .map((c) => ({ label: text(c?.label), value: text(c?.value) }))
-    .filter((c) => c.label !== "" || c.value !== "")
-    .map((c) => (c.label !== "" && c.value !== "" ? `• ${c.label}: ${c.value}` : `• ${c.label || c.value}`));
-  const noteParts: string[] = [];
-  if (bullets.length > 0) noteParts.push(bullets.join("\n"));
-  if (typeof q.note === "string" && q.note.trim() !== "") noteParts.push(q.note);
-  const note = noteParts.join("\n\n");
+  // `quoteNoteText` is the one place that decides this (the summary bar's warning reads it too), "" when there is nothing to say.
+  const note = quoteNoteText(q);
 
   return {
     details,
@@ -278,7 +273,8 @@ const JUMP_BY_LABEL: ReadonlyMap<string, string> = new Map([
  * targets). The four big regions are fixed; the ruled box is read by each row's LABEL — never by its place, because the
  * salesperson's โทร. and อีเมล rows come and go — so เลขที่, วันที่, เครดิต and ยืนราคา lead to the document's fields, ผู้ขาย and
  * the salesperson's phone and e-mail to the seller's, and any other label to nothing. An item's row is keyed by the number the
- * paper gives it (`i + 1`, as `quotePaperParts` numbers them); an old saved quotation whose items are not a list has none.
+ * paper gives it (`i + 1`, as `quotePaperParts` numbers them); an old saved quotation whose items are not a list has none. The note
+ * block leads to "conditions" when it has something in it and to "note" when it is empty (the hint the editor's paper draws there).
  */
 export function quotePaperJump(q: QuoteState, details: readonly SheetPaperRow[]): SheetPaperJump {
   const rows: Record<number, string> = {};
@@ -291,8 +287,10 @@ export function quotePaperJump(q: QuoteState, details: readonly SheetPaperRow[])
     items: "items",
     rows,
     totals: "totals",
-    // The note block holds the conditions and the note — both are made in the same place of the form.
-    note: "conditions",
+    // A FILLED note block holds the conditions and the note — a click leads to the conditions' area, where a condition is made (the note's
+    // box is right under it). An EMPTY block is the editor's hint (the paper draws it only while the quotation is being made): there
+    // is nothing to look at yet, so a click leads straight to the note's box (the owner, 2026-12-19). The very test the warning uses.
+    note: quoteNoteText(q) === "" ? "note" : "conditions",
     // The customer signs by hand: nothing to edit. The salesperson's and the approver's blocks lead to the seller section,
     // where the picture, the tick and the approver are.
     signatures: [undefined, "seller", "seller"],

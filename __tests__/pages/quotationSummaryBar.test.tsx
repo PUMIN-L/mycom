@@ -90,12 +90,13 @@ function nameTheCustomer() {
   fireEvent.click(screen.getByRole("checkbox", { name: "ไม่มีบริษัท" }));
 }
 
-/** Everything a quotation needs, typed into a new one. */
+/** Everything a quotation needs, typed into a new one — its หมายเหตุ too (an empty one is listed as a problem since 2026-12-19). */
 function fillComplete() {
   nameTheCustomer();
   fireEvent.change(nameInput(), { target: { value: "เครื่องชั่ง" } });
   fireEvent.change(field("ราคา/หน่วย (฿)"), { target: { value: "1000" } });
   fireEvent.change(field("ชื่อเซลล์"), { target: { value: "คุณวิชัย" } });
+  fireEvent.change(field("หมายเหตุเพิ่มเติม"), { target: { value: "ขอบคุณครับ" } });
 }
 
 const scrolled = vi.fn();
@@ -204,9 +205,9 @@ describe("the money in the bar", () => {
 
 // ── 2 · what is missing ─────────────────────────────────────────────────────
 describe("ยังขาด n อย่าง", () => {
-  it("a new quotation lacks its customer's two names, its line's price and name, and the salesperson", async () => {
+  it("a new quotation lacks its customer's two names, its line's price and name, the salesperson — and, last, a หมายเหตุ", async () => {
     await openNew();
-    const btn = problemsButton(5);
+    const btn = problemsButton(6);
     expect(btn).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("list")).toBeNull();
     fireEvent.click(btn);
@@ -218,6 +219,7 @@ describe("ยังขาด n อย่าง", () => {
       "รายการที่ 1: ยังไม่มีชื่อ",
       "รายการที่ 1: ราคาเป็น 0",
       "ยังไม่ได้ใส่ชื่อพนักงานขาย",
+      "ยังไม่ได้ใส่หมายเหตุ (ไม่บังคับ)",
     ]);
     fireEvent.click(btn);
     expect(btn).toHaveAttribute("aria-expanded", "false");
@@ -227,13 +229,16 @@ describe("ยังขาด n อย่าง", () => {
   it("shrinks as things are filled in, and goes when nothing is lacking", async () => {
     await openNew();
     fireEvent.change(field("ชื่อผู้ติดต่อ"), { target: { value: "คุณลูกค้า" } });
-    problemsButton(4);
+    problemsButton(5);
     fireEvent.change(field("บริษัทลูกค้า"), { target: { value: "บริษัท ทดสอบ" } });
-    problemsButton(3);
+    problemsButton(4);
     fireEvent.change(nameInput(), { target: { value: "เครื่องชั่ง" } });
-    problemsButton(2);
+    problemsButton(3);
     fireEvent.change(field("ราคา/หน่วย (฿)"), { target: { value: "1000" } });
     fireEvent.change(field("ชื่อเซลล์"), { target: { value: "คุณวิชัย" } });
+    // Only the soft one is left: the empty หมายเหตุ.
+    problemsButton(1);
+    fireEvent.change(field("หมายเหตุเพิ่มเติม"), { target: { value: "ขอบคุณครับ" } });
     expect(within(bar()).queryByRole("button")).toBeNull();
     expect(bar().textContent).not.toContain("ยังขาด");
   });
@@ -253,7 +258,7 @@ describe("ยังขาด n อย่าง", () => {
 
   it("a problem scrolls to its field and focuses it (the customer)", async () => {
     await openNew();
-    fireEvent.click(problemsButton(5));
+    fireEvent.click(problemsButton(6));
     fireEvent.click(screen.getByRole("button", { name: "ยังไม่ได้ใส่ชื่อลูกค้า (ผู้ติดต่อ)" }));
     expect(document.activeElement).toBe(field("ชื่อผู้ติดต่อ"));
     expect(scrolled).toHaveBeenCalled();
@@ -264,12 +269,23 @@ describe("ยังขาด n อย่าง", () => {
 
   it("…a line's name, and its price", async () => {
     await openNew();
-    fireEvent.click(problemsButton(5));
+    fireEvent.click(problemsButton(6));
     fireEvent.click(screen.getByRole("button", { name: "รายการที่ 1: ราคาเป็น 0" }));
     expect(document.activeElement).toBe(field("ราคา/หน่วย (฿)"));
-    fireEvent.click(problemsButton(5));
+    fireEvent.click(problemsButton(6));
     fireEvent.click(screen.getByRole("button", { name: "รายการที่ 1: ยังไม่มีชื่อ" }));
     expect(document.activeElement).toBe(nameInput());
+  });
+
+  it("…the empty หมายเหตุ: the note's own box, with the cursor in it", async () => {
+    await openNew();
+    fillComplete();
+    fireEvent.change(field("หมายเหตุเพิ่มเติม"), { target: { value: "" } });
+    fireEvent.click(problemsButton(1));
+    fireEvent.click(screen.getByRole("button", { name: "ยังไม่ได้ใส่หมายเหตุ (ไม่บังคับ)" }));
+    expect(document.activeElement).toBe(field("หมายเหตุเพิ่มเติม"));
+    expect(document.activeElement).toBe(document.getElementById("quote-note"));
+    expect(scrolled.mock.contexts.at(-1)).toBe(field("หมายเหตุเพิ่มเติม"));
   });
 
   it("…a quantity of 0", async () => {
@@ -377,6 +393,7 @@ describe("บันทึก + ดาวน์โหลด PDF with something la
       "รายการที่ 1: ยังไม่มีชื่อ",
       "รายการที่ 1: ราคาเป็น 0",
       "ยังไม่ได้ใส่ชื่อพนักงานขาย",
+      "ยังไม่ได้ใส่หมายเหตุ (ไม่บังคับ)",
     ]) {
       expect(message).toContain(t);
     }

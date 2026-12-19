@@ -549,7 +549,8 @@ export default function QuotationPage() {
   const [generating, setGenerating] = useState(false); // building the PDF
 
   // True ONLY while a print or an image PDF is being made (never saved, never part of the quotation): the paper is then drawn as it goes
-  // OUT — without its ส่วนลด column when no line has a discount (`discountColumn` below). See `printPaper` and `generatePdf`.
+  // OUT — without its ส่วนลด column when no line has a discount (`discountColumn` below) and without the empty หมายเหตุ's hint
+  // (`noteHint` below). See `printPaper` and `generatePdf`.
   const [forOutput, setForOutput] = useState(false);
   const [savingQuote, setSavingQuote] = useState(false); // "เซฟ" (save without printing)
   const [showResetConfirm, setShowResetConfirm] = useState(false); // reset form modal
@@ -1657,6 +1658,12 @@ export default function QuotationPage() {
   // with a discount keeps the column everywhere. The bill discount (ส่วนลดท้ายใบ, the หักส่วนลด totals row) has nothing to do with
   // it. `forOutput` is on only while a print or a PDF is being made (printPaper, generatePdf).
   const discountColumn = hasLineDiscounts || (!forOutput && !isViewOnly);
+  // The empty หมายเหตุ's hint (the owner, 2026-12-19): while the quotation is being MADE the paper has the word หมายเหตุ from the start, with a
+  // muted line to click and fill it in; with no condition that has text and a blank note it is drawn only for the editor — exactly the scheme of
+  // `discountColumn`: left off what goes OUT (the print and the image PDF, `forOutput`) and off a saved quotation that is only viewed. Drawing
+  // only: nothing is written into `q.note`, and the block is `print:hidden` for a plain Ctrl+P too. The warning that goes with it is a problem
+  // of `quoteProblems` (the last), never a lock.
+  const noteHint = !forOutput && !isViewOnly;
 
   // Duplicate doc-number guard: is this docNo already used by a DIFFERENT saved
   // quotation? (Same id = editing the same one, allowed.)
@@ -1681,10 +1688,10 @@ export default function QuotationPage() {
   // sheets dealt (it returns at once when that is already so).
   //
   // The paper is switched to its OUTPUT form first (`forOutput`: no ส่วนลด column when no line
-  // has a discount): flushSync commits that render before prepareForPrint measures, so the
-  // sheets are cut WITHOUT the column, and the clones paperToPdf takes are of that. It is
-  // switched back whatever happens (a PDF that fails too), and the paper on screen is the
-  // editor's again.
+  // has a discount, and no hint in an empty หมายเหตุ): flushSync commits that render before
+  // prepareForPrint measures, so the sheets are cut WITHOUT them, and the clones paperToPdf
+  // takes are of that. It is switched back whatever happens (a PDF that fails too), and the
+  // paper on screen is the editor's again.
   async function generatePdf() {
     const paper = document.querySelector<HTMLElement>('#quote-paper [data-testid="quotation-paper"]');
     if (!paper) throw new Error("The quotation paper is not on the page.");
@@ -1775,7 +1782,9 @@ export default function QuotationPage() {
    * focus it (the focus effect does that once this render has shown it). The one
    * helper behind the summary bar's problem list and a click on the sheet.
    * `target` is a `quoteProblems` target — customer, items, seller, document,
-   * `item:<line id>` — or what only the sheet asks for: "totals", "conditions",
+   * note (the note's box: the empty หมายเหตุ's problem, and a click on its hint
+   * on the paper), `item:<line id>` — or what only the sheet asks for: "totals",
+   * "conditions" (a filled หมายเหตุ block),
    * "logo" (the paper's logo → the logo picker in section 1, its first radio).
    * `fieldId` names another box than the usual one. An unknown target does
    * nothing. Below xl the form may be hidden behind the ดูตัวอย่าง tab: it is
@@ -1807,6 +1816,10 @@ export default function QuotationPage() {
     } else if (target === "conditions") {
       // An area, not a box: the focus finds nothing to take and it is scrolled to.
       id = fieldId ?? "quote-conditions";
+      section = "quote-section-terms";
+    } else if (target === "note") {
+      // The note's own box (the empty หมายเหตุ's hint, and its warning in the bar): the cursor goes right in.
+      id = fieldId ?? "quote-note";
       section = "quote-section-terms";
     } else if (target === "document") {
       // The number first, else the date.
@@ -1922,15 +1935,15 @@ export default function QuotationPage() {
    *  pictures in, the parts measured (usually already so, and then it is synchronous). The title carries the file name first
    *  (some browsers read it before `beforeprint` has run).
    *
-   *  The paper is switched to its OUTPUT form first (`forOutput`: no ส่วนลด column when no line has a discount), flushSync so
-   *  that prepareForPrint measures — and the dialog prints — the sheets WITHOUT the column; and the paper's own `beforeprint`
-   *  re-measure, which runs when `window.print()` opens the dialog, comes after that switch and sees the same columns. It is
+   *  The paper is switched to its OUTPUT form first (`forOutput`: no ส่วนลด column when no line has a discount, no hint in an
+   *  empty หมายเหตุ), flushSync so that prepareForPrint measures — and the dialog prints — the sheets WITHOUT them; and the paper's
+   *  own `beforeprint` re-measure, which runs when `window.print()` opens the dialog, comes after that switch and sees the same columns. It is
    *  switched back when the browser says the print is over (`afterprint`, once) — and again right after `window.print()`
    *  returns, for a browser that never fires it (a dialog that blocks has been closed by then; one that returns at once is
    *  printing the copy of the page it took during the call). Switching back twice is harmless: the second finds the paper already
    *  back and changes nothing.
    *  A print made straight from the browser (Ctrl+P, no button) is out of scope: nothing switches the paper then, only its own
-   *  `beforeprint` measures what is on screen. */
+   *  `beforeprint` measures what is on screen (the empty หมายเหตุ's hint is `print:hidden`, so even that print leaves it off). */
   function printPaper() {
     markPrintTitle();
     flushSync(() => setForOutput(true));
@@ -3273,8 +3286,11 @@ export default function QuotationPage() {
               ))}
             </div>
             <div>
-              <label className={LABEL}>หมายเหตุเพิ่มเติม</label>
-              <textarea rows={2} className={`${INPUT} resize-y`} value={q.note} onChange={(e) => set("note", e.target.value)} />
+              <label htmlFor="quote-note" className={LABEL}>หมายเหตุเพิ่มเติม</label>
+              <textarea id="quote-note" rows={2} className={`${INPUT} resize-y ${redBox("note")}`} value={q.note} onChange={(e) => set("note", e.target.value)} />
+              {redLine("note")}
+              {/* Says what the paper does with an empty หมายเหตุ (the hint there is drawing only; the warning in the bar never holds anything back). */}
+              <p className={`mt-1 ${HINT}`}>ไม่ใส่ก็ได้ ถ้าไม่มีทั้งเงื่อนไขและหมายเหตุ หัวข้อนี้จะไม่ขึ้นในใบที่พิมพ์</p>
             </div>
           </section>
 
@@ -3444,7 +3460,7 @@ export default function QuotationPage() {
               edit mode only: the paper carries the data-jump regions (`jumps`) and this
               wrapper reads them. */}
           <div id="quote-paper" className={isViewOnly ? "" : "quote-preview-live"} onClick={isViewOnly ? undefined : onSheetClick}>
-            <QuotationPaper quote={q} jumps={!isViewOnly} discountColumn={discountColumn} ref={paperRef} />
+            <QuotationPaper quote={q} jumps={!isViewOnly} discountColumn={discountColumn} noteHint={noteHint} ref={paperRef} />
           </div>
         </div>
       </div>

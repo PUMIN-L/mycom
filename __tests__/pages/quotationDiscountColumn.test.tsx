@@ -62,7 +62,8 @@ import QuotationPage from "@/app/quotation/page";
 
 // ── Fixtures ────────────────────────────────────────────────────────────────
 const LINE = { id: "i1", name: "เครื่องชั่ง", description: "", imageUrl: "", imageUploaded: false, qty: 1, unit: "เครื่อง", unitPrice: 1000 };
-/** A complete quotation (nothing is asked before a save, a print or a download) whose lines and bill discount `over` sets. */
+/** A complete quotation (nothing is asked before a save, a print or a download) whose lines and bill discount `over` sets. Its note is filled:
+ *  an empty หมายเหตุ is listed as a problem since 2026-12-19, and the print / PDF would ask first. */
 const record = (id: string, docNo: string, over: Record<string, unknown>) => ({
   id,
   docNo,
@@ -72,7 +73,7 @@ const record = (id: string, docNo: string, over: Record<string, unknown>) => ({
     companyPhone: "", companyEmail: "", companyTaxId: "",
     customerContact: "คุณลูกค้า", customerCompany: "บริษัท ทดสอบ", customerAddress: "", customerPhone: "", customerEmail: "",
     items: [LINE],
-    discount: 0, discountType: "amount", vatEnabled: true, conditions: [], note: "",
+    discount: 0, discountType: "amount", vatEnabled: true, conditions: [], note: "ขอบคุณครับ",
     ...over,
   },
 });

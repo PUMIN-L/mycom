@@ -105,6 +105,8 @@ function fillComplete() {
   fireEvent.change(nameInput(), { target: { value: "เครื่องชั่ง" } });
   fireEvent.change(field("ราคา/หน่วย (฿)"), { target: { value: "1000" } });
   fireEvent.change(field("ชื่อเซลล์"), { target: { value: "คุณวิชัย" } });
+  // An empty หมายเหตุ is listed as a problem since 2026-12-19, and the PDF would ask before downloading.
+  fireEvent.change(field("หมายเหตุเพิ่มเติม"), { target: { value: "ขอบคุณครับ" } });
 }
 const classes = (el: Element) => Array.from(el.classList);
 
@@ -627,12 +629,24 @@ describe("a click on the paper jumps to the field", () => {
 
   it("หมายเหตุ with a condition in it: scrolls to the conditions area", async () => {
     await openNew();
-    // A new quotation has no condition and no note, so there is no หมายเหตุ on the paper until one is added.
+    // A new quotation has no condition and no note: its หมายเหตุ is only the editor's hint, which leads to the note's box ("note"), not to the
+    // conditions — until a condition is added.
     expect(sheet().querySelector('[data-jump="conditions"]')).toBeNull();
+    expect(sheet().querySelector('[data-jump="note"]')).not.toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /^เพิ่มเงื่อนไข เงื่อนไขชำระเงิน:/ }));
+    expect(sheet().querySelector('[data-jump="note"]')).toBeNull();
     fireEvent.click(within(jumpEl("conditions")).getByText(/^• เงื่อนไขชำระเงิน:/));
     expect(scrolled).toHaveBeenCalled();
     expect(scrolled.mock.contexts.at(-1)).toBe(document.getElementById("quote-conditions"));
+  });
+
+  it("an EMPTY หมายเหตุ (the editor's hint) leads to the note's box and focuses it", async () => {
+    await openNew();
+    const hint = jumpEl("note");
+    expect(hint.textContent).toBe("หมายเหตุกดเพื่อใส่หมายเหตุ (ไม่ใส่ก็ได้ จะไม่ขึ้นในใบที่พิมพ์)");
+    fireEvent.click(within(hint).getByText("หมายเหตุ"));
+    expect(document.activeElement).toBe(document.getElementById("quote-note"));
+    expect(scrolled.mock.contexts.at(-1)).toBe(document.getElementById("quote-note"));
   });
 
   it("หมายเหตุ with the note in it does the same", async () => {

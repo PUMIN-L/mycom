@@ -860,7 +860,7 @@ describe("the summary bar's 'customer' jump when the card is showing", () => {
     expect(card()).toBeInTheDocument();
     expect(card().textContent).toContain("โทร 090-000-0000");
 
-    fireEvent.click(screen.getByRole("button", { name: "ยังขาด 5 อย่าง" }));
+    fireEvent.click(screen.getByRole("button", { name: "ยังขาด 6 อย่าง" }));
     fireEvent.click(screen.getByRole("button", { name: "ยังไม่ได้ใส่ชื่อลูกค้า (ผู้ติดต่อ)" }));
     expect(cardOrNull()).toBeNull();
     expect(document.activeElement).toBe(field("ชื่อผู้ติดต่อ"));
@@ -869,15 +869,15 @@ describe("the summary bar's 'customer' jump when the card is showing", () => {
 
   it("with the fields showing it is the same as ever", async () => {
     await openNew();
-    fireEvent.click(screen.getByRole("button", { name: "ยังขาด 5 อย่าง" }));
+    fireEvent.click(screen.getByRole("button", { name: "ยังขาด 6 อย่าง" }));
     fireEvent.click(screen.getByRole("button", { name: "ยังไม่ได้ใส่ชื่อลูกค้า (ผู้ติดต่อ)" }));
     expect(document.activeElement).toBe(field("ชื่อผู้ติดต่อ"));
   });
 
   it("a picked customer is no longer lacking", async () => {
     await openNew();
-    expect(screen.getByRole("button", { name: "ยังขาด 5 อย่าง" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "ยังขาด 6 อย่าง" })).toBeInTheDocument();
     await pickContact("คุณสมชาย ใจดี");
-    expect(screen.getByRole("button", { name: "ยังขาด 3 อย่าง" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "ยังขาด 4 อย่าง" })).toBeInTheDocument();
   });
 });

@@ -19,6 +19,9 @@ export type QuotationPaperHandle = SheetPaperHandle;
  */
 export const QUOTATION_LOGO_SRC = BUILTIN_LOGO_URL;
 
+/** The muted line under หมายเหตุ on the editor's paper while the note is empty (`noteHint`). Drawing only: it is never saved and never printed. */
+const NOTE_HINT = "กดเพื่อใส่หมายเหตุ (ไม่ใส่ก็ได้ จะไม่ขึ้นในใบที่พิมพ์)";
+
 /** The widest a logo is asked for from Cloudinary: enough for the PDF (scale 3) at the paper's widest logo (280 px). It never enlarges (c_limit). */
 const LOGO_REQUEST_WIDTH_PX = 1000;
 
@@ -49,12 +52,17 @@ function paperLogoSrc(quote: QuoteState): string {
  * parts of the paper carry the `data-jump` the page's click handler reads (`quotePaperJump`); a saved quotation that is only
  * viewed has none, and nor does any paper by default. With `jumps` the logo is one of those parts too (`data-jump="logo"`: a click leads to the
  * logo picker of section 1).
+ *
+ * `noteHint` is the editor's: with no condition that has text and a blank note the paper draws the word หมายเหตุ anyway, with one muted line
+ * (`NOTE_HINT`) under it, to click and fill in (the owner, 2026-12-19). It is never part of what goes OUT: the page leaves it off for the print, the
+ * image PDF and a saved quotation that is only viewed, and the block is `print:hidden` for a plain Ctrl+P.
  */
 export default function QuotationPaper({
   quote,
   printable = true,
   jumps = false,
   discountColumn = true,
+  noteHint = false,
   ref,
 }: {
   quote: QuoteState;
@@ -68,6 +76,12 @@ export default function QuotationPaper({
    * either way: the bill discount row (หักส่วนลด) is a totals row and stays.
    */
   discountColumn?: boolean;
+  /**
+   * true: an EMPTY หมายเหตุ (`quotePaperParts(quote).note` is "") is drawn as the word and a muted line telling the admin to click and fill it in
+   * (the click leads to the note's box — `quotePaperJump`); a filled one is the note as ever. false (the default): an empty one is not drawn at all —
+   * what the print, the image PDF and a viewed quotation need. Nothing of it is ever written into the quotation.
+   */
+  noteHint?: boolean;
   ref?: Ref<QuotationPaperHandle>;
 }) {
   // The parts are worked out again only when the quotation changes; the sheets re-measure on their CONTENT, not on identity.
@@ -91,6 +105,7 @@ export default function QuotationPaper({
       buyer={parts.buyer}
       figures={parts.figures}
       note={parts.note}
+      noteHint={noteHint ? NOTE_HINT : undefined}
       signatures={parts.signatures}
       voided={false}
       printable={printable}

@@ -127,12 +127,14 @@ function nameTheCustomer() {
   fireEvent.change(field("ชื่อผู้ติดต่อ"), { target: { value: "คุณลูกค้า" } });
   fireEvent.click(screen.getByRole("checkbox", { name: "ไม่มีบริษัท" }));
 }
-/** Everything a quotation needs, typed into a new one. */
+/** Everything a quotation needs, typed into a new one — its หมายเหตุ too: an empty one is listed as a problem (the owner, 2026-12-19), so the
+ *  print would ask "ยังขาดข้อมูลบางอย่าง" first, and these tests are about the print itself. */
 function fillComplete() {
   nameTheCustomer();
   fireEvent.change(nameInput(), { target: { value: "เครื่องชั่ง" } });
   fireEvent.change(field("ราคา/หน่วย (฿)"), { target: { value: "1000" } });
   fireEvent.change(field("ชื่อเซลล์"), { target: { value: "คุณวิชัย" } });
+  fireEvent.change(field("หมายเหตุเพิ่มเติม"), { target: { value: "ขอบคุณครับ" } });
 }
 /** Give the page's own timers (toasts, the draft autosave) room to run. */
 const settle = () => new Promise((r) => setTimeout(r, 60));
@@ -740,7 +742,11 @@ describe("the print stylesheet", () => {
 
   it("the paper holds nothing of the page's own (the button's words, the toolbar)", async () => {
     await openNew();
-    expect(sheet().textContent).not.toContain("พิมพ์");
+    // The one thing a new quotation's paper says about printing is the empty หมายเหตุ's own hint (it is the paper's, drawn only while editing and
+    // never printed — quotationNoteHint.test.tsx); with that line taken out the paper has no "พิมพ์" in it, as before.
+    const NOTE_HINT = "กดเพื่อใส่หมายเหตุ (ไม่ใส่ก็ได้ จะไม่ขึ้นในใบที่พิมพ์)";
+    expect(sheet().textContent).toContain(NOTE_HINT);
+    expect(sheet().textContent!.split(NOTE_HINT).join("")).not.toContain("พิมพ์");
     expect(sheet().querySelector("button, input, textarea")).toBeNull();
   });
 });

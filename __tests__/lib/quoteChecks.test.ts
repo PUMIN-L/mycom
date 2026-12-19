@@ -7,6 +7,7 @@
  */
 import { describe, it, expect } from "vitest";
 import { missingPartyNames, quoteProblems, type QuoteCheckInput } from "@/app/quotation/quoteChecks";
+import { quoteNoteText } from "@/app/quotation/quoteNote";
 
 /** A quotation with nothing missing. */
 function complete(): QuoteCheckInput {
@@ -17,6 +18,8 @@ function complete(): QuoteCheckInput {
     sellerName: "คุณวิชัย",
     docNo: "QT031226-22",
     docDate: "2026-12-03",
+    // The หมายเหตุ block is not empty: an empty one is a problem of its own (below), so "nothing missing" needs a note.
+    note: "ขอบคุณครับ",
   };
 }
 
@@ -83,7 +86,8 @@ describe("quoteProblems — the customer's two names (the old single 'customer' 
 
   it("an old saved quotation lacking the fields altogether reads as blank names, without an error", () => {
     const old = { items: [], sellerName: "x", docNo: "QT1", docDate: "2026-01-01" } as unknown as QuoteCheckInput;
-    expect(quoteProblems(old).map((p) => p.key)).toEqual(["contact", "company", "items"]);
+    // …and, having neither conditions nor a note, as an empty หมายเหตุ (last).
+    expect(quoteProblems(old).map((p) => p.key)).toEqual(["contact", "company", "items", "note"]);
     expect(missingPartyNames(old).map((p) => p.key)).toEqual(["contact", "company"]);
   });
 });
@@ -200,8 +204,84 @@ describe("quoteProblems — the salesperson and the document", () => {
   });
 });
 
+describe("quoteProblems — the หมายเหตุ block (the owner, 2026-12-19: warn, never force)", () => {
+  const NOTE_PROBLEM = { key: "note", text: "ยังไม่ได้ใส่หมายเหตุ (ไม่บังคับ)", target: "note" };
+  const filledCondition = { id: "c1", label: "ชำระเงิน", value: "ทันที" };
+
+  it("no condition and no note: ONE problem, exactly this object", () => {
+    expect(quoteProblems({ ...complete(), note: "", conditions: [] })).toEqual([NOTE_PROBLEM]);
+  });
+
+  it("a note typed: there is no such problem", () => {
+    expect(quoteProblems({ ...complete(), note: "ส่งภายใน 7 วัน", conditions: [] })).toEqual([]);
+  });
+
+  it("ONE condition with text is enough — with the note still empty", () => {
+    expect(quoteProblems({ ...complete(), note: "", conditions: [filledCondition] })).toEqual([]);
+    expect(quoteProblems({ ...complete(), note: "", conditions: [{ id: "c2", label: "", value: "ส่งภายใน 7 วัน" }] })).toEqual([]);
+    expect(quoteProblems({ ...complete(), note: "", conditions: [{ id: "c3", label: "การรับประกัน", value: "" }] })).toEqual([]);
+  });
+
+  it("a note of spaces only, and condition cards with nothing in them, are as good as nothing", () => {
+    expect(quoteProblems({ ...complete(), note: "   \t\n ", conditions: [] })).toEqual([NOTE_PROBLEM]);
+    expect(quoteProblems({ ...complete(), note: "", conditions: [{ id: "c1", label: "", value: "" }, { id: "c2", label: "  ", value: " \n" }] })).toEqual([NOTE_PROBLEM]);
+    expect(quoteProblems({ ...complete(), note: " ", conditions: [{ id: "c1", label: "", value: "" }] })).toEqual([NOTE_PROBLEM]);
+  });
+
+  it("an old saved quotation with no conditions list and no note: the problem, without an error", () => {
+    const withoutNote = complete();
+    delete withoutNote.note;
+    expect(quoteProblems(withoutNote)).toEqual([NOTE_PROBLEM]);
+    expect(quoteProblems({ ...withoutNote, conditions: [] })).toEqual([NOTE_PROBLEM]);
+    // Odd shapes read as nothing too (a conditions value that is not a list, a note that is not a string).
+    expect(quoteProblems({ ...complete(), note: null as never, conditions: "x" as never })).toEqual([NOTE_PROBLEM]);
+  });
+
+  it("it is the LAST problem — after the document's number and date, whatever else is wrong", () => {
+    const q: QuoteCheckInput = {
+      customerContact: "",
+      customerCompany: "",
+      items: [{ id: "a", name: "", qty: 0, unitPrice: 0 }],
+      sellerName: "",
+      docNo: "",
+      docDate: "",
+    };
+    const keys = quoteProblems(q).map((p) => p.key);
+    expect(keys.at(-1)).toBe("note");
+    expect(keys.slice(-2)).toEqual(["document", "note"]);
+    expect(quoteProblems(q).at(-1)).toEqual(NOTE_PROBLEM);
+    // With only the number missing it still comes after it.
+    expect(quoteProblems({ ...complete(), note: "", docNo: "" }).map((p) => p.key)).toEqual(["document", "note"]);
+  });
+
+  it("it never holds anything back: the names are the only problems of `missingPartyNames`", () => {
+    const bare = { ...complete(), note: "", conditions: [] };
+    expect(missingPartyNames(bare)).toEqual([]);
+    expect(quoteProblems(bare).some((p) => p.key === "note")).toBe(true);
+  });
+
+  it("`conditions` and `note` are optional in the input type (an old saved quotation lacks them)", () => {
+    const old: QuoteCheckInput = { customerContact: "ก", customerCompany: "ข", items: [{ id: "a", name: "ก", qty: 1, unitPrice: 1 }], sellerName: "ค", docNo: "QT1", docDate: "2026-01-01" };
+    expect(quoteProblems(old)).toEqual([NOTE_PROBLEM]);
+  });
+
+  it("is decided by the very text the paper prints (`quoteNoteText`): problem exactly when that text is empty", () => {
+    const shapes = [
+      { conditions: [], note: "" },
+      { conditions: [], note: "ก" },
+      { conditions: [{ id: "1", label: "ก", value: "" }], note: "" },
+      { conditions: [{ id: "1", label: "", value: "" }], note: " " },
+      { conditions: undefined, note: undefined },
+    ];
+    for (const shape of shapes) {
+      const has = quoteProblems({ ...complete(), ...shape } as QuoteCheckInput).some((p) => p.key === "note");
+      expect(has, JSON.stringify(shape)).toBe(quoteNoteText(shape) === "");
+    }
+  });
+});
+
 describe("quoteProblems — order", () => {
-  it("the contact, the company, items, each line, salesperson, document", () => {
+  it("the contact, the company, items, each line, salesperson, document, then the หมายเหตุ", () => {
     const q: QuoteCheckInput = {
       customerContact: "",
       customerCompany: "",
@@ -216,6 +296,7 @@ describe("quoteProblems — order", () => {
       "รายการที่ 1: ยังไม่มีชื่อ",
       "ยังไม่ได้ใส่ชื่อพนักงานขาย",
       "ยังไม่มีเลขที่หรือวันที่",
+      "ยังไม่ได้ใส่หมายเหตุ (ไม่บังคับ)",
     ]);
     expect(texts({ ...q, items: [] })).toEqual([
       "ยังไม่ได้ใส่ชื่อลูกค้า (ผู้ติดต่อ)",
@@ -223,6 +304,7 @@ describe("quoteProblems — order", () => {
       "ยังไม่มีรายการสินค้า",
       "ยังไม่ได้ใส่ชื่อพนักงานขาย",
       "ยังไม่มีเลขที่หรือวันที่",
+      "ยังไม่ได้ใส่หมายเหตุ (ไม่บังคับ)",
     ]);
   });
 

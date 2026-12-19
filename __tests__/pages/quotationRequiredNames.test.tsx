@@ -162,11 +162,13 @@ async function openSaved(id: string, view = false) {
   await waitFor(() => expect(sheet().textContent).toContain(RECORDS[id].docNo));
   return utils;
 }
-/** Everything but the two names: one named, priced line and a salesperson. */
+/** Everything but the two names: one named, priced line, a salesperson and a หมายเหตุ (an empty one is a problem of its own since 2026-12-19,
+ *  so a print or a download would ask first — and these tests are about the two names, not about that question). */
 function fillRest() {
   fireEvent.change(nameInput(), { target: { value: "เครื่องชั่ง" } });
   fireEvent.change(field("ราคา/หน่วย (฿)"), { target: { value: "1000" } });
   fireEvent.change(field("ชื่อเซลล์"), { target: { value: "คุณวิชัย" } });
+  fireEvent.change(field("หมายเหตุเพิ่มเติม"), { target: { value: "ขอบคุณครับ" } });
 }
 const typeContact = (v: string) => fireEvent.change(field("ชื่อผู้ติดต่อ"), { target: { value: v } });
 const typeCompany = (v: string) => fireEvent.change(field("บริษัทลูกค้า"), { target: { value: v } });

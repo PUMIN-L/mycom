@@ -304,7 +304,8 @@ describe("poProblems — the items, one by one (numbered from 1, as the paper nu
       { id: "b", name: "ok", qty: 1, unitPrice: 5 },
     ];
     // Everything else filled in on both sides: what is left is the items' problems alone, and they must be the very same.
-    const fromQuote = quoteProblems({ customerContact: "x", customerCompany: "x", items, sellerName: "x", docNo: "x", docDate: "x" });
+    // (The quotation's own หมายเหตุ is filled too: an empty one is a problem of the quotation's alone since 2026-12-19, the PO has no such check.)
+    const fromQuote = quoteProblems({ customerContact: "x", customerCompany: "x", items, sellerName: "x", docNo: "x", docDate: "x", note: "x" });
     expect(fromQuote).toHaveLength(3);
     expect(poProblems(withItems(items))).toEqual(fromQuote);
   });

@@ -176,7 +176,7 @@ export interface SheetPaperJump {
   rows?: Readonly<Record<number, string>>;
   /** The totals (the `.bn-totals` box, `data-testid="{prefix}-paper-totals"`). */
   totals?: string;
-  /** หมายเหตุ (`.bn-note`). */
+  /** หมายเหตุ (`.bn-note`) — the filled block and, while the editor shows one, the empty block's hint (`noteHint`) alike. */
   note?: string;
   /** The quotation's logo above our name (`img.bn-logo-above`, step E.3) — only when the paper has one (`logoAbove`); without it there is nothing to carry it. */
   logo?: string;
@@ -259,6 +259,17 @@ export interface SheetPaperProps {
    * note block is what it always was. Part of what is measured.
    */
   ruledNote?: SheetPaperRuledNote;
+  /**
+   * The quotation editor's hint for an EMPTY หมายเหตุ (the owner, 2026-12-19: the word หมายเหตุ is on the paper from the start, to click and fill in,
+   * and printed only when filled). With this given, an empty `note` ("") and no `ruledNote`, the closing sheet draws the note block all the same: the
+   * label in the accent colour and this text as ONE muted line (`text-gray-400`, a gray the papers' own text can be told from) under it — the same
+   * `<div class="bn-note">`, plus `print:hidden` (a plain Ctrl+P must not print it) and `data-testid="{prefix}-note-hint"` on a real sheet. It carries the
+   * note's `data-jump` like the filled block and is on the measuring copy too (`data-bn-note`: the block's room is measured, so the sheets are cut with it).
+   * A filled `note` or a `ruledNote` wins — the hint is not drawn. The page leaves it out for whatever goes OUT (the print, the image PDF, a saved
+   * quotation that is only viewed), so what is drawn then is exactly the paper without it. Part of what is measured. Absent or "" (every paper but the
+   * quotation's editor): no block for an empty note, the markup exactly as it always was.
+   */
+  noteHint?: string;
   /** Something pinned above the signatures on the closing sheet only (not on the measuring copy). */
   closingBlock?: SheetPaperClosingBlock;
   /**
@@ -485,6 +496,8 @@ interface PaperContext {
   note: string;
   /** The job sheet's handwriting area in place of the note block — or none. The measuring copy has the same. */
   ruledNote: SheetPaperRuledNote | undefined;
+  /** The hint drawn in an EMPTY note block (the quotation editor's) — or none: then no block. The measuring copy has the same. */
+  noteHint: string | undefined;
   signatures: SheetPaperSignatures;
   voided: boolean;
   draft: boolean;
@@ -638,6 +651,9 @@ function piecesOf(page: PaperPage, tall: Record<number, TallRow> | undefined): R
  * it was; the three that need a rule of their own (`ruledNote`, `blank`, a `bn-job` table) bring it in a second `<style>`
  * (`SHEET_HANDWRITING_CSS`), which a paper that uses none of them does not have.
  *
+ * The quotation's editor asks one more (2026-12-19): `noteHint`, the muted line under the word หมายเหตุ that an EMPTY note block is drawn with
+ * (print:hidden, part of what is measured). Left out, an empty note has no block, as ever.
+ *
  * The CSS classes (`billing-paper`, `bn-…`) and the `data-bn-…` markers are the
  * billing note's, kept for every paper that stands on this one; only the
  * data-testids take the `idPrefix` of the paper.
@@ -658,6 +674,7 @@ export default function SheetPaper({
   totals = true,
   note,
   ruledNote,
+  noteHint: noteHintProp,
   closingBlock,
   closingWithLastRow = false,
   signatures,
@@ -680,6 +697,8 @@ export default function SheetPaper({
   const hasTable = table !== undefined;
   const closingTop = closingBlock ? closingBlock.topPx : BILLING_SHEET.signTopPx;
   const after = detailsAfter ?? NO_ROWS;
+  // An empty hint is no hint: one spelling for "none", so the paper is not measured again for "" turning into undefined.
+  const noteHint = noteHintProp ? noteHintProp : undefined;
   const ctx: PaperContext = {
     idPrefix,
     accentStyle: { color: accent },
@@ -700,6 +719,7 @@ export default function SheetPaper({
     totals,
     note,
     ruledNote,
+    noteHint,
     signatures,
     voided,
     draft,
@@ -757,8 +777,8 @@ export default function SheetPaper({
   // the same note does not measure again. (The figures come from the invoices and the rate, so they change
   // exactly when those do.)
   const dataKey = useMemo(
-    () => JSON.stringify([title, titleSize, copyWords, details, after, seller, buyer, figures, note, signatures, table, single, taxColumns, discountColumn, logoAbove, totals, ruledNote]),
-    [title, titleSize, copyWords, details, after, seller, buyer, figures, note, signatures, table, single, taxColumns, discountColumn, logoAbove, totals, ruledNote],
+    () => JSON.stringify([title, titleSize, copyWords, details, after, seller, buyer, figures, note, signatures, table, single, taxColumns, discountColumn, logoAbove, totals, ruledNote, noteHint]),
+    [title, titleSize, copyWords, details, after, seller, buyer, figures, note, signatures, table, single, taxColumns, discountColumn, logoAbove, totals, ruledNote, noteHint],
   );
   useLayoutEffect(() => {
     measureNow();
@@ -940,7 +960,7 @@ function Sheet({
   /** The measuring copy: no test ids, no stamp, no signatures. */
   measuring?: boolean;
 }) {
-  const { idPrefix, accent, accentStyle, figures, units, table, closingBlock, totals, note, ruledNote, signatures, voided, draft, single, taxColumns, discountColumn, jump } = ctx;
+  const { idPrefix, accent, accentStyle, figures, units, table, closingBlock, totals, note, ruledNote, noteHint, signatures, voided, draft, single, taxColumns, discountColumn, jump } = ctx;
   const ids = !measuring;
   // The click-to-jump regions are drawn on the real sheets only; the measuring copy never carries one.
   const jumpTo = ids ? jump : undefined;
@@ -1005,7 +1025,7 @@ function Sheet({
             measuring && <div data-bn-totals="" />
           ))}
         {page.closing &&
-          (ruledNote || note) &&
+          (ruledNote || note || noteHint) &&
           (ruledNote ? (
             // The job sheet's handwriting area (the technician writes on it BY HAND): the label, then ruled lines — real boxes with a border, since a gradient
             // would vanish with "Background graphics" off. The `note` text is not drawn. The measuring copy has it too (`data-bn-note`: the room it takes).
@@ -1017,10 +1037,22 @@ function Sheet({
                 ))}
               </div>
             </div>
-          ) : (
+          ) : note ? (
             <div className="bn-note" data-jump={jumpTo?.note} {...mark("data-bn-note")}>
               <p style={accentStyle}>หมายเหตุ</p>
               <p className="whitespace-pre-line">{note}</p>
+            </div>
+          ) : (
+            // The quotation editor's hint for an EMPTY note (`noteHint`): the label and one muted line, click-to-jump to the note's box. Never printed
+            // (`print:hidden`), and on the measuring copy like the note (`data-bn-note`: its room is measured, so the sheets are cut with it).
+            <div
+              className="bn-note print:hidden"
+              data-testid={ids ? `${idPrefix}-note-hint` : undefined}
+              data-jump={jumpTo?.note}
+              {...mark("data-bn-note")}
+            >
+              <p style={accentStyle}>หมายเหตุ</p>
+              <p className="text-gray-400">{noteHint}</p>
             </div>
           ))}
       </div>

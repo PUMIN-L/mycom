@@ -10,6 +10,7 @@ import { describe, it, expect } from "vitest";
 import { quotePaperParts, quotePaperJump } from "@/app/quotation/quotePaper";
 import { COMPANY } from "@/app/quotation/quoteCompany";
 import { quoteFileBase } from "@/app/quotation/quoteFileName";
+import { quoteNoteText } from "@/app/quotation/quoteNote";
 import type { QuoteItem, QuoteState } from "@/app/quotation/quoteTypes";
 import { computeQuoteTotals, round2 } from "@/app/lib/quotationTotals";
 
@@ -644,6 +645,24 @@ describe("quotePaperParts — หมายเหตุ", () => {
     delete (q as { conditions?: unknown }).conditions;
     expect(quotePaperParts(q).note).toBe("x");
   });
+
+  it("the text is exactly `quoteNoteText`'s — the one place that decides what the block holds (moved out of here, byte for byte)", () => {
+    const old = quote({ note: "x" });
+    (old as { conditions?: unknown }).conditions = "not a list";
+    const odd = quote({ note: "  ก  " });
+    (odd as { conditions: unknown }).conditions = [null, "x", { id: "1", label: 5, value: "ข" }, { id: "2", label: " ก ", value: " ข " }];
+    for (const q of [
+      quote(),
+      quote({ conditions: conds }),
+      quote({ note: "ขอบคุณครับ" }),
+      quote({ conditions: conds, note: "ขอบคุณครับ" }),
+      quote({ conditions: [{ id: "1", label: " ", value: "" }], note: "   " }),
+      old,
+      odd,
+    ]) {
+      expect(quotePaperParts(q).note, JSON.stringify([q.conditions, q.note])).toBe(quoteNoteText(q));
+    }
+  });
 });
 
 describe("quotePaperParts — the signatures", () => {
@@ -902,12 +921,39 @@ describe("quotePaperJump — where a click on each part of the paper leads", () 
   const jumpOf = (q: QuoteState) => quotePaperJump(q, quotePaperParts(q).details);
 
   it("the four fixed regions: the customer's block, the items' table head, the totals and หมายเหตุ", () => {
-    const j = jumpOf(quote());
+    const j = jumpOf(quote({ note: "ขอบคุณครับ" }));
     expect(j.buyer).toBe("customer");
     expect(j.items).toBe("items");
     expect(j.totals).toBe("totals");
-    // The note block holds the conditions AND the note: both lead to the conditions.
+    // A FILLED note block holds the conditions AND the note: both lead to the conditions.
     expect(j.note).toBe("conditions");
+  });
+
+  it("หมายเหตุ filled — by a condition, by the note, or by both — leads to the conditions", () => {
+    expect(jumpOf(quote({ conditions: [{ id: "1", label: "ชำระ", value: "ทันที" }] })).note).toBe("conditions");
+    expect(jumpOf(quote({ conditions: [{ id: "1", label: "", value: "ส่งภายใน 7 วัน" }], note: "" })).note).toBe("conditions");
+    expect(jumpOf(quote({ note: "ส่งภายใน 7 วัน" })).note).toBe("conditions");
+    expect(jumpOf(quote({ conditions: [{ id: "1", label: "ชำระ", value: "ทันที" }], note: "ขอบคุณ" })).note).toBe("conditions");
+  });
+
+  it("หมายเหตุ EMPTY (no condition with text, a blank note) leads to the note's box — the paper draws the hint there", () => {
+    expect(jumpOf(quote()).note).toBe("note");
+    expect(jumpOf(quote({ conditions: [], note: "" })).note).toBe("note");
+    // Blank condition cards and a note of spaces are as good as nothing.
+    expect(jumpOf(quote({ conditions: [{ id: "1", label: " ", value: "" }], note: "   " })).note).toBe("note");
+  });
+
+  it("the old shape of a saved quotation (no conditions list, no note) is empty too — and does not break it", () => {
+    const old = quote();
+    delete (old as { conditions?: unknown }).conditions;
+    delete (old as { note?: unknown }).note;
+    expect(jumpOf(old).note).toBe("note");
+  });
+
+  it("the note's target follows the very text the paper prints: empty exactly when `quotePaperParts(q).note` is", () => {
+    for (const q of [quote(), quote({ note: "ก" }), quote({ conditions: [{ id: "1", label: "ก", value: "" }] }), quote({ note: " " })]) {
+      expect(jumpOf(q).note, JSON.stringify([q.conditions, q.note])).toBe(quotePaperParts(q).note === "" ? "note" : "conditions");
+    }
   });
 
   it("the logo above our name leads to the logo picker (target \"logo\", step E.3) — whichever logo the quotation has", () => {

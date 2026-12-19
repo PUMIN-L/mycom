@@ -86,12 +86,13 @@ function nameTheCustomer() {
   fireEvent.change(field("ชื่อผู้ติดต่อ"), { target: { value: "คุณลูกค้า" } });
   fireEvent.click(screen.getByRole("checkbox", { name: "ไม่มีบริษัท" }));
 }
-/** Everything a quotation needs. */
+/** Everything a quotation needs — its หมายเหตุ too (an empty one is a problem of its own since 2026-12-19: quotationNoteHint.test.tsx). */
 function fillComplete() {
   nameTheCustomer();
   fireEvent.change(nameInput(), { target: { value: "เครื่องชั่ง" } });
   fireEvent.change(priceInput(), { target: { value: "1000" } });
   fireEvent.change(field("ชื่อเซลล์"), { target: { value: "คุณวิชัย" } });
+  fireEvent.change(field("หมายเหตุเพิ่มเติม"), { target: { value: "ขอบคุณครับ" } });
 }
 /** Press the download with something lacking and answer กลับไปแก้. */
 function askAndGoBack(button: () => HTMLElement = downloadButton) {
@@ -280,18 +281,21 @@ describe("the summary bar's list marks the same way", () => {
     await openNew();
     nameTheCustomer();
     expect(isRed(priceInput())).toBe(false);
-    fireEvent.click(problemsButton(3));
+    fireEvent.click(problemsButton(4)); // the line's name and price, the salesperson — and the empty หมายเหตุ
     fireEvent.click(screen.getByRole("button", { name: "รายการที่ 1: ราคาเป็น 0" }));
     expect(document.activeElement).toBe(priceInput());
     expect(isRed(priceInput())).toBe(true);
     expect(redLineUnder(priceInput())?.textContent).toBe("ราคาเป็น 0");
     expect(isRed(nameInput())).toBe(true);
     expect(isRed(field("ชื่อเซลล์"))).toBe(true);
+    // The note's box lacks something too (softly: "ไม่บังคับ") and is marked with the rest.
+    expect(isRed(field("หมายเหตุเพิ่มเติม"))).toBe(true);
+    expect(redLineUnder(field("หมายเหตุเพิ่มเติม"))?.textContent).toBe("ยังไม่ได้ใส่หมายเหตุ (ไม่บังคับ)");
   });
 
   it("the customer's names: both boxes red, with their own lines", async () => {
     await openNew();
-    fireEvent.click(problemsButton(5));
+    fireEvent.click(problemsButton(6)); // the two names, the line's name and price, the salesperson, the empty หมายเหตุ
     fireEvent.click(screen.getByRole("button", { name: "ยังไม่ได้ใส่ชื่อลูกค้า (ผู้ติดต่อ)" }));
     expect(document.activeElement).toBe(field("ชื่อผู้ติดต่อ"));
     expect(isRed(field("ชื่อผู้ติดต่อ"))).toBe(true);
@@ -307,7 +311,7 @@ describe("the summary bar's list marks the same way", () => {
   it("nothing is red until a problem is picked (or กลับไปแก้ is pressed)", async () => {
     await openNew();
     expect(document.querySelector(".quote-form p.text-red-600")).toBeNull();
-    fireEvent.click(problemsButton(5)); // only opens the list
+    fireEvent.click(problemsButton(6)); // only opens the list
     expect(document.querySelector(".quote-form p.text-red-600")).toBeNull();
   });
 });

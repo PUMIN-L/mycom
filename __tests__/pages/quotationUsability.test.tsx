@@ -132,13 +132,15 @@ function nameTheCustomer() {
   fireEvent.click(screen.getByRole("checkbox", { name: "ไม่มีบริษัท" }));
 }
 /** Everything a quotation needs typed into the new one on screen (a customer,
- *  one named, priced line, a salesperson) — so "บันทึก + ดาวน์โหลด PDF" goes
- *  straight on instead of first asking about what is missing. */
+ *  one named, priced line, a salesperson, a หมายเหตุ — an empty one is listed as a
+ *  problem since 2026-12-19) — so "บันทึก + ดาวน์โหลด PDF" goes straight on
+ *  instead of first asking about what is missing. */
 function fillCompleteQuotation() {
   nameTheCustomer();
   fireEvent.change(screen.getByPlaceholderText("ชื่อเครื่อง / รุ่น"), { target: { value: "เครื่องชั่ง" } });
   fireEvent.change(field("ราคา/หน่วย (฿)"), { target: { value: "1000" } });
   fireEvent.change(field("ชื่อเซลล์"), { target: { value: "คุณวิชัย" } });
+  fireEvent.change(field("หมายเหตุเพิ่มเติม"), { target: { value: "ขอบคุณครับ" } });
 }
 async function openSaved(search = "?id=q1") {
   visit(search);

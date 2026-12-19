@@ -1267,8 +1267,10 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
     `computeQuoteTotals`, and "ยังขาด n อย่าง" — `quoteProblems`
     ([`quoteChecks.ts`](./app/quotation/quoteChecks.ts), pure: the customer's
     contact name and the company's name (two problems, `missingPartyNames`; step
-    H), no lines, each line's name / qty / price, salesperson, number + date),
-    each a jump that unfolds what hides the field and focuses it. "บันทึก" is
+    H), no lines, each line's name / qty / price, salesperson, number + date, and
+    LAST an empty หมายเหตุ — `note`, "ยังไม่ได้ใส่หมายเหตุ (ไม่บังคับ)", 2026-12-19, see the
+    bullet on the quotation paper below), each a jump that unfolds what hides the field
+    and focuses it. "บันทึก" is
     never held back — except by those two names (step H); "บันทึก + ดาวน์โหลด
     PDF" with something else lacking asks first (กลับไปแก้ = nothing saved). "เก็บร่างอัตโนมัติ HH:MM" beside the status
     while there are unsaved edits — only once the browser really kept the draft.
@@ -1283,7 +1285,7 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
     duplicate number's red, in [`formStyles.ts`](./app/quotation/formStyles.ts)) and a red line under it
     (`PROBLEM_TEXT`, `data-testid="problem-<key>"`): the contact and the company, a line's name / qty / price
     (`item-<id>-name|qty|price`), the add-line row when there are no lines, the salesperson's name, the number
-    and the date (whichever is blank). The marking ends when nothing is lacking any more, or another document
+    and the date (whichever is blank), the note's box (`quote-note`) when หมายเหตุ is empty. The marking ends when nothing is lacking any more, or another document
     (another `q.id`) is on screen — a problem that comes back later is not red until the admin is sent to it
     again; nothing is red before that (ดาวน์โหลดต่อ / พิมพ์ต่อ never mark). **A folded line card or the folded
     salesperson section is not opened to show it** (the jump opens only the one it goes to): its header turns
@@ -1417,7 +1419,9 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
     At s = 1 nothing is written. In edit mode a click on a region of the paper
     jumps to the field that makes it: the regions carry `data-jump` (customer;
     the number / date / validity rows → document; the salesperson row; each
-    line → `item:<id>`; the totals; the conditions and the note → conditions —
+    line → `item:<id>`; the totals; a FILLED หมายเหตุ (the conditions and the note)
+    → conditions, an EMPTY one (the editor's hint, 2026-12-19) → note, the note's own
+    box `quote-note` —
     since step J put by `SheetPaper`'s `jump` prop, step J below),
     ONE click handler on the wrapper reads `closest("[data-jump]")`, and
     `jumpTo(target, fieldId?)` is shared with the summary bar's problem list. It
@@ -1425,7 +1429,8 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
     and asks `focusRequest` to scroll and focus. Selecting text to copy it is
     not a jump. The ส่วนลด / VAT / เงื่อนไข section has the id
     `quote-section-terms`; its bill discount `quote-discount` is the totals'
-    target and `quote-conditions` the conditions'. The pointer and the dashed
+    target, `quote-conditions` the conditions' and `quote-note` (the "หมายเหตุเพิ่มเติม"
+    textarea) the empty note's. The pointer and the dashed
     outline are CSS under `.quote-preview-live` only, which the PDF's clones
     (in `<body>`) never sit in; view-only has neither the class nor the click.
     Nothing here is visible on the paper (data attributes only) or in
@@ -1586,7 +1591,8 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
     Tests: `__tests__/pages/quotationRequiredNames.test.tsx` (every action × every
     missing combination, the tick, the pop-up, the print notice) and
     `__tests__/lib/quoteChecks.test.ts`; any test that saves, prints or
-    downloads must name the customer first (several set-ups changed for that).
+    downloads must name the customer first (several set-ups changed for that) — and, since 2026-12-19, give
+    the quotation a หมายเหตุ when it must go straight on (an empty one is asked about, like any other lack).
   - **I — เครดิต (วัน), and the quotation paper (the owner, 2026-12-11; step 4.2 —
     built and tested; put on the page in step 4.3, step J below).** The quotation is to be
     printed like the owner's orange FlowAccount sample (but in the owner's own purple #462279, 2026-12-13), on the shared A4 sheet
@@ -1717,9 +1723,32 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
       accounting paper, so they do not move, "vat" on the quotation's.
       หมายเหตุ: the conditions that have text, one
       "• label: value" each, then — after an EMPTY line — the note; each only when
-      filled, and no หมายเหตุ at all when neither is. Signatures: "ในนาม {customer}"
+      filled, and no หมายเหตุ on what goes OUT when neither is (while the quotation is
+      being made the paper shows an empty one as a hint — the next bullet; the text is
+      `quoteNoteText`, [`quoteNote.ts`](./app/quotation/quoteNote.ts)). Signatures: "ในนาม {customer}"
       ผู้สั่งซื้อสินค้า and "ในนาม {us}" ผู้อนุมัติ (three blocks since step K, below).
       Nothing on it is in English.
+    - **An EMPTY หมายเหตุ is a click-to-fill hint while the quotation is being made, and never goes out** (the owner,
+      2026-12-19: "ในใบเสนอราคาให้มีคำว่า หมายเหตุขึ้นไว้ก่อนด้วย ให้คลิ๊กกดไปใส่ได้ แต่ถ้าไม่ใส่ให้ขึ้นเตื่อนแต่ไม่บังคับต้องใส่
+      และถ้าไม่ใส่ตอนเซฟก็ไม่ต้องมีในไฟล์ pdf"). "Empty" is ONE test, `quoteNoteText(q) === ""`
+      ([`quoteNote.ts`](./app/quotation/quoteNote.ts), pure: the bullets + note builder moved out of `quotePaperParts`, byte for
+      byte): no condition with text AND a blank note (spaces only is blank; one condition with text is enough to fill it).
+      `quotePaperParts`, `quotePaperJump` and `quoteProblems` all read it, so the paper, the click and the warning cannot
+      disagree. The page passes `QuotationPaper`'s `noteHint` = `!forOutput && !isViewOnly` — the scheme of `discountColumn`
+      above — and `SheetPaper` (§8g) then draws, for an empty note, the label หมายเหตุ and ONE muted line "กดเพื่อใส่หมายเหตุ
+      (ไม่ใส่ก็ได้ จะไม่ขึ้นในใบที่พิมพ์)" (`text-gray-400`) in a `.bn-note print:hidden` block that is also on the measuring copy
+      (the sheets are cut with its room). `generatePdf` / `printPaper` switch `forOutput` on first (`flushSync`), so the PDF and the
+      print are cut WITHOUT it — sheets and measuring copy — and it is back when `forOutput` is (also after a failed PDF); a viewed
+      saved quotation never has it; a plain Ctrl+P hides it through `print:hidden`. **Nothing is written into `q.note`** (no
+      schema change, nothing saved, the dirty fingerprint untouched). A click on it leads to the note's box:
+      `quotePaperJump(...).note` is `"note"` when empty, `"conditions"` when filled, and `jumpTo("note")` focuses `#quote-note`
+      (the textarea has that id, its label `htmlFor`, `redBox("note")` / `redLine("note")` and a gray line saying that an empty
+      หมายเหตุ is left off the printed paper). The warning is the LAST `quoteProblems` entry
+      `{ key: "note", text: "ยังไม่ได้ใส่หมายเหตุ (ไม่บังคับ)", target: "note" }`: it comes through the bar, the question
+      before a PDF / print (พิมพ์ต่อ / ดาวน์โหลดต่อ goes on) and the red marks, never holds anything back (only
+      `missingPartyNames` does) and the plain บันทึก asks nothing. Tests: `lib/quoteNote.test.ts`, `lib/quoteChecks.test.ts`,
+      `lib/quotePaper.test.ts`, `pages/sheetPaperNoteHint.test.tsx`, `pages/quotationNoteHint.test.tsx`; the page tests that
+      need "nothing is missing" now give their quotation a หมายเหตุ.
     - **Shared out of the page** so the paper can use them (a `page.tsx` exports
       only its page): the types
       ([`quoteTypes.ts`](./app/quotation/quoteTypes.ts): `QuoteItem`,
@@ -1744,7 +1773,8 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
       `customer`; the ruled box's rows by LABEL (เลขที่ / วันที่ / เครดิต /
       ยืนราคา → `document`; ผู้ขาย / โทร. / อีเมล → `seller`; a label the map does
       not know jumps nowhere); the table head → `items`; each item's row and its
-      picture row → `item:<id>`; the totals → `totals`; หมายเหตุ → `conditions`.
+      picture row → `item:<id>`; the totals → `totals`; a filled หมายเหตุ → `conditions`, an empty one (the
+      editor's hint, step I above) → `note`.
       The page's ONE handler on `#quote-paper` is as before
       (`closest("[data-jump]")`, then `jumpTo(target, target === "document" ?
       "quote-doc-no" : undefined)`), and the dashed outline is still CSS under
@@ -3618,7 +3648,13 @@ see "The old /billing is removed" below). Files:
     `td:nth-child(6)` rule (5.33px of right padding, meant for the discount) would land on ภาษี / มูลค่า, which sat past the sixth place and
     had 9.33px — so that cell gets an inline `padding-right: 9.33px` (written only then: the stylesheet and every default markup stay as they
     were, the hash tests). The documents' `table` ignores it. The quotation page asks for it through `QuotationPaper`'s `discountColumn`
-    (§8, step I: only when no line has a discount, and only from what goes out). **`logoAbove`** (an address, 2026-12-16; every paper that prints
+    (§8, step I: only when no line has a discount, and only from what goes out). **`noteHint`** (a string, 2026-12-19; absent or ""
+    — every paper but the quotation's editor — changes nothing): with an EMPTY `note` and no `ruledNote` the closing sheet draws the
+    หมายเหตุ block all the same — `<div class="bn-note print:hidden">` holding the label (accent colour) and the hint as ONE
+    `<p class="text-gray-400">`, with `data-testid="{prefix}-note-hint"` and the note's `data-jump` on a real sheet and `data-bn-note` (no test
+    id, no jump) on the measuring copy, so its room is measured; a filled `note` or a `ruledNote` wins; part of `dataKey`, so turning it off is
+    measured again. The quotation page asks for it through `QuotationPaper`'s `noteHint` (§8, step I: only while editing, never in the print, the
+    image PDF or a viewed quotation). **`logoAbove`** (an address, 2026-12-16; every paper that prints
     passes one since 2026-12-18) draws a plain `<img class="bn-logo-above">` straight in the heading's left column, ABOVE our company's lines, in place
     of the website's `SellerLogo` beside them (the lines are one variable, used by both branches, so they are the same either way); the
     quotation passes ITS OWN logo (`quotationLogoSrc(quote.logoUrl)`: an uploaded logo as Cloudinary's `cloudinaryResized(src, 1000)` copy, else
