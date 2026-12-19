@@ -7,7 +7,7 @@ It exists so an AI that picks up the work later is not confused about what was l
 
 The owner is not technical and works in Thai. Report to them in Thai, plainly.
 
-Last updated: 2026-12-19 (Bangkok), in the commit that was pushed to `main` that day. Nothing finished is waiting for a push.
+Last updated: 2026-12-19 (Bangkok), `main` = `7a24c73`. Waiting for a push: only the test fix under "Known test quirk" (no change to the site).
 
 ---
 
@@ -131,6 +131,9 @@ The owner asked for these two plans on 2026-12-18 and said "เก็บแผ�
 
 ## Known test quirk
 
-- `__tests__/pages/productSpecsPage.test.tsx` has failed once in a full run (scrollTop 0 vs 40). It passes alone and on a re-run. It is not related to recent work.
+- `__tests__/pages/productSpecsPage.test.tsx` failed now and then in a full run (scrollTop 0 vs 40), and blocked a push on 2026-12-19. **Fixed 2026-12-19, in the tests only.**
+  - Cause: the test waited for the dialog to close, then at once checked something the page does in a `useEffect`, which runs just after that commit.
+  - Fix: `await waitFor(...)` around that check. The `beforeunload` test in the same file had the same fault and got the same fix.
+  - The same pattern in another page test is the first thing to look for when a test fails only now and then.
 - If a test fails twice the same way under the pre-push hook, do not blame slowness. Run the full suite with `--coverage` and `DEBUG_PRINT_LIMIT=300000` to see the whole DOM. That is how the draft-timer bug (`eae0b6e`) was found.
 - Run vitest from PowerShell, not Git Bash: from Git Bash every test file fails, and it is not a code bug.

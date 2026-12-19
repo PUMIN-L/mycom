@@ -803,7 +803,8 @@ describe("/product-specs — the selected product stays in sight in the list", (
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     // Under ทั้งหมด oven is the third entry: 80–120, below what is in view.
     expect(selectedTitle()).toBe(OVEN_NAME);
-    expect(list().scrollTop).toBe(40);
+    // The page scrolls the list in an effect, just after the commit that closes the dialog.
+    await waitFor(() => expect(list().scrollTop).toBe(40));
     expect(scrollIntoView).not.toHaveBeenCalled();
   });
 
@@ -1297,7 +1298,8 @@ describe("/product-specs — the editor", () => {
     fireEvent.change(detailBox(), { target: { value: "ใหม่" } });
     fireEvent.click(within(dialog()).getByRole("button", { name: "บันทึก" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(leave()).toBe(false); // saved
+    // The page drops its warning in an effect, just after the commit that closes the dialog.
+    await waitFor(() => expect(leave()).toBe(false)); // saved
   });
 
   it("a key in the product picker's panel is the picker's, not the form's", async () => {
