@@ -7,7 +7,7 @@ It exists so an AI that picks up the work later is not confused about what was l
 
 The owner is not technical and works in Thai. Report to them in Thai, plainly.
 
-Last updated: 2026-12-19 (Bangkok). `main` = `6ce2ab8`; what is committed after it is under "Done, NOT pushed yet".
+Last updated: 2026-12-19 (Bangkok), in the commit that was pushed to `main` that day. Nothing finished is waiting for a push.
 
 ---
 
@@ -20,9 +20,9 @@ Last updated: 2026-12-19 (Bangkok). `main` = `6ce2ab8`; what is committed after 
   - v70 = `sales_records.creditProfitLoss`.
   - A new schema change is v71.
 - There is **no test database**. Step 7 of the work loop (try it on a test DB) is always skipped, and the report must say so. `.env.local` may point at the LIVE database: never run `next dev`, `next start` or `next build` against it, and never connect to it.
-- Full suite at the last push: 515 files / 12,730 tests, all passing.
+- Full suite at the last push: 518 files / 12,821 tests, all passing.
 
-## Done in December 2026 (all live after the 2026-12-18 pushes)
+## Done in December 2026 (all live after the 2026-12-18 and 2026-12-19 pushes)
 
 Purchase order page `/purchase-order` (owner: make it as easy as the quotation):
 - P.1 `8390cea`: an approval date, the missing-list, click-to-jump on the paper.
@@ -51,17 +51,13 @@ Accounting papers:
   - the commission payout summary PDF.
   The website's small logo beside the name (`SellerLogo`) is now only SheetPaper's unused fallback.
 
-## Done, NOT pushed yet (waiting for the owner's "push main")
-
-All on `work-queue-dec10`. Full suite: 518 files / 12,821 tests, all passing.
-
+Quotation and contact (pushed 2026-12-19):
 - `3e163e3`, the quotation `/quotation` (owner, 2026-12-19): the word หมายเหตุ is on the paper from the start.
   - While editing, an empty one shows a gray line; a click puts the cursor in the note's box.
   - "Empty" means no condition with text AND a blank note: both print under หมายเหตุ.
   - Empty is only warned about (the bar, the question before a print / PDF). The plain save asks nothing.
   - An empty one is never in the print, the PDF or a viewed saved quotation.
 - `e24aec7`, the LINE ID `@598bhfvv` (owner, 2026-12-19): in the LINE pop-up and in the LINE card of `/contact`, on phones too. It is the LINE Official Account's own ID; the old personal ID stays banned.
-- `5cfc97c`: this file only (the two plans below).
 
 ## Cancelled: do NOT restart unless the owner asks
 
