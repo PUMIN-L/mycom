@@ -7,7 +7,7 @@ It exists so an AI that picks up the work later is not confused about what was l
 
 The owner is not technical and works in Thai. Report to them in Thai, plainly.
 
-Last updated: 2026-12-18 (Bangkok), when the commits below were pushed to `main`.
+Last updated: 2026-12-19 (Bangkok). `main` = `6ce2ab8`; what is committed after it is under "Done, NOT pushed yet".
 
 ---
 
@@ -50,6 +50,18 @@ Accounting papers:
   - the invoice / tax invoice, the receipt, the billing note, the credit note and the debit note;
   - the commission payout summary PDF.
   The website's small logo beside the name (`SellerLogo`) is now only SheetPaper's unused fallback.
+
+## Done, NOT pushed yet (waiting for the owner's "push main")
+
+All on `work-queue-dec10`. Full suite: 518 files / 12,821 tests, all passing.
+
+- `3e163e3`, the quotation `/quotation` (owner, 2026-12-19): the word หมายเหตุ is on the paper from the start.
+  - While editing, an empty one shows a gray line; a click puts the cursor in the note's box.
+  - "Empty" means no condition with text AND a blank note: both print under หมายเหตุ.
+  - Empty is only warned about (the bar, the question before a print / PDF). The plain save asks nothing.
+  - An empty one is never in the print, the PDF or a viewed saved quotation.
+- `e24aec7`, the LINE ID `@598bhfvv` (owner, 2026-12-19): in the LINE pop-up and in the LINE card of `/contact`, on phones too. It is the LINE Official Account's own ID; the old personal ID stays banned.
+- `5cfc97c`: this file only (the two plans below).
 
 ## Cancelled: do NOT restart unless the owner asks
 
