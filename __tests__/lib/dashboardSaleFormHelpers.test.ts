@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect } from "vitest";
-import { isCostRowFilled, saleFormProblems, saleFormSnapshot } from "@/app/dashboard/saleFormHelpers";
+import { isCostRowFilled, saleFormProblems, saleFormSnapshot, storedQty } from "@/app/dashboard/saleFormHelpers";
 import { emptyForm, type CostItemLocal } from "@/app/dashboard/types";
 
 const row = (over: Partial<CostItemLocal> = {}): CostItemLocal => ({ costType: "product_cost", label: "", amount: 0, note: "", ...over });
@@ -110,5 +110,22 @@ describe("saleFormProblems", () => {
       expect(check({ locked: true, form: emptied, costItems: [{ costType: "transport", amount: 0 }] }).missing).toEqual([cost]);
       expect(check({ locked: true, form: emptied, costItems: [], showCostCalc: false }).missing).toEqual([cost]);
     });
+  });
+});
+
+describe("storedQty", () => {
+  it("keeps a stored quantity as it is, 0 included (a debit note's value added has no units)", () => {
+    expect(storedQty(0)).toBe(0);
+    expect(storedQty("0")).toBe(0);
+    expect(storedQty(3)).toBe(3);
+    expect(storedQty("2")).toBe(2);
+  });
+
+  it("falls back to 1 only when there is no quantity", () => {
+    expect(storedQty(undefined)).toBe(1);
+    expect(storedQty(null)).toBe(1);
+    expect(storedQty("")).toBe(1);
+    expect(storedQty("abc")).toBe(1);
+    expect(storedQty(NaN)).toBe(1);
   });
 });

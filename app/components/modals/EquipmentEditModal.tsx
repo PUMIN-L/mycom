@@ -1,11 +1,25 @@
 "use client";
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useMemo } from "react";
 import { displayText, stripHtml } from "../../lib/stripHtml";
 import DatePicker from "../DatePicker";
 import SearchableDropdown from "../SearchableDropdown";
 import type { SearchableDropdownOption } from "../SearchableDropdown";
 import type { CustomerEquipment, EquipmentOwnershipSource } from "../../lib/types";
 import { toLocalDateString } from "../../lib/dateFormat";
+import { useLookupLists, type LookupSpec } from "../../lib/useLookupLists";
+import LookupListsNotice from "../LookupListsNotice";
+
+/** The rows these lists carry — only what this form reads. */
+interface CustomerRow { id: string; name: string; companyId?: string; companyName?: string }
+interface CompanyRow { id: string; name: string }
+interface ProductRow { id: string; title_th: string; title_en?: string }
+
+/** The lists this form fills its search boxes from; the products answer a bare array or `{ products }`. */
+const LIST_SPECS: readonly LookupSpec<"customers" | "companies" | "products">[] = [
+  { name: "customers", url: "/api/customers?fields=list" },
+  { name: "companies", url: "/api/companies" },
+  { name: "products", url: "/api/products", key: "products" },
+];
 
 /** Where the machine came from. Two values only — the API rejects anything
  * else with a 400 rather than coercing it (spec: equipment-ownership). */
@@ -57,25 +71,16 @@ export default function EquipmentEditModal({
   const [isSaving, setIsSaving] = useState(false);
   const [submitAttempted, setSubmitAttempted] = useState(false);
 
-  // Local lookup state (used if props are not provided)
-  const [customers, setCustomers] = useState<any[]>(initialCustomers || []);
-  const [companies, setCompanies] = useState<any[]>(initialCompanies || []);
-  const [products, setProducts] = useState<any[]>(initialProducts || []);
-
-  useEffect(() => {
-    // If we didn't get them from props, fetch them
-    if (!initialCustomers || !initialCompanies || !initialProducts) {
-      Promise.all([
-        !initialCustomers ? fetch("/api/customers?fields=list").then((r) => r.json()) : Promise.resolve(initialCustomers),
-        !initialCompanies ? fetch("/api/companies").then((r) => r.json()) : Promise.resolve(initialCompanies),
-        !initialProducts ? fetch("/api/products").then((r) => r.json()) : Promise.resolve(initialProducts),
-      ]).then(([cData, compData, pData]) => {
-        if (!initialCustomers) setCustomers(cData);
-        if (!initialCompanies) setCompanies(compData);
-        if (!initialProducts) setProducts(Array.isArray(pData) ? pData : pData.products || []);
-      }).catch(console.error);
-    }
-  }, [initialCustomers, initialCompanies, initialProducts]);
+  // The lists come from props when given, else each is fetched on its own — one
+  // that fails leaves the others in place and says so (LookupListsNotice).
+  const { lists, failed: listsFailed, retry: retryLists } = useLookupLists(LIST_SPECS, {
+    customers: initialCustomers,
+    companies: initialCompanies,
+    products: initialProducts,
+  });
+  const customers = lists.customers as CustomerRow[];
+  const companies = lists.companies as CompanyRow[];
+  const products = lists.products as ProductRow[];
 
   const companyMap = useMemo(() => new Map(companies.map((c) => [c.id, c.name])), [companies]);
 
@@ -83,7 +88,7 @@ export default function EquipmentEditModal({
     customers.map((c) => ({
       value: c.id,
       label: c.name,
-      subLabel: c.companyName || companyMap.get(c.companyId),
+      subLabel: c.companyName || (c.companyId ? companyMap.get(c.companyId) : undefined),
     })),
     [customers, companyMap]
   );
@@ -92,7 +97,7 @@ export default function EquipmentEditModal({
     const opts = products.map((p) => ({
       value: p.id,
       label: stripHtml(p.title_th),
-      subLabel: stripHtml(p.title_en),
+      subLabel: stripHtml(p.title_en ?? ""),
     }));
 
     // Ensure currently selected product is available even if not in the list
@@ -176,6 +181,7 @@ export default function EquipmentEditModal({
           </button>
         </div>
         <form onSubmit={handleSave} className="p-6 space-y-5 overflow-y-auto min-h-0">
+          <LookupListsNotice failed={listsFailed} onRetry={retryLists} />
           {/* Customer */}
           <div>
             <label className="block text-sm font-semibold text-gray-700 mb-1.5">ลูกค้า <span className="text-red-500">*</span></label>

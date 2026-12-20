@@ -2155,6 +2155,19 @@ one deal, §8g step 5; a credit note's negative sale is never a deal, §8g step 
   over the lines, and `productId`/`productName`/`categoryId`/`unitPrice` = the
   **main** line (highest `totalAmount`, ties broken by lowest `sortOrder`).
   Revenue attribution must never be read from them again.
+- **Lines read back as stored.** `mapRow` ([`saleLineItemStore.ts`](./app/lib/saleLineItemStore.ts))
+  no longer clamps: a credit note's price-cut line (qty 0, a negative amount) and its
+  returned-goods line (a negative qty) come back as they were written. Only a missing
+  or unreadable value falls back (qty 1, money 0). The WRITE side still clamps
+  (`cleanItem` / `replaceLineItemsForSale`: qty >= 1, money >= 0), so a hand-typed sale
+  never holds a 0 or a negative line.
+- **A sale a document made keeps its stored quantity.** A debit note's sale holds
+  qty 0 (value added, no units), and `cleanInput` lifts every quantity to 1 or more.
+  `updateSalesRecord` therefore writes the STORED quantity (`Number(existing.qty)`, 0
+  allowed) to the row and to its single line whenever `accountingDoc` is set. The "did
+  it change?" test still reads the cleaned values: an old tab that posts 1 for a stored
+  0 is no change, a real 2 is a 409. `recalcSaleTotalsTx` sums the lines' qty with a
+  floor of 0 (it was 1, so a bill of only qty-0 lines turned into 1).
 - Bootstrap backfills one line item per pre-existing sale, reusing the **sale's
   own id** as the line item's id — deterministic, so two instances booting at
   once collide on the PK instead of inserting a second line (which would double
@@ -2227,6 +2240,13 @@ Product cost lives on the **line item**, and only there:
 - Cost writes are **absolute**, never `costAmount + delta` (a delta can't survive
   a `withTransaction` retry), and `recalcCostAmount` / `recalcSaleTotals`
   re-derive the cached totals under `SELECT … FOR UPDATE` on the sale row.
+- **A credit note's sale takes no cost write.** `POST …/costs`, `PUT` / `DELETE
+  …/costs/[costId]` and `PUT …/costs/sync` call `refuseCreditNoteSale`
+  ([`salesDashboardStore.ts`](./app/lib/salesDashboardStore.ts) — the same 409 as
+  `updateSalesRecord`, "รายการนี้มาจากใบลดหนี้ …") after the 404 and before any write;
+  `GET …/costs` stays open. `PUT …/costs/sync` answers 404 `{ error: "ไม่พบรายการขาย" }`
+  for a sale that is gone (400 stays for a body that is not an array). The commission
+  screen's own cost path (`applySaleCostEditTx`) is not touched.
 
 ### 8c. The manual task board (schema v35, charset fixes v36) — not an alert
 The alert feed shows only what the *system* computed. The board that shares the
@@ -2516,9 +2536,40 @@ the product forms that link suppliers said ผู้ผลิต.
     keeps its model; a row that names its own model still writes it, a new
     machine is still born with the template's, and the warranty-date rule above
     is unchanged (typed dates stamp, empty ones leave the machines' own).
+  - **The quantity belongs to the sale, not the form.** Both forms read a locked
+    sale's `qty` as stored (`storedQty`, [`saleFormHelpers.ts`](./app/dashboard/saleFormHelpers.ts):
+    a stored 0 stays 0, 1 only when it is missing) and leave `qty` OUT of the PUT body
+    (the serial list is still cut to the stored quantity first); a hand-typed sale
+    sends it as before. The expanded bill's ส่วนลด column shows "—" for a line with
+    qty 0 or less, or a negative total (a credit note's lines): a discount worked out
+    from them was a false "−฿500.00".
   - **A credit note's sale** (docType CN, or a negative total) has no แก้ไข in the
     table and no แก้ไขยอดขาย in the view window; the view window says "มาจาก …"
     with a link.
+    Its cost endpoints answer 409 as well (§8b).
+- **The two edit dialogs load their lists one by one** (`EquipmentEditModal`,
+  `SalesRecordEditModal`; [`useLookupLists.ts`](./app/lib/useLookupLists.ts),
+  [`fetchLookupList.ts`](./app/lib/fetchLookupList.ts),
+  [`LookupListsNotice.tsx`](./app/components/LookupListsNotice.tsx)). Customers,
+  companies, products (and the salespeople, on the sales dialog) are each their own
+  request, and `fetchLookupList` throws on a not-ok answer or an answer with no list,
+  so a failure is never read as an empty list. The others stay; a red `role="alert"`
+  notice "โหลดรายชื่อบางส่วนไม่สำเร็จ ตัวเลือกในช่องค้นหาอาจไม่ครบ" offers ลองใหม่,
+  which asks ONLY the lists still missing and never touches what was typed.
+  (`/api/salespeople` answers a bare array; the sales dialog read `.salespeople` when
+  it fetched them itself, so it got an empty list.)
+  - **The sales dialog keeps the record apart from the lists.** Its record effect
+    depends on the sale's id and a retry counter only, so an answer from the lists
+    cannot reload the form. The dialog is keyed by the sale's id: the costs, lines and
+    document of one sale are gone when another opens, and a late answer for the sale
+    left is ignored. It stays hidden until the lists and the record have each answered
+    once. If the sale or its costs fail (not ok, a network error, or costs with no
+    `items` list) a red `role="alert"` panel "โหลดรายการขายไม่สำเร็จ กรุณาลองใหม่" with
+    ลองใหม่ takes the form's place, with no save button anywhere (a save from a form
+    that never read the costs could overwrite them); ปิด still closes it. A failed
+    `/items` is only a hint: it is read for the NUMBER OF LINES (which locks the money
+    boxes of a multi-line bill), so a failure leaves those boxes unlocked, and the PUT
+    still refuses what the form cannot describe.
 - **Old hand-typed sales — the owner's clean-up tool** (2026-12-09: "ลบยอดขายเก่าที่เคยกรอกเองบน
   Dashboard ทั้งหมด"; typed before the accounting module, no payment data; from now
   on ยอดขาย = issued invoices only). **Nothing runs by itself** — no migration, no
@@ -2584,6 +2635,13 @@ the product forms that link suppliers said ผู้ผลิต.
   stopped calling `getSmartInsights` — the page has not shown them since
   2073ab9, and they cost about six queries on every load and every ◀ ▶. The
   function stays in the store, unused.
+- **The overview's customer and quotation counts use Bangkok days**
+  (`getDashboardOverview`): `customers.createdAt` and `used_docnos.createdAt` are UTC ISO
+  strings, while the period's bounds are plain Bangkok dates. The four queries (new
+  customers, quotations, both periods) therefore get each bound as the UTC instant of
+  Bangkok midnight (`bangkokDateAtHour(day, 0)`); compared as plain dates, a customer
+  made between 00:00 and 07:00 on the 1st counted in the month before. The sales,
+  expenses and warranty columns are DATEs and keep the plain dates.
 - **The table keeps to the period picked at the top** (or "ทุกช่วงเวลา"): its
   days are `periodDateRange` ([`lib/dashboardPeriod.ts`](./app/lib/dashboardPeriod.ts)),
   the same function `getPeriodDateRange` uses for the figures, so the two never
@@ -5230,6 +5288,13 @@ stored in an httpOnly `session` cookie. `createSession` / `getSession` /
   `/login` calls `refresh()` before redirecting a "logged-in" visitor to
   /adminpanel, or a revoked tab sent there by a 401 would bounce straight back
   (`__tests__/pages/loginRevokedSession.test.tsx`).
+  The page's OWN login is left out of that check: a `signingIn` ref (`app/login/page.tsx`)
+  is true from just before `login()` / `verifyTwoFactor()` until the attempt turns out
+  not to have signed in (wrong password, the code step next, wrong code), and stays
+  true after a success. A successful login sets the user, which wakes the check; with
+  the ref up it does nothing, at its start or in its `.then`, so the handler's own
+  destination wins — after a backup code `/settings#two-factor`, not a
+  `replace("/adminpanel")` (`__tests__/pages/loginTwoFactor.test.tsx`).
 - **A logged-in browser is in Next's Draft Mode** — that is how an admin gets
   fresh renders of pages cached for visitors (`/showcase/[id]` is ISR, §14).
   `createSession` calls `enableDraftMode(expiresAt)` and `deleteSession` calls
@@ -5270,6 +5335,10 @@ package. Storage and checks in [`lib/twoFactor.ts`](./app/lib/twoFactor.ts).
   the session and device cookies. Because the session cookie exists only after
   both factors, **`proxy.ts` and `requireAuth()` are unchanged and no request
   pays anything extra.**
+  Both signed-in answers (the password step of an account without 2FA, and
+  `…/2fa`) carry `userId` next to `username`; the `twoFactorRequired` answer never does.
+  `AuthContext` puts it in `user.userId` (it was `""` until the next
+  `/api/auth/me`); the quotation and purchase-order drafts are filed under it.
 - ⚠️ The pending token's key is `"login-2fa:" + SESSION_SECRET` with its own
   audience — same reason as the device key: signed with the session key it
   WOULD be a session, and the code step would be decoration. It carries the

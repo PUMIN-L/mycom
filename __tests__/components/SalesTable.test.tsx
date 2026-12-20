@@ -518,3 +518,56 @@ describe('SalesTable — sales an accounting document made', () => {
     expect(screen.getAllByTitle('ลบรายการ').length).toBe(2);
   });
 });
+
+// ส่วนลด is recovered as qty × unitPrice − totalAmount. That identity holds for the lines a quotation makes, but a
+// credit note's price cut (qty 0, total −500) came out as a false "−฿500" discount.
+describe('SalesTable — the ส่วนลด column of an expanded bill', () => {
+  type Line = { id: string; productName: string; qty: number; unitPrice: number; totalAmount: number; costAmount: number };
+
+  /** Expands the one row over `items` and returns the ส่วนลด cell text of each product, by name. */
+  async function discountsOf(items: Line[]) {
+    mockFetchSequence([{ ok: true, body: { ...ITEMS_BODY, quotationId: null, items, equipments: [] } }]);
+    renderTable();
+    fireEvent.click(expandButton());
+    await screen.findByText(`รายการสินค้าในบิล (${items.length})`);
+    const cells: Record<string, string> = {};
+    for (const it of items) {
+      const row = screen.getByText(it.productName).closest('tr') as HTMLElement;
+      // สินค้า | จำนวน | ราคา/หน่วย | ส่วนลด | ยอดรวม | ต้นทุนสินค้า
+      cells[it.productName] = within(row).getAllByRole('cell')[3].textContent ?? '';
+    }
+    return cells;
+  }
+
+  it('still shows the discount of an ordinary line', async () => {
+    const cells = await discountsOf([
+      { id: 'a', productName: 'เครื่องลดราคา', qty: 2, unitPrice: 60000, totalAmount: 100000, costAmount: 0 },
+      { id: 'b', productName: 'เครื่องเต็มราคา', qty: 1, unitPrice: 40000, totalAmount: 40000, costAmount: 0 },
+    ]);
+    expect(cells['เครื่องลดราคา']).toBe('−฿20,000.00');
+    expect(cells['เครื่องเต็มราคา']).toBe('—');
+  });
+
+  it('shows — for a credit note\'s price cut (qty 0, a negative total), not a false discount', async () => {
+    const cells = await discountsOf([{ id: 'a', productName: 'ส่วนลดค่าติดตั้ง', qty: 0, unitPrice: -500, totalAmount: -500, costAmount: 0 }]);
+    expect(cells['ส่วนลดค่าติดตั้ง']).toBe('—');
+  });
+
+  it('shows — for goods taken back (a negative qty and total), even where the arithmetic would give a figure', async () => {
+    const cells = await discountsOf([
+      // −2 × 200 = −400; −400 − (−600) = 200 would read as a ฿200 discount.
+      { id: 'a', productName: 'คืนเครื่อง', qty: -2, unitPrice: 200, totalAmount: -600, costAmount: 0 },
+    ]);
+    expect(cells['คืนเครื่อง']).toBe('—');
+  });
+
+  it('shows — for a negative total whatever the quantity', async () => {
+    const cells = await discountsOf([{ id: 'a', productName: 'ลดหนี้ราคา', qty: 1, unitPrice: 100, totalAmount: -50, costAmount: 0 }]);
+    expect(cells['ลดหนี้ราคา']).toBe('—');
+  });
+
+  it('shows — for a debit note\'s value added (qty 0, a positive total)', async () => {
+    const cells = await discountsOf([{ id: 'a', productName: 'ค่าติดตั้งเพิ่ม', qty: 0, unitPrice: 400, totalAmount: 400, costAmount: 0 }]);
+    expect(cells['ค่าติดตั้งเพิ่ม']).toBe('—');
+  });
+});

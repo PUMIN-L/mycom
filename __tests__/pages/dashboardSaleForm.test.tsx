@@ -315,6 +315,61 @@ describe("dashboard sale form — a sale an accounting document made", () => {
     expect(within(dialog).getByRole("link", { name: "เปิดใบแจ้งหนี้" })).toHaveAttribute("href", "/accounting/invoices/inv-9");
   });
 
+  // A debit note's sale has quantity 0 (value added, no units). The form showed it as 1, and PUT refuses qty 0 for a
+  // hand-typed sale — so a locked sale leaves qty out and the server keeps the one it has.
+  describe("its quantity", () => {
+    const DEBIT_DOC = { id: "dn-1", docType: "DN", docNo: "DN2026110001" };
+    const DEBIT = { ...LINKED, qty: 0, unitPrice: 1000, totalAmount: 1000, invoiceRef: "DN2026110001", accountingDoc: DEBIT_DOC };
+    const MACHINES = [
+      { id: "e1", serialNumber: "SN-1", productId: "p1", productName: "เครื่องชั่ง" },
+      { id: "e2", serialNumber: "SN-2", productId: "p1", productName: "เครื่องชั่ง" },
+    ];
+    const saveAndRead = async (dialog: HTMLElement) => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "บันทึกการแก้ไข" }));
+      await waitFor(() => expect(sent.map((s) => s.url)).toEqual(["/api/admin/sales/rec-1", "/api/admin/sales/rec-1/costs/sync"]));
+      return sent[0].body as Record<string, unknown>;
+    };
+
+    it("opens a debit note's sale with its stored 0, not 1, and does not send it", async () => {
+      serve(DEBIT);
+      const dialog = await openEdit();
+      // The box shows an empty value for 0 (and "1" when the quantity was 1).
+      expect(inputUnder(dialog, /^จำนวน/).value).toBe("");
+      const body = await saveAndRead(dialog);
+      expect("qty" in body).toBe(false);
+      // The rest goes as before.
+      expect(body.totalAmount).toBe(1000);
+      expect(body.note).toBe("หมายเหตุเดิม");
+    });
+
+    it("leaves qty out of a locked sale's save whatever it holds, and sends its machines as before", async () => {
+      serve({ ...LINKED, saleType: "equipment", qty: 2, equipments: MACHINES });
+      const dialog = await openEdit();
+      expect(inputUnder(dialog, /^จำนวน/).value).toBe("2");
+      const body = await saveAndRead(dialog);
+      expect("qty" in body).toBe(false);
+      expect(body.equipments).toEqual([{ id: "e1", serialNumber: "SN-1" }, { id: "e2", serialNumber: "SN-2" }]);
+      expect(body.serialNumbers).toEqual(["SN-1", "SN-2"]);
+    });
+
+    it("still trims the machines to the stored quantity when the quantity itself is left out", async () => {
+      serve({ ...LINKED, saleType: "equipment", qty: 1, equipments: MACHINES });
+      const dialog = await openEdit();
+      const body = await saveAndRead(dialog);
+      expect("qty" in body).toBe(false);
+      expect(body.equipments).toEqual([{ id: "e1", serialNumber: "SN-1" }]);
+      expect(body.serialNumbers).toEqual(["SN-1"]);
+    });
+
+    it("sends the quantity of a sale no document made, as before", async () => {
+      serve(RECORD);
+      const dialog = await openEdit();
+      expect(inputUnder(dialog, /^จำนวน/).value).toBe("2");
+      const body = await saveAndRead(dialog);
+      expect(body.qty).toBe(2);
+    });
+  });
+
   it("leaves an ordinary sale exactly as it was — no banner, nothing locked, the PO still required", async () => {
     serve(RECORD);
     const dialog = await openEdit();

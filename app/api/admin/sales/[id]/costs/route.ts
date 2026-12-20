@@ -5,6 +5,7 @@ import {
   getSalesRecord,
   getCostItems,
   addCostItem,
+  refuseCreditNoteSale,
   ProductCostIsPerLineError,
 } from "../../../../../lib/salesDashboardStore";
 
@@ -35,6 +36,8 @@ export const POST = withRoute(
     if (!record) {
       return NextResponse.json({ error: "ไม่พบรายการขาย" }, { status: 404 });
     }
+    // A credit note's sale is the credit note's: nothing is written to its costs here.
+    refuseCreditNoteSale(record);
     const body = await request.json();
     // Rounded to the satang before the check, and stored rounded: 0.004 would
     // otherwise pass "more than 0" and land in DECIMAL(12,2) as ฿0.00.

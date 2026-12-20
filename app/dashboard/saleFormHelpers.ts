@@ -1,6 +1,17 @@
 import type { MissingCostLocation, SaleLineDraft } from "../lib/quotationToSale";
 import type { CostItemLocal, SalesFormData } from "./types";
 
+/**
+ * The quantity a stored sale carries, as the edit forms show it. 0 stays 0: a
+ * debit note's sale has no units (value added), and `|| 1` showed it as 1. Only
+ * a sale with no quantity at all reads as 1.
+ */
+export function storedQty(value: unknown): number {
+  if (value === undefined || value === null || (typeof value === "string" && value.trim() === "")) return 1;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : 1;
+}
+
 export type SaleFormErrorKey =
   | "saleDate" | "poRef" | "invoiceRef" | "lines" | "productName" | "qty" | "unitPrice"
   | "warrantyStartDate" | "warrantyEndDate" | "productCostOnBill" | "lineCost" | "costItems";

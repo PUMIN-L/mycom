@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "../context/AuthContext";
 import { loginDestination } from "../lib/loginDestination";
@@ -25,15 +25,21 @@ export default function LoginPage() {
   const [step, setStep] = useState<"password" | "code">("password");
   const [code, setCode] = useState("");
   const [useBackupCode, setUseBackupCode] = useState(false);
+  // True while this page is signing the admin in itself, and for good once it
+  // has (the handler navigates away). A login sets the user, which wakes the
+  // effect below; its re-check would then replace() the handler's own
+  // destination (e.g. /settings#two-factor after a backup code) with
+  // /adminpanel. A ref, not state: the effect must see it in the same tick.
+  const signingIn = useRef(false);
 
   // `isLoggedIn` was read when the app loaded. A tab whose session was revoked
   // since ("log out other devices") is sent here by a 401 — trusting the stale
   // flag would bounce it straight back to /adminpanel, never showing the form.
   useEffect(() => {
-    if (isLoading || !isLoggedIn) return;
+    if (isLoading || !isLoggedIn || signingIn.current) return;
     let cancelled = false;
     refresh().then((stillIn) => {
-      if (!cancelled && stillIn) router.replace(afterLogin());
+      if (!cancelled && !signingIn.current && stillIn) router.replace(afterLogin());
     });
     return () => {
       cancelled = true;
@@ -44,17 +50,20 @@ export default function LoginPage() {
     e.preventDefault();
     setError("");
     setSubmitting(true);
+    signingIn.current = true;
     const result = await login(username, password);
     setSubmitting(false);
     if (result.success) {
       router.push(afterLogin());
     } else if (result.twoFactorRequired) {
+      signingIn.current = false;
       // The password has done its job; don't keep it in memory for step two.
       setPassword("");
       setCode("");
       setUseBackupCode(false);
       setStep("code");
     } else {
+      signingIn.current = false;
       setError(result.error ?? "เกิดข้อผิดพลาด");
     }
   }
@@ -63,6 +72,7 @@ export default function LoginPage() {
     e.preventDefault();
     setError("");
     setSubmitting(true);
+    signingIn.current = true;
     const result = await verifyTwoFactor(code);
     setSubmitting(false);
     if (result.success) {
@@ -71,6 +81,7 @@ export default function LoginPage() {
       router.push(result.backupCodesRemaining !== undefined ? "/settings#two-factor" : afterLogin());
       return;
     }
+    signingIn.current = false;
     if (result.restart) {
       setStep("password");
       setCode("");

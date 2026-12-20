@@ -89,6 +89,7 @@ export const POST = withRoute(
     const response = NextResponse.json({
       success: true,
       username: pending.username,
+      userId: pending.userId,
       // A spent backup code is one fewer between the admin and a lockout —
       // the login page says how many are left.
       ...(result.method === "backup"

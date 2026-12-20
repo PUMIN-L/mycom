@@ -38,6 +38,7 @@ import {
   ProductCostNotAttributableError,
   SaleScalarsNotAttributableError,
   accountingDocsOf,
+  refuseCreditNoteSale,
 } from '@/app/lib/salesDashboardStore';
 
 beforeEach(() => {
@@ -521,6 +522,50 @@ describe('salesDashboardStore', () => {
       expect(quotCalls).toHaveLength(2); // current + previous period
       for (const [sql] of quotCalls) {
         expect(sql).toContain("docNo LIKE 'QT%'");
+      }
+    });
+
+    // customers.createdAt and used_docnos.createdAt are UTC ISO strings. A plain "2026-08-01" bound is
+    // 07:00 Thai time on the 1st, so a customer added between 00:00 and 07:00 there counted in the month before.
+    it('bounds new customers and quotations by Bangkok midnight (UTC ISO), for both periods', async () => {
+      mockAllQueries();
+
+      await getDashboardOverview('2026-08-01', '2026-09-01', '2026-07-01', '2026-08-01');
+
+      const calls = vi.mocked(query).mock.calls;
+      const customerCalls = calls.filter(([sql]) => String(sql).includes('FROM customers'));
+      const quotationCalls = calls.filter(([sql]) => String(sql).includes('used_docnos'));
+      // current period first, then the previous one
+      expect(customerCalls.map(([, params]) => params)).toEqual([
+        ['2026-07-31T17:00:00.000Z', '2026-08-31T17:00:00.000Z'],
+        ['2026-06-30T17:00:00.000Z', '2026-07-31T17:00:00.000Z'],
+      ]);
+      expect(quotationCalls.map(([, params]) => params)).toEqual([
+        ['2026-07-31T17:00:00.000Z', '2026-08-31T17:00:00.000Z'],
+        ['2026-06-30T17:00:00.000Z', '2026-07-31T17:00:00.000Z'],
+      ]);
+    });
+
+    it('keeps plain dates for the sales, expenses and warranty queries', async () => {
+      mockAllQueries();
+
+      await getDashboardOverview('2026-08-01', '2026-09-01', '2026-07-01', '2026-08-01');
+
+      const calls = vi.mocked(query).mock.calls;
+      const paramsOf = (needle: string) => calls.filter(([sql]) => String(sql).includes(needle)).map(([, params]) => params);
+      expect(paramsOf('FROM sales_records')).toEqual([
+        ['2026-08-01', '2026-09-01'],
+        ['2026-07-01', '2026-08-01'],
+      ]);
+      expect(paramsOf('FROM expenses')).toEqual([
+        ['2026-08-01', '2026-09-01'],
+        ['2026-07-01', '2026-08-01'],
+      ]);
+      for (const [sql, params] of calls) {
+        if (String(sql).includes('FROM customer_equipments')) {
+          // the Bangkok calendar day of "now" — a plain date, never an ISO instant
+          for (const p of params as string[]) expect(p).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+        }
       }
     });
 
@@ -2788,6 +2833,29 @@ describe('a credit note sale on the dashboard form', () => {
   });
 });
 
+// The one refusal behind the edit form AND the cost endpoints: a credit note's sale is the credit note's.
+describe('refuseCreditNoteSale', () => {
+  const MESSAGE = 'รายการนี้มาจากใบลดหนี้ — แก้ไขหรือยกเลิกที่ระบบบัญชี (ใบลดหนี้) แทน';
+  // A sale as the database gives it: the money is a DECIMAL string.
+  const refuse = (sale: Record<string, unknown>) => refuseCreditNoteSale(sale as never);
+
+  it('refuses a sale a credit note made, with 409 and the credit note\'s words', () => {
+    const sale = { totalAmount: '-500.00', accountingDoc: { id: 'cn-1', docType: 'CN', docNo: 'CN-1' } };
+    expect(() => refuse(sale)).toThrow(expect.objectContaining({ status: 409, message: MESSAGE }));
+  });
+
+  it('refuses a sale with a negative total even when no document is linked', () => {
+    expect(() => refuse({ totalAmount: -1 })).toThrow(expect.objectContaining({ status: 409, message: MESSAGE }));
+  });
+
+  it('lets an invoice\'s, a debit note\'s and a hand-typed sale through', () => {
+    expect(() => refuse({ totalAmount: '80000.00', accountingDoc: { id: 'i', docType: 'INV', docNo: 'INV-1' } })).not.toThrow();
+    expect(() => refuse({ totalAmount: '1000.00', accountingDoc: { id: 'd', docType: 'DN', docNo: 'DN-1' } })).not.toThrow();
+    expect(() => refuse({ totalAmount: '0.00', accountingDoc: null })).not.toThrow();
+    expect(() => refuse({ totalAmount: 500 })).not.toThrow();
+  });
+});
+
 // The sales list is cut at its limit — countSalesRecords says how many there really are.
 describe('countSalesRecords / SALES_LIST_LIMIT', () => {
   it('the list is cut at 1000, newest first', async () => {
@@ -3071,6 +3139,91 @@ describe('sales made by an accounting document', () => {
         });
         nothingWritten();
       });
+
+      // The sale's quantity is 0 when the debit note added value, not units. cleanInput lifts a quantity to 1, which
+      // used to be WRITTEN back — to the sale and to its line — by a save of only a note or a cost.
+      const lineUpdate = () => conn.query.mock.calls.find((c) => String(c[0]).includes('UPDATE sales_record_items'));
+      const lineInsert = () => conn.query.mock.calls.find((c) => String(c[0]).includes('INSERT INTO sales_record_items'));
+
+      it('keeps its quantity 0 on the sale and on its single line when only a note and a cost are saved', async () => {
+        installDb({ sale: DN_SALE, docs: [DN_DOC] });
+        await updateSalesRecord('rec-dn', { note: 'ต้นทุนเพิ่ม', costAmount: 300 });
+        expect((rowUpdate()![1] as unknown[])[6]).toBe(0); // qty of the sale
+        // [productId, productName, categoryId, qty, unitPrice, totalAmount, id]
+        expect(lineUpdate()![1]).toEqual(['p-1', 'Scale A', 1, 0, 1000, 1000, 'sri-1']);
+      });
+
+      it('keeps quantity 0 when an old tab posts quantity 1 for it', async () => {
+        installDb({ sale: DN_SALE, docs: [DN_DOC] });
+        await expect(updateSalesRecord('rec-dn', { qty: 1, note: 'x' })).resolves.toBeTruthy();
+        expect((rowUpdate()![1] as unknown[])[6]).toBe(0);
+        expect((lineUpdate()![1] as unknown[])[3]).toBe(0);
+      });
+
+      it('still refuses a real change of the quantity (2), and writes nothing', async () => {
+        installDb({ sale: DN_SALE, docs: [DN_DOC] });
+        await expect(updateSalesRecord('rec-dn', { qty: 2 })).rejects.toMatchObject({
+          status: 409,
+          message: expect.stringContaining('แก้ จำนวน จาก Dashboard ไม่ได้'),
+        });
+        nothingWritten();
+      });
+
+      it('keeps a quantity above 0 as stored', async () => {
+        installDb({ sale: { ...DN_SALE, qty: 3 }, docs: [DN_DOC] });
+        await updateSalesRecord('rec-dn', { note: 'x' });
+        expect((rowUpdate()![1] as unknown[])[6]).toBe(3);
+        expect((lineUpdate()![1] as unknown[])[3]).toBe(3);
+      });
+
+      it('keeps quantity 0 on the line a sale gets when it has none', async () => {
+        installDb({ sale: DN_SALE, docs: [DN_DOC] });
+        conn.query.mockImplementation(async (sql: string) => {
+          const text = String(sql);
+          if (text.includes('SELECT id FROM sales_record_items')) return [[]];
+          if (text.includes('AS other')) return [[{ other: 0 }]];
+          return [[]];
+        });
+        await updateSalesRecord('rec-dn', { note: 'x' });
+        expect(lineUpdate()).toBeUndefined();
+        // [id, salesRecordId, productId, productName, categoryId, qty, unitPrice, totalAmount, lineCost, createdAt]
+        expect((lineInsert()![1] as unknown[])[5]).toBe(0);
+        expect((rowUpdate()![1] as unknown[])[6]).toBe(0);
+      });
+
+      it('a multi-line debit note whose lines all have quantity 0 stays at 0 — it is not lifted to 1', async () => {
+        installDb({ sale: DN_SALE, docs: [DN_DOC] });
+        conn.query.mockImplementation(async (sql: string) => {
+          const text = String(sql);
+          if (text.includes('SELECT id FROM sales_record_items')) return [[{ id: 'sri-1' }, { id: 'sri-2' }]];
+          if (text.includes('COUNT(*) AS lineCount')) return [[{ lineCount: 2, totalAmount: '1000.00', qty: '0' }]];
+          if (text.includes('AS total')) return [[{ total: 0 }]];
+          return [[]];
+        });
+        await expect(updateSalesRecord('rec-dn', { note: 'x', costAmount: 300 })).resolves.toBeTruthy();
+        // Not refused as a change of the quantity, the row keeps 0 ...
+        expect((rowUpdate()![1] as unknown[])[6]).toBe(0);
+        // ... and the totals re-derived from the lines say 0, not 1.
+        const recalc = conn.query.mock.calls.find((c) => String(c[0]).includes('UPDATE sales_records SET totalAmount = ?, qty = ?, costAmount = ?'));
+        expect(recalc![1]).toEqual([1000, 0, 0, 'rec-dn']);
+        expect(lineUpdate()).toBeUndefined();
+      });
+    });
+
+    it('an invoice\'s sale keeps its quantity on the row and on its line, as before', async () => {
+      installDb();
+      await updateSalesRecord('rec-inv', { note: 'x' });
+      expect((rowUpdate()![1] as unknown[])[6]).toBe(2);
+      const line = conn.query.mock.calls.find((c) => String(c[0]).includes('UPDATE sales_record_items'));
+      expect(line![1]).toEqual(['p-1', 'Scale A', 1, 2, 40000, 80000, 'sri-1']);
+    });
+
+    it('a hand-typed sale still writes a quantity of at least 1', async () => {
+      installDb({ docs: [] });
+      await updateSalesRecord('rec-inv', { qty: 0, totalAmount: 90000 });
+      expect((rowUpdate()![1] as unknown[])[6]).toBe(1);
+      const line = conn.query.mock.calls.find((c) => String(c[0]).includes('UPDATE sales_record_items'));
+      expect((line![1] as unknown[])[3]).toBe(1);
     });
 
     it('leaves a sale no document made exactly as it was: every field editable, the body\'s invoice number written', async () => {

@@ -321,3 +321,350 @@ describe('SalesRecordEditModal — a sale an accounting document made', () => {
     await waitFor(() => expect(alertSpy).toHaveBeenCalledWith('กรุณากรอกข้อมูลที่จำเป็นให้ครบถ้วน'));
   });
 });
+
+/**
+ * Opened from /crm/alerts and /crm/tasks the dialog is handed no lists: it
+ * fetches customers, companies, products and salespeople itself, and the record
+ * and its costs. Each of those used to be put into state without a look at the
+ * status — an error body was `.map`ped and the page crashed — and a record
+ * that could not be loaded left an EMPTY form (or, with only its costs missing,
+ * a form whose save then deleted every stored cost).
+ */
+describe('SalesRecordEditModal — opened with no lists', () => {
+  const NOTICE = 'โหลดรายชื่อบางส่วนไม่สำเร็จ ตัวเลือกในช่องค้นหาอาจไม่ครบ';
+  const PANEL = 'โหลดรายการขายไม่สำเร็จ กรุณาลองใหม่';
+  const COST_ROW = { id: 'ci-1', costType: 'transport', label: 'ค่ารถไปส่ง', amount: '500.00', note: '' };
+
+  type ListName = 'customers' | 'companies' | 'products' | 'salespeople';
+  const LIST_URLS: Record<ListName, string> = {
+    customers: '/api/customers?fields=list',
+    companies: '/api/companies',
+    products: '/api/products',
+    salespeople: '/api/salespeople',
+  };
+  type Mode = 'ok' | 'error-body' | 'http-500' | 'network';
+  type RecordMode = 'ok' | 'http-500' | 'network';
+  type CostsMode = 'ok' | 'http-500' | 'network' | 'no-items';
+
+  const state = {
+    lists: {} as Record<ListName, Mode>,
+    record: 'ok' as RecordMode,
+    costs: 'ok' as CostsMode,
+    costRows: [] as unknown[],
+    // Per sale id, when a test needs two different sales.
+    records: {} as Record<string, unknown>,
+    costRowsOf: {} as Record<string, unknown[]>,
+    gate: null as null | { id: string; promise: Promise<void> },
+  };
+  let fetchMock: ReturnType<typeof vi.fn>;
+  const alertSpy = vi.fn();
+
+  const reply = (body: unknown, ok = true, status = 200) => ({ ok, status, json: async () => body }) as Response;
+
+  function installFetch() {
+    fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      const list = (Object.keys(LIST_URLS) as ListName[]).find((n) => LIST_URLS[n] === url);
+      if (list) {
+        const mode = state.lists[list];
+        if (mode === 'network') throw new TypeError('Failed to fetch');
+        if (mode === 'http-500') return reply({ error: 'boom' }, false, 500);
+        if (mode === 'error-body') return reply({ error: 'Unauthorized' });
+        return reply(list === 'salespeople' ? { salespeople: LOOKUPS.salespeople } : LOOKUPS[list]);
+      }
+      const m = /^\/api\/admin\/sales\/([^/]+)(\/costs\/sync|\/costs|\/items)?$/.exec(url);
+      if (!m) throw new Error(`unexpected request: ${url}`);
+      const [, id, tail] = m;
+      if (state.gate && state.gate.id === id && !tail) await state.gate.promise;
+      if (tail === '/costs/sync') return reply({ success: true, items: [] });
+      if (tail === '/items') return reply({ items: [MULTI_LINE_ITEMS[1]] });
+      if (tail === '/costs') {
+        if (state.costs === 'network') throw new TypeError('Failed to fetch');
+        if (state.costs === 'http-500') return reply({ error: 'boom' }, false, 500);
+        if (state.costs === 'no-items') return reply({ error: 'Unauthorized' });
+        return reply({ items: state.costRowsOf[id] ?? state.costRows });
+      }
+      if (init?.method === 'PUT') return reply(RECORD);
+      if (state.record === 'network') throw new TypeError('Failed to fetch');
+      if (state.record === 'http-500') return reply({ error: 'boom' }, false, 500);
+      return reply(state.records[id] ?? RECORD);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+  }
+
+  const asked = (url: string) => fetchMock.mock.calls.filter(([u]) => u === url).length;
+  const sent = (suffix: string) =>
+    fetchMock.mock.calls.filter(([u, i]) => String(u).endsWith(suffix) && (i as RequestInit | undefined)?.method === 'PUT');
+
+  function open(props: Partial<React.ComponentProps<typeof SalesRecordEditModal>> = {}) {
+    return render(<SalesRecordEditModal editingId="rec-multi" onClose={vi.fn()} onSaveSuccess={vi.fn()} {...props} />);
+  }
+  const deliveryBox = () => screen.getByPlaceholderText('เลขที่ใบส่งสินค้า') as HTMLInputElement;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    state.lists = { customers: 'ok', companies: 'ok', products: 'ok', salespeople: 'ok' };
+    state.record = 'ok';
+    state.costs = 'ok';
+    state.costRows = [];
+    state.records = {};
+    state.costRowsOf = {};
+    state.gate = null;
+    installFetch();
+    vi.stubGlobal('alert', alertSpy);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  describe('its lists', () => {
+    it('loads them all and shows no notice', async () => {
+      open();
+      expect(await screen.findByRole('button', { name: /สมชาย/ })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /คุณเอ/ })).toBeInTheDocument();
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it.each([
+      ['customers', 'an error body with status 200', 'error-body'],
+      ['customers', 'a failing status', 'http-500'],
+      ['customers', 'a network error', 'network'],
+      ['companies', 'an error body with status 200', 'error-body'],
+      ['companies', 'a failing status', 'http-500'],
+      ['products', 'an error body with status 200', 'error-body'],
+      ['products', 'a network error', 'network'],
+      ['salespeople', 'an error body with status 200', 'error-body'],
+      ['salespeople', 'a failing status', 'http-500'],
+      ['salespeople', 'a network error', 'network'],
+    ] as const)('%s answering %s does not crash the page — a red notice appears, the form is still there', async (name, _what, mode) => {
+      state.lists[name] = mode;
+      open();
+      const notice = await screen.findByRole('alert');
+      expect(notice).toHaveTextContent(NOTICE);
+      expect(screen.getByRole('button', { name: 'ลองใหม่' })).toHaveAttribute('type', 'button');
+      // The record itself is on the form, and it can be saved.
+      expect(await screen.findByDisplayValue('Scale B')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'บันทึกข้อมูล' })).toBeInTheDocument();
+    });
+
+    it('one list failing leaves the others in place', async () => {
+      state.lists.customers = 'http-500';
+      open();
+      await screen.findByRole('alert');
+      // The salespeople arrived: the record's salesperson is named. The customers did not.
+      expect(screen.getByRole('button', { name: /สมชาย/ })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'เลือกลูกค้า...' })).toBeInTheDocument();
+    });
+
+    it('ลองใหม่ asks only for the missing lists — not the record — keeps what was typed, and the notice goes', async () => {
+      state.lists.customers = 'network';
+      open();
+      await screen.findByRole('alert');
+      expect(asked('/api/admin/sales/rec-multi')).toBe(1);
+
+      fireEvent.change(deliveryBox(), { target: { value: 'DO-5' } });
+      state.lists.customers = 'ok';
+      fireEvent.click(screen.getByRole('button', { name: 'ลองใหม่' }));
+
+      await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+      expect(asked(LIST_URLS.customers)).toBe(2);
+      expect([asked(LIST_URLS.companies), asked(LIST_URLS.products), asked(LIST_URLS.salespeople)]).toEqual([1, 1, 1]);
+      // The record, its costs and its lines were not asked for again.
+      expect(asked('/api/admin/sales/rec-multi')).toBe(1);
+      expect(asked('/api/admin/sales/rec-multi/costs')).toBe(1);
+      expect(deliveryBox().value).toBe('DO-5');
+      expect(screen.getByRole('button', { name: /คุณเอ/ })).toBeInTheDocument();
+    });
+
+    it('keeps the notice, and the typing, when the retry fails again', async () => {
+      state.lists.products = 'error-body';
+      open();
+      await screen.findByRole('alert');
+      fireEvent.change(deliveryBox(), { target: { value: 'DO-6' } });
+      fireEvent.click(screen.getByRole('button', { name: 'ลองใหม่' }));
+      await waitFor(() => expect(asked(LIST_URLS.products)).toBe(2));
+      expect(screen.getByRole('alert')).toHaveTextContent(NOTICE);
+      expect(deliveryBox().value).toBe('DO-6');
+    });
+
+    it('fetches no list it was handed', async () => {
+      open({ ...LOOKUPS });
+      expect(await screen.findByDisplayValue('Scale B')).toBeInTheDocument();
+      expect(Object.values(LIST_URLS).some((u) => asked(u) > 0)).toBe(false);
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+  });
+
+  describe('its record', () => {
+    it('shows the record, its costs and no panel when everything loads', async () => {
+      state.costRows = [COST_ROW];
+      open();
+      expect(await screen.findByDisplayValue('Scale B')).toBeInTheDocument();
+      expect(screen.getByDisplayValue('ค่ารถไปส่ง')).toBeInTheDocument();
+      expect(screen.queryByText(PANEL)).toBeNull();
+    });
+
+    it.each([
+      ['the sale answering a failing status', { record: 'http-500' }],
+      ['the sale not reaching the server', { record: 'network' }],
+      ['its costs answering a failing status', { costs: 'http-500' }],
+      ['its costs not reaching the server', { costs: 'network' }],
+      ['its costs answering with no items array', { costs: 'no-items' }],
+    ] as const)('%s: a panel stands in place of the form — no save anywhere, and no save request', async (_what, fail) => {
+      Object.assign(state, fail);
+      const onClose = vi.fn();
+      open({ onClose });
+
+      const panel = await screen.findByRole('alert');
+      expect(panel).toHaveTextContent(PANEL);
+      expect(screen.getByRole('button', { name: 'ลองใหม่' })).toHaveAttribute('type', 'button');
+      // No form to type into, nothing to save with.
+      expect(screen.queryByRole('button', { name: 'บันทึกข้อมูล' })).toBeNull();
+      expect(screen.queryByPlaceholderText('เลขที่ใบ PO')).toBeNull();
+      expect(screen.queryByDisplayValue('Scale B')).toBeNull();
+      expect(sent('/costs/sync')).toHaveLength(0);
+      expect(sent('/api/admin/sales/rec-multi')).toHaveLength(0);
+
+      // The dialog can still be closed.
+      fireEvent.click(screen.getByRole('button', { name: 'ปิด' }));
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the list notice out of the panel — only one ลองใหม่ at a time', async () => {
+      state.record = 'http-500';
+      state.lists.customers = 'http-500';
+      open();
+      await screen.findByText(PANEL);
+      expect(screen.getAllByRole('button', { name: 'ลองใหม่' })).toHaveLength(1);
+    });
+
+    it('ลองใหม่ loads the record again, and the form takes the panel\'s place', async () => {
+      state.costs = 'http-500';
+      open();
+      await screen.findByText(PANEL);
+      const before = asked('/api/admin/sales/rec-multi/costs');
+
+      state.costs = 'ok';
+      state.costRows = [COST_ROW];
+      fireEvent.click(screen.getByRole('button', { name: 'ลองใหม่' }));
+
+      expect(await screen.findByDisplayValue('Scale B')).toBeInTheDocument();
+      expect(screen.queryByText(PANEL)).toBeNull();
+      expect(asked('/api/admin/sales/rec-multi/costs')).toBe(before + 1);
+      expect(screen.getByDisplayValue('ค่ารถไปส่ง')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'บันทึกข้อมูล' })).toBeInTheDocument();
+    });
+
+    it('says so again when the retry fails too', async () => {
+      state.record = 'http-500';
+      open();
+      await screen.findByText(PANEL);
+      fireEvent.click(screen.getByRole('button', { name: 'ลองใหม่' }));
+      await waitFor(() => expect(asked('/api/admin/sales/rec-multi')).toBe(2));
+      expect(await screen.findByText(PANEL)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'บันทึกข้อมูล' })).toBeNull();
+    });
+
+    it('ignores an answer that arrives after the dialog moved to another sale', async () => {
+      let release: () => void = () => {};
+      state.gate = { id: 'rec-a', promise: new Promise<void>((r) => { release = r; }) };
+      state.records['rec-a'] = { ...RECORD, id: 'rec-a', productName: 'Sale A' };
+      state.records['rec-b'] = { ...RECORD, id: 'rec-b', productName: 'Sale B' };
+      const { rerender } = open({ editingId: 'rec-a', ...LOOKUPS });
+
+      // A is still on its way when the dialog moves to B.
+      rerender(<SalesRecordEditModal editingId="rec-b" onClose={vi.fn()} onSaveSuccess={vi.fn()} {...LOOKUPS} />);
+      expect(await screen.findByDisplayValue('Sale B')).toBeInTheDocument();
+
+      release();
+      await waitFor(() => expect(asked('/api/admin/sales/rec-a/costs')).toBeLessThanOrEqual(1));
+      await new Promise((r) => setTimeout(r, 20));
+      expect(screen.getByDisplayValue('Sale B')).toBeInTheDocument();
+      expect(screen.queryByDisplayValue('Sale A')).toBeNull();
+    });
+
+    it('does not carry one sale\'s costs over to another that has none', async () => {
+      state.records['rec-a'] = { ...RECORD, id: 'rec-a', productName: 'Sale A' };
+      state.records['rec-b'] = { ...RECORD, id: 'rec-b', productName: 'Sale B' };
+      state.costRowsOf['rec-a'] = [COST_ROW];
+      state.costRowsOf['rec-b'] = [];
+      const { rerender } = open({ editingId: 'rec-a', ...LOOKUPS });
+      expect(await screen.findByDisplayValue('ค่ารถไปส่ง')).toBeInTheDocument();
+
+      rerender(<SalesRecordEditModal editingId="rec-b" onClose={vi.fn()} onSaveSuccess={vi.fn()} {...LOOKUPS} />);
+      expect(await screen.findByDisplayValue('Sale B')).toBeInTheDocument();
+      expect(screen.queryByDisplayValue('ค่ารถไปส่ง')).toBeNull();
+
+      // Saving B sends B's own (empty) cost sheet, not A's.
+      fireEvent.click(screen.getByRole('button', { name: 'บันทึกข้อมูล' }));
+      await waitFor(() => expect(sent('/costs/sync')).toHaveLength(1));
+      expect(JSON.parse(String((sent('/costs/sync')[0][1] as RequestInit).body))).toEqual([]);
+    });
+  });
+
+  // PUT refuses qty 0 for a hand-typed sale; a debit note's sale has 0 (value added, no units).
+  describe('its quantity', () => {
+    const INV_DOC = { id: 'inv-1', docType: 'INV', docNo: 'INV-2026-0007' };
+    const LOCKED = { ...RECORD, id: 'rec-inv', poRef: '', warrantyStartDate: null, warrantyEndDate: null, accountingDoc: INV_DOC };
+    const MACHINES = [
+      { id: 'e1', serialNumber: 'SN-1', productId: 'p-b', productName: 'Scale B' },
+      { id: 'e2', serialNumber: 'SN-2', productId: 'p-b', productName: 'Scale B' },
+    ];
+    const qtyBox = () => screen.getByPlaceholderText('1') as HTMLInputElement;
+    const putBody = (id: string) => {
+      const call = fetchMock.mock.calls.find(([u, i]) => u === `/api/admin/sales/${id}` && (i as RequestInit | undefined)?.method === 'PUT');
+      return JSON.parse(String((call![1] as RequestInit).body)) as Record<string, unknown>;
+    };
+    async function saveSale(id: string, sale: unknown) {
+      state.records[id] = sale;
+      const onSaveSuccess = vi.fn();
+      open({ editingId: id, onSaveSuccess, ...LOOKUPS });
+      await screen.findByDisplayValue('Scale B');
+      fireEvent.click(screen.getByRole('button', { name: 'บันทึกข้อมูล' }));
+      await waitFor(() => expect(onSaveSuccess).toHaveBeenCalled());
+      return putBody(id);
+    }
+
+    it('shows a debit note\'s stored 0, not 1, and leaves qty out of its save', async () => {
+      const debit = { ...LOCKED, id: 'rec-dn', qty: 0, unitPrice: 1000, totalAmount: 1000, accountingDoc: { id: 'dn-1', docType: 'DN', docNo: 'DN2026110001' } };
+      state.records['rec-dn'] = debit;
+      open({ editingId: 'rec-dn', ...LOOKUPS });
+      await screen.findByDisplayValue('Scale B');
+      expect(qtyBox().value).toBe('');
+
+      fireEvent.click(screen.getByRole('button', { name: 'บันทึกข้อมูล' }));
+      await waitFor(() => expect(sent('/api/admin/sales/rec-dn')).toHaveLength(1));
+      const body = putBody('rec-dn');
+      expect('qty' in body).toBe(false);
+      expect(body.totalAmount).toBe(1000);
+    });
+
+    it('leaves qty out of a locked sale\'s save and sends its machines\' ids and serials as before', async () => {
+      const body = await saveSale('rec-inv', { ...LOCKED, qty: 2, equipments: MACHINES });
+      expect('qty' in body).toBe(false);
+      expect(body.equipments).toEqual([{ id: 'e1', serialNumber: 'SN-1' }, { id: 'e2', serialNumber: 'SN-2' }]);
+      expect(body.serialNumbers).toEqual(['SN-1', 'SN-2']);
+    });
+
+    it('still trims the machines to the stored quantity when the quantity itself is left out', async () => {
+      const body = await saveSale('rec-inv', { ...LOCKED, qty: 1, equipments: MACHINES });
+      expect('qty' in body).toBe(false);
+      expect(body.equipments).toEqual([{ id: 'e1', serialNumber: 'SN-1' }]);
+      expect(body.serialNumbers).toEqual(['SN-1']);
+    });
+
+    it('sends the quantity of a sale no document made, as before', async () => {
+      const body = await saveSale('rec-hand', { ...RECORD, id: 'rec-hand', qty: 2, equipments: MACHINES });
+      expect(body.qty).toBe(2);
+      expect(body.equipments).toEqual([{ id: 'e1', serialNumber: 'SN-1' }, { id: 'e2', serialNumber: 'SN-2' }]);
+    });
+
+    it('shows a hand-typed sale with no quantity at all as 1', async () => {
+      state.records['rec-hand'] = { ...RECORD, id: 'rec-hand', qty: undefined };
+      open({ editingId: 'rec-hand', ...LOOKUPS });
+      await screen.findByDisplayValue('Scale B');
+      expect(qtyBox().value).toBe('1');
+    });
+  });
+});

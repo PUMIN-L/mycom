@@ -51,6 +51,33 @@ function toQty(value: unknown): number {
   return Math.max(1, Math.min(MAX_QTY, Math.round(n)));
 }
 
+/**
+ * A STORED number as it is — negative and 0 included — or null when there is
+ * none (null / undefined / blank / unparseable). `Number(null)` is 0, which
+ * must not pass for a stored 0.
+ */
+function storedNumber(value: unknown): number | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value === "string" && value.trim() === "") return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+/**
+ * Read side of qty and money: no clamp. A credit note's lines hold qty 0 or
+ * below and negative amounts, a debit note's hold qty 0 — clamping them on the
+ * way out showed every credit line as 1 / ฿0. The write side keeps its clamps.
+ */
+function readQty(value: unknown): number {
+  const n = storedNumber(value);
+  return n === null ? 1 : Math.round(n);
+}
+
+function readMoney(value: unknown): number {
+  const n = storedNumber(value);
+  return n === null ? 0 : Math.round(n * 100) / 100;
+}
+
 function toCategoryId(value: unknown): number | null {
   const n = Number(value);
   if (value === undefined || value === null || !Number.isFinite(n) || n <= 0) return null;
@@ -72,10 +99,10 @@ function mapRow(row: RowDataPacket | Record<string, unknown>): SaleLineItem {
     productId: String(r.productId || ""),
     productName: String(r.productName || ""),
     categoryId: toCategoryId(r.categoryId),
-    qty: toQty(r.qty),
-    unitPrice: toMoney(r.unitPrice, MAX_UNIT_PRICE),
-    totalAmount: toMoney(r.totalAmount, MAX_AMOUNT),
-    costAmount: toMoney(r.costAmount, MAX_AMOUNT),
+    qty: readQty(r.qty),
+    unitPrice: readMoney(r.unitPrice),
+    totalAmount: readMoney(r.totalAmount),
+    costAmount: readMoney(r.costAmount),
     quotationItemId: r.quotationItemId ? String(r.quotationItemId) : null,
     sortOrder: toSortOrder(r.sortOrder, 0),
     createdAt: String(r.createdAt || ""),

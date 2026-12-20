@@ -125,9 +125,10 @@ Another AI audited the code. All 19 findings were checked by reading the code; 1
    - L-3: deleting a salesperson who is already gone answers 500; it should be 404.
    - H-1: `POST /api/products` drops `supplierIds`.
    - H-2, first part: `requestCompany()` in `app/service-job/page.tsx` does not clear `additionalContacts` when no machine is picked.
-2. **Step 2, wrong or broken screens.**
+2. **Step 2, wrong or broken screens. DONE 2026-12-20, not pushed.**
    - H-3: `mapRow` in `saleLineItemStore.ts` clamps on read, so a credit note's lines show 1 / ฿0.00. Also guard the cost APIs against a credit note's sale.
    - M-3: new customers and quotations on the dashboard are 7 hours off (UTC ISO against Bangkok dates). The audit's other half, `getSmartInsights` (top category, "เดือนนี้"), is NOT shown anywhere: the page dropped it long ago, so it is left as it is.
+   - Found while reading: opening a sale from /crm/alerts when its COSTS fail to load gave a form with no costs, and saving it deleted the stored ones. Now the form does not open: it says so, with ลองใหม่.
    - Found while reading: saving a debit note's sale (quantity 0) from the dashboard or the CRM writes quantity 1, on the sale and on its line (`cleanInput`, `recalcSaleTotalsTx`).
    - M-1: `EquipmentEditModal` and `SalesRecordEditModal` crash on a failed load when opened from /crm/alerts and /crm/tasks.
    - H-5: after a backup-code login, `router.replace(afterLogin())` can override the move to `/settings#two-factor`; return `userId` from both login routes.

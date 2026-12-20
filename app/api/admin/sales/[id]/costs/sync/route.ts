@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { withRoute, requireAuth } from "../../../../../../lib/apiHelpers";
 import {
+  getSalesRecord,
+  refuseCreditNoteSale,
   syncCostItems,
   ProductCostNotAttributableError,
 } from "../../../../../../lib/salesDashboardStore";
@@ -18,7 +20,16 @@ export const PUT = withRoute(
     if (!Array.isArray(body)) {
       return NextResponse.json({ error: "รูปแบบข้อมูลไม่ถูกต้อง" }, { status: 400 });
     }
-    
+
+    // A sale that does not exist answers 404, like its sister routes — the store
+    // would answer an empty list, which reads as a sheet saved. A credit note's
+    // sale is the credit note's: nothing is written to its costs here.
+    const record = await getSalesRecord(id);
+    if (!record) {
+      return NextResponse.json({ error: "ไม่พบรายการขาย" }, { status: 404 });
+    }
+    refuseCreditNoteSale(record);
+
     // A bill-level ต้นทุนสินค้า on a multi-line bill cannot be attributed to a
     // line without inventing a split, so the store refuses it. Surface that as
     // a 400 with its own message: the client keeps the sheet the user typed and

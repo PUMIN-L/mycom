@@ -154,7 +154,9 @@ export const POST = withRoute(
 
     // Create JWT session cookie.
     await createSession(user.id, user.username);
-    const response = NextResponse.json({ success: true, username: user.username });
+    // userId rides along so the page's auth context has it without asking
+    // /api/auth/me again (the drafts are filed under it).
+    const response = NextResponse.json({ success: true, username: user.username, userId: step.userId });
     // Trust this browser for future lockouts (a fresh id each login).
     response.cookies.set(
       LOGIN_DEVICE_COOKIE,

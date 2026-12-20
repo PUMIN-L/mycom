@@ -43,7 +43,7 @@ import { isAccountingEnabled } from "../lib/accounting/flags";
 import BacklogSection from "./BacklogSection";
 import ManualSalesCleanup from "./ManualSalesCleanup";
 import OrdersChartSection from "./OrdersChartSection";
-import { saleFormProblems, saleFormSnapshot } from "./saleFormHelpers";
+import { saleFormProblems, saleFormSnapshot, storedQty } from "./saleFormHelpers";
 import { filterSalesRecords, salesExportFileName, type SalesFocus } from "./salesFilters";
 import type { RecordScope } from "./SalesTable";
 import {
@@ -791,7 +791,7 @@ export default function DashboardPage() {
         // `loadedEquipments` is form-local bookkeeping, never part of the sale
         // payload — it leaves here as `equipments`, paired with the serials.
         const { loadedEquipments, ...flat } = form;
-        const legacy = { ...flat } as Record<string, unknown> & { saleType: string; serialNumbers?: string[]; qty: number };
+        const legacy = { ...flat } as Record<string, unknown> & { saleType: string; serialNumbers?: string[]; qty?: number };
         // Trim serialNumbers to match qty (array may have stale entries beyond current qty)
         if (legacy.saleType === "equipment" && Array.isArray(legacy.serialNumbers)) {
           const cap = Math.max(1, legacy.qty || 1);
@@ -809,6 +809,10 @@ export default function DashboardPage() {
           legacy.equipments = paired.slice(0, cap);
           legacy.serialNumbers = legacy.serialNumbers.slice(0, cap);
         }
+        // A sale a document made keeps its stored quantity: a debit note's is 0
+        // (value added, no units), which this PUT refuses for a hand-typed
+        // sale — so it is left out and the server keeps the one it has.
+        if (accountingLock !== null) delete legacy.qty;
         payload = legacy;
       }
       const res = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
@@ -965,7 +969,7 @@ export default function DashboardPage() {
         productId: fullRec.productId || "",
         productName: fullRec.productName || "",
         categoryId: fullRec.categoryId,
-        qty: fullRec.qty || 1,
+        qty: storedQty(fullRec.qty),
         unitPrice: fullRec.unitPrice || 0,
         totalAmount: fullRec.totalAmount || 0,
         saleDate: fullRec.saleDate ? fullRec.saleDate.substring(0, 10) : "",

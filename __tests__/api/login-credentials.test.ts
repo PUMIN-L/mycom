@@ -45,6 +45,9 @@ describe('login credential verification (real bcrypt)', () => {
     const res = await login(req({ username: 'realadmin', password: 'correct-horse' }));
     expect(res.status).toBe(200);
     expect(createSession).toHaveBeenCalledWith('1', 'realadmin');
+    // The login page puts this id in its auth context; the quotation and
+    // purchase-order drafts are filed under it.
+    expect(await res.json()).toEqual({ success: true, username: 'realadmin', userId: '1' });
   });
 
   it('rejects a wrong password with 401 and issues no session', async () => {

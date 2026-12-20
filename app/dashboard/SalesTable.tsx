@@ -209,9 +209,14 @@ function SaleDetailPanel({
                 // Recovered, not stored: `qty × unitPrice − totalAmount`, the
                 // same identity the converter documents. Negative (a total ABOVE
                 // the gross, which nothing in this app writes) shows as "—"
-                // rather than as a discount that was never given.
-                const gross = Number(it.qty || 0) * Number(it.unitPrice || 0);
-                const discount = Math.round((gross - Number(it.totalAmount || 0)) * 100) / 100;
+                // rather than as a discount that was never given. The identity
+                // holds only for a line that sold something: a credit note's
+                // price cut (qty 0, a negative total) or returned goods would
+                // come out as a false discount, so those show "—" as well.
+                const qty = Number(it.qty || 0);
+                const total = Number(it.totalAmount || 0);
+                const gross = qty * Number(it.unitPrice || 0);
+                const discount = qty <= 0 || total < 0 ? 0 : Math.round((gross - total) * 100) / 100;
                 return (
                 <tr key={it.id || idx} className="border-t border-gray-50">
                   <td className="py-2 pr-3 text-sm text-gray-800">

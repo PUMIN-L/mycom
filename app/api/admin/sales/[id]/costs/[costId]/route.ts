@@ -5,6 +5,7 @@ import {
   getSalesRecord,
   updateCostItem,
   deleteCostItem,
+  refuseCreditNoteSale,
   ProductCostIsPerLineError,
   ProductCostNotAttributableError,
 } from "../../../../../../lib/salesDashboardStore";
@@ -29,6 +30,8 @@ export const PUT = withRoute(
     if (!record) {
       return NextResponse.json({ error: "ไม่พบรายการขาย" }, { status: 404 });
     }
+    // A credit note's sale is the credit note's: nothing is written to its costs here.
+    refuseCreditNoteSale(record);
     const body = await request.json();
     if (body.amount !== undefined) {
       // Rounded before the check, and stored rounded (see the POST).
@@ -67,6 +70,7 @@ export const DELETE = withRoute(
     if (!record) {
       return NextResponse.json({ error: "ไม่พบรายการขาย" }, { status: 404 });
     }
+    refuseCreditNoteSale(record);
     let deleted;
     try {
       deleted = await deleteCostItem(id, costId);

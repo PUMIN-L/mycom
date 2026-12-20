@@ -106,7 +106,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return { success: false, twoFactorRequired: true };
       }
       if (res.ok) {
-        setUser({ username: data.username, userId: "" });
+        setUser({ username: data.username, userId: typeof data.userId === "string" ? data.userId : "" });
         return { success: true };
       }
       return { success: false, error: data.error };
@@ -124,7 +124,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
       const data = await res.json().catch(() => null);
       if (res.ok && data?.success) {
-        setUser({ username: data.username, userId: "" });
+        setUser({ username: data.username, userId: typeof data.userId === "string" ? data.userId : "" });
         return {
           success: true,
           ...(typeof data.backupCodesRemaining === "number"

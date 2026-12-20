@@ -3,14 +3,14 @@ import { query, withTransaction } from "./db";
 import { ApiError } from "./apiHelpers";
 import type { RowDataPacket, ResultSetHeader } from "mysql2";
 import { sanitizePlainText } from "./sanitizeHtml";
-import { bangkokDateString, bangkokParts, isValidDateString } from "./dateFormat";
+import { bangkokDateAtHour, bangkokDateString, bangkokParts, isValidDateString } from "./dateFormat";
 import { MAX_MONEY_AMOUNT, toSatang } from "./moneyAmount";
 import { periodDateRange, periodLabel as periodLabelOf, shiftPeriod, type PeriodType } from "./dashboardPeriod";
 import { paymentExVatSatang } from "./accounting/receivedRules";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 import type { SalesRecord, SaleAccountingDoc, CostItem, CustomerEquipment } from "./types";
-import { saleDeleteRefusal, saleEditRefusal } from "./saleAccountingLock";
+import { isCreditNoteSale, saleDeleteRefusal, saleEditRefusal } from "./saleAccountingLock";
 import { replaceLineItemsForSale, isTotalAmountProvided } from "./saleLineItemStore";
 import type { SaleLineItem } from "./saleLineItemStore";
 import { syncEquipmentRowsForSalesRecord } from "./crmStore";
@@ -487,15 +487,26 @@ async function readLineItemIds(
   return (Array.isArray(rows) ? rows : []).map((r) => String(r.id));
 }
 
+/**
+ * A credit note's sale (made by a credit note, or with negative amounts) belongs
+ * to the accounting module: the sale form would clamp its reduction to ฿0, and
+ * the cost endpoints would write onto a sale whose edit form is refused. Throws
+ * the 409 for `updateSalesRecord` and for every cost write; a debit note's and
+ * an invoice's sale are let through.
+ */
+export function refuseCreditNoteSale(record: Parameters<typeof isCreditNoteSale>[0]): void {
+  if (isCreditNoteSale(record)) {
+    throw new ApiError(409, "รายการนี้มาจากใบลดหนี้ — แก้ไขหรือยกเลิกที่ระบบบัญชี (ใบลดหนี้) แทน");
+  }
+}
+
 export async function updateSalesRecord(
   id: string,
   data: SalesRecordInput
 ): Promise<SalesRecord | null> {
   const existing = await getSalesRecord(id);
   if (!existing) return null;
-  // A credit note's reduction (negative amounts) belongs to the accounting
-  // module — this form would clamp it to ฿0 and lose the reduction.
-  if (Number(existing.totalAmount) < 0) throw new ApiError(409, "รายการนี้มาจากใบลดหนี้ — แก้ไขหรือยกเลิกที่ระบบบัญชี (ใบลดหนี้) แทน");
+  refuseCreditNoteSale(existing);
   /** The invoice / credit note that made this sale, if one did (read by `getSalesRecord`). */
   const doc = existing.accountingDoc ?? null;
   /** The stored sale, cleaned — the baseline every "did this change?" test uses. */
@@ -517,6 +528,13 @@ export async function updateSalesRecord(
     const owned = changedAccountingOwnedFields(before, v);
     if (owned.length > 0) throw new ApiError(409, saleEditRefusal(doc, owned));
   }
+  // The quantity WRITTEN. A sale a document made keeps the one it has: a debit
+  // note's sale holds 0 (value added, no units), and `cleanInput` lifts that to
+  // 1 — which a save of only a note or a cost used to write to the sale and to
+  // its line. The "did it change?" tests above and below still read the cleaned
+  // `v.qty`, so an old tab that posts 1 for a stored 0 is no change, and 2 is.
+  const storedQty = Number(existing.qty);
+  const writeQty = doc && existing.qty != null && Number.isFinite(storedQty) ? storedQty : v.qty;
   // The merge means "provided" is true whenever the STORED sale has a total, so
   // a plain re-save of a discounted sale keeps its ฿0/net figure instead of
   // being healed back up to qty × unitPrice.
@@ -553,7 +571,7 @@ export async function updateSalesRecord(
        WHERE id = ?`,
       [
         v.salespersonId, v.customerId, v.companyId, v.productId,
-        v.productName, v.categoryId, v.qty, v.unitPrice, totalAmount,
+        v.productName, v.categoryId, writeQty, v.unitPrice, totalAmount,
         v.costAmount, v.saleType, v.saleDate, v.quotationRef,
         v.poRef, v.deliveryRef, v.invoiceRef, v.receiptRef, v.warrantyStartDate, v.warrantyEndDate,
         v.equipmentId, v.note, v.quotationId, id,
@@ -569,7 +587,7 @@ export async function updateSalesRecord(
       // `totalAmount = SUM(items.totalAmount)` true, whatever it was before.
       await recalcSaleTotalsTx(conn, id);
     } else {
-      await syncSingleLineItemToScalars(conn, id, v, totalAmount, lineIds);
+      await syncSingleLineItemToScalars(conn, id, { ...v, qty: writeQty }, totalAmount, lineIds);
     }
   });
   return getSalesRecord(id);
@@ -772,7 +790,9 @@ async function recalcSaleTotalsTx(
 
   const totals = {
     totalAmount: round2(Number(agg.totalAmount || 0)),
-    qty: Math.max(1, Math.round(Number(agg.qty || 0))),
+    // 0 is a real quantity: a debit note's lines may all be value added, no units.
+    // A hand-typed sale's lines are each at least 1, so its sum never gets here.
+    qty: Math.max(0, Math.round(Number(agg.qty || 0))),
     costAmount: round2(Number(costRows?.[0]?.total || 0)),
   };
   await conn.query(
@@ -1161,14 +1181,22 @@ export async function getDashboardOverview(
      FROM expenses WHERE expenseDate >= ? AND expenseDate < ?`,
     [prevStart, prevEnd]
   );
+  // customers.createdAt and used_docnos.createdAt are UTC ISO strings, while the
+  // period bounds are plain Bangkok dates. Compared as they are, "2026-08-01"
+  // sorts as 07:00 Thai time on the 1st, so something made between 00:00 and
+  // 07:00 there counted in the month before. These four queries therefore get
+  // each bound as the UTC instant of Bangkok midnight; the sales, expenses and
+  // warranty columns are DATEs and keep the plain dates.
+  const atMidnight = (day: string) => bangkokDateAtHour(day, 0).toISOString();
+  const [curFrom, curTo, prevFrom, prevTo] = [curStart, curEnd, prevStart, prevEnd].map(atMidnight);
   // New customers this period
   const [curCust] = await query<RowDataPacket[]>(
     `SELECT COUNT(*) AS cnt FROM customers WHERE createdAt >= ? AND createdAt < ?`,
-    [curStart, curEnd]
+    [curFrom, curTo]
   );
   const [prevCust] = await query<RowDataPacket[]>(
     `SELECT COUNT(*) AS cnt FROM customers WHERE createdAt >= ? AND createdAt < ?`,
-    [prevStart, prevEnd]
+    [prevFrom, prevTo]
   );
   // Quotations — used_docnos is a SHARED ledger for both quotations (docNo
   // prefix "QT") and billing documents (prefixes "INV"/"BN"/"RC"), so this
@@ -1177,11 +1205,11 @@ export async function getDashboardOverview(
   // for any business that also issues billing documents).
   const [curQuot] = await query<RowDataPacket[]>(
     `SELECT COUNT(*) AS cnt FROM used_docnos WHERE docNo LIKE 'QT%' AND createdAt >= ? AND createdAt < ?`,
-    [curStart, curEnd]
+    [curFrom, curTo]
   );
   const [prevQuot] = await query<RowDataPacket[]>(
     `SELECT COUNT(*) AS cnt FROM used_docnos WHERE docNo LIKE 'QT%' AND createdAt >= ? AND createdAt < ?`,
-    [prevStart, prevEnd]
+    [prevFrom, prevTo]
   );
   // Expiring warranties (≤30 days) — Bangkok calendar date, not the server's
   // own (UTC on Vercel), or this window is off by up to a day for 7 hours

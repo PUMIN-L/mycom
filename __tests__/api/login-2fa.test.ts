@@ -97,7 +97,7 @@ describe("an account WITHOUT 2FA", () => {
   it("logs in with the password alone, exactly as before", async () => {
     const res = await passwordStep();
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ success: true, username: "admin" });
+    expect(await res.json()).toEqual({ success: true, username: "admin", userId: "admin-001" });
     expect(createSession).toHaveBeenCalledWith("admin-001", "admin");
     expect(cookiesOf(res).get("login_2fa")).toBeUndefined();
   });
@@ -142,7 +142,7 @@ describe("step two — the code", () => {
     const { secret } = await enrol();
     const res = await codeStep(codeFor(secret), await pendingCookie());
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ success: true, username: "admin" });
+    expect(await res.json()).toEqual({ success: true, username: "admin", userId: "admin-001" });
     expect(createSession).toHaveBeenCalledWith("admin-001", "admin");
     expect(cookiesOf(res).get("login_2fa")?.maxAge).toBe(0);
     expect(cookiesOf(res).get("login_device")?.value).toBeTruthy();
@@ -234,7 +234,7 @@ describe("step two — the code", () => {
     const { backupCodes } = await enrol();
     const res = await codeStep(backupCodes[0], await pendingCookie());
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ success: true, username: "admin", backupCodesRemaining: 9 });
+    expect(await res.json()).toEqual({ success: true, username: "admin", userId: "admin-001", backupCodesRemaining: 9 });
     expect((await codeStep(backupCodes[0], await pendingCookie())).status).toBe(401);
   });
 

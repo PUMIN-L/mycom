@@ -10,6 +10,9 @@ import { toLocalDateString } from "../../lib/dateFormat";
 // by the SAME rule the server matches machines with (productGroupKey).
 import { type LoadedEquipment, isMixedModelBill } from "../../dashboard/types";
 import { stripHtml } from "../../lib/stripHtml";
+import { storedQty } from "../../dashboard/saleFormHelpers";
+import { useLookupLists, type LookupSpec } from "../../lib/useLookupLists";
+import LookupListsNotice from "../LookupListsNotice";
 
 const COST_TYPE_OPTIONS = [
   { value: "product", label: "📦 ต้นทุนค่าสินค้า" },
@@ -71,7 +74,37 @@ interface SalesRecordEditModalProps {
   salespeople?: any[];
 }
 
-export default function SalesRecordEditModal({
+/** The rows these lists carry — only what this form reads. */
+interface CustomerRow { id: string; name: string; companyId?: string }
+interface CompanyRow { id: string; name: string }
+interface ProductRow { id: string; title_th: string }
+interface SalespersonRow { id: string; name: string }
+
+/** The lists this form fills its search boxes from. Products and salespeople may answer a bare array or an object holding it. */
+const LIST_SPECS: readonly LookupSpec<"customers" | "companies" | "products" | "salespeople">[] = [
+  { name: "customers", url: "/api/customers?fields=list" },
+  { name: "companies", url: "/api/companies" },
+  { name: "products", url: "/api/products", key: "products" },
+  { name: "salespeople", url: "/api/salespeople", key: "salespeople" },
+];
+
+/**
+ * One body per sale (`key`): moving the dialog to another sale starts from
+ * nothing — its costs, its lines, its document, what was typed — and an answer
+ * still on its way for the old sale has no body left to land in.
+ */
+export default function SalesRecordEditModal(props: SalesRecordEditModalProps) {
+  return <SalesRecordEditBody key={props.editingId ?? ""} {...props} />;
+}
+
+/**
+ * "first": nothing has answered yet, the dialog is not shown. "failed": the sale
+ * or its costs could not be read — a panel stands in place of the form. "retrying":
+ * asked again from that panel.
+ */
+type RecordLoad = "first" | "ready" | "failed" | "retrying";
+
+function SalesRecordEditBody({
   editingId,
   onClose,
   onSaveSuccess,
@@ -86,12 +119,24 @@ export default function SalesRecordEditModal({
   const [costItems, setCostItems] = useState<CostItemLocal[]>([]);
   const [showCostCalc, setShowCostCalc] = useState(false);
   const [costSubmitError, setCostSubmitError] = useState(false);
-  
-  const [customers, setCustomers] = useState<any[]>(initialCustomers || []);
-  const [companies, setCompanies] = useState<any[]>(initialCompanies || []);
-  const [products, setProducts] = useState<any[]>(initialProducts || []);
-  const [salespeople, setSalespeople] = useState<any[]>(initialSalespeople || []);
-  const [isLoading, setIsLoading] = useState(true);
+
+  // The lists come from props when given, else each is fetched on its own — one
+  // that fails leaves the others in place and says so (LookupListsNotice). They
+  // never touch the record: reloading a list cannot overwrite what was typed.
+  const { lists, failed: listsFailed, waiting: listsWaiting, retry: retryLists } = useLookupLists(LIST_SPECS, {
+    customers: initialCustomers,
+    companies: initialCompanies,
+    products: initialProducts,
+    salespeople: initialSalespeople,
+  });
+  const customers = lists.customers as CustomerRow[];
+  const companies = lists.companies as CompanyRow[];
+  const products = lists.products as ProductRow[];
+  const salespeople = lists.salespeople as SalespersonRow[];
+
+  // A new sale has nothing to load.
+  const [recordLoad, setRecordLoad] = useState<RecordLoad>(editingId ? "first" : "ready");
+  const [recordAttempt, setRecordAttempt] = useState(0);
   /**
    * How many line items the record being edited actually has (0 = new record,
    * or not known). This form has ONE จำนวน and ONE ราคา/หน่วย, so a bill that
@@ -113,87 +158,96 @@ export default function SalesRecordEditModal({
   const [accountingDoc, setAccountingDoc] = useState<SaleAccountingDoc | null>(null);
   const locked = accountingDoc !== null;
 
+  // The record, its costs and its lines — depends on the sale and on ลองใหม่ only.
   useEffect(() => {
-    async function loadData() {
+    if (!editingId) return;
+    let cancelled = false;
+    async function loadRecord() {
       try {
-        const promises = [];
-        if (!initialCustomers) promises.push(fetch("/api/customers?fields=list").then((r) => r.json()).then(d => setCustomers(d)));
-        if (!initialCompanies) promises.push(fetch("/api/companies").then((r) => r.json()).then(d => setCompanies(d)));
-        if (!initialProducts) promises.push(fetch("/api/products").then((r) => r.json()).then(d => setProducts(Array.isArray(d) ? d : d.products || [])));
-        if (!initialSalespeople) promises.push(fetch("/api/salespeople").then((r) => r.json()).then(d => setSalespeople(d.salespeople || [])));
-        
-        await Promise.all(promises);
+        const fullRes = await fetch(`/api/admin/sales/${editingId}`);
+        if (!fullRes.ok) throw new Error(`โหลดรายการขาย ${editingId} ไม่สำเร็จ (${fullRes.status})`);
+        const fullRec = await fullRes.json();
 
-        if (editingId) {
-          const fullRes = await fetch(`/api/admin/sales/${editingId}`);
-          if (!fullRes.ok) throw new Error("Load failed");
-          const fullRec = await fullRes.json();
+        // The sale's costs are not optional: a form that opened with an empty
+        // cost list would delete every stored cost on its next save (the cost
+        // sheet it sends is the truth), so a cost list that cannot be read is
+        // a failed load.
+        const costsRes = await fetch(`/api/admin/sales/${editingId}/costs`);
+        if (!costsRes.ok) throw new Error(`โหลดต้นทุนของ ${editingId} ไม่สำเร็จ (${costsRes.status})`);
+        const costsData = await costsRes.json();
+        if (!Array.isArray(costsData?.items)) throw new Error(`ต้นทุนของ ${editingId} ไม่ได้ส่งรายการกลับมา`);
 
-          const costsRes = await fetch(`/api/admin/sales/${editingId}/costs`);
-          const costsData = costsRes.ok ? await costsRes.json() : { items: [] };
-
-          // Always assigned, so re-opening on another record can never inherit
-          // the previous one's count. A failed lookup falls back to 0, i.e.
-          // leaves the fields editable: this is a hint, and the PUT is the
-          // authority that refuses what it cannot express.
+        // A failed lookup falls back to 0, i.e. leaves the fields editable:
+        // this is a hint, and the PUT is the authority that refuses what it
+        // cannot express.
+        let lines = 0;
+        try {
           const itemsRes = await fetch(`/api/admin/sales/${editingId}/items`);
           const itemsData = itemsRes.ok ? await itemsRes.json() : null;
-          setLineCount(Array.isArray(itemsData?.items) ? itemsData.items.length : 0);
-          setAccountingDoc(fullRec.accountingDoc ?? null);
-
-          setForm({
-            saleType: fullRec.saleType || "equipment",
-            salespersonId: fullRec.salespersonId || "",
-            customerId: fullRec.customerId || "",
-            companyId: fullRec.companyId || "",
-            productId: fullRec.productId || "",
-            productName: fullRec.productName || "",
-            categoryId: fullRec.categoryId,
-            qty: fullRec.qty || 1,
-            unitPrice: fullRec.unitPrice || 0,
-            totalAmount: fullRec.totalAmount || 0,
-            saleDate: fullRec.saleDate ? fullRec.saleDate.substring(0, 10) : "",
-            quotationRef: fullRec.quotationRef || "",
-            poRef: fullRec.poRef || "",
-            deliveryRef: fullRec.deliveryRef || "",
-            invoiceRef: fullRec.invoiceRef || "",
-            receiptRef: fullRec.receiptRef || "",
-            warrantyStartDate: fullRec.warrantyStartDate ? String(fullRec.warrantyStartDate).substring(0, 10) : "",
-            warrantyEndDate: fullRec.warrantyEndDate ? String(fullRec.warrantyEndDate).substring(0, 10) : "",
-            // Boxes and machines come from the SAME list, so box #i and
-            // loadedEquipments[i] are always the same physical machine.
-            serialNumbers: Array.isArray(fullRec.equipments)
-              ? fullRec.equipments.map((eq: any) => String(eq?.serialNumber || ""))
-              : Array.isArray(fullRec.serialNumbers) ? [...fullRec.serialNumbers] : [],
-            loadedEquipments: Array.isArray(fullRec.equipments)
-              ? fullRec.equipments.map((eq: any): LoadedEquipment => ({
-                  id: String(eq?.id || ""),
-                  serialNumber: String(eq?.serialNumber || ""),
-                  productId: String(eq?.productId || ""),
-                  productName: String(eq?.productName || ""),
-                }))
-              : [],
-            note: fullRec.note || "",
-          });
-
-          if (costsData.items && costsData.items.length > 0) {
-            setCostItems(costsData.items.map((it: any) => ({
-              id: it.id, costType: it.costType, label: it.label,
-              amount: Number(it.amount), note: it.note || "",
-            })));
-            setShowCostCalc(true);
-          }
-        } else {
-            setForm(emptyForm());
+          lines = Array.isArray(itemsData?.items) ? itemsData.items.length : 0;
+        } catch {
+          /* a hint only */
         }
+
+        if (cancelled) return;
+        setLineCount(lines);
+        setAccountingDoc(fullRec.accountingDoc ?? null);
+        setForm({
+          saleType: fullRec.saleType || "equipment",
+          salespersonId: fullRec.salespersonId || "",
+          customerId: fullRec.customerId || "",
+          companyId: fullRec.companyId || "",
+          productId: fullRec.productId || "",
+          productName: fullRec.productName || "",
+          categoryId: fullRec.categoryId,
+          // A debit note's sale holds 0 (value added, no units): shown as it is.
+          qty: storedQty(fullRec.qty),
+          unitPrice: fullRec.unitPrice || 0,
+          totalAmount: fullRec.totalAmount || 0,
+          saleDate: fullRec.saleDate ? fullRec.saleDate.substring(0, 10) : "",
+          quotationRef: fullRec.quotationRef || "",
+          poRef: fullRec.poRef || "",
+          deliveryRef: fullRec.deliveryRef || "",
+          invoiceRef: fullRec.invoiceRef || "",
+          receiptRef: fullRec.receiptRef || "",
+          warrantyStartDate: fullRec.warrantyStartDate ? String(fullRec.warrantyStartDate).substring(0, 10) : "",
+          warrantyEndDate: fullRec.warrantyEndDate ? String(fullRec.warrantyEndDate).substring(0, 10) : "",
+          // Boxes and machines come from the SAME list, so box #i and
+          // loadedEquipments[i] are always the same physical machine.
+          serialNumbers: Array.isArray(fullRec.equipments)
+            ? fullRec.equipments.map((eq: Record<string, unknown>) => String(eq?.serialNumber || ""))
+            : Array.isArray(fullRec.serialNumbers) ? [...fullRec.serialNumbers] : [],
+          loadedEquipments: Array.isArray(fullRec.equipments)
+            ? fullRec.equipments.map((eq: Record<string, unknown>): LoadedEquipment => ({
+                id: String(eq?.id || ""),
+                serialNumber: String(eq?.serialNumber || ""),
+                productId: String(eq?.productId || ""),
+                productName: String(eq?.productName || ""),
+              }))
+            : [],
+          note: fullRec.note || "",
+        });
+        setCostItems(costsData.items.map((it: Record<string, unknown>) => ({
+          id: it.id as number | undefined, costType: String(it.costType ?? ""), label: String(it.label ?? ""),
+          amount: Number(it.amount), note: String(it.note || ""),
+        })));
+        setShowCostCalc(costsData.items.length > 0);
+        setRecordLoad("ready");
       } catch (err) {
         console.error(err);
-      } finally {
-        setIsLoading(false);
+        if (!cancelled) setRecordLoad("failed");
       }
     }
-    loadData();
-  }, [editingId, initialCustomers, initialCompanies, initialProducts, initialSalespeople]);
+    void loadRecord();
+    return () => {
+      cancelled = true;
+    };
+  }, [editingId, recordAttempt]);
+
+  const retryRecord = () => {
+    setRecordLoad("retrying");
+    setRecordAttempt((n) => n + 1);
+  };
 
   const customerOptions = customers.map((c) => ({ value: c.id, label: c.name }));
   const companyOptions = companies.map((c) => ({ value: c.id, label: c.name }));
@@ -220,7 +274,7 @@ export default function SalesRecordEditModal({
   };
 
   const handleSave = async () => {
-    if (isSaving) return;
+    if (isSaving || recordLoad !== "ready") return;
     const errors: Record<string, boolean> = {};
     // A sale a document made is asked for none of the fields the document owns
     // (they are locked and may be empty — an invoice's sale has no PO number on
@@ -265,9 +319,10 @@ export default function SalesRecordEditModal({
       const method = editingId ? "PUT" : "POST";
       // `loadedEquipments` is form-local bookkeeping; it leaves as `equipments`.
       const { loadedEquipments, ...flat } = form;
-      const payload = { ...flat } as typeof flat & {
+      const payload: Omit<typeof flat, "qty"> & {
+        qty?: number;
         equipments?: { id?: string; serialNumber: string }[];
-      };
+      } = { ...flat };
 
       if (payload.saleType === "equipment" && Array.isArray(payload.serialNumbers)) {
         const cap = Math.max(1, payload.qty || 1);
@@ -280,6 +335,10 @@ export default function SalesRecordEditModal({
         payload.equipments = paired.slice(0, cap);
         payload.serialNumbers = payload.serialNumbers.slice(0, cap);
       }
+      // A sale a document made keeps its stored quantity: a debit note's is 0
+      // (value added, no units), which this PUT refuses for a hand-typed sale —
+      // so it is left out and the server keeps the one it has.
+      if (locked) delete payload.qty;
 
       const res = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
       if (res.ok || res.status === 207) {
@@ -335,7 +394,9 @@ export default function SalesRecordEditModal({
     }
   };
 
-  if (isLoading) return null;
+  // Hidden until the first load is done — the lists and the record each answered once.
+  if (recordLoad === "first" || listsWaiting) return null;
+  const recordFailed = recordLoad === "failed" || recordLoad === "retrying";
 
   return (
     <div className="fixed inset-0 bg-black/40 backdrop-blur-sm z-[200] flex items-center justify-center p-4 animate-fade-in" onClick={onClose}>
@@ -347,6 +408,26 @@ export default function SalesRecordEditModal({
           </button>
         </div>
         <div className="p-6 space-y-5 overflow-y-auto min-h-0">
+          {recordFailed ? (
+            // The sale or its costs could not be read. An empty form here would
+            // look like the sale, and saving it would delete every stored cost.
+            <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 flex flex-wrap items-center justify-between gap-3">
+              <span className="text-sm text-red-700">โหลดรายการขายไม่สำเร็จ กรุณาลองใหม่</span>
+              <span className="flex items-center gap-3">
+                {recordLoad === "retrying" && <span className="text-xs text-red-600">กำลังโหลด...</span>}
+                <button
+                  type="button"
+                  onClick={retryRecord}
+                  disabled={recordLoad === "retrying"}
+                  className="px-3 py-1.5 text-xs font-semibold bg-white border border-red-200 text-red-700 rounded-lg hover:bg-red-100 transition-colors disabled:opacity-50"
+                >
+                  ลองใหม่
+                </button>
+              </span>
+            </div>
+          ) : (
+          <>
+            <LookupListsNotice failed={listsFailed} onRetry={retryLists} />
             {accountingDoc && <SaleAccountingLockNotice doc={accountingDoc} />}
             <fieldset disabled={locked} className="contents">
             <div className="flex gap-6 mb-2">
@@ -618,14 +699,25 @@ export default function SalesRecordEditModal({
                 </div>
               </div>
             )}
+          </>
+          )}
         </div>
         <div className="p-6 border-t border-gray-100 flex justify-end gap-3 sticky bottom-0 bg-white z-10 rounded-b-2xl">
-          <button onClick={onClose} className="px-5 py-2.5 bg-white border border-gray-200 text-gray-700 rounded-xl font-semibold hover:bg-gray-50 transition-all text-sm shadow-sm">
-            ยกเลิก
-          </button>
-          <button onClick={handleSave} disabled={isSaving} className="px-5 py-2.5 bg-indigo-600 text-white rounded-xl font-semibold hover:bg-indigo-700 transition-all text-sm shadow-sm flex items-center gap-2 disabled:opacity-50">
-            {isSaving ? "กำลังบันทึก..." : "บันทึกข้อมูล"}
-          </button>
+          {recordFailed ? (
+            // No save button anywhere while the sale is not loaded.
+            <button onClick={onClose} className="px-5 py-2.5 bg-white border border-gray-200 text-gray-700 rounded-xl font-semibold hover:bg-gray-50 transition-all text-sm shadow-sm">
+              ปิด
+            </button>
+          ) : (
+            <>
+              <button onClick={onClose} className="px-5 py-2.5 bg-white border border-gray-200 text-gray-700 rounded-xl font-semibold hover:bg-gray-50 transition-all text-sm shadow-sm">
+                ยกเลิก
+              </button>
+              <button onClick={handleSave} disabled={isSaving} className="px-5 py-2.5 bg-indigo-600 text-white rounded-xl font-semibold hover:bg-indigo-700 transition-all text-sm shadow-sm flex items-center gap-2 disabled:opacity-50">
+                {isSaving ? "กำลังบันทึก..." : "บันทึกข้อมูล"}
+              </button>
+            </>
+          )}
         </div>
       </div>
     </div>
