@@ -152,6 +152,15 @@ export function useEditorStore(): EditorStore {
   const [history, setHistory] = useState<History<EditModel>>(() =>
     createHistory(emptyModel())
   );
+  // The NEWEST history, for the writers (never read while rendering — the
+  // render reads `history`). Every write goes through `commit`, so the ref and
+  // the state cannot part, and `apply` can look at what an edit would do BEFORE
+  // it decides about coalescing, which a functional setState cannot let it do.
+  const historyRef = useRef(history);
+  const commit = useCallback((next: History<EditModel>) => {
+    historyRef.current = next;
+    setHistory(next);
+  }, []);
   const [previewEpoch, setPreviewEpoch] = useState(0);
 
   // Bytes never belong in React state: they are large, never rendered
@@ -194,6 +203,14 @@ export function useEditorStore(): EditorStore {
 
   const apply = useCallback(
     (updater: (model: EditModel) => EditModel, options?: ApplyOptions) => {
+      const current = historyRef.current;
+      const next = updater(current.present);
+      // A refused reducer returns the model unchanged. That is no edit at all:
+      // no step, and — the reason this reads the outcome first — no stamp on the
+      // coalescing clock, or a real edit with the same key within the window
+      // would be folded into the step BEFORE them and one undo take both away.
+      if (Object.is(next, current.present)) return;
+
       const key = options?.coalesceKey;
       const now = Date.now();
       const coalesce =
@@ -204,32 +221,27 @@ export function useEditorStore(): EditorStore {
 
       coalesceRef.current = key === undefined ? null : { key, at: now };
 
-      setHistory((current) => {
-        const next = updater(current.present);
-        // A refused reducer returns the model unchanged; pushHistory already
-        // ignores that, and the coalescing branch has to as well.
-        if (Object.is(next, current.present)) return current;
-        if (coalesce) {
-          // Replace the present WITHOUT growing the past: the whole gesture
-          // stays one undo step. The redo branch is still invalidated, because
-          // this is a new edit.
-          return { past: current.past, present: next, future: [] };
-        }
-        return pushHistory(current, next, HISTORY_LIMIT);
-      });
+      if (coalesce) {
+        // Replace the present WITHOUT growing the past: the whole gesture
+        // stays one undo step. The redo branch is still invalidated, because
+        // this is a new edit.
+        commit({ past: current.past, present: next, future: [] });
+      } else {
+        commit(pushHistory(current, next, HISTORY_LIMIT));
+      }
     },
-    []
+    [commit]
   );
 
   const undo = useCallback(() => {
     coalesceRef.current = null;
-    setHistory((current) => undoHistory(current));
-  }, []);
+    commit(undoHistory(historyRef.current));
+  }, [commit]);
 
   const redo = useCallback(() => {
     coalesceRef.current = null;
-    setHistory((current) => redoHistory(current));
-  }, []);
+    commit(redoHistory(historyRef.current));
+  }, [commit]);
 
   // ── sources & assets ───────────────────────────────────────────────────
 
@@ -238,9 +250,9 @@ export function useEditorStore(): EditorStore {
     sourcesRef.current = new Map();
     setAssets(new Map());
     coalesceRef.current = null;
-    setHistory(createHistory(emptyModel()));
+    commit(createHistory(emptyModel()));
     setPreviewEpoch((epoch) => epoch + 1);
-  }, [releaseAllUrls]);
+  }, [releaseAllUrls, commit]);
 
   const loadDocument = useCallback(
     (sourceId: SourceId, bytes: Uint8Array, model: EditModel) => {
@@ -253,10 +265,10 @@ export function useEditorStore(): EditorStore {
       sourcesRef.current = nextSources;
       setAssets(new Map());
       coalesceRef.current = null;
-      setHistory(createHistory(model));
+      commit(createHistory(model));
       setPreviewEpoch((epoch) => epoch + 1);
     },
-    [releaseAllUrls]
+    [releaseAllUrls, commit]
   );
 
   const addSource = useCallback((sourceId: SourceId, bytes: Uint8Array) => {

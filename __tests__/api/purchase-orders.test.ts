@@ -35,6 +35,12 @@ vi.mock("@/app/lib/poStore", () => ({
       this.name = "PurchaseOrderFinalizedError";
     }
   },
+  PurchaseOrderExistsError: class PurchaseOrderExistsError extends Error {
+    constructor(public id: string, public docNo: string, public reason: "different" | "cancelled" | "superseded") {
+      super(`exists ${id} ${reason}`);
+      this.name = "PurchaseOrderExistsError";
+    }
+  },
 }));
 import {
   listPurchaseOrders,
@@ -46,7 +52,9 @@ import {
   PoDocNoConflictError,
   PurchaseOrderNotFoundError,
   PurchaseOrderFinalizedError,
+  PurchaseOrderExistsError,
 } from "@/app/lib/poStore";
+import { computeQuoteTotals } from "@/app/lib/quotationTotals";
 
 // The docnos route reuses quotationStore's ledger functions directly — mock
 // that module too, same as __tests__/api/quotations.test.ts does.
@@ -86,6 +94,31 @@ const postReq = (url: string, body: any) =>
     headers: { origin: "http://localhost", host: "localhost", "content-type": "application/json" },
     body: JSON.stringify(body),
   });
+/** A body as TEXT — for numbers JSON.stringify cannot write (1e999 reads back as Infinity). */
+const rawReq = (url: string, text: string) =>
+  new NextRequest(url, {
+    method: "POST",
+    headers: { origin: "http://localhost", host: "localhost", "content-type": "application/json" },
+    body: text,
+  });
+
+// What every 409 of the two save routes says, and the `code` the page decides by (step 4, B1): only "docno-taken" lets the page move to another
+// number — a cancelled or a superseded PO, or one saved with other content, must not be answered by a new number and a second press.
+const DOCNO_TAKEN = "เลขที่ใบสั่งซื้อนี้ถูกใช้ไปแล้ว กรุณาเปลี่ยนเลขที่";
+const EXISTS_DIFFERENT = (docNo: string) =>
+  `ใบสั่งซื้อ${docNo ? `เลขที่ ${docNo}` : "นี้"}บันทึกไว้แล้วก่อนหน้านี้ และข้อมูลไม่ตรงกับที่กำลังบันทึก กรุณาเปิดดูที่หน้าใบสั่งซื้อที่บันทึกไว้ ถ้าต้องการแก้ไขให้กด "ออกใบใหม่แทนใบนี้"`;
+const EXISTS_CANCELLED = "ใบสั่งซื้อนี้ถูกยกเลิกไปแล้ว บันทึกทับไม่ได้";
+const EXISTS_SUPERSEDED = "ใบสั่งซื้อนี้ถูกออกใบใหม่แทนไปแล้ว บันทึกทับไม่ได้";
+const TOTAL_NOT_FINITE = "ยอดรวมสุทธิไม่ถูกต้อง กรุณาตรวจสอบจำนวนและราคาในรายการสินค้า";
+const TOTAL_NEGATIVE = "ยอดรวมสุทธิต้องไม่ติดลบ กรุณาตรวจสอบรายการสินค้า";
+
+/** Every way a save can find its id taken: [what the store threw, the message, the code]. */
+const EXISTS_CASES: [string, () => Error, string][] = [
+  ["a PO saved with other content", () => new PurchaseOrderExistsError("po1", "PO150926-22", "different"), EXISTS_DIFFERENT("PO150926-22")],
+  ["a PO saved with other content and no stored number", () => new PurchaseOrderExistsError("po1", "", "different"), EXISTS_DIFFERENT("")],
+  ["a cancelled PO", () => new PurchaseOrderExistsError("po1", "PO150926-22", "cancelled"), EXISTS_CANCELLED],
+  ["a superseded PO", () => new PurchaseOrderExistsError("po1", "PO150926-22", "superseded"), EXISTS_SUPERSEDED],
+];
 
 function ctx(id: string) {
   return { params: Promise.resolve({ id }) };
@@ -138,18 +171,85 @@ describe("POST /api/purchase-orders (create)", () => {
       })
     );
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toBe("ยอดรวมสุทธิต้องไม่ติดลบ กรุณาตรวจสอบรายการสินค้า");
+    expect((await res.json()).error).toBe(TOTAL_NEGATIVE);
     expect(createPurchaseOrder).not.toHaveBeenCalled();
   });
 
-  it("returns 409 when the docNo is already reserved", async () => {
+  // computeQuoteTotals can answer Infinity or NaN for numbers JSON itself can carry (1e200 × 1e200 overflows; "1e999" reads as Infinity, and
+  // Infinity × 0 is NaN) — and neither is "< 0", so a check for a negative total alone let them through into a saved PO.
+  describe("a grand total that is not a number", () => {
+    it("really can happen: the totals come out Infinity or NaN for what a JSON body can carry", () => {
+      expect(computeQuoteTotals({ items: [{ qty: 1e200, unitPrice: 1e200 }] }).grandTotal).toBe(Infinity);
+      expect(JSON.parse('{"qty":1e999}').qty).toBe(Infinity);
+      expect(computeQuoteTotals({ items: [{ qty: Infinity, unitPrice: 0 }] }).grandTotal).toBeNaN();
+    });
+
+    it("returns 400 with its own message and never creates — a total that overflows", async () => {
+      vi.mocked(getSession).mockResolvedValue(adminSession);
+      const res = await createPOST(
+        postReq("http://localhost/api/purchase-orders", { id: "po1", docNo: "PO150926-22", data: { items: [{ qty: 1e200, unitPrice: 1e200 }] } })
+      );
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toBe(TOTAL_NOT_FINITE);
+      expect(createPurchaseOrder).not.toHaveBeenCalled();
+    });
+
+    it("... and a total that is NaN (an infinite quantity at no price)", async () => {
+      vi.mocked(getSession).mockResolvedValue(adminSession);
+      const res = await createPOST(
+        rawReq("http://localhost/api/purchase-orders", '{"id":"po1","docNo":"PO150926-22","data":{"items":[{"qty":1e999,"unitPrice":0}]}}')
+      );
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toBe(TOTAL_NOT_FINITE);
+      expect(createPurchaseOrder).not.toHaveBeenCalled();
+    });
+
+    it("a negative total still has its own message (it is checked first)", async () => {
+      vi.mocked(getSession).mockResolvedValue(adminSession);
+      const res = await createPOST(
+        postReq("http://localhost/api/purchase-orders", { id: "po1", data: { items: [{ qty: -1e200, unitPrice: 1e200 }] } })
+      );
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toBe(TOTAL_NEGATIVE);
+    });
+
+    it("a big but finite total is saved as before", async () => {
+      vi.mocked(getSession).mockResolvedValue(adminSession);
+      vi.mocked(createPurchaseOrder).mockResolvedValue(undefined);
+      const res = await createPOST(
+        postReq("http://localhost/api/purchase-orders", { id: "po1", docNo: "PO150926-22", data: { items: [{ qty: 1e9, unitPrice: 1e9 }] } })
+      );
+      expect(res.status).toBe(200);
+    });
+  });
+
+  it("returns 409 when the docNo is already reserved — with the code the page moves to another number by", async () => {
     vi.mocked(getSession).mockResolvedValue(adminSession);
     vi.mocked(createPurchaseOrder).mockRejectedValue(new (PoDocNoConflictError as any)("PO150926-22"));
     const res = await createPOST(
       postReq("http://localhost/api/purchase-orders", { id: "po1", docNo: "PO150926-22" })
     );
     expect(res.status).toBe(409);
-    expect((await res.json()).error).toBe("เลขที่ใบสั่งซื้อนี้ถูกใช้ไปแล้ว กรุณาเปลี่ยนเลขที่");
+    expect(await res.json()).toEqual({ error: DOCNO_TAKEN, code: "docno-taken" });
+  });
+
+  it.each(EXISTS_CASES)("returns 409 with code po-exists for %s — and NOT the number's code", async (_why, thrown, message) => {
+    vi.mocked(getSession).mockResolvedValue(adminSession);
+    vi.mocked(createPurchaseOrder).mockRejectedValue(thrown());
+    const res = await createPOST(
+      postReq("http://localhost/api/purchase-orders", { id: "po1", docNo: "PO150926-22" })
+    );
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: message, code: "po-exists" });
+  });
+
+  it("lets any other error through as the route's own 500", async () => {
+    vi.mocked(getSession).mockResolvedValue(adminSession);
+    vi.mocked(createPurchaseOrder).mockRejectedValue(new Error("boom"));
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const res = await createPOST(postReq("http://localhost/api/purchase-orders", { id: "po1", docNo: "PO150926-22" }));
+    logged.mockRestore();
+    expect(res.status).toBe(500);
   });
 
   it("creates on success", async () => {
@@ -376,10 +476,21 @@ describe("POST /api/purchase-orders/[id]/supersede", () => {
       ctx("po1")
     );
     expect(res.status).toBe(409);
-    expect((await res.json()).error).toBe("ใบสั่งซื้อเดิมถูกยกเลิกไปแล้ว ไม่สามารถออกใบใหม่แทนได้");
+    expect(await res.json()).toEqual({ error: "ใบสั่งซื้อเดิมถูกยกเลิกไปแล้ว ไม่สามารถออกใบใหม่แทนได้", code: "po-finalized" });
   });
 
-  it("returns 409 when the new docNo conflicts", async () => {
+  it("returns 409 with code po-finalized when the old PO is already superseded", async () => {
+    vi.mocked(getSession).mockResolvedValue(adminSession);
+    vi.mocked(supersedePurchaseOrder).mockRejectedValue(new PurchaseOrderFinalizedError("po1", "superseded"));
+    const res = await supersedePOST(
+      postReq("http://localhost/api/purchase-orders/po1/supersede", { id: "po2", docNo: "PO150926-23" }),
+      ctx("po1")
+    );
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "ใบสั่งซื้อเดิมถูกออกใบใหม่แทนไปแล้ว", code: "po-finalized" });
+  });
+
+  it("returns 409 when the new docNo conflicts — with the code the page moves to another number by", async () => {
     vi.mocked(getSession).mockResolvedValue(adminSession);
     vi.mocked(supersedePurchaseOrder).mockRejectedValue(new (PoDocNoConflictError as any)("PO150926-23"));
     const res = await supersedePOST(
@@ -387,7 +498,63 @@ describe("POST /api/purchase-orders/[id]/supersede", () => {
       ctx("po1")
     );
     expect(res.status).toBe(409);
-    expect((await res.json()).error).toBe("เลขที่ใบสั่งซื้อนี้ถูกใช้ไปแล้ว กรุณาเปลี่ยนเลขที่");
+    expect(await res.json()).toEqual({ error: DOCNO_TAKEN, code: "docno-taken" });
+  });
+
+  it.each(EXISTS_CASES)("returns 409 with code po-exists for %s — and NOT the number's code", async (_why, thrown, message) => {
+    vi.mocked(getSession).mockResolvedValue(adminSession);
+    vi.mocked(supersedePurchaseOrder).mockRejectedValue(thrown());
+    const res = await supersedePOST(
+      postReq("http://localhost/api/purchase-orders/po1/supersede", { id: "po2", docNo: "PO150926-23" }),
+      ctx("po1")
+    );
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: message, code: "po-exists" });
+  });
+
+  it("lets any other error through as the route's own 500", async () => {
+    vi.mocked(getSession).mockResolvedValue(adminSession);
+    vi.mocked(supersedePurchaseOrder).mockRejectedValue(new Error("boom"));
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const res = await supersedePOST(
+      postReq("http://localhost/api/purchase-orders/po1/supersede", { id: "po2", docNo: "PO150926-23" }),
+      ctx("po1")
+    );
+    logged.mockRestore();
+    expect(res.status).toBe(500);
+  });
+
+  describe("a grand total that is not a number (the same check as the create route)", () => {
+    it("returns 400 with its own message and never supersedes — a total that overflows", async () => {
+      vi.mocked(getSession).mockResolvedValue(adminSession);
+      const res = await supersedePOST(
+        postReq("http://localhost/api/purchase-orders/po1/supersede", { id: "po2", data: { items: [{ qty: 1e200, unitPrice: 1e200 }] } }),
+        ctx("po1")
+      );
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toBe(TOTAL_NOT_FINITE);
+      expect(supersedePurchaseOrder).not.toHaveBeenCalled();
+    });
+
+    it("... and a total that is NaN", async () => {
+      vi.mocked(getSession).mockResolvedValue(adminSession);
+      const res = await supersedePOST(
+        rawReq("http://localhost/api/purchase-orders/po1/supersede", '{"id":"po2","data":{"items":[{"qty":1e999,"unitPrice":0}]}}'),
+        ctx("po1")
+      );
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toBe(TOTAL_NOT_FINITE);
+      expect(supersedePurchaseOrder).not.toHaveBeenCalled();
+    });
+
+    it("a negative total keeps its own message", async () => {
+      vi.mocked(getSession).mockResolvedValue(adminSession);
+      const res = await supersedePOST(
+        postReq("http://localhost/api/purchase-orders/po1/supersede", { id: "po2", data: { items: [{ qty: -1, unitPrice: 100 }] } }),
+        ctx("po1")
+      );
+      expect((await res.json()).error).toBe(TOTAL_NEGATIVE);
+    });
   });
 
   it("supersedes on success", async () => {

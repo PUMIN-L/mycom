@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 
 /**
@@ -9,34 +9,43 @@ import { useRouter } from "next/navigation";
  *   const { isDirty, setSnapshot, guardedNavigate, LeaveGuardModal } = useLeaveGuard(dataToWatch);
  *
  * - Call `setSnapshot()` after loading or saving to mark the current state as "clean".
+ * - Call `patchSnapshot({ key: value })` for a change the admin did not make
+ *   (a default the page filled in, an editor rewriting stored HTML).
  * - Use `guardedNavigate(href)` instead of `router.push(href)` on navigation buttons.
  * - Render `<LeaveGuardModal onSave={handleSave} />` in your JSX.
  */
 export function useLeaveGuard<T>(data: T) {
   const router = useRouter();
-  const snapshotRef = useRef<string>("");
+  // The baseline is STATE, not a ref: marking the page clean has to re-render,
+  // or `isDirty` (and the beforeunload warning it drives) stays what it was
+  // until something else happens to render. The first render's data is the
+  // starting baseline, so a page begins clean.
+  const [snapshot, setSnapshotState] = useState<string>(() => JSON.stringify(data));
   const [showModal, setShowModal] = useState(false);
   const [pendingHref, setPendingHref] = useState<string | null>(null);
 
-  const fingerprint = useCallback((d: T) => JSON.stringify(d), []);
+  const isDirty = JSON.stringify(data) !== snapshot;
 
-  // Auto-set snapshot on first render so isDirty starts clean.
-  useEffect(() => {
-    if (snapshotRef.current === "") {
-      snapshotRef.current = fingerprint(data);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const isDirty = snapshotRef.current !== "" && fingerprint(data) !== snapshotRef.current;
-
-  /** Mark the current state as the "saved" baseline. */
+  /** Mark the current state (or `d`) as the "saved" baseline. Its identity
+   *  follows `data` and nothing else: service-job keys a once-only effect on it. */
   const setSnapshot = useCallback(
     (d?: T) => {
-      snapshotRef.current = fingerprint(d ?? data);
+      setSnapshotState(JSON.stringify(d ?? data));
     },
-    [data, fingerprint]
+    [data]
   );
+
+  /**
+   * Move only these keys of the baseline, leaving the rest alone. For a change
+   * the ADMIN DID NOT MAKE: a default the page filled in on its own, or the
+   * rich-text editor rewriting stored HTML as it opens it. A change the admin
+   * made stays "unsaved". Functional, so several calls in one tick add up, and
+   * the key order of the baseline is kept (the fingerprint is a JSON string).
+   * Only for object `data`; a string or a number has no keys to patch.
+   */
+  const patchSnapshot = useCallback((patch: Partial<T>) => {
+    setSnapshotState((prev) => JSON.stringify({ ...JSON.parse(prev), ...patch }));
+  }, []);
 
   // Native browser warning on tab close / refresh
   useEffect(() => {
@@ -64,10 +73,10 @@ export function useLeaveGuard<T>(data: T) {
   /** Confirm leave (without saving) */
   const confirmLeave = useCallback(() => {
     setShowModal(false);
-    snapshotRef.current = fingerprint(data); // prevent re-trigger
+    setSnapshotState(JSON.stringify(data)); // prevent re-trigger
     if (pendingHref) router.push(pendingHref);
     setPendingHref(null);
-  }, [data, fingerprint, pendingHref, router]);
+  }, [data, pendingHref, router]);
 
   /** Cancel — stay on page */
   const cancelLeave = useCallback(() => {
@@ -78,6 +87,7 @@ export function useLeaveGuard<T>(data: T) {
   return {
     isDirty,
     setSnapshot,
+    patchSnapshot,
     guardedNavigate,
     showModal,
     confirmLeave,

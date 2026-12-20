@@ -621,6 +621,11 @@ export default function ShowcaseClient({
       if (block.type === "image" && block.imageUrl) {
         blockOrphanedImages.push({ url: block.imageUrl, reason: "ลบบล็อกรูปภาพ" });
       }
+      // A text-and-picture block carries a picture of its own, in `imageUrl`
+      // like an image block's: it was left behind in Cloudinary.
+      if (block.type === "text-image" && block.imageUrl) {
+        blockOrphanedImages.push({ url: block.imageUrl, reason: "ลบบล็อกข้อความ + รูป" });
+      }
       if (block.type === "gallery" && block.imageUrls) {
         for (const url of block.imageUrls) {
           blockOrphanedImages.push({ url, reason: "ลบบล็อกแกลเลอรี" });

@@ -3,6 +3,7 @@ import { useState, useRef, useEffect, use } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "../../context/AuthContext";
 import RichTextEditor from "../../components/RichTextEditor";
+import type { RichTextChangeSource } from "../../components/RichTextEditor";
 import Toast, { useToastMessage } from "../../components/Toast";
 import ErrorModal from "../../components/ErrorModal";
 import MultiSelectDropdown from "../../components/MultiSelectDropdown";
@@ -14,18 +15,32 @@ import { useLeaveGuard } from "../../components/LeaveGuard";
 import AdminHomeButton from "../../components/AdminHomeButton";
 import { uploadFormData } from "../../lib/uploadClient";
 import { errorMessageOf } from "../../lib/apiErrorMessage";
+import { createCategory, withCategory, type ProductCategory } from "../../lib/productCategoryClient";
 
 // What the toast says when the upload's answer has no reason of its own (the
 // network, a proxy's error page) — Thai, never the browser's English.
 const UPLOAD_IMAGE_FAILED = "อัปโหลดรูปไม่สำเร็จ กรุณาลองใหม่อีกครั้ง";
 
-interface ProductCategory {
-  id: number;
-  name_th: string;
-  name_en: string;
-  name_zh: string;
-  sortOrder: number;
+/** Everything the unsaved-changes guard watches. The key ORDER here is the order
+ *  of the fingerprint (a JSON string): the object loaded from the server, the one
+ *  made after a save and the live form must all list the keys in this order. */
+interface EditFormData {
+  titleTh: string;
+  titleEn: string;
+  titleZh: string;
+  descTh: string;
+  descEn: string;
+  descZh: string;
+  imageUrl: string;
+  selectedCategoryId: number | "new";
+  selectedSupplierIds: string[];
+  bestSellerRank: number | "";
+  showBestSellerBadge: boolean;
+  newCatTh: string;
+  newCatEn: string;
+  newCatZh: string;
 }
+type RichField = "titleTh" | "titleEn" | "titleZh" | "descTh" | "descEn" | "descZh" | "newCatTh" | "newCatEn" | "newCatZh";
 
 export default function EditProduct({ params }: { params: Promise<{ id: string }> }) {
   const router = useRouter();
@@ -67,8 +82,24 @@ export default function EditProduct({ params }: { params: Promise<{ id: string }
   const [orphanedImages, setOrphanedImages] = useState<OrphanedImage[]>([]);
 
   // ── Unsaved-changes guard (beforeunload only) ──
-  const editData = { titleTh, titleEn, titleZh, descTh, descEn, descZh, imageUrl, selectedCategoryId, selectedSupplierIds, bestSellerRank };
-  const { setSnapshot: setEditSnapshot } = useLeaveGuard(editData);
+  // Everything a save sends, and the new category's names too (a change to them
+  // was lost without a word). The baseline is set from what was LOADED, and again
+  // from what was SAVED — never from the render's own state, which a callback
+  // made earlier would see as the empty form.
+  const editData: EditFormData = {
+    titleTh, titleEn, titleZh, descTh, descEn, descZh, imageUrl, selectedCategoryId, selectedSupplierIds, bestSellerRank,
+    showBestSellerBadge, newCatTh, newCatEn, newCatZh,
+  };
+  const { setSnapshot: setEditSnapshot, patchSnapshot } = useLeaveGuard(editData);
+
+  // A rich-text field's onChange. When the editor rewrites the text it was
+  // given (it tidies stored HTML as it opens it) the new text is also the new
+  // baseline: nobody typed it. No source at all (a mock, an old caller) counts
+  // as the admin's own change.
+  const onRich = (key: RichField, set: (html: string) => void) => (html: string, source?: RichTextChangeSource) => {
+    set(html);
+    if (source !== undefined && source !== "user") patchSnapshot({ [key]: html });
+  };
 
   // Redirect if not logged in
   useEffect(() => {
@@ -117,26 +148,45 @@ export default function EditProduct({ params }: { params: Promise<{ id: string }
           throw new Error("ไม่พบสินค้านี้");
         }
         const data = await res.json();
-        setTitleTh(data.title_th || "");
-        setTitleEn(data.title_en || "");
-        setTitleZh(data.title_zh || "");
-        setDescTh(data.desc_th || "");
-        setDescEn(data.desc_en || "");
-        setDescZh(data.desc_zh || "");
-        setSelectedCategoryId(data.categoryId);
-        setImageUrl(data.image || "");
-        setImagePreview(data.image || "");
-        setSelectedSupplierIds(data.supplierIds || []);
-        setBestSellerRank(data.bestSellerRank ?? "");
-        setShowBestSellerBadge(data.showBestSellerBadge !== false);
+        // What the form holds once loaded — also the baseline the guard compares
+        // with. (This effect's own `setEditSnapshot()` would close over the first
+        // render's EMPTY form, which made the page "unsaved" the moment it opened.)
+        const loaded: EditFormData = {
+          titleTh: data.title_th || "",
+          titleEn: data.title_en || "",
+          titleZh: data.title_zh || "",
+          descTh: data.desc_th || "",
+          descEn: data.desc_en || "",
+          descZh: data.desc_zh || "",
+          imageUrl: data.image || "",
+          selectedCategoryId: data.categoryId,
+          selectedSupplierIds: data.supplierIds || [],
+          bestSellerRank: data.bestSellerRank ?? "",
+          showBestSellerBadge: data.showBestSellerBadge !== false,
+          newCatTh: "",
+          newCatEn: "",
+          newCatZh: "",
+        };
+        setTitleTh(loaded.titleTh);
+        setTitleEn(loaded.titleEn);
+        setTitleZh(loaded.titleZh);
+        setDescTh(loaded.descTh);
+        setDescEn(loaded.descEn);
+        setDescZh(loaded.descZh);
+        setSelectedCategoryId(loaded.selectedCategoryId);
+        setImageUrl(loaded.imageUrl);
+        setImagePreview(loaded.imageUrl);
+        setSelectedSupplierIds(loaded.selectedSupplierIds);
+        setBestSellerRank(loaded.bestSellerRank);
+        setShowBestSellerBadge(loaded.showBestSellerBadge);
+        setEditSnapshot(loaded);
       } catch (err) {
+        // Nothing was loaded, so nothing is snapshotted.
         console.error("Error fetching product:", err);
         showToast("ไม่พบข้อมูลสินค้า", "error");
         router.push("/#products");
       } finally {
         setLoadingProduct(false);
-        // Snapshot after hydration so dirty-check has the correct baseline
-        setTimeout(() => setEditSnapshot(), 0);
       }
     };
     fetchProduct();
@@ -194,29 +244,25 @@ export default function EditProduct({ params }: { params: Promise<{ id: string }
 
     try {
       let finalCategoryId = selectedCategoryId;
+      const madeCategory = selectedCategoryId === "new";
 
       // 1. Create new category if selected
-      if (selectedCategoryId === "new") {
+      if (madeCategory) {
         if (!newCatTh.trim() || !newCatEn.trim()) {
           throw new Error("กรุณากรอกชื่อหมวดหมู่ใหม่ให้ครบถ้วน (อย่างน้อยไทยและอังกฤษ)");
         }
-        
-        const catRes = await fetch("/api/products/categories", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            name_th: newCatTh,
-            name_en: newCatEn,
-            name_zh: newCatZh || newCatEn,
-          }),
-        });
 
-        if (!catRes.ok) {
-          throw new Error("Failed to create new category");
-        }
-
-        const newCat = await catRes.json();
+        // The server's reason when it refuses (e.g. a name over 255 characters).
+        const newCat = await createCategory({ th: newCatTh, en: newCatEn, zh: newCatZh });
         finalCategoryId = newCat.id;
+        // The category exists from here on, whatever happens to the product
+        // save below: the form now says "this category" instead of "new", or
+        // pressing save again would create the same category a second time.
+        setCategories((list) => withCategory(list, newCat));
+        setSelectedCategoryId(newCat.id);
+        setNewCatTh("");
+        setNewCatEn("");
+        setNewCatZh("");
       }
 
       // 2. Update the product
@@ -244,6 +290,20 @@ export default function EditProduct({ params }: { params: Promise<{ id: string }
         const errData = await response.json().catch(() => ({}));
         throw new Error(errData.error || "แก้ไขสินค้าไม่สำเร็จ");
       }
+
+      // Saved: this is the baseline now, so nothing asks "leave without saving?"
+      // in the second before the page goes to /#products, nor while the
+      // old-picture question is open. Built from the values the save used (the
+      // closure still holds "new" for the category when one was just made, and
+      // the form has already moved on to its id and emptied the new names).
+      setEditSnapshot({
+        titleTh, titleEn, titleZh, descTh, descEn, descZh, imageUrl,
+        selectedCategoryId: finalCategoryId,
+        selectedSupplierIds, bestSellerRank, showBestSellerBadge,
+        newCatTh: madeCategory ? "" : newCatTh,
+        newCatEn: madeCategory ? "" : newCatEn,
+        newCatZh: madeCategory ? "" : newCatZh,
+      });
 
       showToast("บันทึกการแก้ไขสำเร็จ", "success");
 
@@ -360,7 +420,7 @@ export default function EditProduct({ params }: { params: Promise<{ id: string }
                     <label className="block text-xs font-medium text-gray-500 mb-1">🇹🇭 ภาษาไทย</label>
                     <RichTextEditor
                       value={newCatTh}
-                      onChange={setNewCatTh}
+                      onChange={onRich("newCatTh", setNewCatTh)}
                       placeholder="ชื่อหมวดหมู่ภาษาไทย..."
                     />
                   </div>
@@ -368,7 +428,7 @@ export default function EditProduct({ params }: { params: Promise<{ id: string }
                     <label className="block text-xs font-medium text-gray-500 mb-1">🇬🇧 English</label>
                     <RichTextEditor
                       value={newCatEn}
-                      onChange={setNewCatEn}
+                      onChange={onRich("newCatEn", setNewCatEn)}
                       placeholder="Category name in English..."
                     />
                   </div>
@@ -376,7 +436,7 @@ export default function EditProduct({ params }: { params: Promise<{ id: string }
                     <label className="block text-xs font-medium text-gray-500 mb-1">🇨🇳 中文</label>
                     <RichTextEditor
                       value={newCatZh}
-                      onChange={setNewCatZh}
+                      onChange={onRich("newCatZh", setNewCatZh)}
                       placeholder="分类名称..."
                     />
                   </div>
@@ -519,7 +579,7 @@ export default function EditProduct({ params }: { params: Promise<{ id: string }
               <label className="block text-xs font-medium text-gray-500 mb-1">🇹🇭 ภาษาไทย</label>
               <RichTextEditor
                 value={titleTh}
-                onChange={setTitleTh}
+                onChange={onRich("titleTh", setTitleTh)}
                 placeholder="ชื่อสินค้าภาษาไทย..."
               />
             </div>
@@ -527,7 +587,7 @@ export default function EditProduct({ params }: { params: Promise<{ id: string }
               <label className="block text-xs font-medium text-gray-500 mb-1">🇬🇧 English</label>
               <RichTextEditor
                 value={titleEn}
-                onChange={setTitleEn}
+                onChange={onRich("titleEn", setTitleEn)}
                 placeholder="Product name in English..."
               />
             </div>
@@ -535,7 +595,7 @@ export default function EditProduct({ params }: { params: Promise<{ id: string }
               <label className="block text-xs font-medium text-gray-500 mb-1">🇨🇳 中文</label>
               <RichTextEditor
                 value={titleZh}
-                onChange={setTitleZh}
+                onChange={onRich("titleZh", setTitleZh)}
                 placeholder="产品名称..."
               />
             </div>
@@ -552,7 +612,7 @@ export default function EditProduct({ params }: { params: Promise<{ id: string }
               <label className="block text-xs font-medium text-gray-500 mb-1">🇹🇭 ภาษาไทย</label>
               <RichTextEditor
                 value={descTh}
-                onChange={setDescTh}
+                onChange={onRich("descTh", setDescTh)}
                 placeholder="รายละเอียดสินค้าภาษาไทย..."
               />
             </div>
@@ -560,7 +620,7 @@ export default function EditProduct({ params }: { params: Promise<{ id: string }
               <label className="block text-xs font-medium text-gray-500 mb-1">🇬🇧 English</label>
               <RichTextEditor
                 value={descEn}
-                onChange={setDescEn}
+                onChange={onRich("descEn", setDescEn)}
                 placeholder="Product description in English..."
               />
             </div>
@@ -568,7 +628,7 @@ export default function EditProduct({ params }: { params: Promise<{ id: string }
               <label className="block text-xs font-medium text-gray-500 mb-1">🇨🇳 中文</label>
               <RichTextEditor
                 value={descZh}
-                onChange={setDescZh}
+                onChange={onRich("descZh", setDescZh)}
                 placeholder="产品描述..."
               />
             </div>

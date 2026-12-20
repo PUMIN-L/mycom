@@ -17,6 +17,7 @@ import { useAuth } from "../context/AuthContext";
  * is invisible to us and visible to a customer. Add new admin sections here.
  */
 const ADMIN_PATH_PREFIXES = [
+  "/accounting", // the accounting section; its papers print only themselves, so the bell never prints
   "/adminpanel",
   "/assets",
   "/create-content",

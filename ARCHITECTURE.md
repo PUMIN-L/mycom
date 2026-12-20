@@ -387,6 +387,13 @@ were laid out inline — ran every line into one. So:
   Its toolbar — size, bold/italic/underline/strike, text and background
   colour, alignment, lists, clear — is pinned by
   `__tests__/components/RichTextEditorToolbar.test.tsx`.
+  `onChange(html, source?)` hands on Quill's own source (`"user"` | `"api"` |
+  `"silent"`): opening stored HTML makes Quill rewrite it (a `<p>` around plain
+  text, spaces to `&nbsp;`) and announce it as `"api"`, so a page with an
+  unsaved-changes guard can tell a rewrite from typing. A caller that passes a
+  state setter is unaffected (React ignores a second argument that is not a
+  function). The real Quill mounts in jsdom
+  (`__tests__/components/RichTextEditorRealQuill.test.tsx`).
 
 **Plain text is stored as typed (schema v44).** Every other text column — names,
 addresses, notes, references, line-item names (the list is `PLAIN_TEXT_COLUMNS`
@@ -2714,7 +2721,9 @@ see "The old /billing is removed" below). Files:
   ([`AccountingFrame.tsx`](./app/accounting/AccountingFrame.tsx)) can say
   "turn 2FA on first" (link to `/settings#two-factor`) instead of failing.
   Every answer is `Cache-Control: no-store` (`noStoreJson`). `/accounting` is
-  in proxy.ts's matcher and robots.ts's disallow list.
+  in proxy.ts's matcher and robots.ts's disallow list, and in `GlobalAdminBell`'s
+  `ADMIN_PATH_PREFIXES` (the bell shows on every accounting page; it sits outside
+  the papers' print root, which prints nothing but itself, so it never prints).
 - **Password again** before changing what every tax invoice prints
   (`PUT /api/accounting/settings` → `twoFactorReauth.requirePassword`, its own
   lockout) — [`PasswordConfirmDialog.tsx`](./app/accounting/PasswordConfirmDialog.tsx),
@@ -3420,6 +3429,17 @@ see "The old /billing is removed" below). Files:
     anything else a service, for the admin to check). Machines are only MARKED
     on it (the 50-per-document cap is the delivery invoice's, not the PO's);
     serials come at delivery.
+  - **Recorded once, even by two saves at once**: `createSalesOrder` and `updateSalesOrder`
+    take ONE lock row FIRST — the `settings` row `acc_sales_order_lock` (`lockSalesOrders`:
+    created if missing, then `SELECT … FOR UPDATE`, the `claimOtpIssue` pattern; before
+    `lockOrder`, so both lock in the same order; nothing lists `settings`, so the row shows
+    nowhere) — and then look for the duplicate with a LOCKING read (`duplicateOf(conn, …)`,
+    oldest first; without a connection it is a plain read, only the quick answer before the
+    transaction). A unique key is not possible (the same number may come back after a
+    cancelled PO, and the customer is a company id or a typed name), and TiDB takes no gap
+    lock on a row that does not exist, so a plain check-then-insert let a double press
+    record a PO twice. `createSalesOrder`'s document id is made ONCE, outside the callback:
+    a replay after a lost COMMIT finds its own row and writes nothing again.
   - **Its state is derived, not stored**: รอส่งของ → ส่งบางส่วน → ส่งครบ by
     the lines' `deliveredQty` against `qty` (by QUANTITY — a free item still to
     send keeps it open), ยกเลิก when void (`orderStatusOf`). A PO delivered in
@@ -4196,7 +4216,13 @@ see "The old /billing is removed" below). Files:
     receivables say "ต้องคืนเงินลูกค้า"; **บันทึกคืนเงิน** records it as a
     payment of a NEGATIVE amount — no receipt, no VAT (the CN took that off) —
     never more than is due, checked under the invoice's lock; voided like any
-    payment. The credit may also simply stay for the next invoice.
+    payment. The credit may also simply stay for the next invoice. `recordRefund`
+    takes the date as a real calendar day (`isValidDateString`: `2026-02-31` is
+    refused, and so is a day still to come) and, under the lock, refuses an invoice
+    that is not issued — a draft (409 "ออกใบแจ้งหนี้ก่อนจึงจะคืนเงินได้"), a cancelled one
+    (409 "ใบแจ้งหนี้นี้ถูกยกเลิกแล้ว — คืนเงินไม่ได้"). That never traps an owed refund:
+    `voidInvoice` refuses while a live payment (a refund's negative row too) or an
+    issued credit note stands on the invoice.
   - **Voiding** keeps the number in the register, marked ยกเลิก with the
     reason (route: the reason first, then the password — a typo spends no
     try). A **credit note**: the invoice owes its value again, its negative
@@ -4851,7 +4877,7 @@ prop that differs, and the service job sheet uses it too, §13) and
 - **On paper — ONE save-first gate for both buttons** (`saveBeforePaper`; since P.2 each press of บันทึก, พิมพ์ and ดาวน์โหลด PDF is first
   checked by `requestAction`, below): a PO not saved yet, or being
   superseded, is saved first (a PO already saved is not saved again); a save that does not land — an error, a
-  taken number (409), no connection, no item — stops there with its toast, and nothing is made or printed.
+  409 (the save's answers, below), no connection, no item — stops there with its toast, and nothing is made or printed.
   - **⬇️ ดาวน์โหลด PDF**: the gate, two animation frames, `paperRef.prepareForPrint()` (the font in, the sheets
     dealt), `paperToPdf` of `[data-testid="po-paper"]` (the quotation's exporter), `PO-<number>.pdf` (the number
     made safe for a file system: `[^\w.-]` → `_`). A failure shows "สร้าง PDF ไม่สำเร็จ กรุณาลองใหม่".
@@ -4860,6 +4886,18 @@ prop that differs, and the service job sheet uses it too, §13) and
     `beforeprint`), `prepareForPrint`, `window.print()`. The paper is the print root, so only it prints. Ctrl+P
     prints the paper straight off the screen.
   - Both buttons are shut while either one (or a save) runs.
+- **What the save answers (`POST /api/purchase-orders` and `…/[id]/supersede`, step 4).** Every 409 carries a `code`, built by ONE function for both
+  routes ([`poConflict.ts`](./app/api/purchase-orders/poConflict.ts)): `docno-taken` (the number is another PO's), `po-exists` (this id is saved already as
+  something else, or was cancelled or replaced since — `PurchaseOrderExistsError`, reason `different` / `cancelled` / `superseded`) and `po-finalized` (the PO
+  being replaced is cancelled, or replaced by ANOTHER one). **Only `docno-taken` moves the page to the next free number** (`handleDocNoConflict`; the toast says
+  so and nothing is saved again by itself); any other 409 shows the server's own message and the page stays as it is — the number, the form and the draft. A
+  grand total that is not a finite number is a 400 ("ยอดรวมสุทธิไม่ถูกต้อง …": `1e200 × 1e200` overflows and `1e999 × 0` is NaN, and neither is `< 0`); a negative one
+  keeps its own 400.
+  - **A saved PO row is never overwritten** ([`poStore.ts`](./app/lib/poStore.ts)): `insertPurchaseOrderOnce` is a plain `INSERT` (no `ON DUPLICATE KEY UPDATE`). On a
+    duplicate id it reads the row `FOR UPDATE`: cancelled or superseded → refused; the same number and the same content (`samePurchaseOrderContent`: deep equality after a
+    JSON round trip, key order ignored, array order kept) → success with nothing written, `createdAt` stays the first one; anything else → `different`. So
+    `withTransaction`'s replay after a lost COMMIT, and a second press of save after a lost answer, are harmless. `supersedePurchaseOrder` is safe to replay the same
+    way (the old row already naming THIS replacement → the new row is checked and nothing is written, no second stamp) and refuses a PO as its own replacement.
 - **อีเมลผู้ติดต่อ** (`supplierEmail`, optional): a text box in the supplier's section. Written only when filled,
   and **REMOVED when emptied** (or blank) — never `""` left behind, so a PO looks as it did before the box. The
   paper prints it as the อีเมล row under the details box, only when filled. **Picking a supplier fills it from the supplier's own e-mail (step P.3 —
@@ -4886,7 +4924,7 @@ prop that differs, and the service job sheet uses it too, §13) and
   - **The save** (`handleSave` → `syncSupplier`, AFTER the gates — `requestAction`, `poBlockers` — and BEFORE the PO is POSTed): `create` → `POST /api/suppliers`
     with `data`; `linked` with changes and the box ticked → `PUT /api/suppliers/<id>` with `patch`; `linked` otherwise → nothing is sent. The PO is then POSTed
     with `data.supplierId` = the new or matched id (the PO's own JSON, so a by-name match gives it its link), and the same id goes into the page's state, so a
-    save that fails after the supplier was added (a taken number, 409) and is pressed again finds that supplier by name and links to it — no duplicate. What
+    save that fails after the supplier was added (a taken number, 409 `docno-taken`) and is pressed again finds that supplier by name and links to it — no duplicate. What
     succeeded is also put in the page's supplier list at once (the answer's supplier), and `fetchSuppliers()` reloads the list after any supplier change.
   - **Failures never stop the PO.** A supplier request that answers an error or throws → the PO is saved all the same (without `supplierId` when the supplier
     could not be added; with the matched id when an update failed), and AFTER the success toast — one toast replaces another, so this stays — an error toast says
@@ -5005,11 +5043,14 @@ prop that differs, and the service job sheet uses it too, §13) and
     **In print the pane is static again** (the page's `@media print { #po-preview-pane { position: static !important; … } }`, as the quotation's): a printed page is narrower than xl, so the `max-xl:` classes apply there too, and the paper's absolute print root would otherwise land off the page and print blank.
   - *A saved PO viewed alone is centred.* The layout container (`data-testid="po-layout"`) is `flex flex-col items-center` when `isReadOnly` and the two-column grid with
     `items-start` otherwise — the unconditional `items-start` that pushed a viewed paper to the left is gone (a test pins the classes).
-  - *The leave guard* (`useLeaveGuard` / `LeaveGuardModal`, as /service-job): **editing only** — a new PO or a replacement, never a viewed PO. The guard's data is
+  - *The leave guard* (`useLeaveGuard` / `LeaveGuardModal`, as /service-job; the hook's baseline is React STATE, so `setSnapshot()` re-renders and takes the warning off at once, and
+    `patchSnapshot({ key })` moves only some keys of it, for a change the admin did not make — `/create-product` and `/edit-product/[id]` use it for the category the page picks and
+    for a rewrite by the rich-text editor; this page predates it and keeps its own mirror): **editing only** — a new PO or a replacement, never a viewed PO. The guard's data is
     `poGuardData(po, isReadOnly)` (poDraft.ts): the PO WITHOUT its id, or one fixed mark while it is only looked at. The hook's snapshot is private, so the page keeps a mirror
     (`cleanKeyRef`) and takes the baseline with `takeSnapshot` whenever it seeds, loads, starts a replacement, or saves (a saved PO is read-only = clean). **Page-made fills
     are not edits**: the default approver, the `?supplierId=` supplier and the number moving past a taken one go through `setPoAuto` (the quotation's `setQAuto`), which moves
-    the snapshot along while the PO is clean. A restored draft keeps the old baseline — it IS unsaved. It covers `beforeunload`, the toolbar's 📄 saved-list button
+    the snapshot along while the PO is clean. (`takeSnapshot` sets the guard's state from INSIDE the `setPo` updater — fine: the same component, so it converges, and a second run of
+    the updater in StrictMode is a no-op because `cleanKeyRef` already holds the new key; `pages/purchaseOrderStrictMode.test.tsx` pins it.) A restored draft keeps the old baseline — it IS unsaved. It covers `beforeunload`, the toolbar's 📄 saved-list button
     (`goToSaved` → `guardedNavigate`), `AdminHomeButton` (its `guard` prop) and "+ สร้างใบใหม่" (`requestNewPo`: with unsaved work it opens the same modal, and the answer
     starts a new PO instead of leaving: `pendingNewRef`, `leaveDone`, `discardWork`). 💾 บันทึกแล้วออก saves, and only a successful save goes on; the modal's save is disabled while
     the supplier's name or the items are missing (`poBlockers`). After a save nothing is left to lose. The old "ใบสั่งซื้อล่าสุด" list did not come back.
@@ -5029,7 +5070,8 @@ prop that differs, and the service job sheet uses it too, §13) and
     offered. Because the draft key names the user, the page now hydrates only once `isLoggedIn` (the `?id=` load and the first seed wait for it).
 - Tests: `pages/purchaseOrderLayout.test.tsx` (P.5: the numbered headings and badges, the tabs — classes, keys, scroll memory, jump back to edit, none for a viewed PO — and the
   centred viewed PO), `pages/purchaseOrderGuard.test.tsx` (P.5: what counts as unsaved — page fills do not —, the modal on the saved-list button, AdminHomeButton and "+ สร้างใบใหม่",
-  never on a viewed PO), `pages/purchaseOrderProducts.test.tsx` (P.5: the one fetch, the order, fill-or-append, the cursor in the price, name only), `pages/purchaseOrderDraft.test.tsx`
+  never on a viewed PO), `pages/purchaseOrderStrictMode.test.tsx` (the same page inside `<StrictMode>`: the page's own fills — one, and two in one tick — are no edit, no React warning,
+  no draft; the admin's change is), `pages/purchaseOrderProducts.test.tsx` (P.5: the one fetch, the order, fill-or-append, the cursor in the price, name only), `pages/purchaseOrderDraft.test.tsx`
   (P.5: the autosave, the offer, กู้คืน incl. the new number, ทิ้ง, removal on save and on leaving, per user, apart from the quotation's drafts, stale and malformed drafts),
   `components/RequiredDialog.test.tsx` (S.1: the shared dialog behind `PoRequiredDialog`, and the wrapper's own sentence),
   `lib/poProducts.test.ts` and `lib/poDraft.test.ts` (P.5: the pure rules), `lib/quoteDraft.test.ts` (the second bucket) and `components/AuthLogoutDrafts.test.tsx` (logout clears both),
@@ -5042,7 +5084,8 @@ prop that differs, and the service job sheet uses it too, §13) and
   the save's order — supplier first, then the PO with its id —, a failed supplier request, a 409 then a second save, a viewed PO, a replacement,
   the gates still first), `lib/poSupplierSync.test.ts` (P.3: `supplierPlan` — the matching, the changes and the patch, odd JSON), `pages/purchaseOrderPaper.test.tsx` (the paper, incl. `jumps` and the approver's date), `lib/poPaper.test.ts`
   (the parts, the terms in หมายเหตุ, `poPaperJump`), `lib/poChecks.test.ts` (the missing-list), `pages/sheetPaperFootJump.test.tsx`
-  (SheetPaper's foot and `detailsAfter` jumps), `lib/poApprover.test.ts` (the picker's rules, `withDefaultPoApprover`), `api/purchase-orders.test.ts` (the routes).
+  (SheetPaper's foot and `detailsAfter` jumps), `lib/poApprover.test.ts` (the picker's rules, `withDefaultPoApprover`), `api/purchase-orders.test.ts` (the routes, incl. every 409's `code`),
+  `lib/poStore.test.ts` (the store on an in-memory fake DB: a PO row is never overwritten, a replayed save and a replayed supersede change nothing).
 
 ### 9. Email (contact form) + lead persistence
 [`app/lib/mailer.ts`](./app/lib/mailer.ts) sends via SMTP (`nodemailer`, Gmail by
@@ -6100,6 +6143,16 @@ the public pages follow; `__tests__/components/MobileLayout.test.tsx` pins them:
   deadlock. The loser used to surface as a 500; now it waits for the winner and
   works on what it committed. A lock-WAIT timeout is not retried: the row is
   still held. Only the transaction level retries; `query()` does not.
+  So a callback must reach the same result when it runs twice — also when the first
+  run's COMMIT did happen and only its answer was lost. An id is made ONCE, outside the
+  callback (`createSalesOrder`'s `docId`), and an insert that may be replayed recognises
+  its own row instead of writing again: `insertPurchaseOrderOnce` (a duplicate id with the
+  same number and content is a success that writes nothing), `createSalesOrder`
+  (`duplicateOf(…) === docId`), `supersedePurchaseOrder` (the old row already naming THIS
+  replacement). TiDB takes no gap lock on a row that does not exist, and a plain SELECT in
+  a transaction reads the snapshot from its start: only a unique key, or a lock on an
+  EXISTING row followed by a locking re-read, stops two inserts racing
+  (`lockSalesOrders`).
 - **Schema-version bootstrap:** on the first `query()`, `db.ts` lazily creates
   tables if missing and seeds default categories/products/admin, then writes
   `settings.schema_version`. A cold instance whose stored version already matches

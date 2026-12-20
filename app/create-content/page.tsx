@@ -91,6 +91,13 @@ function CreateContentInner() {
     message: ""
   });
 
+  // One press, one content. The ref is checked and set in the same breath (a
+  // state would still read false for a second press in the same tick, before
+  // the page re-renders); the state is what the button and the leave question
+  // show.
+  const savingRef = useRef(false);
+  const [saving, setSaving] = useState(false);
+
   // ── Unsaved-changes guard ──
   const formData = { title, blocks, selectedProductId };
   const { guardedNavigate, setSnapshot, showModal, confirmLeave, cancelLeave, setShowModal } = useLeaveGuard(formData);
@@ -386,7 +393,7 @@ function CreateContentInner() {
 
   const handleSubmit = async () => {
     if (!stripHtml(title).trim()) {
-      showToast("Please enter a title", "error");
+      showToast("กรุณากรอกหัวข้อคอนเทนต์", "error");
       return;
     }
     if (stripHtml(title).length > 255) {
@@ -394,9 +401,15 @@ function CreateContentInner() {
       return;
     }
     if (blocks.length === 0) {
-      showToast("Please add at least one content block", "error");
+      showToast("กรุณาเพิ่มเนื้อหาอย่างน้อย 1 บล็อก", "error");
       return;
     }
+
+    // After the checks above: a press that is refused for a missing title does
+    // not take the lock.
+    if (savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
 
     const contentData = {
       id: crypto.randomUUID(),
@@ -418,15 +431,19 @@ function CreateContentInner() {
 
       if (!response.ok) {
         const errData = await response.json().catch(() => ({}));
-        throw new Error(errData.error || "Failed to save content");
+        throw new Error(errData.error || "บันทึกคอนเทนต์ไม่สำเร็จ");
       }
 
-      // Redirect to showcase page
+      // Redirect to showcase page. The lock stays on: the page is leaving, and
+      // a press now would publish the same content a second time.
       setSnapshot();
       router.push(`/showcase/${contentData.id}`);
     } catch (error: any) {
       console.error(error);
       setErrorModal({ isOpen: true, message: error.message || "เกิดข้อผิดพลาดในการบันทึกข้อมูล กรุณาลองใหม่อีกครั้ง" });
+      // A failure releases the lock: the admin can press again.
+      savingRef.current = false;
+      setSaving(false);
     }
   };
 
@@ -438,6 +455,7 @@ function CreateContentInner() {
         onSave={async () => { setShowModal(false); await handleSubmit(); }}
         onDiscard={confirmLeave}
         onCancel={cancelLeave}
+        saving={saving}
         documentLabel="เนื้อหา"
       />
       <div className="max-w-4xl mx-auto px-4">
@@ -837,10 +855,12 @@ function CreateContentInner() {
 
         <button
           onClick={handleSubmit}
-          disabled={isUploading || uploadingBlockId !== null || galleryUploadingId !== null}
+          disabled={saving || isUploading || uploadingBlockId !== null || galleryUploadingId !== null}
           className="w-full px-8 py-4 bg-orange-500 text-white font-bold text-lg rounded-lg hover:bg-orange-600 transition disabled:opacity-50 disabled:cursor-not-allowed"
         >
-          {isUploading || uploadingBlockId !== null || galleryUploadingId !== null ? "กำลังอัปโหลด..." : "Publish Content"}
+          {saving
+            ? "กำลังบันทึก..."
+            : isUploading || uploadingBlockId !== null || galleryUploadingId !== null ? "กำลังอัปโหลด..." : "Publish Content"}
         </button>
 
         {/* Back Link */}

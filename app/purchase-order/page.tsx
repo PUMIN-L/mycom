@@ -394,6 +394,12 @@ export default function PurchaseOrderPage() {
    * A change the PAGE makes, not the admin — the default approver arriving, the supplier of ?supplierId=, the number moving past a taken one. On a PO with no
    * edits it moves the clean snapshot along, so the change alone never makes it "unsaved" (nor keeps it as a draft); on one with edits the snapshot stays,
    * and the change is just one more difference. (The quotation's `setQAuto`.)
+   *
+   * `takeSnapshot` sets a state (the guard's baseline) from INSIDE this updater. That is fine: it is a state of this same component, so when the updater runs
+   * during this component's own render it is a render-phase update of the same component and converges — it is not another component's state being set while
+   * this one renders. And React may run an updater twice (StrictMode, or a render that is thrown away and redone): `cleanKeyRef` already holds the new key by
+   * the second run, so `guardKey(prev, false) === cleanKeyRef.current` fails and the second run does nothing. `purchaseOrderStrictMode.test.tsx` pins it: the
+   * page inside <StrictMode>, one fill and two fills in one tick, no React warning, no unsaved mark, no draft.
    */
   const setPoAuto = useCallback(
     (update: (prev: PoState) => PoState) => {
@@ -914,13 +920,15 @@ export default function PurchaseOrderPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: po.id, docNo: po.docNo, data: toSave }),
       });
-      if (res.status === 409) {
-        const data = await res.json().catch(() => null);
-        await handleDocNoConflict(data?.error);
-        return false;
-      }
       if (!res.ok) {
         const data = await res.json().catch(() => null);
+        // Only "another PO has this number" is answered by moving to the next free one. The other 409s (this PO is saved already as something else,
+        // or cancelled, or replaced; the PO being replaced is finalised) say nothing about the number: the server's message is shown and the page stays
+        // as it is — a new number and "press save again" would be a wrong answer to them.
+        if (res.status === 409 && data?.code === "docno-taken") {
+          await handleDocNoConflict(data?.error);
+          return false;
+        }
         showToast(data?.error || "บันทึกใบสั่งซื้อไม่สำเร็จ", "error");
         return false;
       }

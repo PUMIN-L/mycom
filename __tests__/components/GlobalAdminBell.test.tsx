@@ -282,6 +282,44 @@ describe('GlobalAdminBell public pages', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  // The accounting pages are admin pages like any other: the bell is on the
+  // section root and on everything under it, and on no path that only starts
+  // with the same letters.
+  for (const path of ['/accounting', '/accounting/invoices/x']) {
+    it(`shows the bell and polls on the accounting page ${path}`, async () => {
+      mockPathname = path;
+      const fetchMock = mockFetchOnce(payload({ dueTaskCount: 4 }));
+
+      render(<GlobalAdminBell />);
+
+      await waitFor(() => expect(badgeText()).toBe('4'));
+      expect(screen.getByTitle(/CRM Alerts/)).toBeInTheDocument();
+      expect(fetchMock).toHaveBeenCalled();
+    });
+  }
+
+  it('does not treat /accounting-public as an accounting page', () => {
+    mockPathname = '/accounting-public';
+    const fetchMock = mockFetchOnce(payload({ dueTaskCount: 4 }));
+
+    const { container } = render(<GlobalAdminBell />);
+    expect(container).toBeEmptyDOMElement();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('stays outside the accounting paper, which prints nothing but itself', async () => {
+    // The papers print with `body * { visibility: hidden }` and only the paper's
+    // own root (data-print-root) made visible again: the bell is not in it.
+    const { PAPER_PRINT_CSS } = await import('@/app/accounting/paperPrint');
+    expect(PAPER_PRINT_CSS).toMatch(/body \* \{ visibility: hidden !important; \}/);
+    mockPathname = '/accounting/invoices/x';
+    mockFetchOnce(payload());
+
+    render(<GlobalAdminBell />);
+    const bell = await screen.findByTitle(/CRM Alerts/);
+    expect(bell.closest('[data-print-root]')).toBeNull();
+  });
+
   const ADMIN_PATHS = [
     '/dashboard',
     '/crm',

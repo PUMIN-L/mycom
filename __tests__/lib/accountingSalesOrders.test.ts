@@ -247,12 +247,184 @@ describe("updateSalesOrder", () => {
   });
 
   it("refuses to take another PO's number of the same customer", async () => {
+    // The duplicate is asked first: the check is a LOCKING read now (step 4, B3), so the catch-all FOR UPDATE answer below would otherwise
+    // answer it too, and the refusal would come from the PO row's own answer instead of from the duplicate.
     conn.query.mockImplementation(router([
-      [/FOR UPDATE/, () => [LOCKED]],
       [/customerPoNo = \? AND companyId = \? AND id <> \?/, () => [{ id: "so0" }]],
+      [/FOR UPDATE/, () => [LOCKED]],
     ]));
     // The count of invoices answers with the PO row (no `n`) → 0.
     await expect(updateSalesOrder("so1", INPUT, actor)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("บันทึกไว้แล้ว") });
+    expect(statements().some((s) => s.startsWith("UPDATE"))).toBe(false);
+  });
+});
+
+// ── Two saves at once (step 4, B3) ───────────────────────────────────────────
+//
+// The duplicate was looked for BEFORE the transaction (create) or with a plain read (update), and nothing held the gap between the look and the
+// write: a double press recorded the customer's PO twice. No unique key is possible (the same number may come back after a cancelled PO, and the
+// customer is a company id or a typed name), so ONE lock row in `settings` is taken first by both writers — a small office records a few POs a
+// day. And the document id is made once, outside the callback: a callback replayed after a lost COMMIT finds its own row and writes nothing again.
+
+describe("the one lock every writer of customer POs takes first (step 4, B3)", () => {
+  const LOCK_INSERT = /^INSERT INTO settings \(name, value\) VALUES \(\?, ''\) ON DUPLICATE KEY UPDATE name = name$/;
+  const LOCK_SELECT = /^SELECT value FROM settings WHERE name = \? FOR UPDATE$/;
+  const DUPLICATE = /WHERE docType = 'SO' AND status <> 'void' AND customerPoNo = \?/;
+  const trimmed = () => statements().map((s) => s.replace(/\s+/g, " ").trim());
+  const lockParams = () => conn.query.mock.calls.filter(([sql]) => /FROM settings|INTO settings/.test(String(sql))).map(([, params]) => params);
+  const insertedId = () => {
+    const insert = conn.query.mock.calls.find(([sql]) => String(sql).startsWith("INSERT INTO acc_documents"))!;
+    const cols = String(insert[0]).match(/\(([^)]+)\) VALUES/)![1].split(", ");
+    return (insert[1] as unknown[])[cols.indexOf("id")] as string;
+  };
+
+  describe("createSalesOrder", () => {
+    it("takes the lock first, looks for the duplicate under it (a locking read), and only then inserts", async () => {
+      vi.mocked(query).mockImplementation(router(stored()) as never);
+      conn.query.mockResolvedValue([[], []]);
+      await createSalesOrder(INPUT, actor);
+      const sql = trimmed();
+      expect(sql[0]).toMatch(LOCK_INSERT);
+      expect(sql[1]).toMatch(LOCK_SELECT);
+      expect(sql[2]).toMatch(DUPLICATE);
+      expect(sql[2]).toMatch(/LIMIT 1 FOR UPDATE$/);
+      expect(sql[3]).toMatch(/^INSERT INTO acc_documents/);
+      // ... the one lock row, named for customer POs, created if missing and then locked
+      expect(lockParams()).toEqual([["acc_sales_order_lock"], ["acc_sales_order_lock"]]);
+      // ... and the duplicate is asked about the same PO number and customer as the quick check outside was
+      expect(conn.query.mock.calls[2][1]).toEqual(["PO-6611", "co1"]);
+    });
+
+    it("the quick look BEFORE the transaction stays — a plain read, and it answers at once", async () => {
+      vi.mocked(query).mockImplementation(router([[DUPLICATE, () => [{ id: "so0" }]]]) as never);
+      await expect(createSalesOrder(INPUT, actor)).rejects.toMatchObject({ status: 409 });
+      expect(String(vi.mocked(query).mock.calls[0][0])).not.toContain("FOR UPDATE");
+      expect(withTransaction).not.toHaveBeenCalled(); // the lock is not even taken
+      expect(conn.query).not.toHaveBeenCalled();
+    });
+
+    it("a duplicate that appeared AFTER the quick look (the other save won the lock) is a 409 from inside, and nothing is written", async () => {
+      vi.mocked(query).mockImplementation(router(stored()) as never); // the quick look finds nothing
+      conn.query.mockImplementation(router([[DUPLICATE, () => [{ id: "the-first-save" }]]]));
+      await expect(createSalesOrder(INPUT, actor)).rejects.toMatchObject({ status: 409, message: "PO เลขที่ PO-6611 ของลูกค้านี้บันทึกไว้แล้ว" });
+      expect(statements().some((s) => /^(INSERT INTO acc_document|UPDATE|DELETE)/.test(s))).toBe(false);
+      expect(writeAudit).not.toHaveBeenCalled();
+    });
+
+    it("two saves racing: the one that gets the lock second sees the first's row and is refused — one PO is recorded", async () => {
+      vi.mocked(query).mockImplementation(router(stored()) as never);
+      // The database as the two transactions share it: the second one's locking read sees what the first committed.
+      const recorded: string[] = [];
+      conn.query.mockImplementation(async (sql: string, params: unknown[] = []) => {
+        const s = String(sql);
+        if (s.startsWith("INSERT INTO acc_documents")) {
+          const cols = s.match(/\(([^)]+)\) VALUES/)![1].split(", ");
+          recorded.push(params[cols.indexOf("id")] as string);
+        }
+        return DUPLICATE.test(s) ? [recorded.map((id) => ({ id })), []] : [[], []];
+      });
+      const first = await createSalesOrder(INPUT, actor);
+      const second = await createSalesOrder(INPUT, actor).catch((e) => e);
+      expect(first.docType).toBe("SO");
+      expect(second).toMatchObject({ status: 409 });
+      expect(recorded).toHaveLength(1);
+    });
+
+    it("the document id is made ONCE: a callback replayed after a lost COMMIT finds its own row, writes nothing again and gives back the same id", async () => {
+      vi.mocked(query).mockImplementation(router(stored()) as never);
+      let recorded: string | null = null;
+      conn.query.mockImplementation(async (sql: string, params: unknown[] = []) => {
+        const s = String(sql);
+        if (s.startsWith("INSERT INTO acc_documents")) {
+          const cols = s.match(/\(([^)]+)\) VALUES/)![1].split(", ");
+          recorded = params[cols.indexOf("id")] as string;
+        }
+        return DUPLICATE.test(s) ? [recorded ? [{ id: recorded }] : [], []] : [[], []];
+      });
+      // withTransaction runs the callback again when the first run committed and only the answer was lost (db.ts).
+      vi.mocked(withTransaction).mockImplementationOnce((async (fn: (c: typeof conn) => Promise<unknown>) => {
+        await fn(conn);
+        return fn(conn);
+      }) as never);
+
+      const doc = await createSalesOrder(INPUT, actor);
+      expect(doc.docType).toBe("SO");
+      expect(statements().filter((s) => s.startsWith("INSERT INTO acc_documents ("))).toHaveLength(1);
+      expect(statements().filter((s) => s.startsWith("INSERT INTO acc_document_lines"))).toHaveLength(1);
+      expect(writeAudit).toHaveBeenCalledTimes(1);
+      // ... and what is read back is the row that was written, not a second one.
+      const read = vi.mocked(query).mock.calls.find(([sql]) => /SELECT \* FROM acc_documents WHERE id = \? LIMIT 1/.test(String(sql)))!;
+      expect(read[1]).toEqual([recorded]);
+    });
+
+    it("an OLDER duplicate wins over a replayed row: the check asks for the oldest first, so it is the older one that answers", async () => {
+      vi.mocked(query).mockImplementation(router(stored()) as never);
+      conn.query.mockResolvedValue([[], []]);
+      await createSalesOrder(INPUT, actor);
+      expect(trimmed()[2]).toMatch(/ORDER BY createdAt ASC, id ASC LIMIT 1 FOR UPDATE$/);
+      // Whatever it answers that is not our own id is a refusal — also when our own row is there too.
+      conn.query.mockReset();
+      conn.query.mockImplementation(router([[DUPLICATE, () => [{ id: "older-one" }]]]));
+      await expect(createSalesOrder(INPUT, actor)).rejects.toMatchObject({ status: 409 });
+      expect(statements().some((s) => s.startsWith("INSERT INTO acc_documents"))).toBe(false);
+    });
+
+    it("a customer typed by name is locked and checked the same way", async () => {
+      vi.mocked(query).mockImplementation(router(stored()) as never);
+      conn.query.mockResolvedValue([[], []]);
+      await createSalesOrder({ ...INPUT, companyId: "" }, actor);
+      expect(trimmed()[2]).toContain("buyerName = ?");
+      expect(conn.query.mock.calls[2][1]).toEqual(["PO-6611", "บริษัท เอ จำกัด"]);
+    });
+
+    it("what is refused before the transaction does not take the lock", async () => {
+      await expect(createSalesOrder({ ...INPUT, customerPoNo: "" }, actor)).rejects.toMatchObject({ status: 400 });
+      expect(conn.query).not.toHaveBeenCalled();
+    });
+
+    it("the id inserted is the one made outside the callback (a uuid)", async () => {
+      vi.mocked(query).mockImplementation(router(stored()) as never);
+      conn.query.mockResolvedValue([[], []]);
+      await createSalesOrder(INPUT, actor);
+      expect(insertedId()).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+    });
+  });
+
+  describe("updateSalesOrder", () => {
+    const lockedDb = (invoices = 0) =>
+      conn.query.mockImplementation(router([
+        [/SELECT id, docType, status, updatedAt, customerPoNo, issueDate, expectedDeliveryDate, totalSatang, vatRate FROM acc_documents WHERE id = \? FOR UPDATE/, () => [LOCKED]],
+        [/SELECT COUNT\(\*\) AS n FROM acc_documents WHERE salesOrderId = \? FOR UPDATE/, () => [{ n: invoices }]],
+      ]));
+
+    it("takes the lock FIRST — before the PO's own row, so the two writers always lock in the same order — then reads the duplicate with a lock", async () => {
+      lockedDb();
+      vi.mocked(query).mockImplementation(router(stored()) as never);
+      await updateSalesOrder("so1", INPUT, actor, LOCKED.updatedAt);
+      const sql = trimmed();
+      expect(sql[0]).toMatch(LOCK_INSERT);
+      expect(sql[1]).toMatch(LOCK_SELECT);
+      expect(sql[2]).toMatch(/^SELECT id, docType, status, updatedAt, customerPoNo.* FROM acc_documents WHERE id = \? FOR UPDATE$/);
+      const duplicateAt = sql.findIndex((s) => DUPLICATE.test(s));
+      expect(duplicateAt).toBeGreaterThan(2);
+      expect(sql[duplicateAt]).toMatch(/AND id <> \? ORDER BY createdAt ASC, id ASC LIMIT 1 FOR UPDATE$/);
+      expect(conn.query.mock.calls[duplicateAt][1]).toEqual(["PO-6611", "co1", "so1"]);
+      expect(lockParams()).toEqual([["acc_sales_order_lock"], ["acc_sales_order_lock"]]);
+      expect(duplicateAt).toBeLessThan(sql.findIndex((s) => s.startsWith("UPDATE acc_documents SET")));
+    });
+
+    it("a PO that is not there, cancelled, or not editable is refused after the lock was taken, with nothing written", async () => {
+      conn.query.mockImplementation(router([[/SELECT id, docType, status, updatedAt, customerPoNo/, () => [{ ...LOCKED, status: "void" }]]]));
+      await expect(updateSalesOrder("so1", INPUT, actor)).rejects.toMatchObject({ status: 409, message: "PO นี้ถูกยกเลิกแล้ว" });
+      expect(trimmed()[0]).toMatch(LOCK_INSERT);
+      expect(statements().some((s) => /^(UPDATE|DELETE|INSERT INTO acc_document)/.test(s))).toBe(false);
+    });
+
+    it("the plain checks outside a transaction stay plain: orderCanBeEdited without a connection takes no lock", async () => {
+      vi.mocked(query).mockImplementation((async () => [[{ n: 0 }], []]) as never);
+      expect(await orderCanBeEdited(null, "so1")).toBe(true);
+      expect(String(vi.mocked(query).mock.calls[0][0])).not.toContain("FOR UPDATE");
+    });
   });
 });
 

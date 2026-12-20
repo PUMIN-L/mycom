@@ -3,6 +3,7 @@ import { useState, useRef, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "../context/AuthContext";
 import RichTextEditor from "../components/RichTextEditor";
+import type { RichTextChangeSource } from "../components/RichTextEditor";
 import Toast, { useToastMessage } from "../components/Toast";
 import ErrorModal from "../components/ErrorModal";
 import MultiSelectDropdown from "../components/MultiSelectDropdown";
@@ -13,18 +14,32 @@ import { useLeaveGuard } from "../components/LeaveGuard";
 import AdminHomeButton from "../components/AdminHomeButton";
 import { uploadFormData } from "../lib/uploadClient";
 import { errorMessageOf } from "../lib/apiErrorMessage";
+import { createCategory, withCategory, type ProductCategory } from "../lib/productCategoryClient";
 
 // What the toast says when the upload's answer has no reason of its own (the
 // network, a proxy's error page) — Thai, never the browser's English.
 const UPLOAD_IMAGE_FAILED = "อัปโหลดรูปไม่สำเร็จ กรุณาลองใหม่อีกครั้ง";
 
-interface ProductCategory {
-  id: number;
-  name_th: string;
-  name_en: string;
-  name_zh: string;
-  sortOrder: number;
+/** Everything the unsaved-changes guard watches. The key ORDER here is the order
+ *  of the fingerprint (a JSON string): the live form and the one made after a
+ *  save must list the keys in this order. */
+interface ProductFormData {
+  titleTh: string;
+  titleEn: string;
+  titleZh: string;
+  descTh: string;
+  descEn: string;
+  descZh: string;
+  imageUrl: string;
+  selectedCategoryId: number | "new";
+  selectedSupplierIds: string[];
+  bestSellerRank: number | "";
+  showBestSellerBadge: boolean;
+  newCatTh: string;
+  newCatEn: string;
+  newCatZh: string;
 }
+type RichField = "titleTh" | "titleEn" | "titleZh" | "descTh" | "descEn" | "descZh" | "newCatTh" | "newCatEn" | "newCatZh";
 
 export default function CreateProduct() {
   const router = useRouter();
@@ -60,8 +75,21 @@ export default function CreateProduct() {
   });
 
   // ── Unsaved-changes guard (beforeunload only — no nav Links on this page) ──
-  const formData = { titleTh, titleEn, titleZh, descTh, descEn, descZh, imageUrl, selectedCategoryId, selectedSupplierIds, bestSellerRank };
-  useLeaveGuard(formData);
+  // Everything a save sends, and the new category's names too (a change to them
+  // was lost without a word).
+  const formData: ProductFormData = {
+    titleTh, titleEn, titleZh, descTh, descEn, descZh, imageUrl, selectedCategoryId, selectedSupplierIds, bestSellerRank,
+    showBestSellerBadge, newCatTh, newCatEn, newCatZh,
+  };
+  const { setSnapshot, patchSnapshot } = useLeaveGuard(formData);
+
+  // A rich-text field's onChange. When the editor rewrites the text it was
+  // given the new text is also the new baseline: nobody typed it. No source at
+  // all (a mock, an old caller) counts as the admin's own change.
+  const onRich = (key: RichField, set: (html: string) => void) => (html: string, source?: RichTextChangeSource) => {
+    set(html);
+    if (source !== undefined && source !== "user") patchSnapshot({ [key]: html });
+  };
 
   // Redirect if not logged in
   useEffect(() => {
@@ -82,7 +110,13 @@ export default function CreateProduct() {
         if (catRes.ok) {
           const data = await catRes.json();
           setCategories(data);
-          if (data.length > 0) setSelectedCategoryId(data[0].id);
+          if (data.length > 0) {
+            setSelectedCategoryId(data[0].id);
+            // The page picked it, not the admin: it is part of the starting form.
+            // Only this key moves, so a title typed before the list arrived is
+            // still an unsaved change.
+            patchSnapshot({ selectedCategoryId: data[0].id });
+          }
         }
         if (supRes.ok) {
           const supData = await supRes.json();
@@ -99,7 +133,9 @@ export default function CreateProduct() {
       }
     };
     fetchData();
-  }, []);
+    // patchSnapshot never changes identity (the hook keeps it in a useCallback
+    // with no dependencies), so this still runs once.
+  }, [patchSnapshot]);
 
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -153,31 +189,25 @@ export default function CreateProduct() {
 
     try {
       let finalCategoryId = selectedCategoryId;
+      const madeCategory = selectedCategoryId === "new";
 
       // 1. Create new category if selected
-      if (selectedCategoryId === "new") {
+      if (madeCategory) {
         if (!newCatTh.trim() || !newCatEn.trim()) {
           throw new Error("กรุณากรอกชื่อหมวดหมู่ใหม่ให้ครบถ้วน (อย่างน้อยไทยและอังกฤษ)");
         }
-        
-        const catRes = await fetch("/api/products/categories", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            name_th: newCatTh,
-            name_en: newCatEn,
-            name_zh: newCatZh || newCatEn,
-          }),
-        });
 
-        if (!catRes.ok) {
-          // The server says why (e.g. a name over 255 characters) — show that.
-          const errData = await catRes.json().catch(() => ({}));
-          throw new Error(errData.error || "สร้างหมวดหมู่ใหม่ไม่สำเร็จ");
-        }
-
-        const newCat = await catRes.json();
+        // The server says why when it refuses (e.g. a name over 255 characters).
+        const newCat = await createCategory({ th: newCatTh, en: newCatEn, zh: newCatZh });
         finalCategoryId = newCat.id;
+        // The category exists from here on, whatever happens to the product
+        // save below: the form now says "this category" instead of "new", or
+        // pressing save again would create the same category a second time.
+        setCategories((list) => withCategory(list, newCat));
+        setSelectedCategoryId(newCat.id);
+        setNewCatTh("");
+        setNewCatEn("");
+        setNewCatZh("");
       }
 
       // 2. Create the product
@@ -205,7 +235,7 @@ export default function CreateProduct() {
       if (!response.ok) {
         // The server's own message first — a 400 names the field that is too
         // long; `details` exists only outside production.
-        let errMsg = "Failed to save product";
+        let errMsg = "บันทึกสินค้าไม่สำเร็จ";
         try {
           const errData = await response.json();
           if (errData.error) errMsg = errData.error;
@@ -214,6 +244,18 @@ export default function CreateProduct() {
         throw new Error(errMsg);
       }
 
+      // Saved: this is the baseline now, so leaving for /#products does not
+      // ask. Built from the values the save used (the closure still holds "new"
+      // for the category when one was just made, and the form has already moved
+      // on to its id and emptied the new names).
+      setSnapshot({
+        titleTh, titleEn, titleZh, descTh, descEn, descZh, imageUrl,
+        selectedCategoryId: finalCategoryId,
+        selectedSupplierIds, bestSellerRank, showBestSellerBadge,
+        newCatTh: madeCategory ? "" : newCatTh,
+        newCatEn: madeCategory ? "" : newCatEn,
+        newCatZh: madeCategory ? "" : newCatZh,
+      });
       router.push("/#products");
     } catch (error: any) {
       setErrorModal({ isOpen: true, message: error.message || "เกิดข้อผิดพลาดในการบันทึกข้อมูล กรุณาลองใหม่อีกครั้ง" });
@@ -316,7 +358,7 @@ export default function CreateProduct() {
                     <label className="block text-xs font-medium text-gray-500 mb-1">🇹🇭 ภาษาไทย</label>
                     <RichTextEditor
                       value={newCatTh}
-                      onChange={setNewCatTh}
+                      onChange={onRich("newCatTh", setNewCatTh)}
                       placeholder="ชื่อหมวดหมู่ภาษาไทย..."
                     />
                   </div>
@@ -324,7 +366,7 @@ export default function CreateProduct() {
                     <label className="block text-xs font-medium text-gray-500 mb-1">🇬🇧 English</label>
                     <RichTextEditor
                       value={newCatEn}
-                      onChange={setNewCatEn}
+                      onChange={onRich("newCatEn", setNewCatEn)}
                       placeholder="Category name in English..."
                     />
                   </div>
@@ -332,7 +374,7 @@ export default function CreateProduct() {
                     <label className="block text-xs font-medium text-gray-500 mb-1">🇨🇳 中文</label>
                     <RichTextEditor
                       value={newCatZh}
-                      onChange={setNewCatZh}
+                      onChange={onRich("newCatZh", setNewCatZh)}
                       placeholder="分类名称..."
                     />
                   </div>
@@ -474,7 +516,7 @@ export default function CreateProduct() {
               <label className="block text-xs font-medium text-gray-500 mb-1">🇹🇭 ภาษาไทย</label>
               <RichTextEditor
                 value={titleTh}
-                onChange={setTitleTh}
+                onChange={onRich("titleTh", setTitleTh)}
                 placeholder="ชื่อสินค้าภาษาไทย..."
               />
             </div>
@@ -482,7 +524,7 @@ export default function CreateProduct() {
               <label className="block text-xs font-medium text-gray-500 mb-1">🇬🇧 English</label>
               <RichTextEditor
                 value={titleEn}
-                onChange={setTitleEn}
+                onChange={onRich("titleEn", setTitleEn)}
                 placeholder="Product name in English..."
               />
             </div>
@@ -490,7 +532,7 @@ export default function CreateProduct() {
               <label className="block text-xs font-medium text-gray-500 mb-1">🇨🇳 中文</label>
               <RichTextEditor
                 value={titleZh}
-                onChange={setTitleZh}
+                onChange={onRich("titleZh", setTitleZh)}
                 placeholder="产品名称..."
               />
             </div>
@@ -507,7 +549,7 @@ export default function CreateProduct() {
               <label className="block text-xs font-medium text-gray-500 mb-1">🇹🇭 ภาษาไทย</label>
               <RichTextEditor
                 value={descTh}
-                onChange={setDescTh}
+                onChange={onRich("descTh", setDescTh)}
                 placeholder="รายละเอียดสินค้าภาษาไทย..."
               />
             </div>
@@ -515,7 +557,7 @@ export default function CreateProduct() {
               <label className="block text-xs font-medium text-gray-500 mb-1">🇬🇧 English</label>
               <RichTextEditor
                 value={descEn}
-                onChange={setDescEn}
+                onChange={onRich("descEn", setDescEn)}
                 placeholder="Product description in English..."
               />
             </div>
@@ -523,7 +565,7 @@ export default function CreateProduct() {
               <label className="block text-xs font-medium text-gray-500 mb-1">🇨🇳 中文</label>
               <RichTextEditor
                 value={descZh}
-                onChange={setDescZh}
+                onChange={onRich("descZh", setDescZh)}
                 placeholder="产品描述..."
               />
             </div>

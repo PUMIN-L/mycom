@@ -487,6 +487,22 @@ describe("recordRefund", () => {
     expect(conn.query).not.toHaveBeenCalled();
   });
 
+  // The date is checked as a REAL calendar day (isValidDateString), not by its shape: "2026-02-31" has the shape and is no day.
+  it.each(["2026-02-31", "2026-04-31", "2026-13-01", "2026-00-10", "2026-11-00", "2026-11-32", "2025-02-29"])(
+    "refuses %s — it looks like a date and is not one — before anything is read",
+    async (paidDate) => {
+      await expect(recordRefund("inv1", { ...REFUND, paidDate }, actor)).rejects.toMatchObject({ status: 400, message: "วันที่คืนเงินไม่ถูกต้อง" });
+      expect(conn.query).not.toHaveBeenCalled();
+      expect(assertBankAccountUsable).not.toHaveBeenCalled();
+    }
+  );
+
+  it("takes a real leap day", async () => {
+    refundDb();
+    await recordRefund("inv1", { ...REFUND, paidDate: "2024-02-29" }, actor);
+    expect(vi.mocked(insertPaymentTx).mock.calls[0][1].input).toMatchObject({ paidDate: "2024-02-29" });
+  });
+
   it("refuses an account that is not ours or no longer used", async () => {
     vi.mocked(assertBankAccountUsable).mockRejectedValueOnce(Object.assign(new Error("บัญชีนี้ปิดใช้งานแล้ว"), { status: 400 }));
     await expect(recordRefund("inv1", REFUND, actor)).rejects.toThrow("บัญชีนี้ปิดใช้งานแล้ว");
@@ -496,6 +512,44 @@ describe("recordRefund", () => {
   it("refuses anything but an invoice", async () => {
     refundDb(null);
     await expect(recordRefund("inv1", REFUND, actor)).rejects.toMatchObject({ status: 404 });
+  });
+
+  // Only an ISSUED invoice has money to hand back. An invoice with live payments (a refund's own rows included) cannot be voided (voidInvoice
+  // refuses it), so the refusal below never locks an owed refund in.
+  it("refuses a DRAFT invoice — issue it first — and reads nothing further", async () => {
+    refundDb({ status: "draft" });
+    await expect(recordRefund("inv1", REFUND, actor)).rejects.toMatchObject({ status: 409, message: "ออกใบแจ้งหนี้ก่อนจึงจะคืนเงินได้" });
+    expect(statements()).toHaveLength(1); // only the invoice under its lock
+    expect(insertPaymentTx).not.toHaveBeenCalled();
+    expect(recomputePaidSatang).not.toHaveBeenCalled();
+    expect(writeAudit).not.toHaveBeenCalled();
+  });
+
+  it("refuses a CANCELLED invoice", async () => {
+    refundDb({ status: "void" });
+    await expect(recordRefund("inv1", REFUND, actor)).rejects.toMatchObject({ status: 409, message: "ใบแจ้งหนี้นี้ถูกยกเลิกแล้ว — คืนเงินไม่ได้" });
+    expect(statements()).toHaveLength(1);
+    expect(insertPaymentTx).not.toHaveBeenCalled();
+    expect(writeAudit).not.toHaveBeenCalled();
+  });
+
+  it("refuses any other status the same way as a cancelled one — only 'issued' may be refunded", async () => {
+    for (const status of ["voided", "cancelled", "", null]) {
+      refundDb({ status });
+      await expect(recordRefund("inv1", REFUND, actor)).rejects.toMatchObject({ status: 409, message: "ใบแจ้งหนี้นี้ถูกยกเลิกแล้ว — คืนเงินไม่ได้" });
+    }
+    expect(insertPaymentTx).not.toHaveBeenCalled();
+  });
+
+  it("the 404 for something that is not an invoice still comes before the status", async () => {
+    refundDb({ docType: "QUO", status: "draft" });
+    await expect(recordRefund("inv1", REFUND, actor)).rejects.toMatchObject({ status: 404, message: "ไม่พบใบแจ้งหนี้นี้" });
+  });
+
+  it("an issued invoice is refunded as before (the status check lets it through)", async () => {
+    refundDb({ status: "issued" });
+    await recordRefund("inv1", REFUND, actor);
+    expect(insertPaymentTx).toHaveBeenCalledTimes(1);
   });
 
   it("never hands back more than is due — read under the invoice's lock", async () => {

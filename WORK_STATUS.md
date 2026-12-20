@@ -7,7 +7,7 @@ It exists so an AI that picks up the work later is not confused about what was l
 
 The owner is not technical and works in Thai. Report to them in Thai, plainly.
 
-Last updated: 2026-12-20 (Bangkok), `main` = `7a24c73`. Waiting for a push: the test fix under "Known test quirk", and the audit plan's finished steps (below).
+Last updated: 2026-12-20 (Bangkok), `main` = `7a24c73`. Waiting for a push: the test fix under "Known test quirk", and all 4 steps of the code audit's fix plan (below).
 
 ---
 
@@ -113,10 +113,23 @@ The owner asked for these two plans on 2026-12-18 and said "เก็บแผ�
    - **C, off-site:** brand and distributor links, Facebook, YouTube.
    - **Ask the owner first** for the Facebook / YouTube / Business Profile URLs, the service facts (standards, years, customers that may be named, brands), who writes articles, and who holds Search Console.
    - **Never invent facts, reviews or prices; never change existing URLs.**
+3. **A better-looking home page** (asked 2026-12-20, "ทำอะไรได้บ้าง บอกมาก่อนยังไม่ต้องแก้ code": a plan only). Best done BEFORE maintenance mode is removed: visitors cannot see `/` now, a logged-in admin can.
+   - Seen on the live page (headless Chrome, 1440 and 390 wide):
+     - the hero's `h1` is 24px, smaller than the section headings under it (48px), and sits at 40px while the sections start at 104px;
+     - gold headings, orange brand names and page buttons, navy card titles: no one main colour. The footer shows a "PF" square, not the real logo;
+     - the product section is the whole catalogue (75 products, search, 9 pages): 4,713px of the phone's 8,739px, and it repeats `/products`;
+     - after the products comes the footer: no reasons to choose us, no brands, no steps, no last call to action;
+     - "VIEW DETAILS", "CONNECT" and 73 of the 75 product names / descriptions are English on the Thai page.
+   - Plan: H1 colours, type and spacing; H2 the hero; H3 the services; H4 categories + best sellers (`bestSellerRank`, 9 are set) in place of the full list, which stays at `/products`; H5 new sections (reasons, brands, steps, last call to action); H6 the footer; H7 phone and speed.
+   - **Careful with H4:** logged-in admins manage products inside `Products.tsx` on this page (publish, reorder, rename a category). That must move to `/products` or stay reachable before the list is shortened.
+   - **Careful with H5:** `Clients.tsx` (SCG, PTT, CP …) and the hidden "15+ / 500+" figures are placeholders. Never show them; only facts the owner gives.
+   - Data, for the owner to correct in the product editor: 14 products said "OHUAS"; the brand is OHAUS. (The owner began correcting them on 2026-12-20.)
+   - A small bug to fix with H4: the home card's grey English line joins the paragraphs of a title ("MitutoyoThickness"), because it uses `stripHtml` where `htmlToText` puts a space. The owner's data is right. One product shows it today; quotations and POs use the Thai title and are not affected.
+   - 2026-12-20: the owner chose **orange with navy** and asked for two mockups to pick from ("ทำภาพตัวอย่าง 2 แบบเลย ใช้สีส้มคู่สีกรม"). Mockups only; no site code until they pick one.
 
-## In progress: fixes from the code audit of 2026-12-20 (the owner said to do all 4 steps, in order)
+## Fixes from the code audit of 2026-12-20: all 4 steps DONE, waiting for a push
 
-Another AI audited the code. All 19 findings were checked by reading the code; 15 have a real part. The owner first asked for a plan only, then (2026-12-20) said to fix all 4 steps in order: "วางแผนแก้ให้ครบทั้ง 4 ขั้นเรียงตามลำดับ opus คิด วางแผน ตรวจสอบ sonnet ทำเหมือนเดิม". No push until they say "push main".
+Another AI audited the code. All 19 findings were checked by reading the code; 15 have a real part. The owner first asked for a plan only, then (2026-12-20) said to fix all 4 steps in order: "วางแผนแก้ให้ครบทั้ง 4 ขั้นเรียงตามลำดับ opus คิด วางแผน ตรวจสอบ sonnet ทำเหมือนเดิม". No push until they say "push main". The commits: step 1 `640c03a`, step 2 `0042488`, step 3 `2725585`, step 4 the commit "audit plan, step 4".
 
 **Until step 1 is live (pushed), do not use the unused-picture delete in `/settings`** (C-1).
 
@@ -138,13 +151,24 @@ Another AI audited the code. All 19 findings were checked by reading the code; 1
    - Old sheets cannot get back names that were never saved.
    - A person who is an additional contact on a sheet cannot be deleted; /customers says why.
    - **After the push, the first visit to the live site creates the table.** A Vercel preview never does, so job sheets fail on a preview until then.
-4. **Step 4, small ones.**
-   - M-6: the false "unsaved" state on the product pages, and a double save on /create-content. `/edit-product` probably takes its snapshot of the empty form: confirm with a test.
-   - L-1: `/accounting` is missing from `ADMIN_PATH_PREFIXES` in `GlobalAdminBell`.
-   - M-5, first part: `apply()` in `useEditorStore.ts` stamps `coalesceRef` before it knows that anything changed.
-   - M-4: `recordRefund` accepts impossible dates; the customer PO number can be doubled by two saves at once, and only a unique key closes that on TiDB.
-   - H-4: never answer 409 for the same content under the same id, because the upsert serves `withTransaction`'s replay. Refuse only different content, or a cancelled / superseded row.
-   - L-4: `equipmentCount` ignores `customEquipments` (old sheets only).
+4. **Step 4, small ones. DONE 2026-12-20, not pushed.**
+   - M-6, the product pages:
+     - the "unsaved" warning compares with what was LOADED or SAVED. `/edit-product` was "unsaved" from the moment it opened;
+     - a category the page picks, and stored text the editor rewrites as it opens it, are not edits;
+     - the Best Seller badge and a new category's names are watched too.
+   - M-6, `/create-content`: one press publishes once, and the refusals are in Thai.
+   - Found while reading: a new category was created again when the product save failed and the admin pressed save again. It is kept and picked now.
+   - Found while reading: on a showcase page, the picture of a deleted "ข้อความ + รูป" block is offered for deletion like the others.
+   - L-1: the alert bell shows on `/accounting` too.
+   - M-5, first part: in the PDF editor, an edit that changes nothing no longer joins the next real edit to the step before it, so one undo takes back one edit.
+   - M-4: a refund needs a real calendar date and an invoice that is issued (not a draft, not cancelled). Two saves at once can no longer double a customer PO number: a lock row in `settings`, so there is **no schema change**.
+   - H-4: a stored PO is never overwritten by another PO with the same id. The same content again is a success (a replay); different content, or a PO that was cancelled or replaced, is refused. Only "the number is taken" moves the number on the page.
+   - L-4: **no change needed.** `/service-job` never had a screen for typed machines, so no sheet has any.
+
+Seen while working, NOT fixed (offer them to the owner):
+- (The full suite after step 4: 530 files / 13,240 tests, all passing.)
+- `/create-content` labels the product "ผูกกับ Product (จำเป็น)", but publishing does not check that one is picked.
+- The bulk-delete bar in `/accounting` is probably about 34px too wide on a 320px phone. This was worked out from the code, not seen on a phone.
 
 Left out on purpose:
 - H-6: cannot happen.

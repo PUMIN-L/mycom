@@ -139,7 +139,8 @@ function stubFetch({ suppliers = [SUP_A, SUP_B], supplierPost = "ok", supplierPu
       events.push("po:POST");
       poPosts.push(JSON.parse(String(init?.body)));
       const status = poStatuses.shift() ?? 200;
-      return reply(status, status < 300 ? { id: "created" } : { error: "เลขที่ใบสั่งซื้อซ้ำ" });
+      // A 409 is the taken-number answer (its `code` is what moves the page to another number — step 4, B1).
+      return reply(status, status < 300 ? { id: "created" } : status === 409 ? { error: "เลขที่ใบสั่งซื้อซ้ำ", code: "docno-taken" } : { error: "เลขที่ใบสั่งซื้อซ้ำ" });
     }
     return reply(200, []);
   });

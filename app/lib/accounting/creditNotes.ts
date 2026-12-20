@@ -3,7 +3,7 @@ import type { RowDataPacket } from "mysql2";
 import type { PoolConnection } from "mysql2/promise";
 import { query, withTransaction } from "../db";
 import { ApiError } from "../apiHelpers";
-import { bangkokDateString, formatDisplayDate } from "../dateFormat";
+import { bangkokDateString, formatDisplayDate, isValidDateString } from "../dateFormat";
 import { insertCreditSaleTx } from "../salesDashboardStore";
 import { allocateDocNo } from "./numbering";
 import { writeAudit } from "./audit";
@@ -349,16 +349,22 @@ export interface RefundInput {
  * credit note took off more than was still owed): a payment row of a NEGATIVE
  * amount — no receipt, no VAT (the credit note already took that off) — so
  * the invoice's paid figure stays the sum of its live payments. Voided like any
- * payment. Never more than is due back, checked again under the lock.
+ * payment. Never more than is due back, checked again under the lock — and
+ * only on an ISSUED invoice (a draft has no money on it; a cancelled one cannot
+ * hold an owed refund, because voidInvoice refuses while a payment — a refund's
+ * negative row too — or a credit note stands on the invoice).
  */
 export async function recordRefund(invoiceId: string, input: RefundInput, actor: Actor): Promise<void> {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.paidDate) || input.paidDate > bangkokDateString(new Date())) throw new ApiError(400, "วันที่คืนเงินไม่ถูกต้อง");
+  // A real calendar day, not just the shape of one ("2026-02-31" has the shape), and not one still to come.
+  if (!isValidDateString(input.paidDate) || input.paidDate > bangkokDateString(new Date())) throw new ApiError(400, "วันที่คืนเงินไม่ถูกต้อง");
   if (!Number.isSafeInteger(input.amountSatang) || input.amountSatang <= 0) throw new ApiError(400, "กรุณากรอกยอดที่คืน");
   if (input.note.length > PAYMENT_LIMITS.note) throw new ApiError(400, `หมายเหตุยาวเกิน ${PAYMENT_LIMITS.note} ตัวอักษร`);
   await assertBankAccountUsable(input.bankAccountId);
   await withTransaction(async (conn) => {
     const [inv] = await run(conn, "SELECT docType, status, docNo, totalSatang, creditedSatang, debitedSatang FROM acc_documents WHERE id = ? FOR UPDATE", [invoiceId]);
     if (!inv || inv.docType !== "INV") throw new ApiError(404, "ไม่พบใบแจ้งหนี้นี้");
+    if (inv.status === "draft") throw new ApiError(409, "ออกใบแจ้งหนี้ก่อนจึงจะคืนเงินได้");
+    if (inv.status !== "issued") throw new ApiError(409, "ใบแจ้งหนี้นี้ถูกยกเลิกแล้ว — คืนเงินไม่ได้");
     const [paid] = await run(conn, "SELECT COALESCE(SUM(amountSatang), 0) AS p FROM acc_payments WHERE documentId = ? AND voidedAt IS NULL FOR UPDATE", [invoiceId]);
     const due = refundDueSatang({ totalSatang: num(inv.totalSatang), creditedSatang: num(inv.creditedSatang), debitedSatang: num(inv.debitedSatang), paidSatang: num(paid?.p) });
     if (input.amountSatang > due) {

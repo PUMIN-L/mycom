@@ -73,14 +73,36 @@ async function orderColumns(input: OrderInput) {
   };
 }
 
-/** The same PO number of the same customer, recorded already (and not cancelled) — a PO typed in twice. */
+/** The `settings` row every writer of customer POs locks first (see `lockSalesOrders`). Nothing reads it; it only exists to be locked. */
+const SALES_ORDER_LOCK = "acc_sales_order_lock";
+
+/**
+ * Serialises the writers of customer POs (create, and a save over one), so "is this PO number of this customer recorded already?" and the write
+ * that follows it cannot be split by another save: TiDB takes no gap lock on a row that does not exist, and a plain read in a transaction sees its
+ * snapshot, so without a lock two saves at once both find nothing and both insert. A unique key would do it, but none is possible — the same
+ * number may come back after a cancelled PO, and the customer is a company id or a typed name — so one lock row in `settings` is used (the pattern
+ * of claimOtpIssue and loginThrottle): created if missing, then locked. A small office records a few POs a day, so one lock for all of them costs
+ * nothing. Called FIRST in both transactions, before the PO's own row is locked, so the two always lock in the same order.
+ */
+async function lockSalesOrders(conn: PoolConnection): Promise<void> {
+  await conn.query("INSERT INTO settings (name, value) VALUES (?, '') ON DUPLICATE KEY UPDATE name = name", [SALES_ORDER_LOCK]);
+  await conn.query("SELECT value FROM settings WHERE name = ? FOR UPDATE", [SALES_ORDER_LOCK]);
+}
+
+/**
+ * The same PO number of the same customer, recorded already (and not cancelled) — a PO typed in twice. Answers its id.
+ * Inside a transaction the read is a LOCKING one (`FOR UPDATE`, as `invoicesFrom` does) and sees what other saves have committed, not the
+ * transaction's snapshot; without a connection it is a plain read (the quick answer before a transaction). The OLDEST such row answers, so when a
+ * replayed save's own row sits beside an older duplicate it is the older one that is found.
+ */
 async function duplicateOf(conn: Exec, input: OrderInput, exceptId: string | null): Promise<string | null> {
   const byCompany = Boolean(input.companyId);
   const rows = await run(
     conn,
     `SELECT id FROM acc_documents
       WHERE docType = 'SO' AND status <> 'void' AND customerPoNo = ? AND ${byCompany ? "companyId = ?" : "buyerName = ?"}${exceptId ? " AND id <> ?" : ""}
-      LIMIT 1`,
+      ORDER BY createdAt ASC, id ASC
+      LIMIT 1${conn ? " FOR UPDATE" : ""}`,
     [input.customerPoNo, byCompany ? input.companyId : input.buyerName, ...(exceptId ? [exceptId] : [])]
   );
   return rows[0] ? String(rows[0].id) : null;
@@ -88,9 +110,16 @@ async function duplicateOf(conn: Exec, input: OrderInput, exceptId: string | nul
 
 export async function createSalesOrder(input: OrderInput, actor: Actor): Promise<AccDocument> {
   const columns = await orderColumns(input);
+  // The quick answer, before a transaction is opened; the check INSIDE it, under the lock, is the one that decides.
   if (await duplicateOf(null, input, null)) throw new ApiError(409, `PO เลขที่ ${input.customerPoNo} ของลูกค้านี้บันทึกไว้แล้ว`);
+  // Made once, outside the callback: withTransaction runs the callback again when the first run committed and only the answer was lost, and a new
+  // id each time would record the PO a second time.
+  const docId = crypto.randomUUID();
   const id = await withTransaction(async (conn) => {
-    const docId = crypto.randomUUID();
+    await lockSalesOrders(conn);
+    const existing = await duplicateOf(conn, input, null);
+    if (existing === docId) return docId; // a replay of a save that did commit: it is there, write nothing again
+    if (existing) throw new ApiError(409, `PO เลขที่ ${input.customerPoNo} ของลูกค้านี้บันทึกไว้แล้ว`);
     const now = new Date().toISOString();
     const row: Record<string, unknown> = {
       id: docId,
@@ -154,6 +183,7 @@ export async function orderCanBeEdited(conn: Exec, id: string): Promise<boolean>
 export async function updateSalesOrder(id: string, input: OrderInput, actor: Actor, expectedUpdatedAt?: string): Promise<AccDocument> {
   const columns = await orderColumns(input);
   await withTransaction(async (conn) => {
+    await lockSalesOrders(conn); // first, before the PO's own row — the same order as createSalesOrder
     const row = await lockOrder(conn, id);
     if (expectedUpdatedAt && String(row.updatedAt) !== expectedUpdatedAt) {
       throw new ApiError(409, "PO นี้ถูกแก้จากที่อื่นหลังจากเปิดหน้านี้ — กรุณาเปิดใหม่ก่อนบันทึก");

@@ -456,6 +456,29 @@ describe("the draft goes when its work is saved, or thrown away on purpose", () 
     expect(storedDrafts()["u1/new"]).toBeDefined();
   });
 
+  // A 409 that is not "docno-taken" (step 4, B1: this PO is saved already as something else, or was cancelled) leaves the page exactly as it is:
+  // the draft stays, and it is not rewritten under another number (the old answer to every 409 was to move to the next free number).
+  it("a save refused because the PO exists already (409 po-exists) keeps the draft — under the SAME number", async () => {
+    const used: string[] = [];
+    const { createCalls } = await freshPo({
+      usedDocNos: used,
+      createResponses: [{ status: 409, body: { error: "ใบสั่งซื้อนี้ถูกยกเลิกไปแล้ว บันทึกทับไม่ได้", code: "po-exists" } }],
+    });
+    const number = docNoBox().value;
+    used.push(number);
+    typeSupplier();
+    fireEvent.change(screen.getByLabelText("ชื่อรายการ 1"), { target: { value: "น็อต" } });
+    await waitFor(() => expect(storedDrafts()["u1/new"]).toBeDefined());
+    fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
+    fireEvent.click(await screen.findByRole("button", { name: "บันทึกต่อ" }));
+    await waitFor(() => expect(createCalls).toHaveLength(1));
+    expect(await screen.findByText(/ใบสั่งซื้อนี้ถูกยกเลิกไปแล้ว บันทึกทับไม่ได้/)).toBeInTheDocument();
+    await settle(700);
+    expect(docNoBox().value).toBe(number);
+    expect(storedDrafts()["u1/new"]).toBeDefined();
+    expect(storedDrafts()["u1/new"].state.docNo).toBe(number);
+  });
+
   it("a replacement saved removes its own draft", async () => {
     const { supersedeCalls } = await openViewed();
     await startReplacement();

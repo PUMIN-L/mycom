@@ -95,6 +95,8 @@ interface RouteOptions {
   companyProfile?: Record<string, unknown> | "fail" | "throw";
   /** GET /api/salespeople/default-approver: the answer's body (no default set, unless given). */
   defaultApprover?: unknown;
+  /** The numbers the ledger holds (read at each request, so a test may add one after the page has minted its own). */
+  usedDocNos?: string[];
 }
 
 function stubFetch({
@@ -106,6 +108,7 @@ function stubFetch({
   salespeople = SALESPEOPLE,
   companyProfile = PROFILE_FROM_SETTINGS,
   defaultApprover = { salespersonId: null },
+  usedDocNos = [],
 }: RouteOptions = {}) {
   const createCalls: unknown[] = [];
   const supersedeCalls: { oldId: string; body: unknown }[] = [];
@@ -131,7 +134,7 @@ function stubFetch({
       return { ok: true, status: 200, json: async () => companyProfile } as unknown as Response;
     }
     if (url.startsWith("/api/purchase-orders/docnos")) {
-      return { ok: true, status: 200, json: async () => [] } as unknown as Response;
+      return { ok: true, status: 200, json: async () => usedDocNos.map((docNo) => ({ docNo })) } as unknown as Response;
     }
     const cancelMatch = url.match(/^\/api\/purchase-orders\/([^/]+)\/cancel$/);
     if (cancelMatch && init?.method === "POST") {
@@ -952,13 +955,26 @@ describe("ดาวน์โหลด PDF", () => {
   });
 
   it("a number that is already taken (409) makes no PDF — the toast says so and nothing is printed under that number", async () => {
-    stubFetch({ createResponses: [{ status: 409, body: { error: "เลขที่ซ้ำ" } }] });
+    stubFetch({ createResponses: [{ status: 409, body: { error: "เลขที่ซ้ำ", code: "docno-taken" } }] });
     render(<PurchaseOrderPage />);
     await freshPo();
     completePo();
 
     fireEvent.click(downloadButton());
     expect(await screen.findByText(literal("เลขที่ซ้ำ"))).toBeInTheDocument();
+    await settle();
+    expect(events).toEqual(["post"]);
+    expect(pdf.papers).toHaveLength(0);
+  });
+
+  it("a PO that is saved already as something else (409 po-exists) makes no PDF either — the server's message is shown", async () => {
+    stubFetch({ createResponses: [{ status: 409, body: { error: "ใบสั่งซื้อนี้ถูกยกเลิกไปแล้ว บันทึกทับไม่ได้", code: "po-exists" } }] });
+    render(<PurchaseOrderPage />);
+    await freshPo();
+    completePo();
+
+    fireEvent.click(downloadButton());
+    expect(await screen.findByText(literal("ใบสั่งซื้อนี้ถูกยกเลิกไปแล้ว บันทึกทับไม่ได้"))).toBeInTheDocument();
     await settle();
     expect(events).toEqual(["post"]);
     expect(pdf.papers).toHaveLength(0);
@@ -1007,6 +1023,153 @@ describe("ดาวน์โหลด PDF", () => {
     expect(await screen.findByText(literal("สร้าง PDF ไม่สำเร็จ กรุณาลองใหม่"))).toBeInTheDocument();
     expect(events).toEqual(["pdf"]);
     await waitFor(() => expect(downloadButton().disabled).toBe(false));
+  });
+});
+
+// ── A save the server refuses with a 409 (step 4, B1) ────────────────────────
+//
+// Every 409 of the two save routes carries a `code`. ONLY "docno-taken" means "another PO has this number" — the page then moves to the next free
+// number and asks for the save again. The other 409s ("po-exists": this PO is saved already as something else, or cancelled, or replaced;
+// "po-finalized": the PO being replaced is cancelled or replaced) say nothing about the number: moving to another one and "press save again" is a
+// wrong answer to them, so the page shows the server's message and stays exactly as it is — the number, the form, the draft.
+
+describe("a save the server refuses with a 409 — only a taken number moves the page to another", () => {
+  const saveButton = () => screen.getByRole("button", { name: "บันทึก" });
+  const numberBox = () => screen.getByLabelText("เลขที่ใบสั่งซื้อ") as HTMLInputElement;
+
+  it("docno-taken: the page moves to the next free number and says so — it does not save again by itself", async () => {
+    const used: string[] = [];
+    const { createCalls } = stubFetch({
+      usedDocNos: used,
+      createResponses: [{ status: 409, body: { error: "เลขที่ใบสั่งซื้อนี้ถูกใช้ไปแล้ว กรุณาเปลี่ยนเลขที่", code: "docno-taken" } }],
+    });
+    render(<PurchaseOrderPage />);
+    const first = await freshPo();
+    used.push(first); // someone else took it in the meantime
+    completePo();
+
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(createCalls).toHaveLength(1));
+    await waitFor(() => expect(numberBox().value).not.toBe(first));
+    const next = numberBox().value;
+    expect(next).toMatch(/^PO\d{6}-\d{2}$/);
+    expect(await screen.findByText(literal(`เลขที่ ${first} ถูกใช้ไปแล้ว ระบบเปลี่ยนเป็น ${next} ให้อัตโนมัติ — กรุณากดบันทึกอีกครั้ง`))).toBeInTheDocument();
+    await settle();
+    expect(createCalls).toHaveLength(1);
+  });
+
+  it.each([
+    ["it is saved already with other content", "ใบสั่งซื้อเลขที่ PO150926-22 บันทึกไว้แล้วก่อนหน้านี้ และข้อมูลไม่ตรงกับที่กำลังบันทึก"],
+    ["it was cancelled", "ใบสั่งซื้อนี้ถูกยกเลิกไปแล้ว บันทึกทับไม่ได้"],
+    ["it was replaced", "ใบสั่งซื้อนี้ถูกออกใบใหม่แทนไปแล้ว บันทึกทับไม่ได้"],
+  ])("po-exists (%s): the server's message is shown, and the number is NOT changed", async (_why, message) => {
+    const used: string[] = [];
+    const { createCalls } = stubFetch({ usedDocNos: used, createResponses: [{ status: 409, body: { error: message, code: "po-exists" } }] });
+    render(<PurchaseOrderPage />);
+    const first = await freshPo();
+    used.push(first); // had the page moved on, the next free number would be another one
+    completePo();
+
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(createCalls).toHaveLength(1));
+    expect(await screen.findByText(literal(message))).toBeInTheDocument();
+    await settle();
+    expect(numberBox().value).toBe(first);
+    expect(screen.queryByText(literal("ระบบเปลี่ยนเป็น"))).not.toBeInTheDocument();
+    expect(screen.queryByText(literal("กรุณากดบันทึกอีกครั้ง"))).not.toBeInTheDocument();
+    expect(createCalls).toHaveLength(1);
+    // The form is still there to be looked at and saved again — nothing was thrown away.
+    expect((screen.getByLabelText("ชื่อบริษัทซัพพลายเออร์") as HTMLInputElement).value).toBe("บริษัท ทดสอบ จำกัด");
+  });
+
+  it("a 409 with no code at all (an older answer) is shown as it is as well — never taken for a taken number", async () => {
+    const used: string[] = [];
+    const { createCalls } = stubFetch({ usedDocNos: used, createResponses: [{ status: 409, body: { error: "ชนกับของเดิม" } }] });
+    render(<PurchaseOrderPage />);
+    const first = await freshPo();
+    used.push(first);
+    completePo();
+
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(createCalls).toHaveLength(1));
+    expect(await screen.findByText(literal("ชนกับของเดิม"))).toBeInTheDocument();
+    expect(numberBox().value).toBe(first);
+  });
+
+  it("a 409 whose body is not JSON gets the plain refusal text, and the number stays", async () => {
+    const used: string[] = [];
+    const { fetchMock, createCalls } = stubFetch({ usedDocNos: used });
+    const base = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === "/api/purchase-orders" && init?.method === "POST") {
+        createCalls.push({});
+        return { ok: false, status: 409, json: async () => { throw new Error("not json"); } } as unknown as Response;
+      }
+      return base(input, init);
+    });
+    render(<PurchaseOrderPage />);
+    const first = await freshPo();
+    used.push(first);
+    completePo();
+
+    fireEvent.click(saveButton());
+    expect(await screen.findByText(literal("บันทึกใบสั่งซื้อไม่สำเร็จ"))).toBeInTheDocument();
+    expect(numberBox().value).toBe(first);
+  });
+
+  it("po-finalized on a replacement: the message is shown, the replacement keeps its number and stays open", async () => {
+    window.history.pushState({}, "", "/purchase-order?id=po1");
+    const used: string[] = [];
+    const REC = {
+      id: "po1",
+      docNo: "PO150926-22",
+      data: { docDate: "2026-09-15", supplierCompany: "บริษัท ก จำกัด", items: [{ id: "i1", name: "น็อต", qty: 1, unit: "ชิ้น", unitPrice: 100 }] },
+      cancelledAt: null,
+      supersededById: null,
+    };
+    const message = "ใบสั่งซื้อเดิมถูกยกเลิกไปแล้ว ไม่สามารถออกใบใหม่แทนได้";
+    const { supersedeCalls } = stubFetch({ poById: { po1: REC }, usedDocNos: used, supersedeResponses: [{ status: 409, body: { error: message, code: "po-finalized" } }] });
+    render(<PurchaseOrderPage />);
+    fireEvent.click(await screen.findByRole("button", { name: /ออกใบใหม่แทนใบนี้/ }));
+    await screen.findByLabelText("ชื่อบริษัทซัพพลายเออร์");
+    const first = await freshPoNumberOfSupersede();
+    used.push(first);
+    completePo();
+
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(supersedeCalls).toHaveLength(1));
+    expect(await screen.findByText(literal(message))).toBeInTheDocument();
+    await settle();
+    expect(numberBox().value).toBe(first);
+    expect(screen.queryByText(literal("ระบบเปลี่ยนเป็น"))).not.toBeInTheDocument();
+  });
+
+  it("docno-taken on a replacement moves its number the same way", async () => {
+    window.history.pushState({}, "", "/purchase-order?id=po1");
+    const used: string[] = [];
+    const REC = {
+      id: "po1",
+      docNo: "PO150926-22",
+      data: { docDate: "2026-09-15", supplierCompany: "บริษัท ก จำกัด", items: [{ id: "i1", name: "น็อต", qty: 1, unit: "ชิ้น", unitPrice: 100 }] },
+      cancelledAt: null,
+      supersededById: null,
+    };
+    const { supersedeCalls } = stubFetch({
+      poById: { po1: REC },
+      usedDocNos: used,
+      supersedeResponses: [{ status: 409, body: { error: "เลขที่ใบสั่งซื้อนี้ถูกใช้ไปแล้ว กรุณาเปลี่ยนเลขที่", code: "docno-taken" } }],
+    });
+    render(<PurchaseOrderPage />);
+    fireEvent.click(await screen.findByRole("button", { name: /ออกใบใหม่แทนใบนี้/ }));
+    await screen.findByLabelText("ชื่อบริษัทซัพพลายเออร์");
+    const first = await freshPoNumberOfSupersede();
+    used.push(first);
+    completePo();
+
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(supersedeCalls).toHaveLength(1));
+    await waitFor(() => expect(numberBox().value).not.toBe(first));
+    expect(await screen.findByText(literal(`เลขที่ ${first} ถูกใช้ไปแล้ว ระบบเปลี่ยนเป็น ${numberBox().value}`))).toBeInTheDocument();
   });
 });
 

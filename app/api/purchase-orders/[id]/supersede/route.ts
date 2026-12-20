@@ -1,13 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { withRoute, requireAuth } from "../../../../lib/apiHelpers";
-import {
-  supersedePurchaseOrder,
-  PoDocNoConflictError,
-  PurchaseOrderNotFoundError,
-  PurchaseOrderFinalizedError,
-} from "../../../../lib/poStore";
+import { supersedePurchaseOrder, PurchaseOrderNotFoundError } from "../../../../lib/poStore";
 import { withoutForeignPoPictures } from "../../../../lib/poPictures";
 import { computeQuoteTotals, hasNegativeLineItem } from "../../../../lib/quotationTotals";
+import { poConflictResponse } from "../../poConflict";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -16,7 +12,9 @@ type Ctx = { params: Promise<{ id: string }> };
 // brand-new document, not an edit of the old one). Mints/reserves the new
 // docNo and stamps the old row's `supersededById` in one transaction — see
 // poStore.ts. Refuses when the old PO is already cancelled or already
-// superseded.
+// superseded by ANOTHER PO; the same replacement sent again (a second press
+// after a lost answer) is a success that writes nothing. Every 409 carries a
+// `code` (poConflict.ts) — only "docno-taken" means "move to another number".
 export const POST = withRoute(
   "ออกใบสั่งซื้อใหม่แทนใบเดิมไม่สำเร็จ",
   async (request: NextRequest, { params }: Ctx) => {
@@ -38,9 +36,17 @@ export const POST = withRoute(
     const docNo = String(body?.docNo ?? "").slice(0, 255);
     // The approver's signature picture is printed on a paper a supplier receives: only one of OURS is kept (the save goes on without a bad one).
     const data = withoutForeignPoPictures(body?.data ?? {});
-    if (hasNegativeLineItem(data) || computeQuoteTotals(data).grandTotal < 0) {
+    // The same two refusals as the create route: a negative total, and one that is not a number (it overflows, or comes from 1e999 — neither is < 0).
+    const grandTotal = computeQuoteTotals(data).grandTotal;
+    if (hasNegativeLineItem(data) || grandTotal < 0) {
       return NextResponse.json(
         { error: "ยอดรวมสุทธิต้องไม่ติดลบ กรุณาตรวจสอบรายการสินค้า" },
+        { status: 400 }
+      );
+    }
+    if (!Number.isFinite(grandTotal)) {
+      return NextResponse.json(
+        { error: "ยอดรวมสุทธิไม่ถูกต้อง กรุณาตรวจสอบจำนวนและราคาในรายการสินค้า" },
         { status: 400 }
       );
     }
@@ -52,23 +58,8 @@ export const POST = withRoute(
       if (err instanceof PurchaseOrderNotFoundError) {
         return NextResponse.json({ error: "ไม่พบใบสั่งซื้อเดิม" }, { status: 404 });
       }
-      if (err instanceof PurchaseOrderFinalizedError) {
-        return NextResponse.json(
-          {
-            error:
-              err.reason === "cancelled"
-                ? "ใบสั่งซื้อเดิมถูกยกเลิกไปแล้ว ไม่สามารถออกใบใหม่แทนได้"
-                : "ใบสั่งซื้อเดิมถูกออกใบใหม่แทนไปแล้ว",
-          },
-          { status: 409 }
-        );
-      }
-      if (err instanceof PoDocNoConflictError) {
-        return NextResponse.json(
-          { error: "เลขที่ใบสั่งซื้อนี้ถูกใช้ไปแล้ว กรุณาเปลี่ยนเลขที่" },
-          { status: 409 }
-        );
-      }
+      const conflict = poConflictResponse(err);
+      if (conflict) return conflict;
       throw err;
     }
 
