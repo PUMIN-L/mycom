@@ -15,10 +15,11 @@ Last updated: 2026-12-20 (Bangkok), `main` = `7a24c73`. Waiting for a push: the 
 
 - `main` is the live site (Vercel deploys it). Push only when the owner says "push main". The pre-push hook runs the whole suite with coverage.
 - Working branch: `work-queue-dec10`. It is pushed with `git push origin work-queue-dec10:refs/heads/main`.
-- `SCHEMA_VERSION` = **70** (`app/lib/db.ts`):
+- `SCHEMA_VERSION` = **71** (`app/lib/db.ts`); `main` is still at 70 until the next push:
   - v69 = `suppliers.email`;
-  - v70 = `sales_records.creditProfitLoss`.
-  - A new schema change is v71.
+  - v70 = `sales_records.creditProfitLoss`;
+  - v71 = `service_job_contacts` (the audit plan's step 3, not pushed).
+  - A new schema change is v72.
 - There is **no test database**. Step 7 of the work loop (try it on a test DB) is always skipped, and the report must say so. `.env.local` may point at the LIVE database: never run `next dev`, `next start` or `next build` against it, and never connect to it.
 - Full suite at the last push: 518 files / 12,821 tests, all passing.
 
@@ -76,7 +77,7 @@ Quotation and contact (pushed 2026-12-19):
 
 ## On hold
 
-- **50 ทวิ** (the withholding-tax certificate): on hold by the owner. If it is restarted, its schema change takes the next free number (the audit plan's step 3 may take v71).
+- **50 ทวิ** (the withholding-tax certificate): on hold by the owner. If it is restarted, its schema change takes the next free number (v72 or later; v71 is taken).
 
 ## Planned, waiting on the owner's go (do NOT start until told)
 
@@ -132,7 +133,11 @@ Another AI audited the code. All 19 findings were checked by reading the code; 1
    - Found while reading: saving a debit note's sale (quantity 0) from the dashboard or the CRM writes quantity 1, on the sale and on its line (`cleanInput`, `recalcSaleTotalsTx`).
    - M-1: `EquipmentEditModal` and `SalesRecordEditModal` crash on a failed load when opened from /crm/alerts and /crm/tasks.
    - H-5: after a backup-code login, `router.replace(afterLogin())` can override the move to `/settings#two-factor`; return `userId` from both login routes.
-3. **Step 3, save a job sheet's additional contacts** (H-2, second part; needs a schema change). The owner said yes on 2026-12-20. Old sheets cannot get back names that were never saved; a person who is an additional contact cannot be deleted; names and phones are read live, like the main contact's.
+3. **Step 3, save a job sheet's additional contacts. DONE 2026-12-20, not pushed** (H-2, second part; schema v71, the new table `service_job_contacts`). The owner said yes on 2026-12-20.
+   - Saved, reopened and reprinted in the order they were picked; names and phones are read live, like the main contact's.
+   - Old sheets cannot get back names that were never saved.
+   - A person who is an additional contact on a sheet cannot be deleted; /customers says why.
+   - **After the push, the first visit to the live site creates the table.** A Vercel preview never does, so job sheets fail on a preview until then.
 4. **Step 4, small ones.**
    - M-6: the false "unsaved" state on the product pages, and a double save on /create-content. `/edit-product` probably takes its snapshot of the empty form: confirm with a test.
    - L-1: `/accounting` is missing from `ADMIN_PATH_PREFIXES` in `GlobalAdminBell`.

@@ -454,6 +454,29 @@ describe('DELETE /api/customers/[id]', () => {
     expect(vi.mocked(query).mock.calls.some((c) => String(c[0]).startsWith('DELETE'))).toBe(false);
   });
 
+  // A job sheet reads its additional contacts' names and phones live (no copy, no foreign key): deleting a person who is
+  // listed on one would take them off a paper the customer has signed. Checked right after the sheets of their own.
+  it('rejects deletion when the customer is an additional contact on a job sheet — and deletes nothing', async () => {
+    vi.mocked(query).mockReset();
+    vi.mocked(query)
+      .mockResolvedValueOnce([[]] as never) // no equipment
+      .mockResolvedValueOnce([[]] as never) // no sales records
+      .mockResolvedValueOnce([[]] as never) // no schedules
+      .mockResolvedValueOnce([[]] as never) // no job sheets of their own
+      .mockResolvedValueOnce([[{ jobId: 'job-1' }]] as never); // listed on a sheet
+    const res = await DELETE(deleteReq('cust-1'), ctx('cust-1'));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: 'ลบลูกค้ารายนี้ไม่ได้ เพราะยังเป็นผู้ติดต่อเพิ่มเติมในใบ Job อยู่',
+    });
+    const calls = vi.mocked(query).mock.calls;
+    expect(sqlOf(calls[4])).toBe('SELECT jobId FROM service_job_contacts WHERE customerId = ? LIMIT 1');
+    expect(calls[4][1]).toEqual(['cust-1']);
+    expect(calls.some((c) => String(c[0]).startsWith('DELETE'))).toBe(false);
+    // The accounting documents were not even asked about: the refusal came first.
+    expect(calls.some((c) => /acc_documents/.test(String(c[0])))).toBe(false);
+  });
+
   // The owner decided: a customer who still has an accounting document cannot be deleted — whatever the status, a draft
   // or a void one included. The document keeps the buyer's name, but its links (the customer the machines are
   // registered to when a draft is issued, the buyer's usual withholding) would point at nobody; no foreign key stops it.
@@ -465,6 +488,7 @@ describe('DELETE /api/customers/[id]', () => {
         .mockResolvedValueOnce([[]] as never) // no sales records
         .mockResolvedValueOnce([[]] as never) // no schedules
         .mockResolvedValueOnce([[]] as never) // no job sheets
+        .mockResolvedValueOnce([[]] as never) // not an additional contact on a job sheet
         .mockResolvedValueOnce([[{ id: 'inv-1' }]] as never); // an accounting document
       const res = await DELETE(deleteReq('cust-1'), ctx('cust-1'));
       expect(res.status).toBe(400);
@@ -482,11 +506,12 @@ describe('DELETE /api/customers/[id]', () => {
         'sales_records',
         'service_schedules',
         'service_jobs',
+        'service_job_contacts',
         'acc_documents',
         'customers',
       ]);
-      expect(sqlOf(calls[4])).toBe('SELECT id FROM acc_documents WHERE customerId = ? LIMIT 1');
-      expect(calls[4][1]).toEqual(['cust-1']);
+      expect(sqlOf(calls[5])).toBe('SELECT id FROM acc_documents WHERE customerId = ? LIMIT 1');
+      expect(calls[5][1]).toEqual(['cust-1']);
     });
   });
 
@@ -497,11 +522,12 @@ describe('DELETE /api/customers/[id]', () => {
       .mockResolvedValueOnce([[]] as any)
       .mockResolvedValueOnce([[]] as any)
       .mockResolvedValueOnce([[]] as never)
+      .mockResolvedValueOnce([[]] as never) // not an additional contact on a job sheet
       .mockResolvedValueOnce([[]] as never) // no accounting documents
       .mockResolvedValueOnce([{ affectedRows: 1 }] as any);
     const res = await DELETE(deleteReq('cust-1'), ctx('cust-1'));
     expect(res.status).toBe(200);
-    const lastCall = vi.mocked(query).mock.calls[5];
+    const lastCall = vi.mocked(query).mock.calls[6];
     expect(lastCall[0]).toContain('DELETE FROM customers');
     expect(lastCall[1]).toEqual(['cust-1']);
   });

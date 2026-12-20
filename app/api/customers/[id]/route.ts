@@ -206,6 +206,16 @@ export const DELETE = withRoute(
     if (jobs.length > 0) {
       return jsonError("ลบลูกค้ารายนี้ไม่ได้ เพราะยังมีใบ Job ที่ผูกกับลูกค้ารายนี้อยู่", 400);
     }
+    // The same goes for a customer listed on a sheet as an ADDITIONAL contact
+    // (service_job_contacts, v71): the sheet reads their name and phone live, so
+    // deleting them would take a person off a paper the customer has signed.
+    const [listedOnJobs] = await query<RowDataPacket[]>(
+      "SELECT jobId FROM service_job_contacts WHERE customerId = ? LIMIT 1",
+      [id]
+    );
+    if (listedOnJobs.length > 0) {
+      return jsonError("ลบลูกค้ารายนี้ไม่ได้ เพราะยังเป็นผู้ติดต่อเพิ่มเติมในใบ Job อยู่", 400);
+    }
 
     // Accounting documents (the owner): ANY status counts, a draft or a void
     // one too. A document keeps the buyer's name, but its links — the buyer's

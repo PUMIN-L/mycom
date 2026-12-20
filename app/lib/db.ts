@@ -13,7 +13,7 @@ import { repairTruncatedRichText } from "./sanitizeHtml";
 // did not lower the 33 already written to `settings`, so the next change to
 // reuse 33 was skipped entirely and its tables were never created in
 // production. Reverting a migration means moving FORWARD to a new number.
-const SCHEMA_VERSION = 70;
+const SCHEMA_VERSION = 71;
 
 type DbPool = ReturnType<typeof mysql.createPool>;
 
@@ -1082,6 +1082,27 @@ async function bootstrapSchemaOnce(): Promise<void> {
     } catch (error) {
       if (!isBenignSchemaError(error)) throw error;
     }
+
+    // v71: the people printed under a sheet's main contact ("ผู้ติดต่อเพิ่มเติม"),
+    // in printed order. They used to live on the screen only, so a reopened sheet
+    // had lost them and a reprint was not the paper the customer signed.
+    //
+    // Ids only — names and phones are read live from `customers`, like the main
+    // contact's (the paper must say what the customer record says). The composite
+    // key makes the same person twice on one sheet impossible by structure, as
+    // `service_job_equipments` does for a machine; `customerId` is the same size
+    // as `service_jobs.customerId`. No foreign key, as the rest of this group. The
+    // index is inline because the table is brand new, and purely additive: the
+    // bootstrap writes nothing into it — sheets saved before v71 have no rows.
+    await connection.query(`
+        CREATE TABLE IF NOT EXISTS service_job_contacts (
+          jobId VARCHAR(36) NOT NULL,
+          customerId VARCHAR(255) NOT NULL,
+          sortOrder INT NOT NULL DEFAULT 0,
+          PRIMARY KEY (jobId, customerId),
+          INDEX idx_sjc_customer (customerId)
+        )
+      `);
 
     // ── Sales records (permanent, normalized — the source of truth for
     // analytics). Quotations are purged once past their retention window

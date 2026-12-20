@@ -289,6 +289,11 @@ export interface ServiceJob {
   equipments: ServiceJobEquipment[];
   /** Manually typed equipment entries (not linked to the DB). */
   customEquipments: CustomEquipment[];
+  /** The people printed under the main contact ("ผู้ติดต่อเพิ่มเติม"): customer
+   * ids, in printed order, WITHOUT the main contact itself. Ids only — their
+   * names and phones are read live from `customers`, like the main contact's.
+   * Saved with the sheet since v71, so older sheets answer `[]`. */
+  additionalContactIds: string[];
   // Joined display fields (present on reads)
   customerName?: string | null;
   companyName?: string | null;

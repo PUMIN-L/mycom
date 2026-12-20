@@ -109,6 +109,8 @@ const SAVED_JOB = {
   equipments: [
     { equipmentId: 'eq-1', productName: 'เครื่องชั่ง XYZ', serialNumber: 'SN-001' },
   ],
+  // Saved with the sheet since v71 (customer ids, in printed order, without the main contact).
+  additionalContactIds: [] as string[],
 };
 
 /** What GET /api/service-jobs/next-no answers with. A PREVIEW of the next free
@@ -120,6 +122,8 @@ let reopenedJob: Record<string, unknown> | null = null;
 let customerList: Record<string, unknown>[] = [CONTACT, OTHER_CONTACT];
 /** The server refuses to save (POST). */
 let saveFails = false;
+/** The sheet a save (POST or PUT) answers with, when a test sets one — else SAVED_JOB. */
+let saveAnswer: Record<string, unknown> | null = null;
 
 function mockFetch() {
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
@@ -147,7 +151,11 @@ function mockFetch() {
     if (url === '/api/service-jobs' && init?.method === 'POST')
       return saveFails
         ? { ok: false, json: async () => ({ error: 'บันทึกไม่สำเร็จ' }) }
-        : { ok: true, json: async () => SAVED_JOB };
+        : { ok: true, json: async () => saveAnswer ?? SAVED_JOB };
+    if (url.startsWith('/api/service-jobs/') && init?.method === 'PUT')
+      return saveFails
+        ? { ok: false, json: async () => ({ error: 'บันทึกไม่สำเร็จ' }) }
+        : { ok: true, json: async () => saveAnswer ?? reopenedJob ?? SAVED_JOB };
     return { ok: true, json: async () => [] };
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -238,6 +246,7 @@ beforeEach(() => {
   reopenedJob = null;
   customerList = [CONTACT, OTHER_CONTACT];
   saveFails = false;
+  saveAnswer = null;
   events.length = 0;
   pdf.papers.length = 0;
   pdf.fail = false;
@@ -1012,5 +1021,243 @@ describe('คุณ before the contacts on the sheet', () => {
 
     expect(contactLines()).toEqual([]);
     expect(customerBlock()).not.toContain('คุณ');
+  });
+});
+
+// ── The people under the main contact are saved with the sheet (v71) ─────────
+//
+// "ผู้ติดต่อเพิ่มเติม" used to be on the screen and on the paper only: reopen the sheet and they were gone, so a reprint was
+// not the paper the customer had signed. They are now part of the document — in what a save sends, in what a reopened sheet
+// adopts, and in the fingerprint the leave guard compares (which is also what decides whether พิมพ์ / ดาวน์โหลด PDF save).
+
+describe('additional contacts are part of the sheet (v71)', () => {
+  /** A fifth person of the first company — nobody on the reopened sheet, so there is someone left to add. */
+  const EXTRA_CONTACT = { id: 'cust-5', companyId: 'co-1', name: 'สมศักดิ์ ใจดี', phone: '' };
+  /** The saved sheet the tests reopen: two people under the main contact, in this printed order. */
+  const WITH_TWO = { ...SAVED_JOB, additionalContactIds: ['cust-3', 'cust-4'] };
+  const THREE_LINES = [
+    'ผู้ติดต่อ คุณสมชาย โทร. 081-111-2222',
+    'ผู้ติดต่อ คุณพาคุเยน ชังกุ โทร. 081-234-5678',
+    'ผู้ติดต่อ นายวิชัย',
+  ];
+  const LEAVE_TITLE = 'มีการเปลี่ยนแปลงที่ยังไม่ได้บันทึก';
+
+  beforeEach(() => {
+    customerList = [CONTACT, OTHER_CONTACT, PLAIN_CONTACT, TITLED_CONTACT, EXTRA_CONTACT];
+  });
+
+  /** The saves (POST / PUT) that reached the server, and the body of the last one. */
+  const saveCalls = () =>
+    vi.mocked(fetch).mock.calls.filter((c) => ['POST', 'PUT'].includes((c[1] as RequestInit | undefined)?.method ?? ''));
+  const lastSaveBody = () => {
+    const calls = saveCalls();
+    return JSON.parse(String((calls[calls.length - 1][1] as RequestInit).body));
+  };
+  /** "📄 ใบงานบริการที่ออกแล้ว" — leaves through the guard: straight away when the sheet is clean, the question when it is not. */
+  const leaveButton = () => screen.getByRole('button', { name: /ใบงานบริการที่ออกแล้ว/ });
+  /** The × of the chip under the picker that shows this name. */
+  const chipRemove = (name: string) => within(screen.getByText(name)).getByRole('button', { name: '×' });
+  const expectClean = () => {
+    fireEvent.click(leaveButton());
+    expect(push).toHaveBeenCalledWith('/service-job/saved');
+    expect(screen.queryByText(LEAVE_TITLE)).toBeNull();
+  };
+  const expectDirty = () => {
+    fireEvent.click(leaveButton());
+    expect(screen.getByText(LEAVE_TITLE)).toBeInTheDocument();
+    expect(push).not.toHaveBeenCalled();
+  };
+
+  /** Reopen a saved sheet and wait until the contacts' names have arrived (the paper prints them from the customer list). */
+  async function reopen(job: Record<string, unknown>, lines: string[] = THREE_LINES) {
+    reopenedJob = job;
+    setSearch('?id=job-1');
+    render(<ServiceJobPage />);
+    await screen.findByText('เครื่องในใบงานนี้');
+    await waitFor(() => expect(contactLines()).toEqual(lines));
+  }
+
+  // ── What a save sends ──────────────────────────────────────────────────────
+
+  it('a save sends the people as ids, in the order they were picked — after the main contact is chosen', async () => {
+    saveAnswer = { ...SAVED_JOB, additionalContactIds: ['cust-4', 'cust-3'] };
+    render(<ServiceJobPage />);
+    await screen.findByText('เครื่องในใบงานนี้');
+    await fillSheet('เครื่องชั่ง XYZ');
+    pick('เลือกผู้ติดต่อเพิ่ม...', 'นายวิชัย');
+    pick('เลือกผู้ติดต่อเพิ่ม...', 'พาคุเยน ชังกุ');
+
+    fireEvent.click(screen.getByRole('button', { name: /บันทึกและออกเลขที่ใบ/ }));
+    await waitFor(() => expect(events).toEqual(['post']));
+
+    expect(lastSaveBody()).toMatchObject({
+      companyId: 'co-1',
+      customerId: 'cust-1',
+      equipmentIds: ['eq-1'],
+      additionalContactIds: ['cust-4', 'cust-3'],
+    });
+  });
+
+  it('a sheet with none sends an EMPTY list, not a missing key', async () => {
+    render(<ServiceJobPage />);
+    await screen.findByText('เครื่องในใบงานนี้');
+    await fillSheet('เครื่องชั่ง XYZ');
+    fireEvent.click(screen.getByRole('button', { name: /บันทึกและออกเลขที่ใบ/ }));
+    await waitFor(() => expect(events).toEqual(['post']));
+    expect(lastSaveBody().additionalContactIds).toEqual([]);
+  });
+
+  it('taking the last person off a saved sheet and saving sends [] — that is how a list is cleared', async () => {
+    await reopen(WITH_TWO);
+    fireEvent.click(chipRemove('พาคุเยน ชังกุ'));
+    fireEvent.click(chipRemove('นายวิชัย'));
+    saveAnswer = { ...SAVED_JOB, additionalContactIds: [] };
+    fireEvent.click(screen.getByRole('button', { name: /บันทึกการแก้ไข/ }));
+    await waitFor(() => expect(events).toEqual(['put']));
+    expect(lastSaveBody().additionalContactIds).toEqual([]);
+  });
+
+  // ── A reopened sheet ───────────────────────────────────────────────────────
+
+  it('a reopened sheet shows its people as chips under the picker AND prints them, in the saved order', async () => {
+    await reopen(WITH_TWO);
+
+    // The chips are the form's: the bare names, each with its ×.
+    expect(screen.getByText('พาคุเยน ชังกุ')).toBeInTheDocument();
+    expect(screen.getByText('นายวิชัย')).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: '×' })).toHaveLength(2);
+    // The paper: the main contact, then the saved people in their printed order.
+    expect(contactLines()).toEqual(THREE_LINES);
+  });
+
+  it('a reopened sheet is clean: the leave guard does not ask', async () => {
+    await reopen(WITH_TWO);
+    expectClean();
+  });
+
+  it('a reopened sheet is printed and downloaded without being saved again', async () => {
+    await reopen(WITH_TWO);
+
+    fireEvent.click(printButton());
+    await waitFor(() => expect(events).toEqual(['print']));
+    await waitFor(() => expect(printButton().disabled).toBe(false));
+    fireEvent.click(downloadButton());
+    await waitFor(() => expect(events).toEqual(['print', 'pdf', 'save:ServiceJob-120926-22.pdf']));
+    // No PUT at any point, and no "ยังขาดข้อมูลบางอย่าง" question — nothing was going to be saved.
+    expect(saveCalls()).toHaveLength(0);
+    expect(screen.queryByText('ยังขาดข้อมูลบางอย่าง')).toBeNull();
+  });
+
+  it('a saved answer without the key (an older build, a sheet from before v71) still opens — with no people and clean', async () => {
+    const legacy: Record<string, unknown> = { ...SAVED_JOB };
+    delete legacy.additionalContactIds;
+    await reopen(legacy, ['ผู้ติดต่อ คุณสมชาย โทร. 081-111-2222']);
+
+    expect(screen.queryAllByRole('button', { name: '×' })).toHaveLength(0);
+    expectClean();
+    fireEvent.click(printButton());
+    await waitFor(() => expect(events).toEqual(['print']));
+  });
+
+  // ── A change is a change ───────────────────────────────────────────────────
+
+  it('adding a person to a saved sheet makes it changed — the leave guard asks, and printing saves it first, with the list', async () => {
+    await reopen(WITH_TWO);
+    pick('เลือกผู้ติดต่อเพิ่ม...', 'สมศักดิ์ ใจดี');
+    expect(screen.getByText('สมศักดิ์ ใจดี')).toBeInTheDocument();
+    expectDirty();
+    // Stay on the page, then print: the print saves the sheet first (it is changed), carrying the new list.
+    fireEvent.click(screen.getByRole('button', { name: /อยู่ต่อในหน้านี้/ }));
+    saveAnswer = { ...SAVED_JOB, additionalContactIds: ['cust-3', 'cust-4', 'cust-5'] };
+    fireEvent.click(printButton());
+    await waitFor(() => expect(events).toEqual(['put', 'print']));
+    expect(lastSaveBody().additionalContactIds).toEqual(['cust-3', 'cust-4', 'cust-5']);
+  });
+
+  it('taking a person off a saved sheet makes it changed, and the save sends the shorter list', async () => {
+    await reopen(WITH_TWO);
+    fireEvent.click(chipRemove('พาคุเยน ชังกุ'));
+    expect(screen.queryByText('พาคุเยน ชังกุ')).toBeNull();
+    expect(contactLines()).toEqual(['ผู้ติดต่อ คุณสมชาย โทร. 081-111-2222', 'ผู้ติดต่อ นายวิชัย']);
+    expectDirty();
+
+    fireEvent.click(screen.getByRole('button', { name: /อยู่ต่อในหน้านี้/ }));
+    saveAnswer = { ...SAVED_JOB, additionalContactIds: ['cust-4'] };
+    fireEvent.click(screen.getByRole('button', { name: /บันทึกการแก้ไข/ }));
+    await waitFor(() => expect(events).toEqual(['put']));
+    expect(lastSaveBody().additionalContactIds).toEqual(['cust-4']);
+  });
+
+  it('the fingerprint is the list as printed: putting the last one back is clean again, putting the first one back at the end is not', async () => {
+    await reopen(WITH_TWO);
+
+    // The last one off and on again: the same list, so the same sheet.
+    fireEvent.click(chipRemove('นายวิชัย'));
+    pick('เลือกผู้ติดต่อเพิ่ม...', 'นายวิชัย');
+    expectClean();
+  });
+
+  it('…but the first one off and on again moves it to the end — the paper would print in another order, so it is a change', async () => {
+    await reopen(WITH_TWO);
+    fireEvent.click(chipRemove('พาคุเยน ชังกุ'));
+    pick('เลือกผู้ติดต่อเพิ่ม...', 'พาคุเยน ชังกุ');
+    expect(contactLines()).toEqual([
+      'ผู้ติดต่อ คุณสมชาย โทร. 081-111-2222',
+      'ผู้ติดต่อ นายวิชัย',
+      'ผู้ติดต่อ คุณพาคุเยน ชังกุ โทร. 081-234-5678',
+    ]);
+    expectDirty();
+  });
+
+  // ── After a save ───────────────────────────────────────────────────────────
+
+  it('after a save the sheet is clean again, and printing it does not save it a second time', async () => {
+    saveAnswer = { ...SAVED_JOB, additionalContactIds: ['cust-3'] };
+    render(<ServiceJobPage />);
+    await screen.findByText('เครื่องในใบงานนี้');
+    await fillSheet('เครื่องชั่ง XYZ');
+    pick('เลือกผู้ติดต่อเพิ่ม...', 'พาคุเยน ชังกุ');
+
+    fireEvent.click(screen.getByRole('button', { name: /บันทึกและออกเลขที่ใบ/ }));
+    await waitFor(() => expect(events).toEqual(['post']));
+    await screen.findByRole('button', { name: /บันทึกการแก้ไข/ });
+
+    expect(screen.getByText('พาคุเยน ชังกุ')).toBeInTheDocument();
+    expectClean();
+    fireEvent.click(printButton());
+    await waitFor(() => expect(events).toEqual(['post', 'print']));
+  });
+
+  it('the sheet adopts the list the SERVER answered with — a person the server left out is gone from the form and the paper', async () => {
+    // The page sent cust-3; the server answers with an empty list (say, the person was deleted meanwhile).
+    saveAnswer = { ...SAVED_JOB, additionalContactIds: [] };
+    render(<ServiceJobPage />);
+    await screen.findByText('เครื่องในใบงานนี้');
+    await fillSheet('เครื่องชั่ง XYZ');
+    pick('เลือกผู้ติดต่อเพิ่ม...', 'พาคุเยน ชังกุ');
+    expect(contactLines()).toHaveLength(2);
+
+    fireEvent.click(screen.getByRole('button', { name: /บันทึกและออกเลขที่ใบ/ }));
+    await waitFor(() => expect(events).toEqual(['post']));
+    await screen.findByRole('button', { name: /บันทึกการแก้ไข/ });
+
+    expect(screen.queryByText('พาคุเยน ชังกุ')).toBeNull();
+    expect(contactLines()).toEqual(['ผู้ติดต่อ คุณสมชาย โทร. 081-111-2222']);
+    expectClean();
+  });
+
+  // ── A closed or cancelled sheet ────────────────────────────────────────────
+
+  it.each(['completed', 'cancelled'] as const)('a %s sheet shows its people and prints them — with no × to take one off', async (status) => {
+    await reopen({ ...WITH_TWO, status });
+
+    expect(screen.getByText('พาคุเยน ชังกุ')).toBeInTheDocument();
+    expect(screen.getByText('นายวิชัย')).toBeInTheDocument();
+    expect(screen.queryAllByRole('button', { name: '×' })).toHaveLength(0);
+    expect(contactLines()).toEqual(THREE_LINES);
+
+    fireEvent.click(printButton());
+    await waitFor(() => expect(events).toEqual(['print']));
+    expect(saveCalls()).toHaveLength(0);
   });
 });

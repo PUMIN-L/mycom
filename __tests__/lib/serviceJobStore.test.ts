@@ -38,6 +38,8 @@ let ledgerRejects: string[]; // numbers that answer ER_DUP_ENTRY on INSERT
 let ledgerFatal: boolean; // the ledger INSERT fails for a REAL reason
 let jobRow: Record<string, unknown> | null; // the row a FOR UPDATE read returns
 let jobEquipmentIds: string[]; // rows in service_job_equipments for that job
+let jobContactIds: string[]; // rows in service_job_contacts for that job, in the order the database returns them
+let knownCustomers: string[]; // the ids that exist in `customers`
 let scheduleExists: boolean; // is the linked appointment still there?
 let statusFlipRows: number; // affectedRows of the guarded status UPDATE
 
@@ -62,10 +64,15 @@ beforeEach(() => {
     scheduleId: null,
   };
   jobEquipmentIds = ['eq-1', 'eq-2'];
+  jobContactIds = [];
+  knownCustomers = [CUSTOMER, 'cust-2', 'cust-3', 'cust-4'];
   scheduleExists = true;
   statusFlipRows = 1;
 
   conn.query.mockImplementation(async (sql: string, params: unknown[] = []) => {
+    if (sql.includes('FROM customers WHERE id IN')) {
+      return [(params as string[]).filter((id) => knownCustomers.includes(id)).map((id) => ({ id }))];
+    }
     if (sql.includes('FROM customer_equipments')) {
       const ids = params as string[];
       return [
@@ -103,6 +110,9 @@ beforeEach(() => {
   // getJob()'s read-back, on the pool rather than the transaction.
   (query as unknown as ReturnType<typeof vi.fn>).mockImplementation(
     async (sql: string) => {
+      if (sql.includes('FROM service_job_contacts')) {
+        return [jobContactIds.map((customerId) => ({ customerId }))];
+      }
       if (sql.includes('FROM service_job_equipments')) {
         return [jobEquipmentIds.map((equipmentId, sortOrder) => ({
           equipmentId,
@@ -306,6 +316,112 @@ describe('createJob — what it refuses', () => {
   it('refuses a sheet with no customer or company', async () => {
     await expect(createJob(input({ customerId: '' }))).rejects.toThrow('ผู้ติดต่อ');
     await expect(createJob(input({ companyId: '' }))).rejects.toThrow('บริษัท');
+  });
+});
+
+// ── v71: the people printed under the main contact are SAVED with the sheet ──
+//
+// They used to be on screen and on the paper only: reopen the sheet and they were gone, so a reprint differed from the
+// paper the customer signed. `service_job_contacts` keeps their ids and print order — names and phones are read live,
+// like the main contact's. `additionalContactIds` has the same contract as `customEquipments`: undefined = "this
+// caller does not know about them" (an edit leaves the saved list alone), [] = clear it.
+
+describe('additional contacts — issuing a sheet', () => {
+  const contactInserts = () => callsMatching('INSERT INTO service_job_contacts');
+  const jobIdOfInsert = () => (callsMatching('INSERT INTO service_jobs')[0][1] as unknown[])[0];
+
+  it('writes the people in the order picked, in ONE multi-row insert — after the sheet and its machines', async () => {
+    await createJob(input({ additionalContactIds: ['cust-3', 'cust-2'] }));
+
+    const rows = contactInserts();
+    expect(rows).toHaveLength(1);
+    const jobId = jobIdOfInsert();
+    expect(rows[0][1]).toEqual([jobId, 'cust-3', 0, jobId, 'cust-2', 1]);
+    // Re-runnable: withTransaction may replay the whole callback.
+    expect(sqlOf(rows[0])).toContain('ON DUPLICATE KEY UPDATE sortOrder = VALUES(sortOrder)');
+
+    const at = (needle: string) => conn.query.mock.calls.findIndex((c) => sqlOf(c).includes(needle));
+    expect(at('INSERT INTO service_jobs')).toBeLessThan(at('INSERT INTO service_job_equipments'));
+    expect(at('INSERT INTO service_job_equipments')).toBeLessThan(at('INSERT INTO service_job_contacts'));
+  });
+
+  it('drops blanks, repeats and the sheet\'s own main contact — silently, keeping the first of a repeat', async () => {
+    await createJob(
+      input({ additionalContactIds: ['', 'cust-2', '  ', 'cust-2', CUSTOMER, '  cust-3  ', 'cust-3'] })
+    );
+    const jobId = jobIdOfInsert();
+    expect(contactInserts()).toHaveLength(1);
+    expect(contactInserts()[0][1]).toEqual([jobId, 'cust-2', 0, jobId, 'cust-3', 1]);
+  });
+
+  it('with none — no key, an empty list, or only blanks and the main contact — writes nothing into the table and asks nothing about customers', async () => {
+    for (const extra of [{}, { additionalContactIds: [] }, { additionalContactIds: ['', CUSTOMER] }]) {
+      conn.query.mockClear();
+      await createJob(input(extra));
+      expect(callsMatching('service_job_contacts'), JSON.stringify(extra)).toHaveLength(0);
+      expect(callsMatching('FROM customers'), JSON.stringify(extra)).toHaveLength(0);
+      expect(callsMatching('INSERT INTO service_jobs')).toHaveLength(1);
+    }
+  });
+
+  it('reads a malformed list (not an array) as an empty one — nothing written, nothing thrown', async () => {
+    await createJob(input({ additionalContactIds: 'cust-2' as unknown as string[] }));
+    expect(callsMatching('service_job_contacts')).toHaveLength(0);
+  });
+
+  it('refuses more than 20 people on one sheet, in Thai, before anything is written', async () => {
+    const many = Array.from({ length: 21 }, (_, i) => `c-${i}`);
+    await expect(createJob(input({ additionalContactIds: many }))).rejects.toBeInstanceOf(ServiceJobValidationError);
+    await expect(createJob(input({ additionalContactIds: many }))).rejects.toThrow(
+      'ใบงานบริการหนึ่งใบใส่ผู้ติดต่อเพิ่มเติมได้ไม่เกิน 20 คน'
+    );
+    expect(conn.query).not.toHaveBeenCalled();
+  });
+
+  it('accepts exactly 20 — and the limit counts the people left after blanks, repeats and the main contact are dropped', async () => {
+    const twenty = Array.from({ length: 20 }, (_, i) => `c-${i}`);
+    knownCustomers = [CUSTOMER, ...twenty];
+    await createJob(input({ additionalContactIds: twenty }));
+    const jobId = jobIdOfInsert();
+    const params = contactInserts()[0][1] as unknown[];
+    expect(params).toHaveLength(60);
+    expect(params.slice(0, 3)).toEqual([jobId, 'c-0', 0]);
+    expect(params.slice(-3)).toEqual([jobId, 'c-19', 19]);
+
+    conn.query.mockClear();
+    await createJob(input({ additionalContactIds: [...twenty, 'c-0', '', CUSTOMER] })); // 23 entries, 20 people
+    expect((contactInserts()[0][1] as unknown[]).length).toBe(60);
+  });
+
+  it('refuses a person who is not in the system, in Thai — and claims NO job number', async () => {
+    await expect(createJob(input({ additionalContactIds: ['cust-2', 'cust-ghost'] }))).rejects.toBeInstanceOf(
+      ServiceJobValidationError
+    );
+    await expect(createJob(input({ additionalContactIds: ['cust-2', 'cust-ghost'] }))).rejects.toThrow(
+      'ไม่พบผู้ติดต่อเพิ่มเติมที่เลือกในระบบ'
+    );
+    // The check runs before the ledger: a refused sheet must not burn a number.
+    expect(callsMatching('INSERT INTO used_docnos')).toHaveLength(0);
+    expect(callsMatching('INSERT INTO service_jobs')).toHaveLength(0);
+    expect(contactInserts()).toHaveLength(0);
+  });
+
+  it('looks the people up with one SELECT on the transaction\'s connection', async () => {
+    await createJob(input({ additionalContactIds: ['cust-3', 'cust-2'] }));
+    const lookups = callsMatching('FROM customers');
+    expect(lookups).toHaveLength(1);
+    expect(sqlOf(lookups[0]).replace(/\s+/g, ' ')).toContain('SELECT id FROM customers WHERE id IN (?, ?)');
+    expect(lookups[0][1]).toEqual(['cust-3', 'cust-2']);
+    // …before the number is minted.
+    const at = (needle: string) => conn.query.mock.calls.findIndex((c) => sqlOf(c).includes(needle));
+    expect(at('FROM customers')).toBeLessThan(at('INSERT INTO used_docnos'));
+  });
+
+  it('does not check that the people belong to the sheet\'s company — the same rule as the main contact', async () => {
+    // cust-4 is any customer in the system: only existence is asked.
+    await createJob(input({ companyId: 'co-1', additionalContactIds: ['cust-4'] }));
+    expect(contactInserts()).toHaveLength(1);
+    expect(callsMatching('FROM customers')[0][1]).toEqual(['cust-4']);
   });
 });
 
@@ -513,6 +629,113 @@ describe('updateJob', () => {
 
 });
 
+// v71 — the same contract as customEquipments above: no key leaves the saved list alone, [] clears it.
+describe('updateJob — additional contacts', () => {
+  const contactCalls = () => callsMatching('service_job_contacts');
+
+  it('with NO key leaves the saved people alone — not one statement touches the table', async () => {
+    await updateJob('job-1', input());
+    expect(contactCalls()).toHaveLength(0);
+    expect(callsMatching('FROM customers')).toHaveLength(0);
+    // …and the rest of the edit still happens.
+    expect(callsMatching('UPDATE service_jobs')).toHaveLength(1);
+  });
+
+  it('with a list: deletes the people left out, then upserts the rest with their new print order', async () => {
+    await updateJob('job-1', input({ additionalContactIds: ['cust-3', 'cust-2'] }));
+
+    const del = callsMatching('DELETE FROM service_job_contacts');
+    expect(del).toHaveLength(1);
+    expect(sqlOf(del[0]).replace(/\s+/g, ' ')).toContain('WHERE jobId = ? AND customerId NOT IN (?, ?)');
+    expect(del[0][1]).toEqual(['job-1', 'cust-3', 'cust-2']);
+
+    const ins = callsMatching('INSERT INTO service_job_contacts');
+    expect(ins).toHaveLength(1);
+    expect(ins[0][1]).toEqual(['job-1', 'cust-3', 0, 'job-1', 'cust-2', 1]);
+    expect(sqlOf(ins[0])).toContain('ON DUPLICATE KEY UPDATE sortOrder = VALUES(sortOrder)');
+
+    const at = (needle: string) => conn.query.mock.calls.findIndex((c) => sqlOf(c).includes(needle));
+    expect(at('DELETE FROM service_job_contacts')).toBeLessThan(at('INSERT INTO service_job_contacts'));
+  });
+
+  it('with an EMPTY list clears every person of the sheet — one DELETE by jobId, no insert, no NOT IN', async () => {
+    await updateJob('job-1', input({ additionalContactIds: [] }));
+    const del = callsMatching('DELETE FROM service_job_contacts');
+    expect(del).toHaveLength(1);
+    expect(sqlOf(del[0]).replace(/\s+/g, ' ')).toContain('DELETE FROM service_job_contacts WHERE jobId = ?');
+    expect(sqlOf(del[0])).not.toContain('NOT IN');
+    expect(del[0][1]).toEqual(['job-1']);
+    expect(callsMatching('INSERT INTO service_job_contacts')).toHaveLength(0);
+    expect(callsMatching('FROM customers')).toHaveLength(0);
+  });
+
+  it('a list that is only blanks and the (new) main contact clears the sheet too', async () => {
+    await updateJob('job-1', input({ customerId: 'cust-2', additionalContactIds: ['', 'cust-2'] }));
+    expect(callsMatching('DELETE FROM service_job_contacts')[0][1]).toEqual(['job-1']);
+    expect(callsMatching('INSERT INTO service_job_contacts')).toHaveLength(0);
+  });
+
+  it('drops the sheet\'s NEW main contact from the list — someone moved up from the list is not printed twice', async () => {
+    await updateJob('job-1', input({ customerId: 'cust-2', additionalContactIds: ['cust-2', 'cust-3', 'cust-3'] }));
+    expect(callsMatching('INSERT INTO service_job_contacts')[0][1]).toEqual(['job-1', 'cust-3', 0]);
+    expect(callsMatching('DELETE FROM service_job_contacts')[0][1]).toEqual(['job-1', 'cust-3']);
+  });
+
+  it('refuses more than 20, and a person who is not in the system — in Thai, with the sheet left exactly as it was', async () => {
+    const many = Array.from({ length: 21 }, (_, i) => `c-${i}`);
+    await expect(updateJob('job-1', input({ additionalContactIds: many }))).rejects.toThrow(
+      'ใบงานบริการหนึ่งใบใส่ผู้ติดต่อเพิ่มเติมได้ไม่เกิน 20 คน'
+    );
+    expect(conn.query).not.toHaveBeenCalled();
+
+    await expect(updateJob('job-1', input({ additionalContactIds: ['cust-2', 'cust-ghost'] }))).rejects.toThrow(
+      'ไม่พบผู้ติดต่อเพิ่มเติมที่เลือกในระบบ'
+    );
+    expect(callsMatching('UPDATE service_jobs')).toHaveLength(0);
+    expect(callsMatching('DELETE FROM service_job_contacts')).toHaveLength(0);
+    expect(callsMatching('INSERT INTO service_job_contacts')).toHaveLength(0);
+  });
+
+  it('a REPLAYED transaction callback lands on the same list — both halves are idempotent', async () => {
+    runTransaction = async (fn) => {
+      await fn(conn);
+      return fn(conn);
+    };
+    await updateJob('job-1', input({ additionalContactIds: ['cust-3', 'cust-2'] }));
+    const ins = callsMatching('INSERT INTO service_job_contacts');
+    const del = callsMatching('DELETE FROM service_job_contacts');
+    expect(ins).toHaveLength(2);
+    expect(del).toHaveLength(2);
+    expect(ins[1][1]).toEqual(ins[0][1]);
+    expect(del[1][1]).toEqual(del[0][1]);
+    expect(sqlOf(ins[1])).toContain('ON DUPLICATE KEY UPDATE');
+  });
+
+  it('an edit of a CLOSED or cancelled sheet is still refused, and writes no person', async () => {
+    for (const status of ['completed', 'cancelled']) {
+      jobRow = { id: 'job-1', status };
+      conn.query.mockClear();
+      await expect(
+        updateJob('job-1', input({ additionalContactIds: ['cust-2'] }))
+      ).rejects.toBeInstanceOf(ServiceJobNotEditableError);
+      expect(callsMatching('service_job_contacts'), status).toHaveLength(0);
+      expect(callsMatching('UPDATE service_jobs'), status).toHaveLength(0);
+    }
+  });
+
+  it('a missing sheet is null and writes no person', async () => {
+    jobRow = null;
+    expect(await updateJob('job-1', input({ additionalContactIds: ['cust-2'] }))).toBeNull();
+    expect(callsMatching('service_job_contacts')).toHaveLength(0);
+  });
+
+  it('the people are not touched by closing or cancelling a sheet', async () => {
+    await completeJob('job-1');
+    await cancelJob('job-1');
+    expect(callsMatching('service_job_contacts')).toHaveLength(0);
+  });
+});
+
 describe('cancelJob / deleteJob', () => {
   it('cancels an issued sheet but KEEPS its number claimed in the ledger', async () => {
     await cancelJob('job-1');
@@ -537,6 +760,16 @@ describe('cancelJob / deleteJob', () => {
     jobRow = { id: 'job-1', status: 'completed' };
     await expect(deleteJob('job-1')).rejects.toBeInstanceOf(ServiceJobNotEditableError);
     expect(callsMatching('DELETE FROM service_jobs')).toHaveLength(0);
+    expect(callsMatching('service_job_contacts')).toHaveLength(0);
+  });
+
+  it('deletes the sheet\'s people with it, in the same transaction and before the sheet row', async () => {
+    expect(await deleteJob('job-1')).toBe(true);
+    const del = callsMatching('DELETE FROM service_job_contacts');
+    expect(del).toHaveLength(1);
+    expect(del[0][1]).toEqual(['job-1']);
+    const at = (needle: string) => conn.query.mock.calls.findIndex((c) => sqlOf(c).includes(needle));
+    expect(at('DELETE FROM service_job_contacts')).toBeLessThan(at('DELETE FROM service_jobs'));
   });
 
   it('returns false for a sheet that is not there', async () => {
@@ -565,6 +798,64 @@ describe('reads', () => {
   it('getJob returns null when there is no such sheet', async () => {
     jobRow = null;
     expect(await getJob('nope')).toBeNull();
+  });
+
+  it('getJob returns the sheet\'s people as customer ids, in printed order', async () => {
+    jobRow = { id: 'job-1', jobNo: '050926-22', jobDate: JOB_DATE, status: 'issued', scheduleId: null, customerId: CUSTOMER };
+    jobContactIds = ['cust-3', 'cust-2', 'cust-4'];
+    const mock = query as unknown as ReturnType<typeof vi.fn>;
+    const job = await getJob('job-1');
+    expect(job?.additionalContactIds).toEqual(['cust-3', 'cust-2', 'cust-4']);
+
+    // The database does the ordering (print order, then id for a stable tie) and drops a person who no longer exists…
+    const read = mock.mock.calls.find((c) => String(c[0]).includes('FROM service_job_contacts'))!;
+    const sql = String(read[0]).replace(/\s+/g, ' ');
+    expect(sql).toContain('SELECT sjc.customerId FROM service_job_contacts sjc JOIN customers c ON c.id = sjc.customerId');
+    expect(sql).toContain('WHERE sjc.jobId = ?');
+    expect(sql).toContain('ORDER BY sjc.sortOrder ASC, sjc.customerId ASC');
+    expect(read[1]).toEqual(['job-1']);
+  });
+
+  it('getJob has an empty list for a sheet with no people — never undefined', async () => {
+    jobContactIds = [];
+    expect((await getJob('job-1'))?.additionalContactIds).toEqual([]);
+  });
+
+  it('getJob leaves out the sheet\'s own main contact — an edit by a caller that sent no list may have made one of them the main contact', async () => {
+    jobRow = { id: 'job-1', jobNo: '050926-22', jobDate: JOB_DATE, status: 'issued', scheduleId: null, customerId: 'cust-2' };
+    jobContactIds = ['cust-3', 'cust-2', 'cust-4'];
+    expect((await getJob('job-1'))?.additionalContactIds).toEqual(['cust-3', 'cust-4']);
+  });
+
+  it('getJob asks for the people while the machines are being read — not one after the other', async () => {
+    const mock = query as unknown as ReturnType<typeof vi.fn>;
+    const base = mock.getMockImplementation() as (sql: string, params?: unknown[]) => Promise<unknown>;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    mock.mockImplementation(async (sql: string, params?: unknown[]) => {
+      if (sql.includes('FROM service_job_equipments')) await gate; // the machines read is still out…
+      return base(sql, params);
+    });
+    const pending = getJob('job-1');
+    await new Promise((r) => setTimeout(r, 0));
+    // …and the people have been asked for already.
+    expect(mock.mock.calls.some((c) => String(c[0]).includes('FROM service_job_contacts'))).toBe(true);
+    release();
+    await pending;
+  });
+
+  it('closing and cancelling answer with the sheet\'s people too (they return getJob)', async () => {
+    jobRow = { id: 'job-1', jobNo: '050926-22', jobDate: JOB_DATE, status: 'issued', scheduleId: null, customerId: CUSTOMER };
+    jobContactIds = ['cust-3'];
+    expect((await completeJob('job-1'))?.additionalContactIds).toEqual(['cust-3']);
+    expect((await cancelJob('job-1'))?.additionalContactIds).toEqual(['cust-3']);
+  });
+
+  it('a list does not carry the people — a list of 500 sheets must not fan out into 500 extra reads', async () => {
+    const mock = query as unknown as ReturnType<typeof vi.fn>;
+    mock.mockClear();
+    await listJobs();
+    expect(mock.mock.calls.some((c) => String(c[0]).includes('service_job_contacts'))).toBe(false);
   });
 
   it('lists by createdAt, NEVER by job number (DDMMYY does not sort)', async () => {

@@ -47,6 +47,9 @@ export interface CustomerLinkCounts extends AccountingDocCounts {
   callSchedules: number;
   /** service_jobs — read the customer's name live, no FK. */
   serviceJobs: number;
+  /** service_job_contacts (v71) — the sheets this customer is listed on as an
+   *  ADDITIONAL contact; the sheet reads their name and phone live, no FK. */
+  serviceJobContacts: number;
 }
 
 export interface CompanyLinkCounts extends AccountingDocCounts {
@@ -110,8 +113,9 @@ export async function customerLinkCounts(id: string): Promise<CustomerLinkCounts
        (SELECT COUNT(*) FROM customer_equipments WHERE customerId = ?) AS equipments,
        (SELECT COUNT(*) FROM sales_records WHERE customerId = ?) AS salesRecords,
        (SELECT COUNT(*) FROM service_schedules WHERE customerId = ?) AS callSchedules,
-       (SELECT COUNT(*) FROM service_jobs WHERE customerId = ?) AS serviceJobs`,
-      [id, id, id, id]
+       (SELECT COUNT(*) FROM service_jobs WHERE customerId = ?) AS serviceJobs,
+       (SELECT COUNT(*) FROM service_job_contacts WHERE customerId = ?) AS serviceJobContacts`,
+      [id, id, id, id, id]
     ),
     accountingDocCounts("SELECT docType, COUNT(*) AS n FROM acc_documents WHERE customerId = ? GROUP BY docType", id),
   ]);
@@ -120,6 +124,7 @@ export async function customerLinkCounts(id: string): Promise<CustomerLinkCounts
     salesRecords: countOf(row.salesRecords),
     callSchedules: countOf(row.callSchedules),
     serviceJobs: countOf(row.serviceJobs),
+    serviceJobContacts: countOf(row.serviceJobContacts),
     ...accounting,
   };
 }

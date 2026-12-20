@@ -136,6 +136,21 @@ describe("/customers — delete says what still points at the record", () => {
     expect(callsOf("DELETE")).toHaveLength(0);
   });
 
+  it("a customer who is only an additional contact on a job sheet is held by it too: says so, and sends no DELETE", async () => {
+    override = (url) =>
+      url === "/api/customers/c1/links"
+        ? json({ equipments: 0, salesRecords: 0, callSchedules: 0, serviceJobs: 0, serviceJobContacts: 2 })
+        : undefined;
+    render(<Customers />);
+    await loaded();
+    await openDelete("คุณสมชาย");
+
+    expect(await within(alertDialog()).findByText("ลบลูกค้ารายนี้ไม่ได้")).toBeInTheDocument();
+    expect(within(alertDialog()).getByTestId("delete-blockers").textContent).toContain("ใบ Job (ผู้ติดต่อเพิ่มเติม) 2 ใบ");
+    expect(within(alertDialog()).queryByRole("button", { name: "ลบข้อมูล" })).not.toBeInTheDocument();
+    expect(callsOf("DELETE")).toHaveLength(0);
+  });
+
   it("while the check runs it asks nothing yet; with nothing linked it deletes — once, however often pressed", async () => {
     const check = deferred<unknown>();
     const del = deferred<unknown>();

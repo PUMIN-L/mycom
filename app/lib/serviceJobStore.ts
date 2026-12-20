@@ -124,6 +124,18 @@ export interface ServiceJobInput {
    *  family, and a number two browsers can both choose is not a document
    *  number. */
   customEquipments?: { productName?: string; serialNumber?: string }[];
+  /** The people printed under the main contact ("ผู้ติดต่อเพิ่มเติม"), as customer
+   *  ids in printed order. Since v71 they are saved with the sheet — before that
+   *  they were on screen only, and a reopened sheet had lost them.
+   *
+   *  ⚠️ The same contract as `customEquipments`: `undefined` is "this caller does
+   *  not know about them" and leaves the saved list exactly as it is on an edit;
+   *  `[]` is "there is nobody under the main contact" and clears it. Blanks,
+   *  repeats and the sheet's own main contact are dropped silently (the main
+   *  contact prints once, at the top); more than MAX_ADDITIONAL_CONTACTS is
+   *  refused rather than cut. Like the main contact, a person is not checked
+   *  against the company — only that the customer exists. */
+  additionalContactIds?: string[];
 }
 
 export interface ListServiceJobsOptions {
@@ -143,6 +155,9 @@ export interface ListServiceJobsOptions {
 // business rule — nobody services 200 machines in one trip, but a broken client
 // can post 200 ids.
 const MAX_EQUIPMENTS_PER_JOB = 50;
+// The people under the main contact are lines on one A4 paper, each a line of the
+// customer's block — a sanity bound like the one above, not a business rule.
+const MAX_ADDITIONAL_CONTACTS = 20;
 const LIST_SAFETY_LIMIT = 500;
 // How many numbers the mint may step past before giving up (see claimJobNo).
 const MAX_DOCNO_ATTEMPTS = 50;
@@ -183,7 +198,24 @@ const JOB_EQUIPMENT_SELECT = `
   LEFT JOIN customer_equipments e ON sje.equipmentId = e.id
   LEFT JOIN products p ON e.productId = p.id`;
 
-function rowToJob(row: RowDataPacket, equipments: ServiceJobEquipment[]): ServiceJob {
+// The people under the main contact, in printed order. Only their ids come out of
+// here: the name and phone on the paper are read live from `customers`, exactly
+// as the main contact's are. The JOIN drops an id whose customer is gone (nobody
+// can delete one that is listed — see DELETE /api/customers/[id] — but a sheet
+// must never fail to open over a dangling id). `customerId` breaks a tie in
+// `sortOrder` so two reads can never disagree on the order.
+const JOB_CONTACT_SELECT = `
+  SELECT sjc.customerId
+  FROM service_job_contacts sjc
+  JOIN customers c ON c.id = sjc.customerId
+  WHERE sjc.jobId = ?
+  ORDER BY sjc.sortOrder ASC, sjc.customerId ASC`;
+
+function rowToJob(
+  row: RowDataPacket,
+  equipments: ServiceJobEquipment[],
+  additionalContactIds: string[]
+): ServiceJob {
   let customEquipments: CustomEquipment[] = [];
   try {
     const raw = row.customEquipments;
@@ -204,6 +236,7 @@ function rowToJob(row: RowDataPacket, equipments: ServiceJobEquipment[]): Servic
     createdAt: row.createdAt ?? "",
     equipments,
     customEquipments,
+    additionalContactIds,
     customerName: row.customerName ?? null,
     companyName: row.companyName ?? null,
     scheduleExists: row.linkedScheduleId != null,
@@ -254,10 +287,27 @@ async function readEquipments(jobId: string): Promise<ServiceJobEquipment[]> {
   return rows.map(rowToEquipment);
 }
 
+/** The people under the main contact, as customer ids in printed order.
+ *
+ * Leaves out an id equal to the sheet's own main contact. An edit by a caller
+ * that sent no list (it never touches them) may have made one of the saved
+ * people the main contact; printing that person twice — as the main contact and
+ * again under it — is a paper that cannot be right. */
+async function readContacts(jobId: string, mainCustomerId: string): Promise<string[]> {
+  const [rows] = await query<RowDataPacket[]>(JOB_CONTACT_SELECT, [jobId]);
+  return rows.map((row) => String(row.customerId)).filter((id) => id !== mainCustomerId);
+}
+
 export async function getJob(id: string): Promise<ServiceJob | null> {
   const [rows] = await query<RowDataPacket[]>(`${JOB_SELECT} WHERE j.id = ?`, [id]);
   if (rows.length === 0) return null;
-  return rowToJob(rows[0], await readEquipments(String(rows[0].id)));
+  const jobId = String(rows[0].id);
+  // Two independent reads of the same sheet — asked together, not one after the other.
+  const [equipments, additionalContactIds] = await Promise.all([
+    readEquipments(jobId),
+    readContacts(jobId, String(rows[0].customerId ?? "")),
+  ]);
+  return rowToJob(rows[0], equipments, additionalContactIds);
 }
 
 // `equipmentCount` as a correlated subquery keeps this ONE statement with no
@@ -366,6 +416,10 @@ interface NormalizedInput {
   /** undefined = the caller said nothing about typed machines (leave the
    *  column alone on an edit); an array = the full replacement list. */
   customEquipments: CustomEquipment[] | undefined;
+  /** undefined = the caller said nothing about the people under the main
+   *  contact (leave the saved list alone on an edit); an array = the full
+   *  replacement list, cleaned: no blanks, no repeats, no main contact. */
+  additionalContactIds: string[] | undefined;
 }
 
 function normalizeInput(input: ServiceJobInput): NormalizedInput {
@@ -416,6 +470,32 @@ function normalizeInput(input: ServiceJobInput): NormalizedInput {
     );
   }
 
+  // The people under the main contact. As for `customEquipments`, a caller that
+  // sends no key at all keeps `undefined` here — see the interface. Repeats and
+  // the main contact are dropped without a word (the composite key would refuse
+  // a repeat anyway, and the main contact prints once, at the top), but a list
+  // that is simply too long is refused: cutting it would print a sheet that
+  // quietly leaves somebody off.
+  let additionalContactIds: string[] | undefined;
+  if (input.additionalContactIds !== undefined) {
+    const rawContacts = Array.isArray(input.additionalContactIds) ? input.additionalContactIds : [];
+    const seen = new Set<string>([customerId]);
+    additionalContactIds = [];
+    for (const raw of rawContacts) {
+      const contactId = text(raw, 255);
+      if (!contactId || seen.has(contactId)) continue;
+      seen.add(contactId);
+      additionalContactIds.push(contactId);
+      // Counted as they are kept, so a huge payload is refused at the 21st
+      // person instead of being walked to the end first.
+      if (additionalContactIds.length > MAX_ADDITIONAL_CONTACTS) {
+        throw new ServiceJobValidationError(
+          `ใบงานบริการหนึ่งใบใส่ผู้ติดต่อเพิ่มเติมได้ไม่เกิน ${MAX_ADDITIONAL_CONTACTS} คน`
+        );
+      }
+    }
+  }
+
   return {
     companyId,
     customerId,
@@ -428,6 +508,7 @@ function normalizeInput(input: ServiceJobInput): NormalizedInput {
         : text(input.workSummary, 10000),
     equipmentIds,
     customEquipments,
+    additionalContactIds,
   };
 }
 
@@ -453,6 +534,33 @@ async function assertEquipmentsExist(
   for (const equipmentId of equipmentIds) {
     if (!validIds.has(equipmentId)) {
       throw new ServiceJobValidationError("ไม่พบเครื่องที่เลือกในระบบ");
+    }
+  }
+}
+
+/**
+ * Every person under the main contact must be a customer that exists — the same
+ * "read, then write on the same connection" as `assertEquipmentsExist`. Only
+ * existence is asked, not the company: the main contact is not checked against
+ * the company either, and a sheet for one site may well name a person who works
+ * for the firm that pays.
+ *
+ * Runs BEFORE the number is claimed, so a refused sheet burns none.
+ */
+async function assertContactsExist(
+  conn: PoolConnection,
+  contactIds: string[]
+): Promise<void> {
+  const placeholders = contactIds.map(() => "?").join(", ");
+  const [rows] = await conn.query<RowDataPacket[]>(
+    `SELECT id FROM customers WHERE id IN (${placeholders})`,
+    contactIds
+  );
+  const validIds = new Set<string>();
+  for (const row of rows) validIds.add(String(row.id));
+  for (const contactId of contactIds) {
+    if (!validIds.has(contactId)) {
+      throw new ServiceJobValidationError("ไม่พบผู้ติดต่อเพิ่มเติมที่เลือกในระบบ");
     }
   }
 }
@@ -587,6 +695,27 @@ async function writeEquipments(
   await conn.query(INSERT_JOB_EQUIPMENTS_SQL.replace("{VALUES}", values), params);
 }
 
+const INSERT_JOB_CONTACTS_SQL = `
+  INSERT INTO service_job_contacts (jobId, customerId, sortOrder)
+  VALUES {VALUES}
+  ON DUPLICATE KEY UPDATE sortOrder = VALUES(sortOrder)`;
+
+/** The people under the main contact, in printed order — one multi-row INSERT,
+ * re-runnable for the same reason as `writeEquipments`: withTransaction may
+ * replay this whole callback, and a replay must land on the same list. */
+async function writeContacts(
+  conn: PoolConnection,
+  jobId: string,
+  contactIds: string[]
+): Promise<void> {
+  const values = contactIds.map(() => "(?, ?, ?)").join(", ");
+  const params: (string | number)[] = [];
+  contactIds.forEach((contactId, index) => {
+    params.push(jobId, contactId, index);
+  });
+  await conn.query(INSERT_JOB_CONTACTS_SQL.replace("{VALUES}", values), params);
+}
+
 /**
  * Issue a sheet: reserve its number and write it with its machines, atomically.
  *
@@ -606,6 +735,9 @@ export async function createJob(input: ServiceJobInput): Promise<ServiceJob> {
 
     if (data.equipmentIds.length > 0) {
       await assertEquipmentsExist(conn, data.equipmentIds);
+    }
+    if (data.additionalContactIds && data.additionalContactIds.length > 0) {
+      await assertContactsExist(conn, data.additionalContactIds);
     }
 
     // The number is ALWAYS minted here, from the sheet's own jobDate. There is
@@ -638,6 +770,9 @@ export async function createJob(input: ServiceJobInput): Promise<ServiceJob> {
     );
     if (data.equipmentIds.length > 0) {
       await writeEquipments(conn, id, data.equipmentIds);
+    }
+    if (data.additionalContactIds && data.additionalContactIds.length > 0) {
+      await writeContacts(conn, id, data.additionalContactIds);
     }
     return id;
   });
@@ -678,6 +813,9 @@ export async function updateJob(
 
     if (data.equipmentIds.length > 0) {
       await assertEquipmentsExist(conn, data.equipmentIds);
+    }
+    if (data.additionalContactIds && data.additionalContactIds.length > 0) {
+      await assertContactsExist(conn, data.additionalContactIds);
     }
 
     // `customEquipments` is only rewritten when the caller actually sent the
@@ -721,6 +859,24 @@ export async function updateJob(
     } else {
       // No system equipment — remove all
       await conn.query("DELETE FROM service_job_equipments WHERE jobId = ?", [id]);
+    }
+    // The people under the main contact, only when the caller sent the key — as
+    // for `customEquipments` above, a caller that knows nothing about them must
+    // not empty the list on every edit. Same two idempotent halves as the
+    // machines: drop whoever is no longer on the sheet, then upsert the rest
+    // with their new print order.
+    if (data.additionalContactIds !== undefined) {
+      if (data.additionalContactIds.length > 0) {
+        const placeholders = data.additionalContactIds.map(() => "?").join(", ");
+        await conn.query(
+          `DELETE FROM service_job_contacts
+           WHERE jobId = ? AND customerId NOT IN (${placeholders})`,
+          [id, ...data.additionalContactIds]
+        );
+        await writeContacts(conn, id, data.additionalContactIds);
+      } else {
+        await conn.query("DELETE FROM service_job_contacts WHERE jobId = ?", [id]);
+      }
     }
     return true;
   });
@@ -895,6 +1051,10 @@ export async function deleteJob(id: string): Promise<boolean> {
       );
     }
     await conn.query("DELETE FROM service_job_equipments WHERE jobId = ?", [id]);
+    // No foreign key to do it for us: a person row left behind would be a line
+    // for a sheet that no longer exists, and it would still hold that customer
+    // against deletion (DELETE /api/customers/[id]).
+    await conn.query("DELETE FROM service_job_contacts WHERE jobId = ?", [id]);
     await conn.query("DELETE FROM service_jobs WHERE id = ?", [id]);
     return true;
   });

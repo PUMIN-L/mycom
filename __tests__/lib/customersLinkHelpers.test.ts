@@ -24,6 +24,21 @@ describe("linkLines", () => {
     expect(linkLines("customer", { salesRecords: 4 })).toEqual(["รายการขาย 4 รายการ"]);
   });
 
+  // A person listed on a job sheet as an additional contact holds the record just as the sheet's own customer does.
+  it("a customer who is an additional contact on job sheets: its own line, right after the sheets of their own", () => {
+    expect(linkLines("customer", { serviceJobContacts: 2 })).toEqual(["ใบ Job (ผู้ติดต่อเพิ่มเติม) 2 ใบ"]);
+    expect(
+      linkLines("customer", { serviceJobContacts: 1, serviceJobs: 3, equipments: 1, invoices: 1 })
+    ).toEqual(["เครื่องมือ 1 เครื่อง", "ใบ Job 3 ใบ", "ใบ Job (ผู้ติดต่อเพิ่มเติม) 1 ใบ", "ใบแจ้งหนี้ 1 ใบ"]);
+    // …and only a customer's: a company and a salesperson have no such count.
+    expect(linkLines("company", { serviceJobContacts: 2 })).toEqual([]);
+    expect(linkLines("salesperson", { serviceJobContacts: 2 })).toEqual([]);
+  });
+
+  it("held ONLY by an additional-contact line the usual hint still shows — it is the record's own count", () => {
+    expect(blockedHints("customer", { serviceJobContacts: 1 })).toEqual([BLOCKED_HINT.customer]);
+  });
+
   it("a company and a salesperson", () => {
     expect(linkLines("company", { customers: 12, serviceJobs: 2 })).toEqual(["ลูกค้า 12 ราย", "ใบ Job 2 ใบ"]);
     expect(linkLines("salesperson", { salesRecords: 1 })).toEqual(["รายการขาย 1 รายการ"]);

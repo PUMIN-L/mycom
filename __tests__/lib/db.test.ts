@@ -40,14 +40,14 @@ process.env.DB_USER = 'tester';
 process.env.DB_PASSWORD = 'pw';
 process.env.DB_NAME = 'testdb';
 
-// A version SELECT result that MATCHES SCHEMA_VERSION (70) → bootstrap fast-path,
+// A version SELECT result that MATCHES SCHEMA_VERSION (71) → bootstrap fast-path,
 // skipping DDL. Value is a string because settings stores VARCHAR values.
 //
 // ⚠️ This constant only ever goes UP, in step with db.ts. The bootstrap's fast
 // path is `stored >= SCHEMA_VERSION`, so a number the live database has already
 // recorded can never trigger a migration again — reusing one silently skips the
 // entire migration in production (that is how v33 was burned).
-const SCHEMA_VERSION = '70';
+const SCHEMA_VERSION = '71';
 const SCHEMA_MATCH: [Array<{ value: string }>, unknown[]] = [[{ value: SCHEMA_VERSION }], []];
 // An empty result → no schema_version row / no admin row → full bootstrap.
 const EMPTY: [unknown[], unknown[]] = [[], []];
@@ -2551,6 +2551,110 @@ describe('v70 — a credit note\'s profit loss', () => {
     mockConnection.query.mockResolvedValue(SCHEMA_MATCH);
     await dbNow.getDbConnection();
     expect(indexOfSql('creditProfitLoss')).toBe(-1);
+  });
+});
+
+// ── v71: the people printed under a job sheet's main contact ──────────────────
+// The owner (2026-12-20): a job sheet's "ผู้ติดต่อเพิ่มเติม" are SAVED with the sheet, so a reprint is the paper the customer signed.
+// One new table, `service_job_contacts` — ids and print order only (names and phones are read live, like the main contact) — made
+// right after `service_job_equipments`. The composite key makes the same person twice on one sheet impossible; no foreign key,
+// as for the rest of the job-sheet group. Purely additive: the bootstrap writes nothing into it.
+describe('v71 — a job sheet\'s additional contacts', () => {
+  const normalised = () => bootstrapSql().map((s) => s.replace(/\s+/g, ' ').trim());
+  const createAt = (sql: string[]) => sql.findIndex((s) => /^CREATE TABLE IF NOT EXISTS service_job_contacts \(/.test(s));
+
+  it('creates the table right after service_job_equipments, keyed (jobId, customerId), with the print order and an index on the person', async () => {
+    const db = await freshImport();
+    mockConnection.query.mockResolvedValue(EMPTY);
+    await db.getDbConnection();
+    const sql = normalised();
+    const jobs = sql.findIndex((s) => /^CREATE TABLE IF NOT EXISTS service_jobs \(/.test(s));
+    const equipments = sql.findIndex((s) => /^CREATE TABLE IF NOT EXISTS service_job_equipments \(/.test(s));
+    const create = createAt(sql);
+    expect(jobs).toBeGreaterThanOrEqual(0);
+    expect(equipments).toBeGreaterThan(jobs);
+    expect(create).toBeGreaterThan(equipments);
+    const ddl = sql[create];
+    expect(ddl).toContain('jobId VARCHAR(36) NOT NULL');
+    expect(ddl).toContain('sortOrder INT NOT NULL DEFAULT 0');
+    expect(ddl).toContain('PRIMARY KEY (jobId, customerId)');
+    // The index is inline — the table is brand new, so there is no separate CREATE INDEX to guard.
+    expect(ddl).toContain('INDEX idx_sjc_customer (customerId)');
+  });
+
+  it('the person column is the same size as service_jobs.customerId (and customers.id) — the ids are compared and joined', async () => {
+    const db = await freshImport();
+    mockConnection.query.mockResolvedValue(EMPTY);
+    await db.getDbConnection();
+    const sql = normalised();
+    const column = (ddl: string) => ddl.match(/\bcustomerId (VARCHAR\(\d+\)) NOT NULL/)?.[1];
+    const jobsDdl = sql.find((s) => /^CREATE TABLE IF NOT EXISTS service_jobs \(/.test(s))!;
+    const contactsDdl = sql[createAt(sql)];
+    expect(column(jobsDdl)).toBe('VARCHAR(255)');
+    expect(column(contactsDdl)).toBe(column(jobsDdl));
+    const customersDdl = sql.find((s) => /^CREATE TABLE IF NOT EXISTS customers \(/.test(s))!;
+    expect(customersDdl).toContain('id VARCHAR(255) PRIMARY KEY');
+  });
+
+  it('has no foreign key — like every table of the job-sheet group, a person is a plain id', async () => {
+    const db = await freshImport();
+    mockConnection.query.mockResolvedValue(EMPTY);
+    await db.getDbConnection();
+    const sql = normalised();
+    expect(sql[createAt(sql)]).not.toMatch(/FOREIGN KEY|REFERENCES/i);
+    expect(sql.some((s) => /ADD CONSTRAINT/i.test(s) && /service_job_contacts/.test(s))).toBe(false);
+  });
+
+  it('is purely additive: the only statement touching service_job_contacts is that one CREATE TABLE — no ALTER, no row written, no DROP, no separate index', async () => {
+    const db = await freshImport();
+    mockConnection.query.mockResolvedValue(EMPTY);
+    await db.getDbConnection();
+    const sql = normalised();
+    const touching = sql.filter((s) => /\bservice_job_contacts\b/.test(s));
+    expect(touching).toHaveLength(1);
+    expect(touching[0]).toMatch(/^CREATE TABLE IF NOT EXISTS service_job_contacts \(/);
+    // Nothing is copied into it from the sheets that already exist — they were never saved with contacts.
+    expect(sql.some((s) => /^(INSERT|REPLACE|UPDATE|DELETE|DROP|ALTER)\b/.test(s) && /service_job_contacts/.test(s))).toBe(false);
+    expect(sql.some((s) => /^CREATE (UNIQUE )?INDEX .* ON service_job_contacts\b/.test(s))).toBe(false);
+    // …and the older tables of the group are not altered by this version.
+    expect(sql.some((s) => /^ALTER TABLE service_jobs\b.*\badditional/i.test(s))).toBe(false);
+  });
+
+  it('an error from the CREATE is not swallowed — and the version is not stamped', async () => {
+    const fatal = { code: 'ER_ACCESS_DENIED_ERROR', message: 'denied' };
+    const db = await freshImport();
+    mockConnection.query.mockImplementation((sql: string) =>
+      /CREATE TABLE IF NOT EXISTS service_job_contacts/.test(String(sql)) ? Promise.reject(fatal) : Promise.resolve(EMPTY),
+    );
+    await expect(db.getDbConnection()).rejects.toBe(fatal);
+    expect(mockConnection.query).not.toHaveBeenCalledWith(expect.stringContaining('INSERT INTO settings'), [SCHEMA_VERSION]);
+  });
+
+  it('is stamped after the CREATE — and a database already at 70 runs the migration (the fast path is only for >= the current version)', async () => {
+    expect(Number(SCHEMA_VERSION)).toBeGreaterThanOrEqual(71);
+    const db = await freshImport();
+    mockConnection.query.mockResolvedValue(EMPTY);
+    await db.getDbConnection();
+    const at = indexOfSql('CREATE TABLE IF NOT EXISTS service_job_contacts');
+    const stampAt = mockConnection.query.mock.calls.findIndex((c) => Array.isArray(c[1]) && c[1][0] === SCHEMA_VERSION);
+    expect(at).toBeGreaterThanOrEqual(0);
+    expect(stampAt).toBeGreaterThan(at);
+
+    // At 70 the version SELECT answers 70 — below 71, so the whole DDL (this CREATE included) runs.
+    mockConnection.query.mockClear();
+    const db70 = await freshImport();
+    mockConnection.query.mockImplementation((sql: string) =>
+      /FROM settings WHERE name = 'schema_version'/.test(String(sql)) ? Promise.resolve([[{ value: '70' }], []]) : Promise.resolve(EMPTY),
+    );
+    await db70.getDbConnection();
+    expect(indexOfSql('CREATE TABLE IF NOT EXISTS service_job_contacts')).toBeGreaterThanOrEqual(0);
+
+    // At the current version the fast path is taken: nothing is created.
+    mockConnection.query.mockClear();
+    const dbNow = await freshImport();
+    mockConnection.query.mockResolvedValue(SCHEMA_MATCH);
+    await dbNow.getDbConnection();
+    expect(indexOfSql('service_job_contacts')).toBe(-1);
   });
 });
 

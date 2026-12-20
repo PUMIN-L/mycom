@@ -215,6 +215,66 @@ describe('POST /api/service-jobs', () => {
     expect(vi.mocked(createJob).mock.calls[0][0].customEquipments).toBeUndefined();
   });
 
+  // v71: the people printed under the main contact are saved with the sheet. Same contract as the typed machines above:
+  // an absent key is "this caller knows nothing about them" and an edit leaves the saved list alone; a list replaces it.
+  it('carries the additional contacts through to the store — in order, sanitized, blanks dropped', async () => {
+    vi.mocked(createJob).mockResolvedValue(job as never);
+    await createRoute(
+      mutReq(BASE, 'POST', { ...validBody, additionalContactIds: ['<b>cust-3</b>', '', '  ', 'cust-2'] })
+    );
+    expect(vi.mocked(createJob).mock.calls[0][0].additionalContactIds).toEqual(['cust-3', 'cust-2']);
+  });
+
+  it('leaves additionalContactIds UNDEFINED when the key is absent or null — on a POST and on a PUT', async () => {
+    vi.mocked(createJob).mockResolvedValue(job as never);
+    vi.mocked(updateJob).mockResolvedValue(job as never);
+    await createRoute(mutReq(BASE, 'POST', validBody));
+    await createRoute(mutReq(BASE, 'POST', { ...validBody, additionalContactIds: null }));
+    await putRoute(mutReq(`${BASE}/job-1`, 'PUT', validBody), ctx('job-1'));
+    await putRoute(mutReq(`${BASE}/job-1`, 'PUT', { ...validBody, additionalContactIds: null }), ctx('job-1'));
+    // undefined ≠ []: on a PUT the store reads it as "leave the saved people alone". Folding it into [] would make every
+    // edit from a client that has never heard of them erase the list another client saved.
+    expect(vi.mocked(createJob).mock.calls[0][0].additionalContactIds).toBeUndefined();
+    expect(vi.mocked(createJob).mock.calls[1][0].additionalContactIds).toBeUndefined();
+    expect(vi.mocked(updateJob).mock.calls[0][1].additionalContactIds).toBeUndefined();
+    expect(vi.mocked(updateJob).mock.calls[1][1].additionalContactIds).toBeUndefined();
+  });
+
+  it('passes an explicit empty list as [] — the way a client clears them', async () => {
+    vi.mocked(updateJob).mockResolvedValue(job as never);
+    await putRoute(mutReq(`${BASE}/job-1`, 'PUT', { ...validBody, additionalContactIds: [] }), ctx('job-1'));
+    expect(vi.mocked(updateJob).mock.calls[0][1].additionalContactIds).toEqual([]);
+  });
+
+  it('turns something that is not a list into [] (not undefined, not a crash)', async () => {
+    vi.mocked(createJob).mockResolvedValue(job as never);
+    for (const bad of ['cust-2', 7, { 0: 'cust-2' }, true]) {
+      vi.mocked(createJob).mockClear();
+      const res = await createRoute(mutReq(BASE, 'POST', { ...validBody, additionalContactIds: bad }));
+      expect(res.status).toBe(201);
+      expect(vi.mocked(createJob).mock.calls[0][0].additionalContactIds, JSON.stringify(bad)).toEqual([]);
+    }
+  });
+
+  it('does NOT cut a long list — the store\'s limit must refuse 21, not silently drop one', async () => {
+    vi.mocked(createJob).mockResolvedValue(job as never);
+    const many = Array.from({ length: 21 }, (_, i) => `c-${i}`);
+    await createRoute(mutReq(BASE, 'POST', { ...validBody, additionalContactIds: many }));
+    expect(vi.mocked(createJob).mock.calls[0][0].additionalContactIds).toEqual(many);
+  });
+
+  it('answers the store\'s refusal of too many, or of an unknown person, as a THAI 400', async () => {
+    for (const message of [
+      'ใบงานบริการหนึ่งใบใส่ผู้ติดต่อเพิ่มเติมได้ไม่เกิน 20 คน',
+      'ไม่พบผู้ติดต่อเพิ่มเติมที่เลือกในระบบ',
+    ]) {
+      vi.mocked(createJob).mockRejectedValue(new ServiceJobValidationError(message));
+      const res = await createRoute(mutReq(BASE, 'POST', { ...validBody, additionalContactIds: ['x'] }));
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toBe(message);
+    }
+  });
+
   it('400s a malformed date — the column is compared and sorted lexically', async () => {
     for (const jobDate of ['05/09/2026', '2026-9-5', '', 'yesterday']) {
       const res = await createRoute(mutReq(BASE, 'POST', { ...validBody, jobDate }));

@@ -675,6 +675,13 @@ lists and which window is open; the windows live beside it.
   accounting documents per type) what still points at the record, and lists it
   ("เครื่องมือ 2 เครื่อง", "ใบ Job 1 ใบ" — [`linkHelpers.ts`](./app/customers/linkHelpers.ts))
   with only ตกลง, instead of a bare "เกิดข้อผิดพลาดในการลบ" after pressing ลบ.
+  **A customer who is listed on a ใบ Job as an *additional* contact cannot be
+  deleted either** (v71, 2026-12-20): the sheet reads their name and phone live, so
+  deleting them would take a person off a paper the customer has signed. The
+  customer DELETE route checks `service_job_contacts.customerId` right after
+  `service_jobs` (400 "ลบลูกค้ารายนี้ไม่ได้ เพราะยังเป็นผู้ติดต่อเพิ่มเติมในใบ Job อยู่"),
+  the links answer adds the flat count `serviceJobContacts` (customers only), and
+  `linkLines` lists it as "ใบ Job (ผู้ติดต่อเพิ่มเติม) N ใบ" after "ใบ Job".
   **A company, customer or salesperson that still has an accounting document
   cannot be deleted (the owner), whatever the document's status — drafts and
   void ones count.** `acc_documents.companyId` / `customerId` / `salespersonId`
@@ -5665,10 +5672,12 @@ owner's explicit decision.
 | Number (`JOB<DDMMYY>-NN`, shared `used_docnos` ledger) | `app/lib/serviceJobNumber.ts` |
 | Routes | `app/api/service-jobs/` (`route.ts`, `[id]/`, `[id]/complete/`, `[id]/cancel/`) |
 
-Tables: `service_jobs` (one row per sheet) and `service_job_equipments`
+Tables: `service_jobs` (one row per sheet), `service_job_equipments`
 (`PRIMARY KEY (jobId, equipmentId)` — that composite key is what makes the same
 machine twice on one sheet impossible *by structure*, not by an if-statement a
-future form can forget). `service_logs` gained `equipmentId` + `jobId` with a
+future form can forget) and, since v71, `service_job_contacts` (`PRIMARY KEY
+(jobId, customerId)`, `sortOrder`, an index on `customerId`; no foreign key — see
+"The people under the main contact are saved" below). `service_logs` gained `equipmentId` + `jobId` with a
 **UNIQUE `(jobId, equipmentId)`**, and its `scheduleId` became nullable, because
 a walk-in repair is a real visit with no appointment behind it.
 
@@ -5812,6 +5821,29 @@ every rule above, and every id, `aria-label` and test id of S.1, is untouched.
 picked and now clears `additionalContacts` as well as the main contact — `applyPartySwitch` (a machine is picked, after the question) always did —
 so company A's people never print on company B's sheet. Picking the company already chosen changes nothing. Test: `serviceJobSheet.test.tsx`
 ("changing the company with no machine picked").
+
+**The people under the main contact are saved (schema v71; the owner decided it on 2026-12-20).** The "ผู้ติดต่อเพิ่มเติม" picked under the main contact
+used to be on the screen and the paper only: reopen the sheet and they were gone, so a reprint differed from the paper the customer had signed. They are now part of the document.
+- **Table** `service_job_contacts (jobId VARCHAR(36), customerId VARCHAR(255), sortOrder INT, PRIMARY KEY (jobId, customerId), INDEX idx_sjc_customer (customerId))` — **ids and print order
+  only**: the name and phone on the paper are read live from `customers`, exactly as the main contact's are. The composite key makes the same person twice impossible by structure; no
+  foreign key (like the rest of the group). Sheets issued before v71 have no rows — they were never saved with people, so they reopen with none.
+- **Contract** — the same as `customEquipments`: `ServiceJobInput.additionalContactIds` **`undefined` = "this caller does not know about them" and an edit leaves the saved list alone; `[]`
+  clears it.** `sanitizeJobBody` keeps an absent key (or `null`) as `undefined`, a non-array as `[]`, otherwise each id cleaned and blanks dropped — and does **not** cut the list.
+  `normalizeInput` drops blanks, repeats (keeping the first) and the sheet's own main contact silently; more than `MAX_ADDITIONAL_CONTACTS` (20) is refused in Thai ("ใบงานบริการหนึ่งใบใส่ผู้ติดต่อเพิ่มเติมได้ไม่เกิน 20 คน"), never cut, so a sheet
+  cannot quietly leave somebody off the paper. A person who is not in `customers` is refused in Thai ("ไม่พบผู้ติดต่อเพิ่มเติมที่เลือกในระบบ", `assertContactsExist`, on the transaction's connection, in
+  `createJob` before the number is claimed — a refused sheet burns none — and in `updateJob`). The server still does **not** check that a person belongs to the company (as for the main contact).
+- **Writes** — `createJob`: one multi-row `INSERT … ON DUPLICATE KEY UPDATE sortOrder = VALUES(sortOrder)` (`writeContacts`, re-runnable because `withTransaction` may replay the callback) after the
+  machines. `updateJob`, only when the key was sent: delete the rows not in the new list (`customerId NOT IN (…)`; an empty list → `DELETE … WHERE jobId = ?`), then upsert the order. `deleteJob` deletes the
+  sheet's rows in the same transaction. `completeJob` / `cancelJob` do not touch them (they return `getJob`). A closed or cancelled sheet is still refused before any person is written.
+- **Reads** — `getJob` reads them beside the machines (`Promise.all`): `service_job_contacts JOIN customers ORDER BY sortOrder, customerId`, leaving out an id equal to the sheet's own `customerId` (an edit by a
+  caller that sent no list may have made one of them the main contact; the paper must not print the same person twice). `ServiceJob.additionalContactIds: string[]` is always an array. `listJobs` summaries do not carry them.
+- **The page** — `additionalContacts` is in `formData` (the leave guard's fingerprint, `JSON.stringify`, so **every `setSnapshot({…})` on the page must have exactly the keys of `formData`, in the same
+  order** — a difference makes a clean sheet look changed and saves it again before every print), is always in `save()`'s body (`[]` when none — only an explicit empty list clears), and `adopt()` sets it from the
+  saved sheet (`[]` for an answer without the key). Adding or removing one (or putting one back in another place) is a change, so a print or a PDF saves the sheet first; a reopened, untouched sheet — closed or cancelled ones too — shows the
+  chips, prints the people, and never asks or saves. The × stays hidden on a locked sheet.
+- **A person on a sheet cannot be deleted** — `DELETE /api/customers/[id]` refuses a customer who is in `service_job_contacts` (see §5c "Deleting").
+- Tests: `lib/db.test.ts` (v71), `lib/serviceJobStore.test.ts` ("additional contacts"), `api/serviceJobs.test.ts`, `api/customers.test.ts` (DELETE), `lib/deleteBlockers.test.ts`, `api/linksRoutes.test.ts`,
+  `lib/customersLinkHelpers.test.ts`, `pages/customersSafety.test.tsx`, `pages/serviceJobSheet.test.tsx` ("additional contacts are part of the sheet").
 
 ### 14. SEO — public pages, links and metadata
 
@@ -6108,6 +6140,7 @@ the public pages follow; `__tests__/components/MobileLayout.test.tsx` pins them:
 - **v68** adds four columns to `acc_documents` — `signerId VARCHAR(255)`, `signerName VARCHAR(255)` (utf8mb4), `signatureUrl VARCHAR(1000)` and `signDate VARCHAR(10)`, all `DEFAULT NULL` (§8g, "Our side's signature and date on a paper": whose signature picture prints over OUR sign line, and the date beside it) — each an `ALTER TABLE … ADD COLUMN IF NOT EXISTS`, additive only, nothing existing altered and nothing written by the bootstrap; the four are also in the base `CREATE TABLE`. A preview deploy of the branch never bootstraps (above), so it meets the live database WITHOUT the columns until production's first cold start after the merge runs v68 — saving a signature or asking whether a picture is in use would fail on that preview until then.
 - **v69** adds the column `suppliers.email VARCHAR(255) DEFAULT NULL` (§8e "E-mail", §8i "The supplier's half of a save": a supplier's e-mail, which picking the supplier on a purchase order fills the PO's contact e-mail from) — an `ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS`, additive only, nothing existing altered and nothing written by the bootstrap; the base `CREATE TABLE suppliers` is unchanged (as for v41's `address` / `taxId`), so a fresh database gets the column the way an existing one does. Not in `PLAIN_TEXT_COLUMNS` (that is the v44 backfill of rows written before `sanitizePlainText` stopped escaping; a column added after it has no such rows). A preview deploy of the branch never bootstraps (above), so it meets the live database WITHOUT the column until production's first cold start after the merge runs v69 — reading suppliers (`SELECT *`) works, but adding a supplier, or saving one with an e-mail, would fail on that preview until then (a purchase order's own save is not affected: it is saved all the same, and says the supplier list was not updated).
 - **v70** adds the column `sales_records.creditProfitLoss DECIMAL(12,2) DEFAULT NULL` (§8h "A credit note's กำไรลดไปเท่าไหร่": on a credit note's sale — a negative `totalAmount` — how much profit the credit really took, 0 up to its amount ex VAT; NULL = the full credit amount, as before) — an `ALTER TABLE sales_records ADD COLUMN IF NOT EXISTS`, additive only, nothing existing altered and nothing written by the bootstrap, run after the `sales_records` table exists; the base `CREATE TABLE sales_records` is unchanged (as for v33's `quotationId` and v51's `dealId`), so a fresh database gets the column the way an existing one does. A preview deploy of the branch never bootstraps (above), so it meets the live database WITHOUT the column until production's first cold start after the merge runs v70 — and the commission month (`commissionMonth`) and a PO's costs (`commissionCosts` / `commissionCostsFor`) SELECT the column, so on that preview the commission screen fails, not just the new editor, until then.
+- **v71** adds the table `service_job_contacts` (§13 "The people under the main contact are saved": the "ผู้ติดต่อเพิ่มเติม" printed under a job sheet's main contact, saved with the sheet — `jobId VARCHAR(36)`, `customerId VARCHAR(255)` (the size of `service_jobs.customerId`), `sortOrder INT`, `PRIMARY KEY (jobId, customerId)` and an inline `INDEX idx_sjc_customer (customerId)`, no foreign key) — one `CREATE TABLE IF NOT EXISTS`, right after `service_job_equipments`, nothing existing altered and nothing written by the bootstrap (sheets saved before v71 simply have no rows). A preview deploy of the branch never bootstraps (above), so it meets the live database WITHOUT the table until production's first cold start after the merge runs v71 — and `getJob` (opening a job sheet, and the read-back that ends every save, so issuing one too), `updateJob` (the page always sends the list), `deleteJob` and the customer DELETE check (`SELECT … FROM service_job_contacts`) would fail on that preview until then.
 - Tables (`db.ts` is the authoritative list): `users`, `product_categories`,
   `products`, `product_specs`, `contents`, `documents`, `settings`, `quotations`,
   `used_docnos`, `contact_messages`, `revisions`, plus the CRM/sales family —
@@ -6120,7 +6153,9 @@ the public pages follow; `__tests__/components/MobileLayout.test.tsx` pins them:
   has a composite PK and, like the rest of that group, no foreign keys), plus
   the printed service job sheet (v38) — **`service_jobs`**,
   **`service_job_equipments`** (composite PK `(jobId, equipmentId)`, no foreign
-  keys; see §13), plus **`login_events`** (v49 — the login history, §10), plus
+  keys; see §13), **`service_job_contacts`** (v71 — composite PK `(jobId,
+  customerId)`, the people printed under a sheet's main contact, ids and order
+  only, no foreign keys; see §13), plus **`login_events`** (v49 — the login history, §10), plus
   the accounting module's `acc_*` tables (§8g). `billing_documents` and
   `billing_payments` (the old /billing) were dropped in v55.
 
@@ -6438,7 +6473,11 @@ reads both names live (§13) and has no foreign key, so the DELETE routes in
 `app/api/customers/[id]` and `app/api/companies/[id]` check it alongside the
 equipment / sales / schedule guards and refuse with 400 in Thai. Since
 2026-12-20 the same three routes (and the salesperson's) also refuse while an
-accounting document names the record, any status (§5c "Deleting").
+accounting document names the record, any status (§5c "Deleting"). And since v71
+the customer route also refuses a customer who is listed on a ใบ Job as an
+*additional* contact (`service_job_contacts`, checked right after `service_jobs`):
+the sheet reads their name and phone live, so deleting them would take a person
+off a signed paper (§13, "The people under the main contact are saved").
 
 **3. Every amount and date is checked, never quietly fixed.**
 - **Expenses** (`app/api/admin/expenses`): `parsePositiveMoney` and

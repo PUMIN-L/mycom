@@ -205,7 +205,9 @@ export default function ServiceJobPage() {
    * opens, prints and closes; the screen just says so instead of breaking. */
   const [scheduleGone, setScheduleGone] = useState(false);
   const [picked, setPicked] = useState<PickedEquipment[]>([]);
-  /** Additional contacts shown on the printed sheet (display only, same company). */
+  /** The people printed under the main contact ("ผู้ติดต่อเพิ่มเติม"): customer ids in printed order, never the main contact itself. Part of the document — saved with the sheet
+   *  (since v71), reopened with it, and in the leave guard's fingerprint — and picked from the main contact's company (the pickers offer nobody else; the server only checks that
+   *  they exist). Names and phones are read live from the customer list, as the main contact's are. */
   const [additionalContacts, setAdditionalContacts] = useState<string[]>([]);
 
   // ── Lookups ───────────────────────────────────────────────────────────────
@@ -269,7 +271,12 @@ export default function ServiceJobPage() {
   // ── Unsaved-changes guard ─────────────────────────────────────────────────
   // Fingerprints exactly what a save would send, so reordering machines counts
   // as a change (the order is what prints) but a re-fetched display name does
-  // not.
+  // not. The people under the main contact are in it too, in their printed order:
+  // adding or removing one (or putting one back in another place) is a change, and so a print or a PDF saves the
+  // sheet first. ⚠️ The fingerprint is JSON.stringify, so EVERY `setSnapshot({…})`
+  // on this page must carry exactly these keys in exactly this order — a
+  // difference would make a clean sheet look changed and save it again before
+  // every print.
   const formData = useMemo(
     () => ({
       companyId,
@@ -278,8 +285,9 @@ export default function ServiceJobPage() {
       technicianName,
       scheduleId,
       equipmentIds: picked.map((p) => p.equipmentId),
+      additionalContactIds: additionalContacts,
     }),
-    [companyId, customerId, jobDate, technicianName, scheduleId, picked]
+    [companyId, customerId, jobDate, technicianName, scheduleId, picked, additionalContacts]
   );
   const { isDirty, setSnapshot, guardedNavigate, showModal, confirmLeave, cancelLeave } =
     useLeaveGuard(formData);
@@ -394,6 +402,9 @@ export default function ServiceJobPage() {
       setScheduleId(job.scheduleId || null);
       setScheduleGone(Boolean(job.scheduleId) && job.scheduleExists === false);
       setPicked(rows);
+      // An answer without the key (an older build's) must open with nobody under the main contact, not crash.
+      const people = Array.isArray(job.additionalContactIds) ? job.additionalContactIds : [];
+      setAdditionalContacts(people);
       setSnapshot({
         companyId: job.companyId || "",
         customerId: job.customerId || "",
@@ -401,6 +412,7 @@ export default function ServiceJobPage() {
         technicianName: job.technicianName || "",
         scheduleId: job.scheduleId || null,
         equipmentIds: rows.map((r) => r.equipmentId),
+        additionalContactIds: people,
       });
     },
     [setSnapshot]
@@ -456,6 +468,7 @@ export default function ServiceJobPage() {
         technicianName: "",
         scheduleId: null,
         equipmentIds: [],
+        additionalContactIds: [],
       });
       return;
     }
@@ -750,6 +763,9 @@ export default function ServiceJobPage() {
       technicianName,
       scheduleId,
       equipmentIds: picked.map((p) => p.equipmentId),
+      // Always sent, `[]` when there are none: the server reads an absent key as "leave them
+      // alone", so only an explicit empty list can clear the ones a sheet had.
+      additionalContactIds: additionalContacts,
       // jobNo is deliberately absent: the server owns it. It is also why the
       // leave-guard fingerprint above does not track it — there is nothing
       // about the number for the admin to change, and so nothing to lose.

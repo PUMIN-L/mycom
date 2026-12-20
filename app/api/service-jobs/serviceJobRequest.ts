@@ -45,7 +45,23 @@ export function sanitizeJobBody(data: unknown): ServiceJobInput {
     // together would make every save from a client that has no typed-machine
     // UI erase the ones another client wrote.
     customEquipments: cleanCustomEquipments(body.customEquipments),
+    // Same contract for the people printed under the main contact: an absent key
+    // → `undefined`, so an edit from a client that does not send them leaves the
+    // saved list alone; present → the full replacement list, `[]` clearing it.
+    // The list is NOT cut here, on purpose: the store refuses more than its
+    // limit in Thai, and cutting it here would save a sheet that quietly leaves
+    // somebody off the paper instead of saying so.
+    additionalContactIds: cleanContactIds(body.additionalContactIds),
   };
+}
+
+/** The ids of the people under the main contact off the wire, sanitized and
+ *  in order, blanks dropped — or `undefined` when the caller sent no such key.
+ *  Something that is not a list reads as an empty one. */
+function cleanContactIds(raw: unknown): string[] | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  const list = Array.isArray(raw) ? raw : [];
+  return list.map((id) => clean(id, 255)).filter(Boolean);
 }
 
 /** The typed (unregistered) machines off the wire, sanitized, or `undefined`

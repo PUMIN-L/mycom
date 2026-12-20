@@ -34,26 +34,49 @@ beforeEach(() => {
 });
 
 describe("customerLinkCounts", () => {
-  it("counts the machines, sales, follow-up calls and job sheets of one customer — and their accounting documents — in two queries", async () => {
-    answer({ equipments: 2, salesRecords: "1", callSchedules: 0, serviceJobs: "3" });
-    expect(await customerLinkCounts("cust-1")).toEqual({ equipments: 2, salesRecords: 1, callSchedules: 0, serviceJobs: 3, ...NO_DOCS });
+  it("counts the machines, sales, follow-up calls, job sheets and job-sheet contact lines of one customer — and their accounting documents — in two queries", async () => {
+    answer({ equipments: 2, salesRecords: "1", callSchedules: 0, serviceJobs: "3", serviceJobContacts: "2" });
+    expect(await customerLinkCounts("cust-1")).toEqual({
+      equipments: 2,
+      salesRecords: 1,
+      callSchedules: 0,
+      serviceJobs: 3,
+      serviceJobContacts: 2,
+      ...NO_DOCS,
+    });
     expect(query).toHaveBeenCalledTimes(2);
     expect(lookups(sqlOf(0))).toEqual([
       "customer_equipments.customerId",
       "sales_records.customerId",
+      "service_job_contacts.customerId",
       "service_jobs.customerId",
       "service_schedules.customerId",
     ]);
-    expect(paramsOf(0)).toEqual(["cust-1", "cust-1", "cust-1", "cust-1"]);
+    expect(sqlOf(0)).toContain("(SELECT COUNT(*) FROM service_job_contacts WHERE customerId = ?) AS serviceJobContacts");
+    expect(paramsOf(0)).toEqual(["cust-1", "cust-1", "cust-1", "cust-1", "cust-1"]);
     expect(sqlOf(1)).toBe("SELECT docType, COUNT(*) AS n FROM acc_documents WHERE customerId = ? GROUP BY docType");
     expect(paramsOf(1)).toEqual(["cust-1"]);
   });
 
   it("reads nothing, NULL or nonsense as none", async () => {
     answer(null);
-    expect(await customerLinkCounts("x")).toEqual({ equipments: 0, salesRecords: 0, callSchedules: 0, serviceJobs: 0, ...NO_DOCS });
-    answer({ equipments: null, salesRecords: "abc", callSchedules: -2, serviceJobs: 1.9 });
-    expect(await customerLinkCounts("x")).toEqual({ equipments: 0, salesRecords: 0, callSchedules: 0, serviceJobs: 1, ...NO_DOCS });
+    expect(await customerLinkCounts("x")).toEqual({
+      equipments: 0,
+      salesRecords: 0,
+      callSchedules: 0,
+      serviceJobs: 0,
+      serviceJobContacts: 0,
+      ...NO_DOCS,
+    });
+    answer({ equipments: null, salesRecords: "abc", callSchedules: -2, serviceJobs: 1.9, serviceJobContacts: "x" });
+    expect(await customerLinkCounts("x")).toEqual({
+      equipments: 0,
+      salesRecords: 0,
+      callSchedules: 0,
+      serviceJobs: 1,
+      serviceJobContacts: 0,
+      ...NO_DOCS,
+    });
   });
 
   it("asks both at once, not one after the other", async () => {
@@ -121,6 +144,9 @@ describe("customerLinkCounts", () => {
     expect(lookups(fn)).toEqual(lookups(del).filter((l) => !l.startsWith("customers.")));
     expect(lookups(fn)).toContain("acc_documents.customerId");
     expect(lookups(del)).toContain("acc_documents.customerId");
+    // A person listed on a job sheet as an additional contact is held by the sheet, in both places.
+    expect(lookups(fn)).toContain("service_job_contacts.customerId");
+    expect(lookups(del)).toContain("service_job_contacts.customerId");
   });
 });
 

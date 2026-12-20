@@ -17,6 +17,7 @@ const LINES: Record<DeleteKind, readonly LineSpec[]> = {
     { key: "salesRecords", label: "รายการขาย", unit: "รายการ" },
     { key: "callSchedules", label: "นัดโทรติดตาม", unit: "นัด" },
     { key: "serviceJobs", label: "ใบ Job", unit: "ใบ" },
+    { key: "serviceJobContacts", label: "ใบ Job (ผู้ติดต่อเพิ่มเติม)", unit: "ใบ" },
   ],
   company: [
     { key: "customers", label: "ลูกค้า", unit: "ราย" },

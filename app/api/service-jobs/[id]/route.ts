@@ -9,7 +9,8 @@ import {
 
 type Context = { params: Promise<{ id: string }> };
 
-// GET /api/service-jobs/[id] — one sheet, with its machines in printed order.
+// GET /api/service-jobs/[id] — one sheet, with its machines and the people under
+// the main contact (`additionalContactIds`), both in printed order.
 export const GET = withRoute(
   "โหลดข้อมูลใบ Job ไม่สำเร็จ",
   async (_request: NextRequest, { params }: Context) => {
