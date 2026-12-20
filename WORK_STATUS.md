@@ -7,7 +7,7 @@ It exists so an AI that picks up the work later is not confused about what was l
 
 The owner is not technical and works in Thai. Report to them in Thai, plainly.
 
-Last updated: 2026-12-19 (Bangkok), `main` = `7a24c73`. Waiting for a push: only the test fix under "Known test quirk" (no change to the site).
+Last updated: 2026-12-20 (Bangkok), `main` = `7a24c73`. Waiting for a push: only the test fix under "Known test quirk" (no change to the site).
 
 ---
 
@@ -72,10 +72,11 @@ Quotation and contact (pushed 2026-12-19):
 - The rule "every PO of the month must have its cost typed before any commission of that month is paid" applies to **ALL POs**, not only Ford's (2026-12-18: "ทุก po"). It is already built that way; no change is needed.
 - A blank "กำไรที่ลด" on a credit note counts as the full credit note amount.
 - The default approver is filled in on a new PO. The PO terms are printed with no default text, and a warning shows when they are blank.
+- A company, customer or salesperson that still has accounting documents **cannot be deleted** (2026-12-20: "ให้ห้ามลบบริษัท ลูกค้า หรือเซลล์ที่ยังมีเอกสารบัญชี"). Not built yet: it is C-2 in the audit plan below.
 
 ## On hold
 
-- **50 ทวิ** (the withholding-tax certificate): on hold by the owner. If it is restarted, its schema change is v71.
+- **50 ทวิ** (the withholding-tax certificate): on hold by the owner. If it is restarted, its schema change takes the next free number (the audit plan's step 3 may take v71).
 
 ## Planned, waiting on the owner's go (do NOT start until told)
 
@@ -111,6 +112,40 @@ The owner asked for these two plans on 2026-12-18 and said "เก็บแผ�
    - **C, off-site:** brand and distributor links, Facebook, YouTube.
    - **Ask the owner first** for the Facebook / YouTube / Business Profile URLs, the service facts (standards, years, customers that may be named, brands), who writes articles, and who holds Search Console.
    - **Never invent facts, reviews or prices; never change existing URLs.**
+
+## Planned: fixes from the code audit of 2026-12-20 (do NOT start until told)
+
+Another AI audited the code, and the owner asked which findings are real and for a plan, with no code change yet. All 19 were checked by reading the code (nothing was run). 15 have a real part.
+
+**Until step 1 is live, do not use the unused-picture delete in `/settings`** (C-1).
+
+1. **Step 1, data that can be lost.**
+   - C-1: `purchase_orders.data.approverSignatureUrl` is not scanned by `imageUsageHelper.ts` (`isCloudinaryImageInUse`, `getAllUsedImageUrls`) nor by `imageReferences.ts` (`listImageReferences`), so an old PO's signature can be offered as unused.
+   - C-2: block the deletes decided above, in the DELETE routes and `deleteBlockers.ts`. Every status counts, drafts and cancelled ones too. `deleteSalesperson` clearing `companies.salespersonId` is by design.
+   - L-3: deleting a salesperson who is already gone answers 500; it should be 404.
+   - H-1: `POST /api/products` drops `supplierIds`.
+   - H-2, first part: `requestCompany()` in `app/service-job/page.tsx` does not clear `additionalContacts` when no machine is picked.
+2. **Step 2, wrong or broken screens.**
+   - H-3: `mapRow` in `saleLineItemStore.ts` clamps on read, so a credit note's lines show 1 / ฿0.00. Also guard the cost APIs against a credit note's sale.
+   - M-3: the top category must come from `sales_record_items`; hard-coded "เดือนนี้"; new customers and quotations are 7 hours off (UTC ISO against Bangkok dates).
+   - M-1: `EquipmentEditModal` and `SalesRecordEditModal` crash on a failed load when opened from /crm/alerts and /crm/tasks.
+   - H-5: after a backup-code login, `router.replace(afterLogin())` can override the move to `/settings#two-factor`; return `userId` from both login routes.
+3. **Step 3, save a job sheet's additional contacts** (H-2, second part; needs a schema change). Recommended to the owner, who asked for details on 2026-12-20. **Not decided yet.**
+4. **Step 4, small ones.**
+   - M-6: the false "unsaved" state on the product pages, and a double save on /create-content. `/edit-product` probably takes its snapshot of the empty form: confirm with a test.
+   - L-1: `/accounting` is missing from `ADMIN_PATH_PREFIXES` in `GlobalAdminBell`.
+   - M-5, first part: `apply()` in `useEditorStore.ts` stamps `coalesceRef` before it knows that anything changed.
+   - M-4: `recordRefund` accepts impossible dates; the customer PO number can be doubled by two saves at once, and only a unique key closes that on TiDB.
+   - H-4: never answer 409 for the same content under the same id, because the upsert serves `withTransaction`'s replay. Refuse only different content, or a cancelled / superseded row.
+   - L-4: `equipmentCount` ignores `customEquipments` (old sheets only).
+
+Left out on purpose:
+- H-6: cannot happen.
+- M-2: no effect in Thai time.
+- M-5, second part: development mode only.
+- M-7: the test is already fixed, and the suggested effect change would pull the list back on every reload.
+- L-2: harmless.
+- The document number gap in M-4: by design. The suggested fix would reuse deleted documents' numbers.
 
 ## Offered to the owner, not requested (do not build unless asked)
 
