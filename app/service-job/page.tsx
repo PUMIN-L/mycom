@@ -696,6 +696,8 @@ export default function ServiceJobPage() {
     }
     setCompanyId(value);
     setCustomerId("");
+    // Another company's people must not print under this one — the same clear as applyPartySwitch.
+    setAdditionalContacts([]);
   }
 
   function requestCustomer(value: string) {

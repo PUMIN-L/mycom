@@ -156,7 +156,21 @@ describe("pagesWithMissingImages", () => {
     expect(pages[3]).toMatchObject({ title: "โลโก้ ข", href: "/settings/quotation-logo", missing: [{ where: "คลังโลโก้ใบเสนอราคา" }] });
   });
 
-  it("every kind has a Thai label for the scanner, the signature ones and the logo too, in the order the pages are listed", () => {
+  // A saved purchase order keeps and prints its own copy of the approver's signature picture; it is a paper only staff open,
+  // like the quotation, so it is listed last.
+  it("a purchase order is a kind of its own: after the quotations, last of all", () => {
+    const mixed = indexImageReferences([
+      ref({ url: `${CLD}y.jpg`, kind: "purchaseOrder", sourceId: "po", title: "PO2026-0001 · บริษัท ก", where: "รูปในเอกสาร", href: "/purchase-order?id=po" }),
+      ref({ url: `${CLD}y.jpg`, kind: "quotation", sourceId: "q", title: "ก" }),
+      ref({ url: `${CLD}y.jpg`, kind: "quotationLogo", sourceId: "l1", title: "โลโก้ ข", where: "คลังโลโก้ใบเสนอราคา", href: "/settings/quotation-logo" }),
+      ref({ url: `${CLD}y.jpg`, kind: "content", sourceId: "c", title: "ฮ" }),
+    ]);
+    const pages = pagesWithMissingImages(mixed, new Map([result(`${CLD}y.jpg`, "missing")]));
+    expect(pages.map((p) => p.kind)).toEqual(["content", "quotationLogo", "quotation", "purchaseOrder"]);
+    expect(pages[3]).toMatchObject({ title: "PO2026-0001 · บริษัท ก", href: "/purchase-order?id=po", missing: [{ where: "รูปในเอกสาร" }] });
+  });
+
+  it("every kind has a Thai label for the scanner, the signature ones, the logo and the purchase order too, in the order the pages are listed", () => {
     expect(Object.keys(IMAGE_KIND_LABEL)).toEqual([
       "content",
       "product",
@@ -165,10 +179,12 @@ describe("pagesWithMissingImages", () => {
       "accountingDocument",
       "quotationLogo",
       "quotation",
+      "purchaseOrder",
     ]);
     expect(IMAGE_KIND_LABEL.salesperson).toBe("ลายเซ็นพนักงานขาย");
     expect(IMAGE_KIND_LABEL.accountingDocument).toBe("ลายเซ็นในเอกสารบัญชี");
     expect(IMAGE_KIND_LABEL.quotationLogo).toBe("โลโก้ใบเสนอราคา");
+    expect(IMAGE_KIND_LABEL.purchaseOrder).toBe("ใบสั่งซื้อ (PO)");
     for (const label of Object.values(IMAGE_KIND_LABEL)) expect(label.trim()).not.toBe("");
   });
 

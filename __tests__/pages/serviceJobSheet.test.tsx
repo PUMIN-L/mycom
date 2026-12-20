@@ -868,6 +868,71 @@ describe('บริษัท → ผู้ติดต่อ → เครื่
   });
 });
 
+// ── Changing the company with no machine on the sheet ────────────────────────
+//
+// With a machine picked, the change is asked about and clears the contacts (applyPartySwitch). With NO machine it used
+// to change the company at once and clear the main contact only — company A's additional contacts stayed, in the form
+// and on the paper, under company B.
+
+describe('changing the company with no machine picked', () => {
+  beforeEach(() => {
+    customerList = [CONTACT, OTHER_CONTACT, PLAIN_CONTACT];
+  });
+
+  /** Company A, its contact, and one more of its people — no machine. */
+  async function companyWithTwoContacts() {
+    render(<ServiceJobPage />);
+    await screen.findByText('เครื่องในใบงานนี้');
+    pick('เลือกบริษัท...', 'บจก. ตัวอย่าง');
+    pick('เลือกผู้ติดต่อ...', 'คุณสมชาย');
+    pick('เลือกผู้ติดต่อเพิ่ม...', 'พาคุเยน ชังกุ');
+    expect(contactLines()).toEqual([
+      'ผู้ติดต่อ คุณสมชาย โทร. 081-111-2222',
+      'ผู้ติดต่อ คุณพาคุเยน ชังกุ โทร. 081-234-5678',
+    ]);
+  }
+
+  it("another company does not keep the old company's additional contacts — not in the form, not on the paper", async () => {
+    await companyWithTwoContacts();
+    expect(screen.getByText('พาคุเยน ชังกุ')).toBeInTheDocument(); // the chip under the picker
+
+    pick('บจก. ตัวอย่าง', 'บจก. อื่น');
+
+    // The chip and the name are gone from the form…
+    expect(screen.queryByText('พาคุเยน ชังกุ')).not.toBeInTheDocument();
+    expect(screen.queryByText('คุณสมชาย')).not.toBeInTheDocument();
+    // …and from the paper: the new company has no contact picked yet, so no contact line at all.
+    expect(contactLines()).toEqual([]);
+    expect(customerBlock()).not.toContain('พาคุเยน');
+    expect(customerBlock()).not.toContain('คุณสมชาย');
+    expect(screen.getByTestId('job-buyer-name').textContent).toBe('บจก. อื่น');
+  });
+
+  it('they do not come back when the first company is picked again, and the new company can have its own', async () => {
+    await companyWithTwoContacts();
+    pick('บจก. ตัวอย่าง', 'บจก. อื่น');
+    pick('เลือกผู้ติดต่อ...', 'คุณสมหญิง');
+    expect(contactLines()).toEqual(['ผู้ติดต่อ คุณสมหญิง']);
+
+    pick('บจก. อื่น', 'บจก. ตัวอย่าง');
+    expect(contactLines()).toEqual([]);
+    expect(screen.queryByText('พาคุเยน ชังกุ')).not.toBeInTheDocument();
+  });
+
+  it('picking the same company again changes nothing: the contact and the additional one stay', async () => {
+    await companyWithTwoContacts();
+
+    pick('บจก. ตัวอย่าง', 'บจก. ตัวอย่าง');
+
+    expect(contactLines()).toEqual([
+      'ผู้ติดต่อ คุณสมชาย โทร. 081-111-2222',
+      'ผู้ติดต่อ คุณพาคุเยน ชังกุ โทร. 081-234-5678',
+    ]);
+    expect(screen.getByText('พาคุเยน ชังกุ')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: literal('คุณสมชาย') })).toBeInTheDocument();
+  });
+});
+
 // ── คุณ before a contact's name on the printed sheet ─────────────────────────
 //
 // The owner, 2026-12-16: a contact's name printed on a paper always has คุณ in

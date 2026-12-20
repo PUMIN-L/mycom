@@ -17,7 +17,8 @@ export type ImageSourceKind =
   | "salesperson"
   | "accountingDocument"
   | "quotationLogo"
-  | "quotation";
+  | "quotation"
+  | "purchaseOrder";
 
 /** One place a Cloudinary file is used. */
 export interface ImageReference {
@@ -81,11 +82,13 @@ export const IMAGE_KIND_LABEL: Record<ImageSourceKind, string> = {
   // An uploaded logo in the quotation logo library (the owner, 2026-12-16) — printed above our company's name on a quotation.
   quotationLogo: "โลโก้ใบเสนอราคา",
   quotation: "ใบเสนอราคา",
+  // The approver's signature picture a saved purchase order keeps its own copy of and prints on every reprint.
+  purchaseOrder: "ใบสั่งซื้อ (PO)",
 };
 
 /**
  * Pages a visitor sees first; then what only staff open: the signature pictures (the salespeople's, then those the
- * accounting papers keep), the quotation logos, then the quotations that print them.
+ * accounting papers keep), the quotation logos, then the quotations that print them, then the purchase orders.
  */
 const KIND_ORDER: ImageSourceKind[] = [
   "content",
@@ -95,6 +98,7 @@ const KIND_ORDER: ImageSourceKind[] = [
   "accountingDocument",
   "quotationLogo",
   "quotation",
+  "purchaseOrder",
 ];
 
 /** The references as pages + files, each file once (so it is checked once). */
@@ -138,8 +142,8 @@ export interface MissingOnPage extends ImagePage {
 
 /**
  * The pages that show at least one missing file, with what is missing where:
- * pages visitors see first (content, products, catalogs), then quotations; by
- * title within a kind.
+ * pages visitors see first (content, products, catalogs), then quotations and
+ * purchase orders; by title within a kind.
  */
 export function pagesWithMissingImages(
   index: ImageIndex,

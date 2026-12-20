@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useModalEscape } from "../components/useModalEscape";
 import { errorMessageOf } from "../lib/apiErrorMessage";
-import { BLOCKED_HINT, KIND_NOUN, deleteUrl, linkLines, linksUrl, type DeleteKind } from "./linkHelpers";
+import { blockedHints, KIND_NOUN, deleteUrl, linkLines, linksUrl, type DeleteKind } from "./linkHelpers";
 
 /** How long the links check may take before the dialog stops waiting for it
  *  and simply asks — DELETE checks the same links again anyway. */
@@ -12,7 +12,7 @@ const CHECK_TIMEOUT_MS = 8000;
 type Phase =
   | { kind: "checking" }
   | { kind: "confirm" }
-  | { kind: "blocked"; lines: string[]; message?: string }
+  | { kind: "blocked"; lines: string[]; hints: string[]; message?: string }
   | { kind: "deleting" };
 
 /**
@@ -20,11 +20,13 @@ type Phase =
  *
  * It first asks the server what still points at the record
  * (GET /api/…/[id]/links). Something does → it says what, how many, and what
- * to do about it, with only "ตกลง" — the delete would be refused anyway, and
- * a bare "เกิดข้อผิดพลาดในการลบ" after pressing ลบ was all an admin used to
- * get. Nothing does → the usual "ลบแล้วกู้คืนไม่ได้" question. A refusal the
- * check did not foresee (a link added in between) is shown the same way, in
- * the server's own words.
+ * to do about it (`blockedHints`: one paragraph each — the usual hint, and for
+ * accounting documents the one that says to keep the record), with only "ตกลง"
+ * — the delete would be refused anyway, and a bare "เกิดข้อผิดพลาดในการลบ"
+ * after pressing ลบ was all an admin used to get. Nothing does → the usual
+ * "ลบแล้วกู้คืนไม่ได้" question. A refusal the check did not foresee (a link
+ * added in between) is shown the same way, in the server's own words, with the
+ * usual hint.
  */
 export default function DeleteDialog({
   kind,
@@ -59,9 +61,10 @@ export default function DeleteDialog({
     (async () => {
       try {
         const res = await fetch(linksUrl(kind, id), { signal: controller.signal });
-        const lines = res.ok ? linkLines(kind, await res.json()) : [];
+        const counts: unknown = res.ok ? await res.json() : null;
+        const lines = linkLines(kind, counts);
         if (unmounted) return;
-        setPhase(lines.length > 0 ? { kind: "blocked", lines } : { kind: "confirm" });
+        setPhase(lines.length > 0 ? { kind: "blocked", lines, hints: blockedHints(kind, counts) } : { kind: "confirm" });
       } catch {
         // Unanswered (or too slow): ask as usual. The DELETE route refuses
         // for itself.
@@ -124,7 +127,7 @@ export default function DeleteDialog({
       return;
     }
     if (failure.refused) {
-      setPhase({ kind: "blocked", lines: [], message: failure.message });
+      setPhase({ kind: "blocked", lines: [], hints: blockedHints(kind, null), message: failure.message });
     } else {
       setPhase({ kind: "confirm" });
       setError(failure.message);
@@ -178,7 +181,11 @@ export default function DeleteDialog({
               ) : (
                 <p data-testid="delete-refusal">{phase.message}</p>
               )}
-              <p className="text-sm text-gray-500">{BLOCKED_HINT[kind]}</p>
+              {phase.hints.map((hint) => (
+                <p key={hint} className="text-sm text-gray-500">
+                  {hint}
+                </p>
+              ))}
             </>
           ) : (
             <>

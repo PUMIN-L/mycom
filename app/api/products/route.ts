@@ -12,6 +12,28 @@ import { getSession } from "../../lib/session";
 
 export const dynamic = "force-dynamic";
 
+/**
+ * The suppliers picked on the form, as ids to store: only a list counts; only
+ * non-empty strings, each once (a duplicate would break the PRIMARY KEY of
+ * `product_suppliers`), in the order picked. Anything else is none.
+ */
+function supplierIdsOf(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value.filter((id): id is string => typeof id === "string" && id !== ""))];
+}
+
+/**
+ * A supplier deleted between picking it and saving: the INSERT into
+ * `product_suppliers` fails on its foreign key. Said ONLY when the failing
+ * insert is the suppliers' one — `products.categoryId` has a foreign key too
+ * (`fk_product_category`), and that failure is not about the suppliers.
+ */
+function isMissingSupplierError(error: unknown): boolean {
+  const e = error as { code?: unknown; sqlMessage?: unknown; message?: unknown } | null;
+  if (e?.code !== "ER_NO_REFERENCED_ROW_2" && e?.code !== "ER_NO_REFERENCED_ROW") return false;
+  return /product_suppliers|fk_ps_supplier/.test(`${e?.sqlMessage ?? ""} ${e?.message ?? ""}`);
+}
+
 // GET — list products. Public callers get only published products; an
 // authenticated admin gets the full list (so hidden/draft items are never
 // exposed to anonymous clients, but admins can still manage them).
@@ -58,6 +80,9 @@ export const POST = withRoute(
       isPublished: data.isPublished !== false,
       bestSellerRank: data.bestSellerRank ?? null,
       showBestSellerBadge: data.showBestSellerBadge !== false,
+      // The form's own pick: addProduct writes them to product_suppliers in the
+      // same transaction as the product, so a failure leaves nothing half saved.
+      supplierIds: supplierIdsOf(data.supplierIds),
     };
     let newProduct: ProductData;
     try {
@@ -65,6 +90,9 @@ export const POST = withRoute(
     } catch (err) {
       if (err instanceof BestSellerRankConflictError) {
         return NextResponse.json({ error: err.message }, { status: 409 });
+      }
+      if (isMissingSupplierError(err)) {
+        return NextResponse.json({ error: "ผู้ขายที่เลือกไว้ถูกลบไปแล้ว กรุณาเลือกผู้ขายใหม่" }, { status: 400 });
       }
       throw err;
     }

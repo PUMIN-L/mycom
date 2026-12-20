@@ -13,7 +13,8 @@ import { QUOTATION_LOGOS_SETTING, parseLogoLibrary } from "./quotationLogo";
 // A salesperson's signature picture IS listed (since step 5.2 a quotation prints it), and so is the copy of it
 // an accounting document keeps and prints (v68), and so is every logo in the quotation logo library (a quotation
 // prints the one it is saved with above our company's name — that copy, `logoUrl` in the quotation's data, is found by
-// the quotations' deep walk like any other address in `data`).
+// the quotations' deep walk like any other address in `data`), and so is the approver's signature picture a saved
+// purchase order keeps its own copy of in its `data` and prints on every reprint (read like the quotations).
 // __tests__/lib/imageReferences.test.ts holds the two lists together.
 
 const PAGE_SIZE = 100;
@@ -46,8 +47,8 @@ function parsedJson(value: unknown): unknown {
 }
 
 /**
- * Every Cloudinary URL inside a document's JSON (a quotation's `data`,
- * whose shape is the client's), with where it sits: "รายการที่ 3" for a line
+ * Every Cloudinary URL inside a document's JSON (a quotation's or a purchase
+ * order's `data`, whose shape is the client's), with where it sits: "รายการที่ 3" for a line
  * item (`items[2]`), otherwise just "in the document".
  */
 function documentImages(data: unknown): { url: string; where: string }[] {
@@ -78,8 +79,15 @@ function customerOf(data: unknown): string {
   return "";
 }
 
-const documentTitle = (docNo: unknown, data: unknown, fallback: string) =>
-  [displayText(String(docNo ?? "")), customerOf(data)].filter(Boolean).join(" · ") || fallback;
+/** The supplier a purchase order is addressed to (`supplierCompany` in its data). */
+function supplierOf(data: unknown): string {
+  if (!data || typeof data !== "object") return "";
+  const name = (data as Record<string, unknown>).supplierCompany;
+  return typeof name === "string" ? displayText(name) : "";
+}
+
+const documentTitle = (docNo: unknown, party: string, fallback: string) =>
+  [displayText(String(docNo ?? "")), party].filter(Boolean).join(" · ") || fallback;
 
 /** Every Cloudinary file the site shows, one reference per place it is shown. */
 export async function listImageReferences(): Promise<ImageReference[]> {
@@ -206,13 +214,21 @@ export async function listImageReferences(): Promise<ImageReference[]> {
     }
   }
 
-  // 7. Quotations — what they print. A page at a
+  // 7. Documents with a JSON `data` — what they print: the quotations, then the purchase orders (the approver's signature
+  // picture a saved PO keeps its own copy of; cancelled and replaced ones too, they can still be opened). A page at a
   // time: two years of quotes, up to 200 KB each, is too much to hold at once.
   const documents = [
     {
       kind: "quotation" as const,
       sql: "SELECT id, docNo, data FROM quotations WHERE id > ? ORDER BY id LIMIT ?",
       href: (id: string) => `/quotation?id=${encodeURIComponent(id)}&view=1`,
+      title: (docNo: unknown, data: unknown, id: string) => documentTitle(docNo, customerOf(data), id),
+    },
+    {
+      kind: "purchaseOrder" as const,
+      sql: "SELECT id, docNo, data FROM purchase_orders WHERE id > ? ORDER BY id LIMIT ?",
+      href: (id: string) => `/purchase-order?id=${encodeURIComponent(id)}`,
+      title: (docNo: unknown, data: unknown, id: string) => documentTitle(docNo, supplierOf(data), id),
     },
   ];
   for (const source of documents) {
@@ -226,7 +242,7 @@ export async function listImageReferences(): Promise<ImageReference[]> {
         const page = {
           kind: source.kind,
           sourceId: id,
-          title: documentTitle(row.docNo, data, id),
+          title: source.title(row.docNo, data, id),
           href: source.href(id),
           hidden: false,
         };

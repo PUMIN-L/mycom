@@ -16,7 +16,16 @@ import { getAllUsedImageUrls } from "@/app/lib/imageUsageHelper";
 const CLD = "https://res.cloudinary.com/demo/image/upload/v1/";
 
 type Rows = Record<string, unknown>[];
-let tables: { contents: Rows; products: Rows; documents: Rows; quotations: Rows; salespeople: Rows; accDocuments: Rows; settings: Rows };
+let tables: {
+  contents: Rows;
+  products: Rows;
+  documents: Rows;
+  quotations: Rows;
+  purchaseOrders: Rows;
+  salespeople: Rows;
+  accDocuments: Rows;
+  settings: Rows;
+};
 
 /** The quotation logo library as it sits in the settings table (`{ name, value }`). */
 const libraryRow = (logos: Record<string, unknown>[], defaultId = "builtin") => ({
@@ -41,6 +50,8 @@ function fakeDb() {
     if (/FROM products/.test(sql)) return [tables.products, []];
     if (/FROM documents/.test(sql)) return [tables.documents, []];
     if (/FROM quotations/.test(sql)) return [params.length ? page(tables.quotations) : tables.quotations, []];
+    // A saved purchase order's own copy of the approver's signature picture (in its `data`): paged like the quotations.
+    if (/FROM purchase_orders/.test(sql)) return [page(tables.purchaseOrders), []];
     // A salesperson's signature picture (v65): getAllUsedImageUrls protects it,
     // and since step 5.2 a quotation PRINTS it — so listImageReferences lists it.
     if (/FROM salespeople/.test(sql)) return [tables.salespeople, []];
@@ -54,7 +65,7 @@ function fakeDb() {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  tables = { contents: [], products: [], documents: [], quotations: [], salespeople: [], accDocuments: [], settings: [] };
+  tables = { contents: [], products: [], documents: [], quotations: [], purchaseOrders: [], salespeople: [], accDocuments: [], settings: [] };
   fakeDb();
 });
 
@@ -348,6 +359,90 @@ describe("listImageReferences", () => {
     tables.quotations = [{ id: "q9", docNo: null, data: { items: [{ imageUrl: `${CLD}x.jpg` }] } }];
     expect((await listImageReferences())[0].title).toBe("q9");
   });
+
+  // A saved purchase order keeps its own copy of the approver's signature picture in its `data` (`approverSignatureUrl`)
+  // and prints it on every reprint — so a missing file is found like a missing quotation picture, on the PO's own page.
+  describe("purchase orders: the pictures a saved PO prints", () => {
+    const SIG = `${CLD}samples/mycom/signatures/`;
+
+    it("is its own kind, titled by the number and the supplier, opened on the PO's page", async () => {
+      tables.purchaseOrders = [
+        { id: "po1", docNo: "PO2026-0001", data: JSON.stringify({ supplierCompany: "บริษัท ซัพพลาย จำกัด", approverSignatureUrl: `${SIG}wichai.png` }) },
+      ];
+      expect(await listImageReferences()).toEqual([
+        { kind: "purchaseOrder", sourceId: "po1", title: "PO2026-0001 · บริษัท ซัพพลาย จำกัด", href: "/purchase-order?id=po1", hidden: false, url: `${SIG}wichai.png`, where: "รูปในเอกสาร" },
+      ]);
+    });
+
+    it("a picture on a line item says which one, like the quotation's", async () => {
+      tables.purchaseOrders = [{ id: "po1", docNo: "PO1", data: { supplierCompany: "ก", items: [{ name: "x" }, { name: "y", imageUrl: `${CLD}item2.jpg` }] } }];
+      expect((await listImageReferences()).map((r) => [r.url, r.where])).toEqual([[`${CLD}item2.jpg`, "รายการที่ 2"]]);
+    });
+
+    it("the title keeps what there is — the number, the supplier — else the id; names go through displayText", async () => {
+      const data = (supplierCompany: unknown) => ({ supplierCompany, approverSignatureUrl: `${SIG}a.png` });
+      tables.purchaseOrders = [
+        { id: "po-a", docNo: "PO2026-0002", data: data("") },
+        { id: "po-b", docNo: null, data: data("บริษัท ข & ค") },
+        { id: "po-c", docNo: "", data: data(undefined) },
+        { id: "po-d", docNo: "<p>PO-4</p>", data: data("<p>บริษัท ง</p>") },
+        { id: "po-e", docNo: "PO-5", data: data(7) },
+      ];
+      expect((await listImageReferences()).map((r) => r.title)).toEqual([
+        "PO2026-0002",
+        "บริษัท ข & ค",
+        "po-c",
+        "PO-4 · บริษัท ง",
+        "PO-5",
+      ]);
+    });
+
+    it("an id with a character that needs escaping is escaped in the link", async () => {
+      tables.purchaseOrders = [{ id: "a/b c", docNo: "PO1", data: { approverSignatureUrl: `${SIG}x.png` } }];
+      expect((await listImageReferences())[0].href).toBe("/purchase-order?id=a%2Fb%20c");
+    });
+
+    it("lists a cancelled and a replaced PO too — they can still be opened and printed — and asks nothing about status", async () => {
+      tables.purchaseOrders = [
+        { id: "po1", docNo: "PO1", cancelledAt: "2026-12-01T00:00:00.000Z", supersededById: "po3", data: { approverSignatureUrl: `${SIG}old.png` } },
+        { id: "po3", docNo: "PO3", cancelledAt: null, supersededById: null, data: { approverSignatureUrl: `${SIG}new.png` } },
+      ];
+      expect((await listImageReferences()).map((r) => r.sourceId)).toEqual(["po1", "po3"]);
+      const asked = vi.mocked(query).mock.calls.map(([sql]) => String(sql).replace(/\s+/g, " ")).filter((sql) => /FROM purchase_orders/.test(sql));
+      expect(asked).toEqual(["SELECT id, docNo, data FROM purchase_orders WHERE id > ? ORDER BY id LIMIT ?"]);
+    });
+
+    it("skips a PO with no picture of ours, one whose data it cannot read (this scan deletes nothing) and an empty one", async () => {
+      tables.purchaseOrders = [
+        { id: "n1", docNo: "PO1", data: { approverSignatureUrl: "https://example.com/not-cloudinary.png" } },
+        { id: "n2", docNo: "PO2", data: "{not json" },
+        { id: "n3", docNo: "PO3", data: null },
+        { id: "n4", docNo: "PO4", data: { supplierCompany: "ก" } },
+      ];
+      expect(await listImageReferences()).toEqual([]);
+    });
+
+    it("comes after the quotations", async () => {
+      tables.quotations = [{ id: "q1", docNo: "QT1", data: { logo: `${CLD}logo.png` } }];
+      tables.purchaseOrders = [{ id: "po1", docNo: "PO1", data: { approverSignatureUrl: `${SIG}a.png` } }];
+      expect((await listImageReferences()).map((r) => r.kind)).toEqual(["quotation", "purchaseOrder"]);
+    });
+
+    it("reads purchase orders a page at a time, all the way through", async () => {
+      tables.purchaseOrders = Array.from({ length: 250 }, (_, i) => ({
+        id: `po${String(i).padStart(3, "0")}`,
+        docNo: `PO-${i}`,
+        data: { approverSignatureUrl: `${SIG}po${i}.png` },
+      }));
+      expect(await listImageReferences()).toHaveLength(250);
+      const queries = vi.mocked(query).mock.calls.filter(([sql]) => /FROM purchase_orders/.test(String(sql)));
+      expect(queries.map(([, params]) => params)).toEqual([
+        ["", 100],
+        ["po099", 100],
+        ["po199", 100],
+      ]);
+    });
+  });
 });
 
 describe("the scan covers what deletion protects", () => {
@@ -360,6 +455,10 @@ describe("the scan covers what deletion protects", () => {
     tables.accDocuments = [{ id: "a", docType: "INV", docNo: "INV1", signerName: "S", signatureUrl: `${CLD}samples/mycom/signatures/s-old.png` }];
     // Every logo in the quotation logo library is protected — and scanned (it prints on the quotations).
     tables.settings = [libraryRow([logoEntry("l1", "Acme"), logoEntry("l2", "Beta")], "l1")];
+    // A picture only a saved purchase order keeps (its approver has since replaced theirs) is protected — and scanned.
+    tables.purchaseOrders = [
+      { id: "po", docNo: "PO1", data: { supplierCompany: "S", approverSignatureUrl: `${CLD}samples/mycom/signatures/s-po-old.png` } },
+    ];
     tables.quotations = [
       {
         id: "q",
@@ -373,6 +472,8 @@ describe("the scan covers what deletion protects", () => {
     const scanned = new Set((await listImageReferences()).map((r) => r.url));
     const notScanned = [...protectedUrls].filter((u) => !scanned.has(u));
     expect(protectedUrls.has(`${CLD}samples/mycom/signatures/s-old.png`)).toBe(true); // a document's own copy is protected…
+    expect(protectedUrls.has(`${CLD}samples/mycom/signatures/s-po-old.png`)).toBe(true); // …so is a purchase order's own copy…
+    expect(scanned.has(`${CLD}samples/mycom/signatures/s-po-old.png`)).toBe(true);
     expect(protectedUrls.has(`${CLD}samples/mycom/signatures/s.png`)).toBe(true); // the signature is protected…
     expect(protectedUrls.has(`${LOGO_DIR}l1.png`)).toBe(true); // a library logo is protected…
     expect(protectedUrls.has(`${LOGO_DIR}l2.png`)).toBe(true);

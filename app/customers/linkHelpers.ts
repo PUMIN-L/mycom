@@ -7,9 +7,11 @@ import { thCompare } from "../lib/thCompare";
 
 export type DeleteKind = "customer" | "company" | "salesperson";
 
+type LineSpec = { key: string; label: string; unit: string };
+
 /** Each count the links route answers, in the order it is listed, with how
  *  it reads ("เครื่องมือ 2 เครื่อง"). */
-const LINES: Record<DeleteKind, readonly { key: string; label: string; unit: string }[]> = {
+const LINES: Record<DeleteKind, readonly LineSpec[]> = {
   customer: [
     { key: "equipments", label: "เครื่องมือ", unit: "เครื่อง" },
     { key: "salesRecords", label: "รายการขาย", unit: "รายการ" },
@@ -21,6 +23,25 @@ const LINES: Record<DeleteKind, readonly { key: string; label: string; unit: str
     { key: "serviceJobs", label: "ใบ Job", unit: "ใบ" },
   ],
   salesperson: [{ key: "salesRecords", label: "รายการขาย", unit: "รายการ" }],
+};
+
+/** The accounting documents that name the record, per type — the same list for
+ *  all three kinds, after the kind's own lines (lib/deleteBlockers.ts). */
+const ACCOUNTING_LINES: readonly LineSpec[] = [
+  { key: "salesOrders", label: "PO ลูกค้า", unit: "ใบ" },
+  { key: "invoices", label: "ใบแจ้งหนี้", unit: "ใบ" },
+  { key: "billingNotes", label: "ใบวางบิล", unit: "ใบ" },
+  { key: "receipts", label: "ใบเสร็จรับเงิน", unit: "ใบ" },
+  { key: "creditNotes", label: "ใบลดหนี้", unit: "ใบ" },
+  { key: "debitNotes", label: "ใบเพิ่มหนี้", unit: "ใบ" },
+  { key: "otherAccountingDocs", label: "เอกสารบัญชีอื่น", unit: "ใบ" },
+];
+
+/** Whose accounting documents they are, in the hint about them. */
+const ACCOUNTING_NOUN: Record<DeleteKind, string> = {
+  customer: "ลูกค้ารายนี้",
+  company: "บริษัทนี้",
+  salesperson: "พนักงานขายคนนี้",
 };
 
 /** The noun each kind goes by in the dialog's sentences. */
@@ -37,18 +58,44 @@ export const BLOCKED_HINT: Record<DeleteKind, string> = {
   salesperson: "ต้องเปลี่ยนพนักงานขายในรายการขายเหล่านั้นก่อน จึงจะลบพนักงานขายคนนี้ได้",
 };
 
+/** The lines of `specs` that have a count, in order. */
+function linesOf(specs: readonly LineSpec[], counts: unknown): string[] {
+  if (!counts || typeof counts !== "object" || Array.isArray(counts)) return [];
+  const record = counts as Record<string, unknown>;
+  return specs.flatMap(({ key, label, unit }) => {
+    const n = Number(record[key]);
+    return Number.isFinite(n) && n > 0 ? [`${label} ${Math.floor(n).toLocaleString("th-TH")} ${unit}`] : [];
+  });
+}
+
 /**
- * One line per kind of record still pointing at it, with how many — empty
+ * One line per kind of record still pointing at it, with how many — the
+ * kind's own records first, then its accounting documents by type. Empty
  * when nothing does (or the answer is not a set of counts at all: an old
  * build, a proxy page), which the dialog takes as "go ahead and ask".
  */
 export function linkLines(kind: DeleteKind, counts: unknown): string[] {
-  if (!counts || typeof counts !== "object" || Array.isArray(counts)) return [];
-  const record = counts as Record<string, unknown>;
-  return LINES[kind].flatMap(({ key, label, unit }) => {
-    const n = Number(record[key]);
-    return Number.isFinite(n) && n > 0 ? [`${label} ${Math.floor(n).toLocaleString("th-TH")} ${unit}`] : [];
-  });
+  return [...linesOf(LINES[kind], counts), ...linesOf(ACCOUNTING_LINES, counts)];
+}
+
+/**
+ * What to do about it, under the list — each hint is its own paragraph.
+ * The kind's usual hint when any of its own records is there, and also when
+ * there is no list at all (a refusal the server made on its own). When
+ * accounting documents are there: a hint that says a draft can be edited or
+ * deleted on the accounting pages and an issued paper must be kept, so keep the
+ * record. Held ONLY by accounting documents, the usual hint is left out: it
+ * would send the admin to move records that are not there.
+ */
+export function blockedHints(kind: DeleteKind, counts: unknown): string[] {
+  const hasAccounting = linesOf(ACCOUNTING_LINES, counts).length > 0;
+  const hasOwn = linesOf(LINES[kind], counts).length > 0;
+  const hints: string[] = [];
+  if (hasOwn || !hasAccounting) hints.push(BLOCKED_HINT[kind]);
+  if (hasAccounting) {
+    hints.push(`ใบร่างแก้ไขหรือลบได้ที่หน้าบัญชี ส่วนเอกสารที่ออกแล้วต้องเก็บไว้ จึงควรเก็บ${ACCOUNTING_NOUN[kind]}ไว้`);
+  }
+  return hints;
 }
 
 /** How many of the companies a salesperson looks after the notice names. */

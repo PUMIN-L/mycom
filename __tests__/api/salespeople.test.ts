@@ -45,6 +45,12 @@ beforeEach(() => {
 });
 
 describe('DELETE /api/salespeople/[id]', () => {
+  // No answer left over from a test above: each one scripts exactly the queries the route makes.
+  beforeEach(() => {
+    vi.mocked(query).mockReset();
+    vi.mocked(deleteSalesperson).mockReset();
+  });
+
   it('rejects deletion when sales records still reference the salesperson', async () => {
     vi.mocked(query).mockResolvedValueOnce([[{ id: 'sale-1' }]] as any);
     const res = await DELETE(req('sp-1'), ctx('sp-1'));
@@ -55,8 +61,8 @@ describe('DELETE /api/salespeople/[id]', () => {
     expect(deleteSalesperson).not.toHaveBeenCalled();
   });
 
-  it('deletes the salesperson when no sales records reference them', async () => {
-    vi.mocked(query).mockResolvedValueOnce([[]] as any);
+  it('deletes the salesperson when no sales records or accounting documents reference them', async () => {
+    vi.mocked(query).mockResolvedValue([[]] as never);
     vi.mocked(deleteSalesperson).mockResolvedValue(true);
     const res = await DELETE(req('sp-1'), ctx('sp-1'));
     expect(res.status).toBe(200);
@@ -64,13 +70,54 @@ describe('DELETE /api/salespeople/[id]', () => {
   });
 
   it('checks sales_records filtered by this salesperson id', async () => {
-    vi.mocked(query).mockResolvedValueOnce([[]] as any);
+    vi.mocked(query).mockResolvedValue([[]] as never);
     vi.mocked(deleteSalesperson).mockResolvedValue(true);
     await DELETE(req('sp-1'), ctx('sp-1'));
     const [sql, params] = vi.mocked(query).mock.calls[0];
     expect(sql).toContain('FROM sales_records');
     expect(sql).toContain('salespersonId');
     expect(params).toEqual(['sp-1']);
+  });
+
+  // The owner decided: a salesperson who still has an accounting document cannot be deleted — whatever the status, a
+  // draft or a void one included. The document keeps its own copy of the signer's name and picture, so the signer
+  // (signerId) is NOT counted; the salesperson of the document (salespersonId) is, because the ผู้ขาย is read live.
+  describe('accounting documents', () => {
+    it('refuses while an accounting document still names them, and deletes nothing', async () => {
+      vi.mocked(query)
+        .mockResolvedValueOnce([[]] as never) // no sales records
+        .mockResolvedValueOnce([[{ id: 'inv-1' }]] as never); // an accounting document
+      const res = await DELETE(req('sp-1'), ctx('sp-1'));
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: 'ลบพนักงานขายคนนี้ไม่ได้ เพราะยังมีเอกสารบัญชีที่ผูกอยู่' });
+      expect(deleteSalesperson).not.toHaveBeenCalled();
+    });
+
+    it('asks for any document of this salesperson, whatever its status — and not for the ones they only signed', async () => {
+      vi.mocked(query).mockResolvedValue([[]] as never);
+      vi.mocked(deleteSalesperson).mockResolvedValue(true);
+      await DELETE(req('sp-1'), ctx('sp-1'));
+      expect(query).toHaveBeenCalledTimes(2);
+      const [sql, params] = vi.mocked(query).mock.calls[1];
+      expect(String(sql).replace(/\s+/g, ' ')).toBe('SELECT id FROM acc_documents WHERE salespersonId = ? LIMIT 1');
+      expect(params).toEqual(['sp-1']);
+    });
+  });
+
+  // A salesperson already gone (deleted in another tab) is "not found", like GET and PUT say — not a 500 that is logged
+  // as an error.
+  it('answers 404 in Thai for a salesperson who is already gone, logging no error', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      vi.mocked(query).mockResolvedValue([[]] as never);
+      vi.mocked(deleteSalesperson).mockResolvedValue(false);
+      const res = await DELETE(req('sp-gone'), ctx('sp-gone'));
+      expect(res.status).toBe(404);
+      expect(await res.json()).toEqual({ error: 'ไม่พบพนักงานขายคนนี้' });
+      expect(logged).not.toHaveBeenCalled();
+    } finally {
+      logged.mockRestore();
+    }
   });
 });
 

@@ -137,6 +137,8 @@ describe('DELETE /api/companies/[id]', () => {
     method: 'DELETE',
     headers: { origin: 'http://localhost:3000', host: 'localhost:3000' },
   });
+  // No answer left over from a test above: each one scripts exactly the queries the route makes.
+  beforeEach(() => vi.mocked(query).mockReset());
 
   it('refuses while customers still belong to it', async () => {
     vi.mocked(query).mockResolvedValueOnce([[{ id: 'cust-1' }]] as never);
@@ -156,14 +158,52 @@ describe('DELETE /api/companies/[id]', () => {
     expect(vi.mocked(query).mock.calls.some((c) => String(c[0]).startsWith('DELETE'))).toBe(false);
   });
 
+  // The owner decided: a company that still has an accounting document cannot be deleted — whatever the status, a draft
+  // or a void one included. The document keeps the buyer's name, but its links (the buyer's usual withholding, the
+  // company in the dashboard's top customers, the customer the machines are registered to when a draft is issued)
+  // would point at nobody, and no foreign key stops it.
+  describe('accounting documents', () => {
+    const refusal = 'ลบบริษัทนี้ไม่ได้ เพราะยังมีเอกสารบัญชีที่ผูกกับบริษัทนี้อยู่';
+
+    it('refuses while an accounting document still names it, and deletes nothing', async () => {
+      vi.mocked(query)
+        .mockResolvedValueOnce([[]] as never) // no customers
+        .mockResolvedValueOnce([[]] as never) // no job sheets
+        .mockResolvedValueOnce([[{ id: 'inv-1' }]] as never); // an accounting document
+      const res = await DELETE(del(), ctx);
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toBe(refusal);
+      expect(vi.mocked(query).mock.calls.some((c) => String(c[0]).startsWith('DELETE'))).toBe(false);
+    });
+
+    it('asks for any document of this company, whatever its status — and for nothing else', async () => {
+      vi.mocked(query).mockResolvedValue([[{ id: 'inv-1' }]] as never);
+      vi.mocked(query)
+        .mockResolvedValueOnce([[]] as never)
+        .mockResolvedValueOnce([[]] as never);
+      await DELETE(del(), ctx);
+      const [sql, params] = vi.mocked(query).mock.calls[2];
+      expect(String(sql).replace(/\s+/g, ' ')).toBe('SELECT id FROM acc_documents WHERE companyId = ? LIMIT 1');
+      expect(params).toEqual(['c1']);
+    });
+
+    it('is asked after the customers and the job sheets, right before the delete', async () => {
+      vi.mocked(query).mockResolvedValue([[]] as never);
+      await DELETE(del(), ctx);
+      const sqls = vi.mocked(query).mock.calls.map((c) => String(c[0]));
+      expect(sqls.map((s) => s.match(/FROM (\w+)/)![1])).toEqual(['customers', 'service_jobs', 'acc_documents', 'companies']);
+    });
+  });
+
   it('deletes when nothing references it', async () => {
     vi.mocked(query)
       .mockResolvedValueOnce([[]] as never)
       .mockResolvedValueOnce([[]] as never)
+      .mockResolvedValueOnce([[]] as never) // no accounting documents
       .mockResolvedValueOnce([{ affectedRows: 1 }] as never);
     const res = await DELETE(del(), ctx);
     expect(res.status).toBe(200);
-    expect(String(vi.mocked(query).mock.calls[2][0])).toContain('DELETE FROM companies');
+    expect(String(vi.mocked(query).mock.calls[3][0])).toContain('DELETE FROM companies');
   });
 });
 

@@ -13,8 +13,8 @@ export type ExcludeSource = {
  * Checks if a given Cloudinary image URL is still referenced by any product,
  * document, content block, quotation (uploaded images or line items),
  * salesperson (their signature picture), accounting document (the signature
- * picture it prints) or the quotation logo library (an uploaded logo) in the
- * database.
+ * picture it prints), the quotation logo library (an uploaded logo) or purchase
+ * order (the approver's signature picture it keeps and prints) in the database.
  * @param imageUrl The URL to check
  * @param excludeSource The entity currently being deleted (to ignore it in the check)
  */
@@ -108,6 +108,18 @@ export async function isCloudinaryImageInUse(
   );
   if (logoRows.length > 0 && settingValueHoldsImage(logoRows[0].value, imageUrl)) return true;
 
+  // 8. Check purchase_orders — a saved PO keeps its OWN copy of the approver's
+  // signature picture in `data` (`approverSignatureUrl`), the way an accounting
+  // document does (check 6). That copy outlives the salesperson's picture
+  // (replaced, or the person deleted), and every reprint of an old PO needs it.
+  // Cancelled and replaced POs count too: they can still be opened and printed.
+  // No exclusion: nothing that is being deleted through here owns a PO's picture.
+  const [purchaseOrderRows] = await query<RowDataPacket[]>(
+    "SELECT id FROM purchase_orders WHERE JSON_SEARCH(data, 'one', ?) IS NOT NULL LIMIT 1",
+    [imageUrl]
+  );
+  if (purchaseOrderRows.length > 0) return true;
+
   return false;
 }
 
@@ -175,7 +187,7 @@ const QUOTATION_PAGE = 100;
  * A row that may hold pictures could not be read. The scan that lists "unused"
  * files stops on it instead of skipping the row: a skipped row's pictures look
  * unused, and "unused" is what the scanner offers to delete. `place` says
- * where, e.g. `contents c1`, `quotations q1`.
+ * where, e.g. `contents c1`, `quotations q1`, `purchase_orders po1`.
  */
 export class UnreadableImageDataError extends Error {
   readonly place: string;
@@ -235,13 +247,29 @@ function readJson(value: unknown, place: string): unknown {
 }
 
 /**
+ * Every row of a big table, a page of QUOTATION_PAGE at a time: `sql` is
+ * `… WHERE id > ? ORDER BY id LIMIT ?`, asked with the last id seen and the page
+ * size, until a page comes back short.
+ */
+async function forEachRowPaged(sql: string, onRow: (row: RowDataPacket) => void): Promise<void> {
+  for (let after = ""; ; ) {
+    const [rows] = await query<RowDataPacket[]>(sql, [after, QUOTATION_PAGE]);
+    for (const row of rows) onRow(row);
+    if (rows.length < QUOTATION_PAGE) break;
+    after = String(rows[rows.length - 1].id);
+  }
+}
+
+/**
  * Collect every Cloudinary URL currently referenced anywhere in the database
  * (products, documents, contents, quotations, salespeople's signature
  * pictures, the signature pictures accounting documents print, the quotation
- * logo library). Returns a Set for O(1) lookup.
+ * logo library, the pictures saved purchase orders keep). Returns a Set for
+ * O(1) lookup.
  *
  * Throws {@link UnreadableImageDataError} when a content's blocks, a
- * quotation's data or the logo library's value cannot be read — see there.
+ * quotation's or purchase order's data or the logo library's value cannot be
+ * read — see there.
  */
 export async function getAllUsedImageUrls(): Promise<Set<string>> {
   const urls = new Set<string>();
@@ -278,19 +306,11 @@ export async function getAllUsedImageUrls(): Promise<Set<string>> {
   // copy of the product's image URL that uploadedImages does not list (see
   // isCloudinaryImageInUse). A page at a time: two years of quotes, up to
   // 200 KB each (the save route's cap), is too much to hold at once.
-  for (let after = ""; ; ) {
-    const [quotRows] = await query<RowDataPacket[]>(
-      "SELECT id, uploadedImages, data FROM quotations WHERE id > ? ORDER BY id LIMIT ?",
-      [after, QUOTATION_PAGE]
-    );
-    for (const row of quotRows) {
-      const place = `quotations ${row.id}`;
-      collectCloudinaryUrls(readJson(row.uploadedImages, place), urls);
-      collectCloudinaryUrls(readJson(row.data, place), urls);
-    }
-    if (quotRows.length < QUOTATION_PAGE) break;
-    after = String(quotRows[quotRows.length - 1].id);
-  }
+  await forEachRowPaged("SELECT id, uploadedImages, data FROM quotations WHERE id > ? ORDER BY id LIMIT ?", (row) => {
+    const place = `quotations ${row.id}`;
+    collectCloudinaryUrls(readJson(row.uploadedImages, place), urls);
+    collectCloudinaryUrls(readJson(row.data, place), urls);
+  });
 
   // 5. Salespeople's signature pictures (v65). They live in
   // samples/mycom/signatures, which the scan lists with every other file (it
@@ -329,6 +349,17 @@ export async function getAllUsedImageUrls(): Promise<Set<string>> {
     if (row.value === null || row.value === undefined || row.value === "") continue;
     collectCloudinaryUrls(readJson(row.value, `settings ${QUOTATION_LOGOS_SETTING}`), urls);
   }
+
+  // 8. Saved purchase orders (`purchase_orders.data`) — each keeps its OWN copy
+  // of the approver's signature picture (`approverSignatureUrl`), which outlives
+  // the salesperson's picture (replaced, or the person deleted) and is printed
+  // again with every reprint, so it must never look unused. The same deep walk
+  // as the quotations, a page at a time, and cancelled and replaced POs are read
+  // too: they can still be opened. A `data` that is not JSON STOPS the scan
+  // (readJson) — never skipped: its pictures would look unused.
+  await forEachRowPaged("SELECT id, data FROM purchase_orders WHERE id > ? ORDER BY id LIMIT ?", (row) => {
+    collectCloudinaryUrls(readJson(row.data, `purchase_orders ${row.id}`), urls);
+  });
 
   return urls;
 }

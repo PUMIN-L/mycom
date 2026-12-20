@@ -125,5 +125,94 @@ describe('Products API Route', () => {
       expect((await res.json()).error).toBe('ชื่อสินค้า (ภาษาไทย) ต้องมีความยาวไม่เกิน 255 ตัวอักษร');
       expect(revalidateTag).not.toHaveBeenCalled();
     });
+
+    // /create-product sends `supplierIds` (the suppliers picked on the form) and addProduct writes them to
+    // product_suppliers — but the route used to build its own object and leave them out, so a new product lost them.
+    describe('the suppliers picked on the form', () => {
+      beforeEach(() => {
+        vi.mocked(getSession).mockResolvedValue(adminSession);
+        vi.mocked(addProduct).mockReset();
+        vi.mocked(addProduct).mockImplementation(async (p) => ({ ...p }) as never);
+      });
+      const idsPassed = () => vi.mocked(addProduct).mock.calls[0][0].supplierIds;
+
+      it('reach addProduct, in the order picked', async () => {
+        const res = await POST(mockRequest({ ...validProduct, supplierIds: ['sup-b', 'sup-a'] }));
+        expect(res.status).toBe(201);
+        expect(idsPassed()).toEqual(['sup-b', 'sup-a']);
+      });
+
+      it('keep only non-empty strings, each once — a duplicate would break the primary key', async () => {
+        await POST(mockRequest({ ...validProduct, supplierIds: ['sup-a', '', 5, null, 'sup-b', 'sup-a', { id: 'x' }, ['sup-c'], 'sup-b'] }));
+        expect(idsPassed()).toEqual(['sup-a', 'sup-b']);
+      });
+
+      it.each([
+        ['absent', undefined],
+        ['a string', 'sup-a'],
+        ['an object', { 0: 'sup-a' }],
+        ['a number', 5],
+        ['null', null],
+      ])('are none when what was sent is %s', async (_label, value) => {
+        await POST(mockRequest({ ...validProduct, supplierIds: value }));
+        expect(idsPassed()).toEqual([]);
+      });
+
+      // A supplier deleted in another tab between picking and saving: the INSERT into product_suppliers fails on the
+      // foreign key. addProduct runs in one transaction, so nothing is half saved — the admin just picks again.
+      const MISSING_SUPPLIER = 'ผู้ขายที่เลือกไว้ถูกลบไปแล้ว กรุณาเลือกผู้ขายใหม่';
+      const foreignKeyError = (code: string, text: string) =>
+        Object.assign(new Error(text), { code, sqlMessage: text, errno: 1452 });
+
+      it.each([
+        ['ER_NO_REFERENCED_ROW_2', 'Cannot add or update a child row: a foreign key constraint fails (`db`.`product_suppliers`, CONSTRAINT `fk_ps_supplier` FOREIGN KEY (`supplierId`) REFERENCES `suppliers` (`id`) ON DELETE CASCADE)'],
+        ['ER_NO_REFERENCED_ROW', 'Cannot add or update a child row: a foreign key constraint fails (`db`.`product_suppliers`, CONSTRAINT `fk_ps_supplier` FOREIGN KEY (`supplierId`) REFERENCES `suppliers` (`id`))'],
+      ])('a supplier deleted meanwhile (%s) is a 400 that says so, revalidating nothing', async (code, text) => {
+        vi.mocked(addProduct).mockRejectedValue(foreignKeyError(code, text));
+        const res = await POST(mockRequest({ ...validProduct, supplierIds: ['sup-gone'] }));
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toBe(MISSING_SUPPLIER);
+        expect(revalidateTag).not.toHaveBeenCalled();
+      });
+
+      it('the driver\'s message alone (no sqlMessage) naming the table is enough', async () => {
+        const error = Object.assign(new Error('Cannot add or update a child row (`product_suppliers`)'), { code: 'ER_NO_REFERENCED_ROW_2' });
+        vi.mocked(addProduct).mockRejectedValue(error);
+        const res = await POST(mockRequest({ ...validProduct, supplierIds: ['sup-gone'] }));
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toBe(MISSING_SUPPLIER);
+      });
+
+      // products.categoryId has a foreign key too (fk_product_category): that failure is not about the suppliers and must
+      // not be reported as if it were.
+      it('a foreign-key failure on the category (or one that names no table) is NOT called a deleted supplier', async () => {
+        const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+        try {
+          for (const text of [
+            'Cannot add or update a child row: a foreign key constraint fails (`db`.`products`, CONSTRAINT `fk_product_category` FOREIGN KEY (`categoryId`) REFERENCES `product_categories` (`id`) ON DELETE RESTRICT)',
+            'Cannot add or update a child row: a foreign key constraint fails',
+          ]) {
+            vi.mocked(addProduct).mockRejectedValue(foreignKeyError('ER_NO_REFERENCED_ROW_2', text));
+            const res = await POST(mockRequest({ ...validProduct, supplierIds: ['sup-a'] }));
+            expect(res.status).toBe(500);
+            expect((await res.json()).error).not.toBe(MISSING_SUPPLIER);
+          }
+        } finally {
+          logged.mockRestore();
+        }
+        expect(revalidateTag).not.toHaveBeenCalled();
+      });
+
+      it('another database error is still a 500', async () => {
+        const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+        try {
+          vi.mocked(addProduct).mockRejectedValue(Object.assign(new Error('product_suppliers is gone'), { code: 'ER_NO_SUCH_TABLE' }));
+          const res = await POST(mockRequest({ ...validProduct, supplierIds: ['sup-a'] }));
+          expect(res.status).toBe(500);
+        } finally {
+          logged.mockRestore();
+        }
+      });
+    });
   });
 });

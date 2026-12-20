@@ -454,16 +454,54 @@ describe('DELETE /api/customers/[id]', () => {
     expect(vi.mocked(query).mock.calls.some((c) => String(c[0]).startsWith('DELETE'))).toBe(false);
   });
 
+  // The owner decided: a customer who still has an accounting document cannot be deleted — whatever the status, a draft
+  // or a void one included. The document keeps the buyer's name, but its links (the customer the machines are
+  // registered to when a draft is issued, the buyer's usual withholding) would point at nobody; no foreign key stops it.
+  describe('accounting documents', () => {
+    it('refuses while an accounting document still names the customer, and deletes nothing', async () => {
+      vi.mocked(query).mockReset();
+      vi.mocked(query)
+        .mockResolvedValueOnce([[]] as never) // no equipment
+        .mockResolvedValueOnce([[]] as never) // no sales records
+        .mockResolvedValueOnce([[]] as never) // no schedules
+        .mockResolvedValueOnce([[]] as never) // no job sheets
+        .mockResolvedValueOnce([[{ id: 'inv-1' }]] as never); // an accounting document
+      const res = await DELETE(deleteReq('cust-1'), ctx('cust-1'));
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: 'ลบลูกค้ารายนี้ไม่ได้ เพราะยังมีเอกสารบัญชีที่ผูกกับลูกค้ารายนี้อยู่' });
+      expect(vi.mocked(query).mock.calls.some((c) => String(c[0]).startsWith('DELETE'))).toBe(false);
+    });
+
+    it('asks for any document of this customer, whatever its status — and is the last check before the delete', async () => {
+      vi.mocked(query).mockReset();
+      vi.mocked(query).mockResolvedValue([[]] as never);
+      await DELETE(deleteReq('cust-1'), ctx('cust-1'));
+      const calls = vi.mocked(query).mock.calls;
+      expect(calls.map((c) => String(c[0]).match(/FROM (\w+)/)![1])).toEqual([
+        'customer_equipments',
+        'sales_records',
+        'service_schedules',
+        'service_jobs',
+        'acc_documents',
+        'customers',
+      ]);
+      expect(sqlOf(calls[4])).toBe('SELECT id FROM acc_documents WHERE customerId = ? LIMIT 1');
+      expect(calls[4][1]).toEqual(['cust-1']);
+    });
+  });
+
   it('deletes the customer when nothing references it', async () => {
+    vi.mocked(query).mockReset();
     vi.mocked(query)
       .mockResolvedValueOnce([[]] as any)
       .mockResolvedValueOnce([[]] as any)
       .mockResolvedValueOnce([[]] as any)
       .mockResolvedValueOnce([[]] as never)
+      .mockResolvedValueOnce([[]] as never) // no accounting documents
       .mockResolvedValueOnce([{ affectedRows: 1 }] as any);
     const res = await DELETE(deleteReq('cust-1'), ctx('cust-1'));
     expect(res.status).toBe(200);
-    const lastCall = vi.mocked(query).mock.calls[4];
+    const lastCall = vi.mocked(query).mock.calls[5];
     expect(lastCall[0]).toContain('DELETE FROM customers');
     expect(lastCall[1]).toEqual(['cust-1']);
   });

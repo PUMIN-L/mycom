@@ -1,5 +1,18 @@
 import { describe, it, expect } from "vitest";
-import { linkLines, linksUrl, deleteUrl, KIND_NOUN, BLOCKED_HINT, caretakerNotice } from "@/app/customers/linkHelpers";
+import { linkLines, blockedHints, linksUrl, deleteUrl, KIND_NOUN, BLOCKED_HINT, caretakerNotice } from "@/app/customers/linkHelpers";
+
+/** Every accounting count at 1 — one of each type, plus one of a type that is none of them. */
+const ONE_OF_EACH = { salesOrders: 1, invoices: 1, billingNotes: 1, receipts: 1, creditNotes: 1, debitNotes: 1, otherAccountingDocs: 1 };
+const ACCOUNTING_LINES = [
+  "PO ลูกค้า 1 ใบ",
+  "ใบแจ้งหนี้ 1 ใบ",
+  "ใบวางบิล 1 ใบ",
+  "ใบเสร็จรับเงิน 1 ใบ",
+  "ใบลดหนี้ 1 ใบ",
+  "ใบเพิ่มหนี้ 1 ใบ",
+  "เอกสารบัญชีอื่น 1 ใบ",
+];
+const ACCOUNTING_HINT_START = "ใบร่างแก้ไขหรือลบได้ที่หน้าบัญชี ส่วนเอกสารที่ออกแล้วต้องเก็บไว้ จึงควรเก็บ";
 
 describe("linkLines", () => {
   it("a customer: one line per kind of record still pointing at it, in a fixed order", () => {
@@ -32,6 +45,72 @@ describe("linkLines", () => {
     expect(linkLines("customer", "<html>")).toEqual([]);
     // Another kind's keys are not this kind's.
     expect(linkLines("salesperson", { customers: 5 })).toEqual([]);
+  });
+
+  // The accounting documents (the owner decided: no record that still has one can be deleted) — the same list for all
+  // three kinds, one line per type, after the kind's own lines.
+  it.each(["customer", "company", "salesperson"] as const)("a %s: one line per type of accounting document, in a fixed order", (kind) => {
+    expect(linkLines(kind, ONE_OF_EACH)).toEqual(ACCOUNTING_LINES);
+  });
+
+  it("the accounting lines come after the kind's own, with their counts", () => {
+    expect(linkLines("customer", { equipments: 2, invoices: 3, serviceJobs: 1, receipts: 1 })).toEqual([
+      "เครื่องมือ 2 เครื่อง",
+      "ใบ Job 1 ใบ",
+      "ใบแจ้งหนี้ 3 ใบ",
+      "ใบเสร็จรับเงิน 1 ใบ",
+    ]);
+    expect(linkLines("company", { customers: 12, salesOrders: 2, otherAccountingDocs: 1 })).toEqual([
+      "ลูกค้า 12 ราย",
+      "PO ลูกค้า 2 ใบ",
+      "เอกสารบัญชีอื่น 1 ใบ",
+    ]);
+    expect(linkLines("salesperson", { salesRecords: 1, creditNotes: 1, debitNotes: 4 })).toEqual([
+      "รายการขาย 1 รายการ",
+      "ใบลดหนี้ 1 ใบ",
+      "ใบเพิ่มหนี้ 4 ใบ",
+    ]);
+  });
+
+  it("an accounting count of none, or nonsense, is no line; thousands are separated", () => {
+    expect(linkLines("company", { invoices: 0, receipts: "x", creditNotes: -1, debitNotes: null })).toEqual([]);
+    expect(linkLines("company", { invoices: 1234 })).toEqual(["ใบแจ้งหนี้ 1,234 ใบ"]);
+  });
+});
+
+describe("blockedHints — what to do about it, under the list", () => {
+  const ACCOUNTING_NOUN = { customer: "ลูกค้ารายนี้", company: "บริษัทนี้", salesperson: "พนักงานขายคนนี้" } as const;
+  const own = {
+    customer: { equipments: 1 },
+    company: { customers: 1 },
+    salesperson: { salesRecords: 1 },
+  } as const;
+  const kinds = ["customer", "company", "salesperson"] as const;
+
+  it.each(kinds)("a %s held only by its own records: the usual hint, as before", (kind) => {
+    expect(blockedHints(kind, own[kind])).toEqual([BLOCKED_HINT[kind]]);
+  });
+
+  it.each(kinds)("a %s held only by accounting documents: only the accounting hint — the usual one would send them to move records that are not there", (kind) => {
+    const hints = blockedHints(kind, { invoices: 2 });
+    expect(hints).toEqual([`${ACCOUNTING_HINT_START}${ACCOUNTING_NOUN[kind]}ไว้`]);
+    expect(hints).not.toContain(BLOCKED_HINT[kind]);
+  });
+
+  it.each(kinds)("a %s held by both: the usual hint first, then the accounting one", (kind) => {
+    expect(blockedHints(kind, { ...own[kind], receipts: 1 })).toEqual([BLOCKED_HINT[kind], `${ACCOUNTING_HINT_START}${ACCOUNTING_NOUN[kind]}ไว้`]);
+  });
+
+  it.each(kinds)("a %s with no counts, none at all or an answer that is not counts (the server's own refusal): the usual hint", (kind) => {
+    for (const counts of [undefined, null, [], {}, "<html>", { invoices: 0, equipments: 0 }]) {
+      expect(blockedHints(kind, counts)).toEqual([BLOCKED_HINT[kind]]);
+    }
+  });
+
+  it("any type of accounting document is enough, an unknown one included", () => {
+    for (const key of Object.keys(ONE_OF_EACH)) {
+      expect(blockedHints("company", { [key]: 1 })).toEqual([`${ACCOUNTING_HINT_START}บริษัทนี้ไว้`]);
+    }
   });
 });
 

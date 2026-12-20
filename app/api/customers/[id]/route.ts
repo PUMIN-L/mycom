@@ -207,6 +207,18 @@ export const DELETE = withRoute(
       return jsonError("ลบลูกค้ารายนี้ไม่ได้ เพราะยังมีใบ Job ที่ผูกกับลูกค้ารายนี้อยู่", 400);
     }
 
+    // Accounting documents (the owner): ANY status counts, a draft or a void
+    // one too. A document keeps the buyer's name, but its links — the buyer's
+    // usual withholding, the customer the machines are registered to when a
+    // draft is issued — would point at nobody, and no foreign key stops it.
+    const [accountingDocs] = await query<RowDataPacket[]>(
+      "SELECT id FROM acc_documents WHERE customerId = ? LIMIT 1",
+      [id]
+    );
+    if (accountingDocs.length > 0) {
+      return jsonError("ลบลูกค้ารายนี้ไม่ได้ เพราะยังมีเอกสารบัญชีที่ผูกกับลูกค้ารายนี้อยู่", 400);
+    }
+
     await query("DELETE FROM customers WHERE id = ?", [id]);
     return NextResponse.json({ success: true });
   }

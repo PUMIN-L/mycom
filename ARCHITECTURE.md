@@ -298,7 +298,13 @@ manual auth checks — that's the duplication this replaced.
 A public read returns only what a visitor may see: `GET /api/products/[id]`
 drops `supplierIds` (which suppliers a product comes from) unless the caller is
 logged in — only the admin edit form and the showcase's admin-only suppliers
-modal read it.
+modal read it. The way in is `POST /api/products`: it passes the form's
+`supplierIds` on to `addProduct` (only a list; non-empty strings, each once, in
+the order picked — a duplicate would break `product_suppliers`' primary key),
+which writes them in the same transaction as the product. A supplier deleted
+meanwhile fails the INSERT on `fk_ps_supplier`; the route answers 400 "ผู้ขายที่เลือกไว้ถูกลบไปแล้ว กรุณาเลือกผู้ขายใหม่" —
+only when the driver's message names `product_suppliers` / `fk_ps_supplier`
+(`products.categoryId` has a foreign key too, and that failure stays a 500).
 
 > History note: content + upload mutations were originally **unauthenticated**
 > (only the client UI was gated). They now call `requireAuth()` server-side. Keep
@@ -665,13 +671,30 @@ lists and which window is open; the windows live beside it.
 - **Deleting** — [`DeleteDialog.tsx`](./app/customers/DeleteDialog.tsx) first
   asks `GET /api/{customers,companies,salespeople}/[id]/links` (admin only;
   [`lib/deleteBlockers.ts`](./app/lib/deleteBlockers.ts), one `COUNT` query
-  each) what still points at the record, and lists it ("เครื่องมือ 2 เครื่อง",
-  "ใบ Job 1 ใบ" — [`linkHelpers.ts`](./app/customers/linkHelpers.ts)) with only
-  ตกลง, instead of a bare "เกิดข้อผิดพลาดในการลบ" after pressing ลบ. The
-  DELETE routes stay the authority and are unchanged; a refusal the check did
-  not foresee (400) is shown in the server's words, a failed check (or one
-  slower than 8 s) just asks as before. `deleteBlockers.test.ts` reads the
-  DELETE routes' SQL and fails if the counts stop checking the same tables.
+  each, run with `Promise.all` beside a second one that counts the record's
+  accounting documents per type) what still points at the record, and lists it
+  ("เครื่องมือ 2 เครื่อง", "ใบ Job 1 ใบ" — [`linkHelpers.ts`](./app/customers/linkHelpers.ts))
+  with only ตกลง, instead of a bare "เกิดข้อผิดพลาดในการลบ" after pressing ลบ.
+  **A company, customer or salesperson that still has an accounting document
+  cannot be deleted (the owner), whatever the document's status — drafts and
+  void ones count.** `acc_documents.companyId` / `customerId` / `salespersonId`
+  (not `signerId`: the document keeps its own copy of the signer's name and
+  picture) is checked by each DELETE route, 400 in Thai; the links answer adds
+  flat counts `invoices` (INV), `salesOrders` (SO, "PO ลูกค้า"), `billingNotes`
+  (BN), `receipts` (RE), `creditNotes` (CN), `debitNotes` (DN) and
+  `otherAccountingDocs` (any other docType, so a type added later still blocks),
+  and `linkLines` lists them after the record's own lines. `blockedHints(kind,
+  counts)` is what the dialog shows under the list, one paragraph per hint: the
+  usual `BLOCKED_HINT` when any of the record's own records is there (or no
+  list at all — the server's own refusal), and, when accounting documents are
+  there, "ใบร่างแก้ไขหรือลบได้ที่หน้าบัญชี ส่วนเอกสารที่ออกแล้วต้องเก็บไว้ จึงควรเก็บ…ไว้" (held only
+  by accounting documents: only that one). The DELETE routes stay the
+  authority; a refusal the check did not foresee (400) is shown in the server's
+  words, with the usual hint, and a failed check (or one slower than 8 s) just
+  asks as before. `deleteBlockers.test.ts` reads the DELETE routes' SQL and
+  fails if the counts stop checking the same tables.
+  `DELETE /api/salespeople/[id]` answers 404 "ไม่พบพนักงานขายคนนี้" (not a logged
+  500) for a salesperson already gone.
   A salesperson who is เซลล์ผู้ดูแล of companies is NOT refused: the question
   names those companies (`caretakerNotice`, from the page's own list — five by
   name, the rest counted) and the delete leaves them with nobody.
@@ -1052,8 +1075,15 @@ quotations at a time — and a content's `blocks` are read with that same deep
 walk (any shape: an object, a null block, a field added later; a
 `https://res.cloudinary.com/…` link inside a longer text, e.g. a rich-text
 block, is taken out of it). (The old billing documents were covered the same
-way until they went, schema v55.) Anything new that stores an image URL
-has to be added to both functions in `app/lib/imageUsageHelper.ts` — and to
+way until they went, schema v55.) **A saved purchase order** keeps its OWN copy
+of the approver's signature picture in `purchase_orders.data`
+(`approverSignatureUrl`), which outlives the salesperson's picture; it counts
+too — `isCloudinaryImageInUse` check 8 (`JSON_SEARCH(data, 'one', ?)`, last,
+no exclusion) and `getAllUsedImageUrls` section 8 (a page of 100 at a time,
+the same deep walk; an unreadable `data` STOPS the scan with
+`UnreadableImageDataError("purchase_orders <id>")`). Cancelled and replaced POs
+count too: they can still be opened and printed. Anything new that stores an
+image URL has to be added to both functions in `app/lib/imageUsageHelper.ts` — and to
 `listImageReferences` below (`__tests__/lib/imageReferences.test.ts` fails when
 the two disagree).
 
@@ -1097,7 +1127,7 @@ only, no recovery, no daily check):
    unused)` is `unused * 2 > total` (exactly half is fine; no files is not
    abnormal), recent files counted as unused. Scan and delete answer 409.
 3. **Unreadable data → stop** — `getAllUsedImageUrls` throws
-   `UnreadableImageDataError(place)` (`contents c1`, `quotations q1`) instead
+   `UnreadableImageDataError(place)` (`contents c1`, `quotations q1`, `purchase_orders po1`) instead
    of skipping a row whose JSON it cannot parse (a skipped row's pictures look
    unused). NULL is not unreadable. `listImageReferences` (which deletes
    nothing) keeps skipping.
@@ -1128,8 +1158,11 @@ re-upload them on.
   — every Cloudinary URL the site SHOWS, with its page: content blocks (`imageUrl`,
   `imageUrls[]`), product pictures, catalog covers and PDFs, and what quotations
   print (`data`, a page of rows at a time; line items
-  labelled by `items[i]`). Not `uploadedImages`: a file only listed there is
-  printed nowhere.
+  labelled by `items[i]`), and the pictures a saved purchase order prints (kind
+  `"purchaseOrder"`, label "ใบสั่งซื้อ (PO)", last in `KIND_ORDER`; titled
+  "{docNo} · {supplier}", opened on `/purchase-order?id=…`; the same loop as the
+  quotations, cancelled and replaced POs included). Not `uploadedImages`: a
+  file only listed there is printed nowhere.
 - `GET /api/admin/missing-images` answers it as pages + files, each file once
   (`indexImageReferences`, [`lib/missingImages.ts`](./app/lib/missingImages.ts));
   `maxDuration` 60 and 10 a minute per admin, since it reads every quotation.
@@ -4809,7 +4842,9 @@ prop that differs, and the service job sheet uses it too, §13) and
   `withDefaultSignatures`, approver only) picks the default person only when the PO has NONE of the three keys, the id is a non-empty text and the
   list has that person — otherwise the same object. A reopened PO is read-only, so it
   has no picker — its paper shows what was saved. The server drops a picture that is not ours
-  (`withoutForeignPoPictures`, `app/lib/poPictures.ts`), since the paper goes to a supplier.
+  (`withoutForeignPoPictures`, `app/lib/poPictures.ts`), since the paper goes to a supplier. That saved copy is a picture in use: the
+  picture scanners read `purchase_orders.data` too (§7, the missing-image scan's kind `purchaseOrder`), so the old picture
+  of a replaced or deleted salesperson is never offered for deletion while a PO — cancelled or replaced ones included — still prints it.
 - **วันที่อนุมัติ, the missing-list and click-to-jump (step P.1, 2026-12-17 — the pure parts; the page's wiring is the last bullet of this list, step P.2).**
   - `approvedDate` (`PoState`, OPTIONAL like `supplierEmail`: yyyy-mm-dd, typed on the form) is printed as dd/mm/yyyy on the
     วันที่ line of ผู้อนุมัติ — `signatures[1].dateText`, only when `isValidDateString` says it is a real date (anything else, or
@@ -5704,6 +5739,11 @@ every rule above, and every id, `aria-label` and test id of S.1, is untouched.
 - Tests: `pages/serviceJobLayout.test.tsx` (S.2: the numbered headings and badges and the shared styles; the tabs — classes, keys, scroll memory, a jump from the preview back to
   แก้ไข by a click on the paper and by the pop-up's ไปกรอก, the toolbar, the print rule; the paper's sticky classes; a locked sheet's layout, tabs and no jumps).
 
+**Another company, no contacts left over (2026-12-20).** `requestCompany` (`service-job/page.tsx`) changes the company at once when no machine is
+picked and now clears `additionalContacts` as well as the main contact — `applyPartySwitch` (a machine is picked, after the question) always did —
+so company A's people never print on company B's sheet. Picking the company already chosen changes nothing. Test: `serviceJobSheet.test.tsx`
+("changing the company with no machine picked").
+
 ### 14. SEO — public pages, links and metadata
 
 **Metadata: every public page uses [`pageMetadata()`](./app/lib/pageMetadata.ts).**
@@ -6327,7 +6367,9 @@ blanking it.
 **2. A customer or company with a ใบ Job cannot be deleted.** `service_jobs`
 reads both names live (§13) and has no foreign key, so the DELETE routes in
 `app/api/customers/[id]` and `app/api/companies/[id]` check it alongside the
-equipment / sales / schedule guards and refuse with 400 in Thai.
+equipment / sales / schedule guards and refuse with 400 in Thai. Since
+2026-12-20 the same three routes (and the salesperson's) also refuse while an
+accounting document names the record, any status (§5c "Deleting").
 
 **3. Every amount and date is checked, never quietly fixed.**
 - **Expenses** (`app/api/admin/expenses`): `parsePositiveMoney` and

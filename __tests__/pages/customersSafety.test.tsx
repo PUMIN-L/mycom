@@ -266,6 +266,71 @@ describe("/customers — delete says what still points at the record", () => {
     expect(within(alertDialog()).getByTestId("delete-blockers")).toHaveTextContent("รายการขาย 3 รายการ");
   });
 
+  // The owner decided: a company, a customer or a salesperson that still has an accounting document cannot be
+  // deleted. The dialog lists the documents by type; the usual hint ("move the customers first") would send them to
+  // fix something that is not there when the documents are all that holds the record.
+  describe("accounting documents", () => {
+    const ACCOUNTING_ONLY = { customers: 0, serviceJobs: 0, invoices: 2, receipts: 1, otherAccountingDocs: 1 };
+    const ACCOUNTING_HINT = "ใบร่างแก้ไขหรือลบได้ที่หน้าบัญชี ส่วนเอกสารที่ออกแล้วต้องเก็บไว้ จึงควรเก็บบริษัทนี้ไว้";
+    const COMPANY_HINT = "ต้องย้ายลูกค้าไปบริษัทอื่นหรือลบลูกค้าออกก่อน (และใบ Job ที่อ้างถึงบริษัทนี้) จึงจะลบบริษัทนี้ได้";
+
+    it("a company held only by them: lists them, says only the accounting hint, offers no ลบ", async () => {
+      override = (url) => (url === "/api/companies/co1/links" ? json(ACCOUNTING_ONLY) : undefined);
+      render(<Customers />);
+      await loaded();
+      fireEvent.click(tab(/^บริษัท/));
+      await openDelete("บริษัท ก");
+
+      expect(await within(alertDialog()).findByText("ลบบริษัทนี้ไม่ได้")).toBeInTheDocument();
+      const blockers = within(alertDialog()).getByTestId("delete-blockers");
+      expect(blockers.textContent).toContain("ใบแจ้งหนี้ 2 ใบ");
+      expect(blockers.textContent).toContain("ใบเสร็จรับเงิน 1 ใบ");
+      expect(blockers.textContent).toContain("เอกสารบัญชีอื่น 1 ใบ");
+      expect(blockers.textContent).not.toContain("ลูกค้า");
+      expect(within(alertDialog()).getByText(ACCOUNTING_HINT)).toBeInTheDocument();
+      expect(within(alertDialog()).queryByText(COMPANY_HINT)).not.toBeInTheDocument();
+      expect(within(alertDialog()).queryByRole("button", { name: "ลบข้อมูล" })).not.toBeInTheDocument();
+      fireEvent.click(within(alertDialog()).getByRole("button", { name: "ตกลง" }));
+      expect(callsOf("DELETE")).toHaveLength(0);
+    });
+
+    it("a customer held by a machine AND a document: both hints, the usual one first, each on its own line", async () => {
+      override = (url) =>
+        url === "/api/customers/c1/links" ? json({ equipments: 1, salesRecords: 0, callSchedules: 0, serviceJobs: 0, creditNotes: 1 }) : undefined;
+      render(<Customers />);
+      await loaded();
+      await openDelete("คุณสมชาย");
+
+      const dialog = within(await screen.findByRole("alertdialog"));
+      const blockers = await dialog.findByTestId("delete-blockers");
+      expect(blockers.textContent).toContain("เครื่องมือ 1 เครื่อง");
+      expect(blockers.textContent).toContain("ใบลดหนี้ 1 ใบ");
+      const usual = dialog.getByText("ต้องลบหรือย้ายรายการเหล่านี้ไปไว้กับลูกค้ารายอื่นก่อน จึงจะลบลูกค้ารายนี้ได้");
+      const accounting = dialog.getByText(/จึงควรเก็บลูกค้ารายนี้ไว้$/);
+      expect(usual.tagName).toBe("P");
+      expect(accounting.tagName).toBe("P");
+      expect(usual).not.toBe(accounting);
+      expect(usual.compareDocumentPosition(accounting) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it("a refusal from the server (a document added after the check) still shows the usual hint, in the server's own words", async () => {
+      const reason = "ลบบริษัทนี้ไม่ได้ เพราะยังมีเอกสารบัญชีที่ผูกกับบริษัทนี้อยู่";
+      override = (url, init) => (init?.method === "DELETE" ? json({ error: reason }, 400) : undefined);
+      render(<Customers />);
+      await loaded();
+      fireEvent.click(tab(/^บริษัท/));
+      await openDelete("บริษัท ข");
+      const button = await confirmButton();
+      button.focus();
+      fireEvent.click(button);
+
+      expect(await within(alertDialog()).findByTestId("delete-refusal")).toHaveTextContent(reason);
+      expect(within(alertDialog()).getByText(COMPANY_HINT)).toBeInTheDocument();
+      expect(within(alertDialog()).queryByText(ACCOUNTING_HINT)).not.toBeInTheDocument();
+      expect(within(alertDialog()).queryByRole("button", { name: "ลบข้อมูล" })).not.toBeInTheDocument();
+    });
+  });
+
   it("a salesperson who looks after companies: names them before ลบ, and still deletes", async () => {
     lists.companies = [{ ...(lists.companies[0] as object), salespersonId: "sp1" }, lists.companies[1]];
     render(<Customers />);

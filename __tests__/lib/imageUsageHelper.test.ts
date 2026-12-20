@@ -51,7 +51,7 @@ describe('isCloudinaryImageInUse', () => {
     expect(vi.mocked(query).mock.calls[0][0]).toContain('FROM products');
   });
 
-  it('checks products, documents, contents, quotations, salespeople, accounting documents and the quotation logo library in order when nothing matches', async () => {
+  it('checks products, documents, contents, quotations, salespeople, accounting documents, the quotation logo library and purchase orders in order when nothing matches', async () => {
     vi.mocked(query).mockResolvedValue([[]] as any);
     expect(await isCloudinaryImageInUse(URL_A)).toBe(false);
     const sqls = vi.mocked(query).mock.calls.map((c) => String(c[0]));
@@ -63,8 +63,10 @@ describe('isCloudinaryImageInUse', () => {
     expect(sqls[4]).toContain('FROM salespeople');
     expect(sqls[5]).toContain('FROM acc_documents');
     expect(sqls[6]).toContain('FROM settings');
+    expect(sqls[7]).toContain('FROM purchase_orders');
+    expect(sqls[7]).toContain('JSON_SEARCH');
     // The old billing documents are gone with /billing.
-    expect(sqls).toHaveLength(7);
+    expect(sqls).toHaveLength(8);
     expect(sqls.join(' ')).not.toContain('billing_documents');
   });
 
@@ -106,7 +108,7 @@ describe('isCloudinaryImageInUse', () => {
   // address when a salesperson is picked, so it stays in use after that person's picture is changed or the person is
   // deleted — /api/upload/delete (which asks this) must never delete it while any document keeps it.
   describe("a document's signature picture (acc_documents.signatureUrl)", () => {
-    it('is the last check, by an exact match, with no exclusion', async () => {
+    it('is the sixth check, by an exact match, with no exclusion', async () => {
       vi.mocked(query)
         .mockResolvedValueOnce([[]] as never) // products
         .mockResolvedValueOnce([[]] as never) // documents
@@ -154,7 +156,7 @@ describe('isCloudinaryImageInUse', () => {
         sql.includes('FROM settings') ? [value === null ? [] : [{ value }]] : [[]]) as never);
     }
 
-    it('is the last check: one read of the one row, by its name, with no exclusion', async () => {
+    it('is the seventh check: one read of the one row, by its name, with no exclusion', async () => {
       vi.mocked(query)
         .mockResolvedValueOnce([[]] as never) // products
         .mockResolvedValueOnce([[]] as never) // documents
@@ -233,6 +235,94 @@ describe('isCloudinaryImageInUse', () => {
       vi.mocked(deleteCloudinaryImage).mockResolvedValue(true);
       expect(await safeDeleteCloudinaryImage(LOGO_URL)).toBe(true);
       expect(deleteCloudinaryImage).toHaveBeenCalledWith(LOGO_URL);
+    });
+  });
+
+  // A saved purchase order keeps its OWN copy of the approver's signature picture in `data` (`approverSignatureUrl`), and
+  // nothing else lists it: once the salesperson's picture is changed (or the person deleted) the old file is held by that
+  // paper alone, and every reprint of the PO needs it. Cancelled and replaced POs count too — they can still be opened.
+  describe('a picture printed on a purchase order (purchase_orders.data)', () => {
+    const PO_PICTURE = 'https://res.cloudinary.com/demo/image/upload/v1/samples/mycom/signatures/sig-somchai-po.png';
+    const PO_SQL = "SELECT id FROM purchase_orders WHERE JSON_SEARCH(data, 'one', ?) IS NOT NULL LIMIT 1";
+
+    type PurchaseOrderRow = { id: string; data: unknown; cancelledAt?: string | null; supersededById?: string | null };
+    const holdsAddress = (value: unknown, address: string): boolean =>
+      typeof value === 'string'
+        ? value === address
+        : Array.isArray(value)
+          ? value.some((v) => holdsAddress(v, address))
+          : !!value && typeof value === 'object' && Object.values(value).some((v) => holdsAddress(v, address));
+
+    /** Every table answers empty except purchase_orders, a stand-in for JSON_SEARCH(data, 'one', ?) that looks at NOTHING else. */
+    function purchaseOrdersHold(orders: PurchaseOrderRow[]) {
+      vi.mocked(query).mockImplementation((async (sql: string, params: unknown[] = []) => {
+        if (!sql.includes('FROM purchase_orders')) return [[]];
+        const hit = sql.includes("JSON_SEARCH(data, 'one', ?)")
+          ? orders.find((o) => holdsAddress(o.data, String(params[0])))
+          : undefined;
+        return [hit ? [{ id: hit.id }] : []];
+      }) as never);
+    }
+
+    it('is the last check: a JSON search of the data, by an exact match, with no exclusion', async () => {
+      vi.mocked(query)
+        .mockResolvedValueOnce([[]] as never) // products
+        .mockResolvedValueOnce([[]] as never) // documents
+        .mockResolvedValueOnce([[]] as never) // contents
+        .mockResolvedValueOnce([[]] as never) // quotations
+        .mockResolvedValueOnce([[]] as never) // salespeople
+        .mockResolvedValueOnce([[]] as never) // accounting documents
+        .mockResolvedValueOnce([[]] as never) // the quotation logo library
+        .mockResolvedValueOnce([[{ id: 'po1' }]] as never); // purchase orders — match
+      expect(await isCloudinaryImageInUse(PO_PICTURE)).toBe(true);
+      expect(query).toHaveBeenCalledTimes(8);
+      const [sql, params] = vi.mocked(query).mock.calls[7];
+      expect(String(sql).replace(/\s+/g, ' ')).toBe(PO_SQL);
+      expect(params).toEqual([PO_PICTURE]);
+    });
+
+    it('a picture only a purchase order prints (nobody has it now) is in use — and one nobody prints is not', async () => {
+      purchaseOrdersHold([{ id: 'po1', data: { docNo: 'PO2026-0001', approverSignatureUrl: PO_PICTURE } }]);
+      expect(await isCloudinaryImageInUse(PO_PICTURE)).toBe(true);
+      expect(await isCloudinaryImageInUse(PO_PICTURE.replace('sig-somchai-po', 'sig-other'))).toBe(false);
+    });
+
+    it('a cancelled or replaced purchase order still holds it: the search asks nothing about status', async () => {
+      purchaseOrdersHold([
+        { id: 'po-cancelled', data: { approverSignatureUrl: PO_PICTURE }, cancelledAt: '2026-12-01T00:00:00.000Z' },
+        { id: 'po-replaced', data: { approverSignatureUrl: PO_PICTURE.replace('-po', '-po2') }, supersededById: 'po-new' },
+      ]);
+      expect(await isCloudinaryImageInUse(PO_PICTURE)).toBe(true);
+      expect(await isCloudinaryImageInUse(PO_PICTURE.replace('-po', '-po2'))).toBe(true);
+      const sql = String(vi.mocked(query).mock.calls.find((c) => String(c[0]).includes('FROM purchase_orders'))![0]);
+      expect(sql).not.toMatch(/cancelledAt|supersededById/);
+    });
+
+    it('the entity being deleted never excludes a purchase order: that check carries no exclusion', async () => {
+      vi.mocked(query).mockResolvedValue([[]] as never);
+      await isCloudinaryImageInUse(PO_PICTURE, { type: 'quotation', id: 'q1' });
+      const [sql, params] = vi.mocked(query).mock.calls[7];
+      expect(String(sql)).not.toContain('id !=');
+      expect(params).toEqual([PO_PICTURE]);
+    });
+
+    it('an earlier match stops the search before it: purchase orders are read only when nothing else has the picture', async () => {
+      vi.mocked(query).mockImplementation((async (sql: string) => (sql.includes('FROM settings') ? [[{ value: logoLibraryValue(LOGO_URL) }]] : [[]])) as never);
+      expect(await isCloudinaryImageInUse(LOGO_URL)).toBe(true);
+      expect(vi.mocked(query).mock.calls.some((c) => String(c[0]).includes('FROM purchase_orders'))).toBe(false);
+    });
+
+    it('safeDelete does NOT call Cloudinary delete for a picture a purchase order still prints…', async () => {
+      purchaseOrdersHold([{ id: 'po1', data: { approverSignatureUrl: PO_PICTURE } }]);
+      expect(await safeDeleteCloudinaryImage(PO_PICTURE)).toBe(false);
+      expect(deleteCloudinaryImage).not.toHaveBeenCalled();
+    });
+
+    it('…and deletes it once no purchase order prints it', async () => {
+      purchaseOrdersHold([{ id: 'po1', data: { approverSignatureUrl: PO_PICTURE.replace('-po', '-other') } }]);
+      vi.mocked(deleteCloudinaryImage).mockResolvedValue(true);
+      expect(await safeDeleteCloudinaryImage(PO_PICTURE)).toBe(true);
+      expect(deleteCloudinaryImage).toHaveBeenCalledWith(PO_PICTURE);
     });
   });
 
@@ -381,7 +471,8 @@ describe('getAllUsedImageUrls', () => {
       ] as never) // quotations
       .mockResolvedValueOnce([[{ signatureUrl: SIGNATURE_URL }]] as never) // salespeople
       .mockResolvedValueOnce([[{ signatureUrl: DOCUMENT_SIGNATURE_URL }]] as never) // accounting documents
-      .mockResolvedValueOnce([[{ value: logoLibraryValue(LOGO_URL) }]] as never); // the quotation logo library
+      .mockResolvedValueOnce([[{ value: logoLibraryValue(LOGO_URL) }]] as never) // the quotation logo library
+      .mockResolvedValueOnce([[]] as never); // purchase orders
 
     const urls = await getAllUsedImageUrls();
 
@@ -411,7 +502,8 @@ describe('getAllUsedImageUrls', () => {
       ] as never) // quotations — already an array
       .mockResolvedValueOnce([[]] as never) // salespeople
       .mockResolvedValueOnce([[]] as never) // accounting documents
-      .mockResolvedValueOnce([[]] as never); // settings (the quotation logo library)
+      .mockResolvedValueOnce([[]] as never) // settings (the quotation logo library)
+      .mockResolvedValueOnce([[]] as never); // purchase orders
 
     const urls = await getAllUsedImageUrls();
     expect(urls.has('https://res.cloudinary.com/x/parsed-block.jpg')).toBe(true);
@@ -464,7 +556,8 @@ describe('getAllUsedImageUrls', () => {
       .mockResolvedValueOnce([[{ id: 'q-null', uploadedImages: null, data: null }]] as never)
       .mockResolvedValueOnce([[]] as never) // salespeople
       .mockResolvedValueOnce([[]] as never) // accounting documents
-      .mockResolvedValueOnce([[]] as never); // settings (the quotation logo library)
+      .mockResolvedValueOnce([[]] as never) // settings (the quotation logo library)
+      .mockResolvedValueOnce([[]] as never); // purchase orders
     expect((await getAllUsedImageUrls()).size).toBe(0);
   });
 
@@ -498,7 +591,8 @@ describe('getAllUsedImageUrls', () => {
       .mockResolvedValueOnce([[]] as never)
       .mockResolvedValueOnce([[]] as never) // salespeople
       .mockResolvedValueOnce([[]] as never) // accounting documents
-      .mockResolvedValueOnce([[]] as never); // settings (the quotation logo library)
+      .mockResolvedValueOnce([[]] as never) // settings (the quotation logo library)
+      .mockResolvedValueOnce([[]] as never); // purchase orders
     const urls = await getAllUsedImageUrls();
     expect([...urls].sort()).toEqual([
       'https://res.cloudinary.com/x/image/upload/v1/poster.jpg',
@@ -516,7 +610,8 @@ describe('getAllUsedImageUrls', () => {
       .mockResolvedValueOnce([[]] as never)
       .mockResolvedValueOnce([[]] as never) // salespeople
       .mockResolvedValueOnce([[]] as never) // accounting documents
-      .mockResolvedValueOnce([[]] as never); // settings (the quotation logo library)
+      .mockResolvedValueOnce([[]] as never) // settings (the quotation logo library)
+      .mockResolvedValueOnce([[]] as never); // purchase orders
     expect([...(await getAllUsedImageUrls())]).toEqual(['https://res.cloudinary.com/x/image/upload/v1/hero.jpg']);
   });
 
@@ -544,7 +639,8 @@ describe('getAllUsedImageUrls', () => {
       ] as never)
       .mockResolvedValueOnce([[]] as never) // salespeople
       .mockResolvedValueOnce([[]] as never) // accounting documents
-      .mockResolvedValueOnce([[]] as never); // settings (the quotation logo library)
+      .mockResolvedValueOnce([[]] as never) // settings (the quotation logo library)
+      .mockResolvedValueOnce([[]] as never); // purchase orders
     const urls = await getAllUsedImageUrls();
     expect(urls.has('https://res.cloudinary.com/x/image/upload/v1/in-text.jpg')).toBe(true);
     expect(urls.has('https://res.cloudinary.com/x/image/upload/v1/inline.png')).toBe(true);
@@ -563,7 +659,8 @@ describe('getAllUsedImageUrls', () => {
       .mockResolvedValueOnce([[]] as never)
       .mockResolvedValueOnce([[]] as never) // salespeople
       .mockResolvedValueOnce([[]] as never) // accounting documents
-      .mockResolvedValueOnce([[]] as never); // settings (the quotation logo library)
+      .mockResolvedValueOnce([[]] as never) // settings (the quotation logo library)
+      .mockResolvedValueOnce([[]] as never); // purchase orders
     const urls = await getAllUsedImageUrls();
     expect(urls.has('https://res.cloudinary.com/x/image/upload/v1/end.jpg')).toBe(true);
   });
@@ -576,7 +673,8 @@ describe('getAllUsedImageUrls', () => {
       .mockResolvedValueOnce([[]] as never)
       .mockResolvedValueOnce([[]] as never) // salespeople
       .mockResolvedValueOnce([[]] as never) // accounting documents
-      .mockResolvedValueOnce([[]] as never); // settings (the quotation logo library)
+      .mockResolvedValueOnce([[]] as never) // settings (the quotation logo library)
+      .mockResolvedValueOnce([[]] as never); // purchase orders
     expect((await getAllUsedImageUrls()).size).toBe(0);
   });
 
@@ -597,7 +695,8 @@ describe('getAllUsedImageUrls', () => {
       ] as never) // quotations
       .mockResolvedValueOnce([[]] as never) // salespeople
       .mockResolvedValueOnce([[]] as never) // accounting documents
-      .mockResolvedValueOnce([[]] as never); // settings (the quotation logo library)
+      .mockResolvedValueOnce([[]] as never) // settings (the quotation logo library)
+      .mockResolvedValueOnce([[]] as never); // purchase orders
 
     const urls = await getAllUsedImageUrls();
     expect(urls.has('https://res.cloudinary.com/x/old-product.jpg')).toBe(true);
@@ -649,7 +748,8 @@ describe('getAllUsedImageUrls', () => {
       .mockResolvedValueOnce([[]] as any)
       .mockResolvedValueOnce([[{ signatureUrl: 'https://example.com/signature.png' }]] as never) // salespeople
       .mockResolvedValueOnce([[{ signatureUrl: 'https://example.com/document-signature.png' }]] as never) // accounting documents
-      .mockResolvedValueOnce([[]] as never); // settings (the quotation logo library)
+      .mockResolvedValueOnce([[]] as never) // settings (the quotation logo library)
+      .mockResolvedValueOnce([[]] as never); // purchase orders
 
     const urls = await getAllUsedImageUrls();
     expect(urls.size).toBe(0);
@@ -825,6 +925,116 @@ describe('getAllUsedImageUrls', () => {
       await getAllUsedImageUrls();
       const sqls = vi.mocked(query).mock.calls.map((c) => String(c[0]));
       expect(sqls.findIndex((s) => s.includes('FROM settings'))).toBeGreaterThan(sqls.findIndex((s) => s.includes('FROM acc_documents')));
+    });
+  });
+
+  // A saved purchase order keeps its OWN copy of the approver's signature picture in `data` (`approverSignatureUrl`), which
+  // outlives the salesperson's picture (replaced, or the person deleted) — and an old PO is reopened and printed again, so
+  // that file must never look unused. Cancelled and replaced POs are read too: they can still be opened.
+  describe('purchase_orders.data', () => {
+    const PO_PICTURE = 'https://res.cloudinary.com/demo/image/upload/v1/samples/mycom/signatures/sig-somchai-po.png';
+    const OTHER_PO_PICTURE = 'https://res.cloudinary.com/demo/image/upload/v1/samples/mycom/signatures/sig-somsri-po.png';
+
+    /** Every table empty except purchase_orders, paged like the real one: `id > ?`, in id order, `LIMIT ?` rows. */
+    function purchaseOrdersHold(rows: Record<string, unknown>[]) {
+      vi.mocked(query).mockImplementation((async (sql: string, params: unknown[] = []) => {
+        if (!sql.includes('FROM purchase_orders')) return [[]];
+        const [after, limit] = params as [string, number];
+        return [rows.filter((r) => String(r.id) > after).sort((a, b) => String(a.id).localeCompare(String(b.id))).slice(0, limit)];
+      }) as never);
+    }
+
+    it('counts a picture only a purchase order prints as in use — cancelled and replaced ones too', async () => {
+      purchaseOrdersHold([
+        { id: 'po-1', data: JSON.stringify({ docNo: 'PO2026-0001', approverSignatureUrl: PO_PICTURE }), cancelledAt: null, supersededById: null },
+        { id: 'po-2', data: { approverSignatureUrl: OTHER_PO_PICTURE }, cancelledAt: '2026-12-01T00:00:00.000Z', supersededById: 'po-3' },
+      ]);
+      expect([...(await getAllUsedImageUrls())].sort()).toEqual([OTHER_PO_PICTURE, PO_PICTURE].sort());
+    });
+
+    it('asks for id and data only, a page at a time, with no filter on status', async () => {
+      purchaseOrdersHold([]);
+      await getAllUsedImageUrls();
+      const asked = vi.mocked(query).mock.calls
+        .filter((c) => String(c[0]).includes('FROM purchase_orders'))
+        .map((c) => [String(c[0]).replace(/\s+/g, ' '), c[1]]);
+      expect(asked).toEqual([['SELECT id, data FROM purchase_orders WHERE id > ? ORDER BY id LIMIT ?', ['', 100]]]);
+    });
+
+    it('reads more than one page, all the way to the last purchase order', async () => {
+      const all = Array.from({ length: 250 }, (_, i) => ({
+        id: `po-${String(i).padStart(4, '0')}`,
+        data: JSON.stringify({ approverSignatureUrl: `https://res.cloudinary.com/x/po${i}.png` }),
+      }));
+      purchaseOrdersHold(all);
+      const urls = await getAllUsedImageUrls();
+      expect(urls.size).toBe(250);
+      expect(urls.has('https://res.cloudinary.com/x/po249.png')).toBe(true);
+      const pages = vi.mocked(query).mock.calls.filter(([sql]) => String(sql).includes('FROM purchase_orders'));
+      expect(pages.map(([, params]) => params)).toEqual([
+        ['', 100],
+        ['po-0099', 100],
+        ['po-0199', 100],
+      ]);
+    });
+
+    it('finds an address wherever it sits in the data, even inside a longer text', async () => {
+      purchaseOrdersHold([
+        {
+          id: 'po-1',
+          data: {
+            items: [{ name: 'x', extra: { photo: 'https://res.cloudinary.com/x/image/upload/v1/item.jpg' } }],
+            note: 'Sign: https://res.cloudinary.com/x/image/upload/v1/in-note.png, thanks.',
+            approverSignatureUrl: 'https://example.com/not-cloudinary.png',
+          },
+        },
+      ]);
+      const urls = await getAllUsedImageUrls();
+      expect(urls.has('https://res.cloudinary.com/x/image/upload/v1/item.jpg')).toBe(true);
+      expect(urls.has('https://res.cloudinary.com/x/image/upload/v1/in-note.png')).toBe(true);
+      expect([...urls].some((u) => u.includes('example.com'))).toBe(false);
+    });
+
+    it('NULL data holds no pictures — it is not unreadable', async () => {
+      purchaseOrdersHold([{ id: 'po-null', data: null }]);
+      expect((await getAllUsedImageUrls()).size).toBe(0);
+    });
+
+    // A skipped row's pictures would look unused, and "unused" is what the scanner offers to delete.
+    it('STOPS on a purchase order whose data cannot be read — naming the place', async () => {
+      purchaseOrdersHold([
+        { id: 'po-ok', data: JSON.stringify({ approverSignatureUrl: PO_PICTURE }) },
+        { id: 'po-bad', data: 'not-valid-json{' },
+      ]);
+      const error = await getAllUsedImageUrls().catch((e) => e);
+      expect(error).toBeInstanceOf(UnreadableImageDataError);
+      expect(error.place).toBe('purchase_orders po-bad');
+      expect(error.message).toContain('purchase_orders po-bad');
+    });
+
+    it('the same picture on a salesperson and on a purchase order is counted once', async () => {
+      vi.mocked(query).mockImplementation((async (sql: string) => {
+        if (sql.includes('FROM salespeople')) return [[{ signatureUrl: PO_PICTURE }]];
+        if (sql.includes('FROM purchase_orders')) return [[{ id: 'po-1', data: { approverSignatureUrl: PO_PICTURE } }]];
+        return [[]];
+      }) as never);
+      expect([...(await getAllUsedImageUrls())]).toEqual([PO_PICTURE]);
+    });
+
+    it('is read last — after the logo library — and an unreadable quotation still stops the read before it', async () => {
+      vi.mocked(query).mockImplementation((async (sql: string) => {
+        if (sql.includes('FROM quotations')) return [[{ id: 'quo-bad', uploadedImages: 'not-json{', data: '{}' }]];
+        return [[]];
+      }) as never);
+      const error = await getAllUsedImageUrls().catch((e) => e);
+      expect(error).toBeInstanceOf(UnreadableImageDataError);
+      expect(vi.mocked(query).mock.calls.some((c) => String(c[0]).includes('FROM purchase_orders'))).toBe(false);
+
+      vi.clearAllMocks();
+      purchaseOrdersHold([]);
+      await getAllUsedImageUrls();
+      const sqls = vi.mocked(query).mock.calls.map((c) => String(c[0]));
+      expect(sqls.findIndex((s) => s.includes('FROM purchase_orders'))).toBeGreaterThan(sqls.findIndex((s) => s.includes('FROM settings')));
     });
   });
 });

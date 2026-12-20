@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
+import type { RowDataPacket } from "mysql2";
 import { getSalesperson, updateSalesperson, deleteSalesperson, salespersonInputError } from "../../../lib/salesStore";
-import { requireAuth, withRoute, ApiError, jsonError } from "../../../lib/apiHelpers";
+import { requireAuth, withRoute, jsonError } from "../../../lib/apiHelpers";
 import { query } from "../../../lib/db";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -59,9 +60,24 @@ export const DELETE = withRoute(
       return jsonError("ลบพนักงานขายคนนี้ไม่ได้ เพราะยังมีรายการขายที่ผูกอยู่", 400);
     }
 
+    // Accounting documents (the owner): ANY status counts, a draft or a void
+    // one too. The ผู้ขาย of a document is read live, so deleting the person
+    // would leave it naming nobody, and no foreign key stops it. Only
+    // `salespersonId` counts: `signerId` does not — the document keeps its own
+    // copy of the signer's name and picture.
+    const [accountingDocs] = await query<RowDataPacket[]>(
+      "SELECT id FROM acc_documents WHERE salespersonId = ? LIMIT 1",
+      [id]
+    );
+    if (accountingDocs.length > 0) {
+      return jsonError("ลบพนักงานขายคนนี้ไม่ได้ เพราะยังมีเอกสารบัญชีที่ผูกอยู่", 400);
+    }
+
     const deleted = await deleteSalesperson(id);
+    // Already gone (deleted in another tab): "not found", like GET and PUT say —
+    // not a 500 that is logged as an error.
     if (!deleted) {
-      throw new ApiError(500, "ลบพนักงานขายไม่สำเร็จ");
+      return jsonError("ไม่พบพนักงานขายคนนี้", 404);
     }
 
     return NextResponse.json({ success: true });
