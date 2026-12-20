@@ -126,6 +126,7 @@ The owner asked for these two plans on 2026-12-18 and said "เก็บแผ�
    - Data, for the owner to correct in the product editor: 14 products said "OHUAS"; the brand is OHAUS. (The owner began correcting them on 2026-12-20.)
    - A small bug to fix with H4: the home card's grey English line joins the paragraphs of a title ("MitutoyoThickness"), because it uses `stripHtml` where `htmlToText` puts a space. The owner's data is right. One product shows it today; quotations and POs use the Thai title and are not affected.
    - 2026-12-20: the owner chose **orange with navy** and asked for two mockups to pick from ("ทำภาพตัวอย่าง 2 แบบเลย ใช้สีส้มคู่สีกรม"). Mockups only; no site code until they pick one.
+   - 2026-12-20: both mockups are DONE, desktop and phone each, on one private page (only the owner can open it): https://claude.ai/artifact/2LWLjEbfP1a4862p6kwdT2. **A "ผู้เชี่ยวชาญ"**: dark navy, led by the photos, a ruler line as the ornament. **B "แคตตาล็อก"**: light, led by the products, with a search box in the hero and the categories grouped by kind of work. Both leave out the customer logos and the "15+ / 500+" figures, and leave the phone number and the e-mail blank. **Waiting for the owner to pick A, B or a mix; do not start H1 before that.**
 
 ## Fixes from the code audit of 2026-12-20: all 4 steps DONE, waiting for a push
 
@@ -168,7 +169,6 @@ Another AI audited the code. All 19 findings were checked by reading the code; 1
 Seen while working, NOT fixed (offer them to the owner):
 - (The full suite after step 4: 530 files / 13,240 tests, all passing.)
 - `/create-content` labels the product "ผูกกับ Product (จำเป็น)", but publishing does not check that one is picked.
-- The bulk-delete bar in `/accounting` is probably about 34px too wide on a 320px phone. This was worked out from the code, not seen on a phone.
 
 Left out on purpose:
 - H-6: cannot happen.
@@ -189,7 +189,7 @@ Left out on purpose:
 
 ## The owner's own to-dos (outside the code; remind them when relevant)
 
-- Fix the placeholder phone number 0888888888 and the house number in `/settings`.
+- Fix the placeholder phone number 0888888888 and the house number in `/settings`. The live address there starts at "ถนนงามวงศ์วาน". The full one, confirmed by the owner on 2026-12-20: "93 ซอยงามวงศ์วาน 6 แยก 19 ถนนงามวงศ์วาน ตำบลบางเขน อำเภอเมืองนนทบุรี จ.นนทบุรี 11000" (the papers already have it). The phone, real photos and business figures: "ที่เหลือยังไม่มี" (none yet).
 - Maintenance mode is still ON. See [`MAINTENANCE-MODE-REMOVAL.md`](./MAINTENANCE-MODE-REMOVAL.md) before removing it.
 - Set `CRON_SECRET`.
 - Turn on 2FA on the site, Gmail, GitHub, Vercel, TiDB and Cloudinary.
