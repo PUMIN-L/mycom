@@ -209,6 +209,13 @@ describe("HomeLastCall — the picture", () => {
     const button = screen.getByRole("button", { name: "แชทผ่าน LINE" });
     expect(button.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
+
+  it("on a phone starts 14px under the LINE button (mt-3.5, as the approved mockup has it), and from 760px with no gap", () => {
+    const { container } = render(<HomeLastCall />);
+    const box = container.querySelector("img")!.parentElement!.parentElement!;
+    expect(classesOf(box)).toEqual(expect.arrayContaining(["mt-3.5", "min-[760px]:mt-0"]));
+    expect(classesOf(box)).not.toContain("mt-2");
+  });
 });
 
 describe("HomeLastCall — the source", () => {

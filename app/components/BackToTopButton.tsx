@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
+import { useT } from "../i18n/LanguageContext";
+import { translations } from "../i18n/translations";
 
 /** The invisible focus target at the very top of <body> (app/layout.tsx). */
 export const PAGE_TOP_ID = "page-top";
@@ -16,6 +18,9 @@ const BAR = "bg-white border-t border-gray-200";
  * (owner, 2026-12-15, for every page). In the page's flow, centred: nothing floats, so it never lands on the admin bell
  * (fixed, bottom-left) or the "opening a sale" pill (fixed, bottom-centre). Never printed.
  *
+ *  - Its words: the site footer's copy reads the visitor's language (footer.backToTop: Thai, English, Chinese). The
+ *    layout's copy (`yieldToSiteFooter`) is Thai whatever language is saved — it is drawn under the admin pages, which
+ *    are Thai only.
  *  - Drawn only while the page is taller than the window. It measures after mount (so the server's HTML and the first
  *    client render agree: nothing), again on a window resize, when the page changes size (a ResizeObserver on <body> —
  *    pages such as /dashboard load their data after mount), and when the route changes. Its own height is taken off
@@ -37,8 +42,11 @@ export default function BackToTopButton({
   className?: string;
 }) {
   const pathname = usePathname();
+  const t = useT();
   const boxRef = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
+  // The layout's copy sits under the admin pages, which are Thai only: it stays Thai whatever language is saved.
+  const words = yieldToSiteFooter ? translations.footer.backToTop.th : t(translations.footer.backToTop);
 
   useEffect(() => {
     const measure = () => {
@@ -78,7 +86,7 @@ export default function BackToTopButton({
         <svg aria-hidden="true" className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5 15l7-7 7 7" />
         </svg>
-        กลับขึ้นด้านบน
+        {words}
       </button>
     </div>
   );

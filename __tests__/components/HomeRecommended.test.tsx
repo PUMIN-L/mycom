@@ -131,6 +131,16 @@ describe("HomeRecommended", () => {
     expect(classesOf(screen.getByText("OHAUS"))).toContain("wrap-break-word");
     expect(classesOf(screen.getByRole("heading", { level: 3 }).closest("li"))).toContain("min-w-0");
   });
+
+  // "Defender™ 3000 Washdown - i-D33" broke inside the model name ("… - i-" / "D33"). text-balance
+  // makes the two lines even, so the break lands between words; the two-line limit and the
+  // break-anywhere rule for a very long word stay.
+  it("the name breaks into two even lines (text-balance), keeping its two-line limit", () => {
+    render(<HomeRecommended products={[item("a", { name_th: "Defender™ 3000 Washdown - i-D33" })]} />);
+    expect(classesOf(screen.getByRole("heading", { level: 3 }))).toEqual(
+      expect.arrayContaining(["text-balance", "line-clamp-2", "wrap-break-word"])
+    );
+  });
 });
 
 describe("HomeRecommended — the picture and the badge", () => {
@@ -141,6 +151,13 @@ describe("HomeRecommended — the picture and the badge", () => {
     expect(classesOf(img)).toEqual(expect.arrayContaining(["object-contain", "mix-blend-multiply"]));
     expect(classesOf(img).some((c) => /^(min-\[\d+px\]:)?p-\d/.test(c))).toBe(true);
     expect(classesOf(img.parentElement)).toEqual(expect.arrayContaining(["relative", "aspect-square"]));
+  });
+
+  // The section is 1440px wide at most (CONTENT_WIDTH), so a card is never wider than 325px:
+  // (1360 - 3 gaps of 20) / 4. 25vw would say 480px on a 1920px screen.
+  it("tells the browser the card's real width: 325px from 1440px, 25vw from 900px, 50vw below", () => {
+    const { container } = render(<HomeRecommended products={[item("a")]} />);
+    expect(container.querySelector("img")!.getAttribute("sizes")).toBe("(min-width: 1440px) 325px, (min-width: 900px) 25vw, 50vw");
   });
 
   it("the picture's name is read beside it, so it is not read twice", () => {

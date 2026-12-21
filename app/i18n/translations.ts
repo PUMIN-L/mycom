@@ -291,9 +291,11 @@ export const translations = {
 
   // Footer (components/Footer.tsx). The titles of its other two columns are
   // nav.services and nav.contact; the links and the LINE words are the ones the
-  // rest of the site already has.
+  // rest of the site already has. backToTop is the button above the footer
+  // (components/BackToTopButton.tsx).
   footer: {
     menu: { th: "เมนู", en: "Menu", zh: "菜单" },
+    backToTop: { th: "กลับขึ้นด้านบน", en: "Back to top", zh: "返回顶部" },
     copyright: {
       th: "© 2026 บริษัท โปรฟิน แล็บสเกล จำกัด",
       en: "© 2026 Profin Lab Scale Co., Ltd.",

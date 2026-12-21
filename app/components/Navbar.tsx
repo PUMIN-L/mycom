@@ -203,7 +203,7 @@ export default function Navbar({ isHomePage: forceIsHome }: NavbarProps = {}) {
                 <div className="relative w-5 h-3.5">
                   <Image
                     src={flags[lang]}
-                    alt={lang}
+                    alt=""
                     fill
                     className="object-contain"
                   />
@@ -226,7 +226,7 @@ export default function Navbar({ isHomePage: forceIsHome }: NavbarProps = {}) {
                     <div className="relative w-5 h-3.5">
                       <Image
                         src={flags[l]}
-                        alt={l}
+                        alt=""
                         fill
                         className="object-contain"
                       />
@@ -274,7 +274,7 @@ export default function Navbar({ isHomePage: forceIsHome }: NavbarProps = {}) {
                     <div className="relative w-4 h-3">
                       <Image
                         src={flags[l]}
-                        alt={l}
+                        alt=""
                         fill
                         className="object-contain"
                       />

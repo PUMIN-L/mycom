@@ -5813,7 +5813,10 @@ changes size (a `ResizeObserver`; pages such as /dashboard load their data after
 mount) and when the route changes; its own height is taken off the page's, so a
 page that is only "tall" because of the button loses it. It sits in the page's
 flow, centred (nothing floats, so it never lands on the admin bell or the "opening
-a sale" pill), and is `print:hidden`. **The layout's copy is a full-width white bar
+a sale" pill), and is `print:hidden`. Its words follow the visitor's language on the
+public pages (`translations.footer.backToTop`: Thai, English, Chinese, read by the
+footer's copy), while the layout's copy stays Thai whatever language is saved — it
+is drawn under the admin pages, which are Thai only. **The layout's copy is a full-width white bar
 with a thin top border** — a deliberate foot under the grey admin pages, where a
 bare button would be a stray white strip. **On the public pages the site footer's
 own copy is used instead**: `Footer.tsx` renders the button just above itself, on
@@ -5822,7 +5825,7 @@ layout's copy draw nothing — so there is never a second one. No page mounts it
 own (a test walks `app/` and fails if any file but the layout and the footer
 contains `<BackToTopButton`). Tests:
 `__tests__/components/BackToTopButton.test.tsx` (when it shows, the click, the
-look, where it is mounted), the "back to top" block of `Footer.test.tsx`, and
+look, the words in three languages, where it is mounted), the "back to top" block of `Footer.test.tsx`, and
 "draws no … of its own" in `dashboardOverview.test.tsx`.
 
 **Dropdowns are always [`SearchableDropdown`](./app/components/SearchableDropdown.tsx),

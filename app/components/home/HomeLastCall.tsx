@@ -61,7 +61,7 @@ export default function HomeLastCall() {
             </div>
           </div>
 
-          <div className="relative mt-2 h-[230px] min-[760px]:mt-0 min-[760px]:h-auto">
+          <div className="relative mt-3.5 h-[230px] min-[760px]:mt-0 min-[760px]:h-auto">
             <div className="absolute top-0 left-1/2 w-[250px] -translate-x-1/2 min-[760px]:top-auto min-[760px]:right-6 min-[760px]:bottom-0 min-[760px]:left-auto min-[760px]:w-[min(430px,88%)] min-[760px]:translate-x-0 min-[760px]:translate-y-[15%] min-[1000px]:right-14">
               <Image
                 src="/images/home-last-call.webp"

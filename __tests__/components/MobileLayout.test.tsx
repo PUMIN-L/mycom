@@ -162,6 +162,50 @@ describe("Navbar — phone and tablet menu", () => {
   });
 });
 
+// The three flags beside TH / EN / CN are decoration: the words stand next to each one. With the
+// alt text "th" a screen reader said "th TH" — the language twice, once badly.
+describe("Navbar — the flags are decoration", () => {
+  const renderNav = () =>
+    render(
+      <NavProvider>
+        <Navbar />
+        <main>page</main>
+      </NavProvider>
+    );
+  /** Every flag picture inside the language buttons (desktop button, its list, the phone menu's three). */
+  const flagImages = (container: HTMLElement) =>
+    Array.from(container.querySelectorAll("button img")).filter((img) => decodeURIComponent(img.getAttribute("src") ?? "").includes("flagcdn.com"));
+
+  afterEach(() => {
+    document.body.style.overflow = "";
+  });
+
+  it("names the language button by its label alone — TH, not 'th TH'", () => {
+    renderNav();
+    expect(screen.getByRole("button", { name: "TH" })).toBeInTheDocument();
+  });
+
+  it("names each choice of the open list, and each button of the phone menu, by its label alone", () => {
+    renderNav();
+    fireEvent.click(screen.getByRole("button", { name: "TH" })); // the desktop language list
+    fireEvent.click(screen.getByRole("button", { name: "Toggle menu" })); // the phone menu
+    // TH twice: the list's and the phone menu's; the desktop button itself is the third
+    expect(screen.getAllByRole("button", { name: "TH" })).toHaveLength(3);
+    expect(screen.getAllByRole("button", { name: "EN" })).toHaveLength(2);
+    expect(screen.getAllByRole("button", { name: "CN" })).toHaveLength(2);
+  });
+
+  it("gives every flag an empty alt, so it is skipped, and no alt text of a language code is left", () => {
+    const { container } = renderNav();
+    fireEvent.click(screen.getByRole("button", { name: "TH" }));
+    fireEvent.click(screen.getByRole("button", { name: "Toggle menu" }));
+    const flags = flagImages(container);
+    expect(flags).toHaveLength(7); // 1 on the button, 3 in the list, 3 in the phone menu
+    for (const flag of flags) expect(flag).toHaveAttribute("alt", "");
+    expect(screen.queryByAltText(/^(th|en|zh)$/i)).toBeNull();
+  });
+});
+
 // Desktop gaps (112–128px between sections, ~100px under each heading) made
 // the home and contact pages long and empty on a phone. Desktop keeps them.
 describe("section spacing on a phone", () => {

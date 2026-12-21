@@ -681,6 +681,29 @@ describe("Footer — back to top", () => {
     render(<Footer {...PROPS} />);
     expect(screen.getByRole("button", { name: NAME })).toBeInTheDocument();
   });
+
+  it("has the button's words in the visitor's language: Thai, English and Chinese", () => {
+    const expected = { th: NAME, en: "Back to top", zh: "返回顶部" } as const;
+    for (const lang of ["th", "en", "zh"] as const) {
+      currentLang = lang;
+      const { unmount } = render(<Footer {...PROPS} />);
+      expect(screen.getByRole("button", { name: expected[lang] }), lang).toBeInTheDocument();
+      unmount();
+    }
+    expect(translations.footer.backToTop).toEqual(expected);
+  });
+
+  it("in English the layout's copy beside the footer still stands down, and the only button reads in English", () => {
+    currentLang = "en";
+    render(
+      <>
+        <Footer {...PROPS} />
+        <BackToTopButton yieldToSiteFooter />
+      </>
+    );
+    expect(screen.getAllByRole("button", { name: /top|ด้านบน/ })).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Back to top" })).toBeInTheDocument();
+  });
 });
 
 describe("Footer — the way to the admin hub, for a logged-in admin only", () => {
@@ -738,8 +761,8 @@ describe("Footer — the source and the words it reads", () => {
     expect(src).not.toMatch(/from\s+["'][^"']*AdminHomeButton["']/);
   });
 
-  it("reads only footer words that exist: menu and copyright; description, quickLinks, contactInfo are gone", () => {
-    expect(Object.keys(translations.footer).sort()).toEqual(["copyright", "menu"]);
+  it("reads only footer words that exist: menu, copyright and backToTop; description, quickLinks, contactInfo are gone", () => {
+    expect(Object.keys(translations.footer).sort()).toEqual(["backToTop", "copyright", "menu"]);
     expect(src).not.toMatch(/footer\.(description|quickLinks|contactInfo)/);
   });
 

@@ -11,11 +11,14 @@
  *    on #page-top without a second jump;
  *  • never printed (the quotation and accounting papers are printed from their pages).
  */
+import type { ReactElement } from "react";
 import { render, screen, fireEvent, act } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import fs from "fs";
 import path from "path";
 import BackToTopButton from "@/app/components/BackToTopButton";
+import { LanguageProvider } from "@/app/i18n/LanguageContext";
+import { translations } from "@/app/i18n/translations";
 
 let pathname = "/x";
 vi.mock("next/navigation", () => ({
@@ -315,6 +318,51 @@ describe("BackToTopButton — how it looks", () => {
     size.scrollHeight = 889; // the page's own content is 800px — exactly one screen
     pageResized();
     expect(queryButton()).toBeNull();
+  });
+});
+
+// The footer's copy is on the public pages, which come in three languages. The layout's copy is drawn under
+// the admin pages, which are Thai only, so it stays Thai whatever language is saved. These tests use the
+// real LanguageProvider and a saved choice, the way a returning visitor gets their language.
+describe("BackToTopButton — the words follow the visitor's language", () => {
+  const LANG_KEY = "idkt-lang";
+  const inProvider = (ui: ReactElement) => render(<LanguageProvider>{ui}</LanguageProvider>);
+
+  afterEach(() => localStorage.removeItem(LANG_KEY));
+
+  it("has its words in Thai, English and Chinese", () => {
+    expect(translations.footer.backToTop).toEqual({ th: "กลับขึ้นด้านบน", en: "Back to top", zh: "返回顶部" });
+  });
+
+  it("is Thai when nobody picked a language", () => {
+    inProvider(<BackToTopButton />);
+    expect(button()).toBeInTheDocument();
+  });
+
+  it.each([
+    ["en", "Back to top"],
+    ["zh", "返回顶部"],
+  ] as const)("the footer's copy reads the saved language (%s)", (lang, words) => {
+    localStorage.setItem(LANG_KEY, lang);
+    inProvider(<BackToTopButton />);
+    const b = screen.getByRole("button", { name: words });
+    expect(b.textContent).toBe(words);
+    expect(queryButton()).toBeNull();
+  });
+
+  it.each(["en", "zh"] as const)("the layout's copy stays Thai when the saved language is %s (admin pages are Thai only)", (lang) => {
+    localStorage.setItem(LANG_KEY, lang);
+    inProvider(<BackToTopButton yieldToSiteFooter />);
+    expect(button().textContent).toBe(NAME);
+    expect(screen.queryByRole("button", { name: "Back to top" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "返回顶部" })).toBeNull();
+  });
+
+  it("keeps the arrow hidden from a screen reader in every language", () => {
+    localStorage.setItem(LANG_KEY, "en");
+    inProvider(<BackToTopButton />);
+    const b = screen.getByRole("button", { name: "Back to top" });
+    expect(b.firstElementChild!.getAttribute("aria-hidden")).toBe("true");
   });
 });
 

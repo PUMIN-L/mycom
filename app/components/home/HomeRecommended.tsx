@@ -67,7 +67,9 @@ export default function HomeRecommended({ products }: { products: HomeRecommende
                         src={product.image}
                         alt=""
                         fill
-                        sizes="(min-width: 900px) 25vw, 50vw"
+                        // The section is 1440px wide at most (CONTENT_WIDTH), so a card is never wider than 325px:
+                        // (1360 - 3 gaps of 20) / 4. Past 1440px, 25vw would ask for a bigger file than is drawn.
+                        sizes="(min-width: 1440px) 325px, (min-width: 900px) 25vw, 50vw"
                         trim
                         className="object-contain mix-blend-multiply p-4 min-[760px]:p-6"
                       />
@@ -84,7 +86,7 @@ export default function HomeRecommended({ products }: { products: HomeRecommende
                         {product.brand}
                       </div>
                     )}
-                    <h3 className="mt-0.5 line-clamp-2 text-[18px] leading-[1.35] font-bold text-[var(--brand-navy)] wrap-break-word">
+                    <h3 className="mt-0.5 line-clamp-2 text-balance text-[18px] leading-[1.35] font-bold text-[var(--brand-navy)] wrap-break-word">
                       {name}
                     </h3>
                     <div className="mt-1 line-clamp-2 text-base leading-normal text-[var(--brand-text-soft)] wrap-break-word">
