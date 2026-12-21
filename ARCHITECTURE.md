@@ -118,17 +118,20 @@ app/
 │   └── quotation-logo/  The quotation logo library page (upload, default, rename,
 │                        delete, paper preview) — see "The quotation logo library".
 ├── assets/ stock/       Asset register + stock (admin, phone-friendly) — §8d.
-├── login/               Admin login page.
+├── lol/                 The admin hub — the menu of admin tools (was /adminpanel; §10, "Two addresses moved").
+├── loginlol/            Admin login page (its address is LOGIN_PATH, lib/loginPath.ts; /login redirects here).
 └── showcase/            Public content browsing + admin in-place editing.
 
 proxy.ts                 Next 16's `proxy` convention (formerly middleware.ts —
                          deprecated): admin pages in `config.matcher` redirect to
-                         /login?next=<that page> without a validly SIGNED session
-                         cookie (§10); after the login, /login goes back to
-                         `next` when it is a page of this site
+                         /loginlol?next=<that page> (LOGIN_PATH) without a validly
+                         SIGNED session cookie (§10); after the login, /loginlol goes
+                         back to `next` when it is a page of this site
                          (`lib/loginDestination.ts` — never another site), else
-                         /adminpanel. That is what makes a sticker's QR, scanned
-                         on a logged-out phone, open the piece (§8d).
+                         /lol, the admin hub. A valid session on the hub's old
+                         address /adminpanel is moved on to /lol (§10). That is what
+                         makes a sticker's QR, scanned on a logged-out phone, open
+                         the piece (§8d).
 instrumentation.ts       Next 16 server error hook (onRequestError) — structured
                          error logging; wire Sentry here (see §Observability).
 __tests__/               Vitest suites (unit tests for lib/* + api/*). See §Testing.
@@ -820,7 +823,7 @@ lists and which window is open; the windows live beside it.
   that has never loaded shows "โหลดรายชื่อ…ไม่สำเร็จ" + ลองใหม่ in its table —
   not "ยังไม่มีข้อมูล…", no "0" on its tab or heading, Export off; a reload
   that fails keeps the rows and toasts. Only the latest load is applied
-  (`loadSeqRef`); a 401 goes to /login.
+  (`loadSeqRef`); a 401 goes to /loginlol.
 - **The customer window** (`CustomerDetailsModal`, shared with /crm/alerts and
   /crm/tasks) asks before a backdrop click, ✕, Esc or ยกเลิก drops an edit of
   the call log, and saves it once however often บันทึก is pressed. The note
@@ -5041,7 +5044,7 @@ prop that differs, and the service job sheet uses it too, §13) and
   from a list at all**: the table, `PoSummary`, its delete and the `GET /api/purchase-orders` call (and the reloads after a save and a cancel) are gone from
   `page.tsx`. Its way in: the toolbar button "📄 ใบสั่งซื้อที่บันทึกไว้" (`goToSaved`, `guardedNavigate("/purchase-order/saved")` since P.5 — it asks first with unsaved work —, before "+ สร้างใบใหม่", the
   secondary white style; there for a viewed PO too) and the admin panel's card "ใบสั่งซื้อที่บันทึกไว้" right after the "ใบสั่งซื้อ (Purchase Order)" card
-  (`app/adminpanel/DashboardActions.tsx`; the builder's card now says "พิมพ์หรือดาวน์โหลด PDF" — there is no Excel). `proxy.ts`, `robots.ts` and
+  (`app/lol/DashboardActions.tsx`; the builder's card now says "พิมพ์หรือดาวน์โหลด PDF" — there is no Excel). `proxy.ts`, `robots.ts` and
   `GlobalAdminBell` already cover the sub-path by prefix, so nothing there changed.
   - *The page* follows the quotation's saved page (login guard, `AdminHomeButton` and "+ สร้างใบสั่งซื้อใหม่" → `/purchase-order`, loading / error with ลองใหม่ /
     empty / no-match states, `SearchBox` "ค้นหาเลขที่ หรือ ชื่อผู้จำหน่าย...", the date range with its shortcuts and its guard against a backwards range), and adds the
@@ -5383,16 +5386,53 @@ stored in an httpOnly `session` cookie. `createSession` / `getSession` /
   expiry and `deleteSession` removes it. `/api/auth/me` clears it when the
   session behind it is gone, and `proxy.ts` gives one to a valid session that
   lacks it (sessions from before the hint). Even so, a tab open during a revocation still says logged in:
-  `/login` calls `refresh()` before redirecting a "logged-in" visitor to
-  /adminpanel, or a revoked tab sent there by a 401 would bounce straight back
+  `/loginlol` calls `refresh()` before redirecting a "logged-in" visitor to
+  /lol, or a revoked tab sent there by a 401 would bounce straight back
   (`__tests__/pages/loginRevokedSession.test.tsx`).
-  The page's OWN login is left out of that check: a `signingIn` ref (`app/login/page.tsx`)
+  The page's OWN login is left out of that check: a `signingIn` ref (`app/loginlol/page.tsx`)
   is true from just before `login()` / `verifyTwoFactor()` until the attempt turns out
   not to have signed in (wrong password, the code step next, wrong code), and stays
   true after a success. A successful login sets the user, which wakes the check; with
   the ref up it does nothing, at its start or in its `.then`, so the handler's own
   destination wins — after a backup code `/settings#two-factor`, not a
-  `replace("/adminpanel")` (`__tests__/pages/loginTwoFactor.test.tsx`).
+  `replace("/lol")` (`__tests__/pages/loginTwoFactor.test.tsx`).
+- **Two addresses moved (the owner, 2026-12-21): the admin hub is `/lol`, the login
+  page is `/loginlol`.** The hub was `/adminpanel` (and `/showcase` before that); the
+  login page was `/login`. `/lol` is short and not one bots try. **The login is the
+  protection; the address only keeps the noise away** — it is not a secret. The
+  rule behind the choices below: **a visitor who is not logged in is never told the
+  hub's address by the server** — not in robots.txt, not by a redirect from the old
+  address. (It is in the site's JavaScript, for the links a logged-in admin sees.)
+  The API (`/api/auth/login…`) and its cookies' `Path`, and `/forgot-password`, did
+  not move.
+  - `proxy.ts` gates `/lol` and, still, `/adminpanel`. Without a validly signed
+    session both go to `/loginlol?next=<what was asked for>` — `?next=/adminpanel`
+    for the old one, never `/lol`. A valid session on `/adminpanel…` is moved on
+    (307) to `/lol…`, the rest of the path and the query kept; whole path segments
+    (`/adminpanelx` is not it); the `has_session` hint is given on that redirect too.
+  - `next.config.ts`: `/showcase` (exact) still goes to `/adminpanel`, which the
+    proxy then handles — straight to `/lol` would name it to anybody who typed
+    `/showcase`. `/login` (exact) goes to `/loginlol` (`permanent: false`, the query
+    kept) for bookmarks and open tabs. The login address is not hidden from anybody:
+    every admin page sends a logged-out visitor to it.
+  - `robots.ts` does **not** list `/lol` (robots.txt is public); the page has its own
+    `robots: { index: false, follow: false }` (`app/lol/page.tsx`). It still lists
+    `/adminpanel`, and `/login` — a prefix, so it covers `/loginlol` too.
+    `__tests__/robots.test.ts` holds ONE named exception for `/lol` and fails if
+    robots.txt ever contains it.
+  - `LOGIN_PATH` (`app/lib/loginPath.ts`, pure; `proxy.ts` imports it) is the login
+    page's address: every link, `router.replace` and redirect to it reads the
+    constant. The hub's is `ADMIN_HOME_HREF` (`AdminHomeButton`);
+    `loginDestination` falls back to `/lol`, still accepts `?next=/adminpanel` (the
+    proxy moves it on once the visitor is in), and never follows `/login` or
+    `/loginlol` (nor a path under them).
+  - `__tests__/adminAddresses.test.ts` keeps it from spreading: under `app/` the old
+    hub address is written only in `robots.ts` (`proxy.ts` and `next.config.ts` are the
+    only other source files with it), and no file under `app/` or `proxy.ts` writes the
+    login page as a literal `"/login"` except `robots.ts` and `loginDestination.ts`.
+  - A sticker's QR or an e-mailed link holding an old address keeps working:
+    `/assets/…` and `/stock/…` are still gated and bounced to `/loginlol?next=…`
+    (`__tests__/proxy.test.ts`).
 - **A logged-in browser is in Next's Draft Mode** — that is how an admin gets
   fresh renders of pages cached for visitors (`/showcase/[id]` is ISR, §14).
   `createSession` calls `enableDraftMode(expiresAt)` and `deleteSession` calls
@@ -5630,9 +5670,9 @@ hover or focus; its `openOnKey` opens the row on Enter / Space),
 `NavButton` (any "go back to …" link drawn as a bordered button with an orange
 home / dashboard / back icon, e.g. "กลับไป Dashboard"; pass `onNavigate` for a
 page's leave guard. `NavButton.test.tsx` fails if the old faint grey "← กลับไป …"
-text-link style comes back), `AdminHomeButton` (the way back to /adminpanel on
+text-link style comes back), `AdminHomeButton` (the way back to /lol on
 every admin page — `NavButton` with the home icon, "กลับหน้าระบบจัดการ".
-`AdminHomeButton.test.tsx` fails if a page links to /adminpanel by hand),
+`AdminHomeButton.test.tsx` fails if a page links to /lol by hand),
 `SearchBox` (a list's search field with a magnifier and ✕ to clear),
 `useModalEscape` (Esc closes a window — only the one on top: the last
 `aria-modal="true"` in the document, with no dropdown list open; see
@@ -6430,7 +6470,7 @@ Tackle in small, verifiable steps — the test suite is now a safety net for the
    block-styling controls (font size/weight/align/color repeated for `text` and
    `text-image` blocks). Extract a shared `BlockEditor` / `BlockToolbar`.
 3. **Auth redirect is duplicated** in admin pages
-   (`useEffect(() => { if (!loading && !loggedIn) router.replace("/login") })`).
+   (`useEffect(() => { if (!loading && !loggedIn) router.replace(LOGIN_PATH) })`).
    Extract a `useRequireAuth()` hook.
 4. **DB bootstrap/seed runs on first request.** Move to an explicit migration +
    seed step for production (the `SCHEMA_VERSION` sentinel already makes it cheap

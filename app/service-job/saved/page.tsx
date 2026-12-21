@@ -10,6 +10,7 @@ import SearchableDropdown from "../../components/SearchableDropdown";
 import DatePicker from "../../components/DatePicker";
 import { toLocalDateString, formatDisplayDate } from "../../lib/dateFormat";
 import type { ServiceJobStatus, ServiceJobSummary } from "../../lib/types";
+import { LOGIN_PATH } from "../../lib/loginPath";
 
 // ── ใบ Job ที่ออกแล้ว ────────────────────────────────────────────────────────
 //
@@ -85,7 +86,7 @@ export default function SavedServiceJobsPage() {
   // spinner below — without it the list paints customer names for a frame
   // before the redirect lands.
   useEffect(() => {
-    if (!isLoading && !isLoggedIn) router.replace("/login");
+    if (!isLoading && !isLoggedIn) router.replace(LOGIN_PATH);
   }, [isLoggedIn, isLoading, router]);
 
   useEffect(() => {

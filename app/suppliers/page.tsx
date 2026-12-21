@@ -26,6 +26,7 @@ import {
   type SupplierDraft,
   type SupplierSortKey,
 } from "./supplierHelpers";
+import { LOGIN_PATH } from "../lib/loginPath";
 
 /** The same look as /customers and /product-specs: a light header band,
  *  compact rows, one orange primary button. */
@@ -114,7 +115,7 @@ function SuppliersInner() {
 
   useEffect(() => {
     if (!isLoading && !isLoggedIn) {
-      router.replace("/login");
+      router.replace(LOGIN_PATH);
     }
   }, [isLoggedIn, isLoading, router]);
 
@@ -128,7 +129,7 @@ function SuppliersInner() {
       const res = await fetch("/api/suppliers");
       if (!isLatest()) return;
       if (res.status === 401) {
-        routerRef.current.replace("/login");
+        routerRef.current.replace(LOGIN_PATH);
         return;
       }
       if (!res.ok) {

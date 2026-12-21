@@ -714,7 +714,7 @@ describe("15 · one way back", () => {
     fireEvent.click(screen.getByRole("link", { name: "กลับหน้าระบบจัดการ" }));
     expect(screen.getByText("มีการเปลี่ยนแปลงที่ยังไม่ได้บันทึก")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "บันทึกแล้วออก" }));
-    await waitFor(() => expect(nav.push).toHaveBeenCalledWith("/adminpanel"));
+    await waitFor(() => expect(nav.push).toHaveBeenCalledWith("/lol"));
     expect(posts).toHaveLength(1);
   });
 

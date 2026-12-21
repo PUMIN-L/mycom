@@ -24,6 +24,7 @@ import { ItemEditModal, StatusChangeModal, useInventorySuggestions } from "./Inv
 import type { SupplierOption } from "./InventoryFields";
 import { StatusBadge, useToast, apiJson, inventoryApi, formatBaht, primaryButton, secondaryButton, dangerButton } from "./inventoryUi";
 import { labelsStorageKey } from "./InventoryListPage";
+import { LOGIN_PATH } from "../../lib/loginPath";
 
 interface Loaded {
   item: InventoryItem;
@@ -63,7 +64,7 @@ export default function InventoryItemPage({ kind, id }: { kind: InventoryKind; i
   const [toast, showToast, closeToast] = useToast();
 
   useEffect(() => {
-    if (!isLoading && !isLoggedIn) router.replace("/login");
+    if (!isLoading && !isLoggedIn) router.replace(LOGIN_PATH);
   }, [isLoading, isLoggedIn, router]);
 
   // A promise chain: the state is set in its callbacks, after the request.

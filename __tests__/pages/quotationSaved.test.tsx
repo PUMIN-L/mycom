@@ -177,7 +177,7 @@ describe("/quotation/saved — the list", () => {
     auth.isLoggedIn = false;
     mockFetch();
     render(<SavedQuotationsPage />);
-    await waitFor(() => expect(replace).toHaveBeenCalledWith("/login"));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/loginlol"));
   });
 
   it("tags the versions of one number: the highest is the latest, the rest are old", async () => {

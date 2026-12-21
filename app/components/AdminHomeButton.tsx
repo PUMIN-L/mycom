@@ -3,7 +3,10 @@
 import { usePathname } from "next/navigation";
 import NavButton from "./NavButton";
 
-export const ADMIN_HOME_HREF = "/adminpanel";
+// The admin hub. Its old address (moved to /lol; proxy.ts still moves a session
+// on from the old one) is written in proxy.ts, next.config.ts and robots.ts
+// only — never in a link.
+export const ADMIN_HOME_HREF = "/lol";
 export const ADMIN_HOME_LABEL = "กลับหน้าระบบจัดการ";
 export const ADMIN_DASHBOARD_HREF = "/dashboard";
 export const ADMIN_DASHBOARD_LABEL = "Dashboard";

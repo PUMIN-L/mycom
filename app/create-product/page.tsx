@@ -16,6 +16,7 @@ import { uploadFormData } from "../lib/uploadClient";
 import { errorMessageOf } from "../lib/apiErrorMessage";
 import { createCategory, withCategory, type ProductCategory } from "../lib/productCategoryClient";
 import { PRODUCTS_PATH } from "../lib/catalogPaths";
+import { LOGIN_PATH } from "../lib/loginPath";
 
 // What the toast says when the upload's answer has no reason of its own (the
 // network, a proxy's error page) — Thai, never the browser's English.
@@ -95,7 +96,7 @@ export default function CreateProduct() {
   // Redirect if not logged in
   useEffect(() => {
     if (!isLoading && !isLoggedIn) {
-      router.replace("/login");
+      router.replace(LOGIN_PATH);
     }
   }, [isLoggedIn, isLoading]);
 

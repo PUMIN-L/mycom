@@ -28,6 +28,7 @@ import {
 } from "../../lib/inventoryLabels";
 import { apiJson, inventoryApi, inputClass, primaryButton, secondaryButton } from "./inventoryUi";
 import { labelsStorageKey } from "./InventoryListPage";
+import { LOGIN_PATH } from "../../lib/loginPath";
 
 const PRESET_STORAGE_KEY = "inventory-labels:preset";
 
@@ -63,7 +64,7 @@ export default function InventoryLabelsPage({ kind }: { kind: InventoryKind }) {
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
-    if (!isLoading && !isLoggedIn) router.replace("/login");
+    if (!isLoading && !isLoggedIn) router.replace(LOGIN_PATH);
   }, [isLoading, isLoggedIn, router]);
 
   // Browser-only state, read after mount (the server render has neither).

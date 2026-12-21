@@ -30,6 +30,7 @@ import {
   type SpecDraft,
   type SpecProduct,
 } from "./specHelpers";
+import { LOGIN_PATH } from "../lib/loginPath";
 
 // The page is master–detail (the owner's redesign, 2026-12-16): pick a product
 // in the list on the left, see and manage its specs on the right — instead of
@@ -243,7 +244,7 @@ export default function ProductSpecsPage() {
 
   useEffect(() => {
     if (!isLoading && !isLoggedIn) {
-      router.replace("/login");
+      router.replace(LOGIN_PATH);
     }
   }, [isLoggedIn, isLoading, router]);
 
@@ -256,7 +257,7 @@ export default function ProductSpecsPage() {
       const [specsRes, productsRes] = await Promise.all([fetch("/api/product-specs"), fetch("/api/products")]);
       if (!isLatest()) return;
       if (specsRes.status === 401) {
-        routerRef.current.replace("/login");
+        routerRef.current.replace(LOGIN_PATH);
         return;
       }
       // The products first, and whatever the specs do: the editor's product

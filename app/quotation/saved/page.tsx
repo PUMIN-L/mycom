@@ -25,6 +25,7 @@ import {
   isValidDateString,
   toLocalDateString,
 } from "../../lib/dateFormat";
+import { LOGIN_PATH } from "../../lib/loginPath";
 
 // ── ใบเสนอราคาที่บันทึกไว้ ──────────────────────────────────────────────────
 //
@@ -93,7 +94,7 @@ export default function SavedQuotationsPage() {
   const [bulkFailures, setBulkFailures] = useState<BulkFailure[]>([]);
 
   useEffect(() => {
-    if (!isLoading && !isLoggedIn) router.replace("/login");
+    if (!isLoading && !isLoggedIn) router.replace(LOGIN_PATH);
   }, [isLoggedIn, isLoading, router]);
 
   // The list. State changes only once the answer is in, and an answer that

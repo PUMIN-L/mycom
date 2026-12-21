@@ -9,14 +9,14 @@ import { describe, it, expect, vi } from "vitest";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), prefetch: vi.fn(), back: vi.fn() }),
-  usePathname: () => "/adminpanel",
+  usePathname: () => "/lol",
   useSearchParams: () => new URLSearchParams(),
 }));
 vi.mock("@/app/context/AuthContext", () => ({
   useAuth: () => ({ isLoggedIn: true, isLoading: false, user: { username: "admin", userId: "u1" }, logout: vi.fn() }),
 }));
 
-import DashboardActions from "@/app/adminpanel/DashboardActions";
+import DashboardActions from "@/app/lol/DashboardActions";
 
 describe("admin panel — the dashboard card", () => {
   it("comes first and leads to /dashboard", () => {

@@ -110,7 +110,7 @@ describe("ProductsAdminView — an admin", () => {
     const [h1] = headings();
     expect(headings()).toHaveLength(1);
     expect(h1).toHaveTextContent("จัดการสินค้า");
-    expect(screen.getByRole("link", { name: "กลับหน้าระบบจัดการ" })).toHaveAttribute("href", "/adminpanel");
+    expect(screen.getByRole("link", { name: "กลับหน้าระบบจัดการ" })).toHaveAttribute("href", "/lol");
     expect(screen.getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "/dashboard");
 
     // The manager is a separate chunk: it arrives a moment after the page.

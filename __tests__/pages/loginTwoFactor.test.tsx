@@ -1,5 +1,5 @@
 /**
- * /login on a two-factor account: password, then the code from the app (or a
+ * /loginlol on a two-factor account: password, then the code from the app (or a
  * backup code). Rendered inside the real AuthProvider with the network
  * mocked, so the page and AuthContext are tested together — the server side
  * is __tests__/api/login-2fa.test.ts.
@@ -7,13 +7,13 @@
 import { render, screen, waitFor, fireEvent, cleanup, act } from "@testing-library/react";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { AuthProvider, useAuth } from "@/app/context/AuthContext";
-import LoginPage from "@/app/login/page";
+import LoginPage from "@/app/loginlol/page";
 
 const push = vi.fn();
 const replace = vi.fn();
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push, replace, prefetch: vi.fn(), back: vi.fn() }),
-  usePathname: () => "/login",
+  usePathname: () => "/loginlol",
   useSearchParams: () => new URLSearchParams(),
 }));
 
@@ -59,18 +59,18 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-// proxy.ts sends a logged-out browser to /login?next=<the page>; once in, it
+// proxy.ts sends a logged-out browser to /loginlol?next=<the page>; once in, it
 // goes back there — a sticker's QR scanned on a phone opens the piece.
-describe("/login — back to the page it was sent away from", () => {
+describe("/loginlol — back to the page it was sent away from", () => {
   it("password only: to ?next=", async () => {
-    window.history.replaceState({}, "", "/login?next=%2Fstock%2Fitem%2Fabc");
+    window.history.replaceState({}, "", "/loginlol?next=%2Fstock%2Fitem%2Fabc");
     mockNetwork({ status: 200, body: { success: true, username: "admin" } });
     await renderAndSubmitPassword();
     await waitFor(() => expect(push).toHaveBeenCalledWith("/stock/item/abc"));
   });
 
   it("after the 2FA code: to ?next=", async () => {
-    window.history.replaceState({}, "", "/login?next=%2Fassets%2Fitem%2Fxyz");
+    window.history.replaceState({}, "", "/loginlol?next=%2Fassets%2Fitem%2Fxyz");
     mockNetwork(NEEDS_CODE, { status: 200, body: { success: true, username: "admin" } });
     await renderAndSubmitPassword();
     fireEvent.change(await screen.findByLabelText("รหัส 6 หลัก"), { target: { value: "123456" } });
@@ -79,18 +79,18 @@ describe("/login — back to the page it was sent away from", () => {
   });
 
   it("another site in ?next= is ignored", async () => {
-    window.history.replaceState({}, "", "/login?next=%2F%2Fevil.example");
+    window.history.replaceState({}, "", "/loginlol?next=%2F%2Fevil.example");
     mockNetwork({ status: 200, body: { success: true, username: "admin" } });
     await renderAndSubmitPassword();
-    await waitFor(() => expect(push).toHaveBeenCalledWith("/adminpanel"));
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/lol"));
   });
 });
 
-describe("/login — two-factor", () => {
+describe("/loginlol — two-factor", () => {
   it("an account without 2FA goes straight in, as before", async () => {
     mockNetwork({ status: 200, body: { success: true, username: "admin" } });
     await renderAndSubmitPassword();
-    await waitFor(() => expect(push).toHaveBeenCalledWith("/adminpanel"));
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/lol"));
     expect(screen.queryByLabelText("รหัส 6 หลัก")).not.toBeInTheDocument();
   });
 
@@ -108,7 +108,7 @@ describe("/login — two-factor", () => {
     await renderAndSubmitPassword();
     fireEvent.change(await screen.findByLabelText("รหัส 6 หลัก"), { target: { value: "123456" } });
     fireEvent.click(screen.getByRole("button", { name: "ยืนยัน" }));
-    await waitFor(() => expect(push).toHaveBeenCalledWith("/adminpanel"));
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/lol"));
     expect(bodyOf(fetchMock, "/api/auth/login/2fa")).toEqual([{ code: "123456" }]);
   });
 
@@ -201,8 +201,8 @@ const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 20
 // session it finds already there (a stale-flag guard). That re-check must
 // stay out of the way of a login this very page is finishing: after a backup
 // code the handler goes to /settings#two-factor, and the re-check used to
-// replace() that with /adminpanel when /api/auth/me confirmed the new session.
-describe("/login — the page's own login is not second-guessed", () => {
+// replace() that with /lol when /api/auth/me confirmed the new session.
+describe("/loginlol — the page's own login is not second-guessed", () => {
   const signedIn = { user: { username: "admin", userId: "1" } };
 
   it("a backup code ends at /settings#two-factor, never replaced by the admin panel", async () => {
@@ -226,14 +226,14 @@ describe("/login — the page's own login is not second-guessed", () => {
     meAnswer = signedIn;
     mockNetwork({ status: 200, body: { success: true, username: "admin", userId: "1" } });
     await renderAndSubmitPassword();
-    await waitFor(() => expect(push).toHaveBeenCalledWith("/adminpanel"));
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/lol"));
     await settle();
     expect(replace).not.toHaveBeenCalled();
     expect(push).toHaveBeenCalledTimes(1);
   });
 
   it("an authenticator code, with ?next=, goes there and nowhere else", async () => {
-    window.history.replaceState({}, "", "/login?next=%2Fassets%2Fitem%2Fxyz");
+    window.history.replaceState({}, "", "/loginlol?next=%2Fassets%2Fitem%2Fxyz");
     meAnswer = signedIn;
     mockNetwork(NEEDS_CODE, { status: 200, body: { success: true, username: "admin", userId: "1" } });
     await renderAndSubmitPassword();
@@ -281,7 +281,7 @@ describe("/login — the page's own login is not second-guessed", () => {
     await renderAndSubmitPassword();
     expect(await screen.findByText("username หรือ password ไม่ถูกต้อง")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "เข้าสู่ระบบ" }));
-    await waitFor(() => expect(push).toHaveBeenCalledWith("/adminpanel"));
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/lol"));
     await settle();
     expect(replace).not.toHaveBeenCalled();
   });
@@ -299,13 +299,13 @@ describe("/login — the page's own login is not second-guessed", () => {
 
     meAnswer = { user: { username: "admin", userId: "1" } };
     fireEvent.click(screen.getByRole("button", { name: "probe-refresh" }));
-    await waitFor(() => expect(replace).toHaveBeenCalledWith("/adminpanel"));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/lol"));
   });
 });
 
 // The user the context holds after a login is the one the server named — the
 // header, the admin bell and the owner-only screens read userId from it.
-describe("/login — the context's user carries the server's userId", () => {
+describe("/loginlol — the context's user carries the server's userId", () => {
   it("after a password login", async () => {
     mockNetwork({ status: 200, body: { success: true, username: "admin", userId: "u-42" } });
     render(<AuthProvider><LoginPage /><UserProbe /></AuthProvider>);

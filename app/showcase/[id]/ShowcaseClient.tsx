@@ -1,6 +1,6 @@
 "use client";
 import { useState, useRef, useEffect, useMemo } from "react";
-import AdminHomeButton from "../../components/AdminHomeButton";
+import AdminHomeButton, { ADMIN_HOME_HREF } from "../../components/AdminHomeButton";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import SkeletonImage from "../../components/SkeletonImage";
@@ -589,7 +589,7 @@ export default function ShowcaseClient({
           showToast("ลบ content สำเร็จ", "success");
         } else {
           showToast("ลบ content สำเร็จ", "success");
-          setTimeout(() => router.push("/adminpanel"), 1200);
+          setTimeout(() => router.push(ADMIN_HOME_HREF), 1200);
         }
       } else {
         showToast("เกิดข้อผิดพลาดในการลบ", "error");
@@ -1783,7 +1783,7 @@ export default function ShowcaseClient({
           images={orphanedImages}
           onComplete={() => {
             setOrphanedImages([]);
-            setTimeout(() => router.push("/adminpanel"), 500);
+            setTimeout(() => router.push(ADMIN_HOME_HREF), 500);
           }}
         />
       )}

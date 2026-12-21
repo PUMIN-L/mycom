@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import AdminHomeButton from "../components/AdminHomeButton";
 import Spinner from "../components/Spinner";
 import { SESSION_EXPIRED_MESSAGE } from "../lib/apiErrorMessage";
+import { LOGIN_PATH } from "../lib/loginPath";
 
 /** The module's pages, in the order its tabs show them. */
 export const ACCOUNTING_TABS = [
@@ -152,7 +153,7 @@ export default function AccountingFrame({
         )}
         {gate.state === "signed-out" && (
           <GatePanel title={SESSION_EXPIRED_MESSAGE}>
-            <Link href="/login?next=/accounting" className="inline-block px-5 py-2.5 rounded-xl bg-sky-600 text-white font-semibold hover:bg-sky-700">
+            <Link href={`${LOGIN_PATH}?next=/accounting`} className="inline-block px-5 py-2.5 rounded-xl bg-sky-600 text-white font-semibold hover:bg-sky-700">
               เข้าสู่ระบบ
             </Link>
           </GatePanel>

@@ -182,10 +182,10 @@ describe("/settings/quotation-logo — the page", () => {
     expect(container.querySelector(".max-w-5xl")).not.toBeNull();
   });
 
-  it("sends a logged-out visitor to /login without loading anything", () => {
+  it("sends a logged-out visitor to /loginlol without loading anything", () => {
     auth = { isLoggedIn: false, isLoading: false };
     render(<QuotationLogoPage />);
-    expect(replace).toHaveBeenCalledWith("/login");
+    expect(replace).toHaveBeenCalledWith("/loginlol");
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -197,10 +197,10 @@ describe("/settings/quotation-logo — the page", () => {
     expect(screen.queryByRole("heading", { level: 1 })).not.toBeInTheDocument();
   });
 
-  it("sends the visitor to /login when the library says 401", async () => {
+  it("sends the visitor to /loginlol when the library says 401", async () => {
     override = (url) => (url === API ? json({ error: "Unauthorized" }, 401) : undefined);
     render(<QuotationLogoPage />);
-    await waitFor(() => expect(replace).toHaveBeenCalledWith("/login"));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/loginlol"));
   });
 
   it("shows a note, blue, only when it was opened from the quotation (?from=quotation)", async () => {

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { MIN_PASSWORD_LENGTH, newPasswordProblem } from "../lib/passwordRules";
 import PasswordInput from "../components/PasswordInput";
+import { LOGIN_PATH } from "../lib/loginPath";
 
 // "ลืมรหัสผ่าน" — public. Step one asks for the username and has a 6-digit
 // code emailed to the admin's fixed address; step two takes that code, the
@@ -229,7 +230,7 @@ export default function ForgotPasswordPage() {
             <div className="space-y-5 text-center">
               <p className="text-green-400">✅ ตั้งรหัสผ่านใหม่แล้ว อุปกรณ์ที่เคยเข้าสู่ระบบไว้ถูกออกจากระบบทั้งหมด</p>
               <a
-                href="/login"
+                href={LOGIN_PATH}
                 className="block w-full py-3.5 bg-orange-500 hover:bg-orange-600 text-white font-bold rounded-xl transition"
               >
                 ไปหน้าเข้าสู่ระบบ
@@ -238,7 +239,7 @@ export default function ForgotPasswordPage() {
           )}
 
           <p className="text-center text-gray-600 text-sm mt-6">
-            <a href="/login" className="hover:text-gray-400 transition">← กลับหน้าเข้าสู่ระบบ</a>
+            <a href={LOGIN_PATH} className="hover:text-gray-400 transition">← กลับหน้าเข้าสู่ระบบ</a>
           </p>
         </div>
       </div>

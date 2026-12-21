@@ -18,7 +18,7 @@ import { useAuth } from "../context/AuthContext";
  */
 const ADMIN_PATH_PREFIXES = [
   "/accounting", // the accounting section; its papers print only themselves, so the bell never prints
-  "/adminpanel",
+  "/lol", // the admin hub
   "/assets",
   "/create-content",
   "/create-product",

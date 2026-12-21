@@ -119,7 +119,7 @@ describe("/suppliers — loading the list", () => {
   it("a lapsed session goes to the login page", async () => {
     override = (url) => (url === "/api/suppliers" ? json({ error: "Unauthorized" }, 401) : undefined);
     render(<SuppliersPage />);
-    await waitFor(() => expect(replace).toHaveBeenCalledWith("/login"));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/loginlol"));
   });
 
   it("a reload that fails after a save keeps the list on screen and says so", async () => {

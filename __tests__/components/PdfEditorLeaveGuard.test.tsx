@@ -106,14 +106,14 @@ describe("PDF editor — “บันทึกแล้วออก” only leav
     expect(screen.getByText("เครื่องมือแก้ไข PDF")).toBeInTheDocument();
   });
 
-  it("leaves for /adminpanel once the download has actually been produced", async () => {
+  it("leaves for /lol once the download has actually been produced", async () => {
     applyEdits.mockResolvedValue(new Uint8Array([0x25, 0x50, 0x44, 0x46]));
 
     const { container } = render(<PdfEditorPage />);
     await openAndDirty(container);
     await chooseSaveAndLeave();
 
-    await waitFor(() => expect(push).toHaveBeenCalledWith("/adminpanel"));
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/lol"));
     expect(applyEdits).toHaveBeenCalledTimes(1);
   });
 });

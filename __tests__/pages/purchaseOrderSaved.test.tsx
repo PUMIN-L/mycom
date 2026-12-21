@@ -189,7 +189,7 @@ describe("/purchase-order/saved — the list", () => {
 
   it("the toolbar has the way back to the admin hub and + สร้างใบสั่งซื้อใหม่, which opens a blank PO", async () => {
     await renderPage();
-    expect(screen.getByRole("link", { name: /กลับหน้าระบบจัดการ/ }).getAttribute("href")).toBe("/adminpanel");
+    expect(screen.getByRole("link", { name: /กลับหน้าระบบจัดการ/ }).getAttribute("href")).toBe("/lol");
     expect(screen.getByRole("link", { name: "+ สร้างใบสั่งซื้อใหม่" }).getAttribute("href")).toBe("/purchase-order");
   });
 
@@ -246,7 +246,7 @@ describe("/purchase-order/saved — the list", () => {
     auth.isLoggedIn = false;
     const fetchMock = mockFetch();
     render(<SavedPurchaseOrdersPage />);
-    await waitFor(() => expect(replace).toHaveBeenCalledWith("/login"));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/loginlol"));
     expect(fetchMock).not.toHaveBeenCalled();
     expect(screen.queryByText("PO011226-01")).toBeNull();
   });

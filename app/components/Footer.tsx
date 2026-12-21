@@ -59,7 +59,10 @@ export default function Footer({ email, phone, address, maintenanceOn }: FooterP
     // { href: "/#clients", label: t(translations.nav.clients) },
     // Contact is a standalone page (not a home section) — match the Navbar.
     { href: "/contact", label: t(translations.nav.contact) },
-    ...(isLoggedIn ? [{ href: "/adminpanel", label: "Content" }] : []),
+    // The admin hub. Written out here, not read from AdminHomeButton: Footer is
+    // on every public page, and that import would put the admin buttons in
+    // everybody's JavaScript (__tests__/components/Footer.test.tsx checks the link).
+    ...(isLoggedIn ? [{ href: "/lol", label: "Content" }] : []),
   ];
 
   return (
@@ -202,7 +205,7 @@ export default function Footer({ email, phone, address, maintenanceOn }: FooterP
             </div>
           ) : (
             <Link
-              href="/login"
+              href={LOGIN_PATH}
               className="px-4 py-2 text-xs font-bold uppercase tracking-widest border border-white/20 text-white/50 hover:border-[var(--accent)] hover:text-[var(--accent)] transition rounded"
             >
               Admin Login

@@ -90,7 +90,7 @@ describe("the gate", () => {
   it("offers to sign in again when the session has gone", async () => {
     statusBody = { status: 401, body: { error: "Unauthorized" } };
     render(<AccountingSettingsPage />);
-    expect(await screen.findByRole("link", { name: "เข้าสู่ระบบ" })).toHaveAttribute("href", "/login?next=/accounting");
+    expect(await screen.findByRole("link", { name: "เข้าสู่ระบบ" })).toHaveAttribute("href", "/loginlol?next=/accounting");
   });
 });
 

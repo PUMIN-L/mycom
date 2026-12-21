@@ -19,6 +19,7 @@ import { jobBlockers, jobProblems, type JobProblem } from "./jobChecks";
 import { toLocalDateString, isValidDateString } from "../lib/dateFormat";
 import { displayText } from "../lib/stripHtml";
 import type { ServiceJob, ServiceJobStatus } from "../lib/types";
+import { LOGIN_PATH } from "../lib/loginPath";
 
 // ── ใบ Job — สร้าง/แก้ไขใบบันทึกงานบริการ (the printed job sheet) ─────────────
 //
@@ -265,7 +266,7 @@ export default function ServiceJobPage() {
   // before the redirect lands, which on a shared screen means flashing customer
   // names and serial numbers at whoever is not logged in.
   useEffect(() => {
-    if (!isLoading && !isLoggedIn) router.replace("/login");
+    if (!isLoading && !isLoggedIn) router.replace(LOGIN_PATH);
   }, [isLoggedIn, isLoading, router]);
 
   // ── Unsaved-changes guard ─────────────────────────────────────────────────

@@ -429,7 +429,7 @@ describe("บันทึกแล้วออก with a name missing", () => {
     typeCompany("บริษัท เอ จำกัด");
     fireEvent.click(screen.getByRole("link", { name: "กลับหน้าระบบจัดการ" }));
     fireEvent.click(screen.getByRole("button", { name: "บันทึกแล้วออก" }));
-    await waitFor(() => expect(nav.push).toHaveBeenCalledWith("/adminpanel"));
+    await waitFor(() => expect(nav.push).toHaveBeenCalledWith("/lol"));
     expect(posts).toHaveLength(1);
     expect(popup()).toBeNull();
   });

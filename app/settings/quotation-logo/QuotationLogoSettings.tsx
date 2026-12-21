@@ -19,6 +19,7 @@ import LogoCard from "./LogoCard";
 import LogoPaperPreview from "./LogoPaperPreview";
 import LogoUploadCard from "./LogoUploadCard";
 import { LogoApiError, addLogo, changeLogo, loadLibrary, removeLogo } from "./logoClient";
+import { LOGIN_PATH } from "../../lib/loginPath";
 
 // The quotation logo library (the owner, 2026-12-16). The built-in PROFINLAB logo is always the first card and
 // cannot be renamed or deleted; one logo is the DEFAULT for a NEW quotation — a saved quotation keeps its own, and
@@ -61,7 +62,7 @@ export default function QuotationLogoSettings() {
   const [deleteTarget, setDeleteTarget] = useState<QuotationLogoChoice | null>(null);
 
   useEffect(() => {
-    if (!isLoading && !isLoggedIn) router.replace("/login");
+    if (!isLoading && !isLoggedIn) router.replace(LOGIN_PATH);
   }, [isLoggedIn, isLoading, router]);
 
   const show = useCallback((seq: number, answer: QuotationLogoLibraryAnswer) => {
@@ -78,7 +79,7 @@ export default function QuotationLogoSettings() {
       show(seq, await loadLibrary());
     } catch (error) {
       if (error instanceof LogoApiError && error.status === 401) {
-        routerRef.current.replace("/login");
+        routerRef.current.replace(LOGIN_PATH);
         return;
       }
       // A library already on screen stays (the reload after a 404 is only a refresh); a first load has nothing to show.

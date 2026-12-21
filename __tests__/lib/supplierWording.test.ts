@@ -15,7 +15,7 @@ const FILES = [
   "app/suppliers/page.tsx",
   "app/suppliers/SupplierDetailsModal.tsx",
   "app/components/SupplierInfo.tsx",
-  "app/adminpanel/DashboardActions.tsx",
+  "app/lol/DashboardActions.tsx",
   "app/create-product/page.tsx",
   "app/edit-product/[id]/page.tsx",
   "app/showcase/[id]/ShowcaseClient.tsx",

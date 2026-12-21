@@ -276,7 +276,7 @@ describe('auth gate', () => {
     auth = { isLoggedIn: false, isLoading: false };
     render(<ServiceJobPage />);
 
-    await waitFor(() => expect(replace).toHaveBeenCalledWith('/login'));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/loginlol'));
     // The early return is the point: without it the form paints for a frame
     // and flashes company names and serial numbers before the redirect lands.
     expect(screen.queryByText('เครื่องในใบงานนี้')).not.toBeInTheDocument();

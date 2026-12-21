@@ -15,7 +15,7 @@ TBD - created by archiving change add-crm-service-tracking. Update Purpose after
 
 #### Scenario: Guest เปิดหน้า
 - **WHEN** ผู้ที่ไม่ได้ login เปิด `/admin/alerts` หรือ `/customers/[id]/equipment`
-- **THEN** ถูก redirect ไป `/login`
+- **THEN** ถูก redirect ไป `/loginlol`
 
 ### Requirement: บันทึกอุปกรณ์ที่ขายพร้อมข้อมูลประกัน
 ระบบ SHALL บันทึกอุปกรณ์ที่ขายให้ลูกค้า (ตาราง `customer_equipments`) ด้วย:

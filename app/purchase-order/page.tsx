@@ -49,6 +49,7 @@ import { isUntouchedPoItem, linkedProductIds, poProductLabel, poProductOptions, 
 import PoRequiredDialog from "./PoRequiredDialog";
 import { supplierPlan, type SupplierPlan } from "./poSupplierSync";
 import type { PoItem, PoState } from "./poTypes";
+import { LOGIN_PATH } from "../lib/loginPath";
 
 // ── ใบสั่งซื้อ (Purchase Order builder) ──────────────────────────────────────
 // Admin-only tool, same shape as app/quotation/page.tsx: fill the form on the
@@ -440,7 +441,7 @@ export default function PurchaseOrderPage() {
   }, [setPoAuto]);
 
   useEffect(() => {
-    if (!isLoading && !isLoggedIn) router.replace("/login");
+    if (!isLoading && !isLoggedIn) router.replace(LOGIN_PATH);
   }, [isLoggedIn, isLoading, router]);
 
   // The company profile (our address and phone, for the paper), the salespeople (the approver picker), the default approver (the quotation's setting) and the

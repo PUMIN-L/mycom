@@ -12,8 +12,10 @@ import path from "path";
 import AdminHomeButton, {
   ADMIN_HOME_LABEL,
   ADMIN_DASHBOARD_LABEL,
+  ADMIN_HOME_HREF,
 } from "@/app/components/AdminHomeButton";
 import { config } from "@/proxy";
+import { loginDestination } from "@/app/lib/loginDestination";
 
 let pathname = "/x";
 vi.mock("next/navigation", () => ({
@@ -29,11 +31,11 @@ beforeEach(() => {
 const BUTTON_CLASSES = ["border", "bg-white", "text-gray-800", "font-semibold", "min-h-10", "rounded-xl", "focus-visible:ring-2"];
 
 describe("AdminHomeButton", () => {
-  it("is a link to /adminpanel that reads as a button: bordered, dark text, 40px tall, an icon", () => {
+  it("is a link to /lol that reads as a button: bordered, dark text, 40px tall, an icon", () => {
     render(<AdminHomeButton />);
     const link = screen.getByRole("link", { name: ADMIN_HOME_LABEL });
     expect(ADMIN_HOME_LABEL).toBe("กลับหน้าระบบจัดการ");
-    expect(link).toHaveAttribute("href", "/adminpanel");
+    expect(link).toHaveAttribute("href", "/lol");
     for (const c of BUTTON_CLASSES) expect(link.className).toContain(c);
     expect(link.className).not.toMatch(/text-gray-(400|500)\b/);
     expect(link.querySelector("svg")).not.toBeNull();
@@ -46,15 +48,15 @@ describe("AdminHomeButton", () => {
     expect(dashboard).toHaveAttribute("href", "/dashboard");
     for (const c of BUTTON_CLASSES) expect(dashboard.className).toContain(c);
     expect(dashboard.querySelector("svg")).not.toBeNull();
-    expect(screen.getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/dashboard", "/adminpanel"]);
+    expect(screen.getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/dashboard", "/lol"]);
   });
 
   it("never offers the page it is on — no Dashboard on /dashboard, no way back to the hub on the hub", () => {
     pathname = "/dashboard";
     const { unmount } = render(<AdminHomeButton />);
-    expect(screen.getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/adminpanel"]);
+    expect(screen.getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/lol"]);
     unmount();
-    pathname = "/adminpanel";
+    pathname = "/lol";
     render(<AdminHomeButton />);
     expect(screen.getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/dashboard"]);
   });
@@ -63,6 +65,23 @@ describe("AdminHomeButton", () => {
     pathname = "/dashboards-elsewhere";
     render(<AdminHomeButton />);
     expect(screen.getAllByRole("link")).toHaveLength(2);
+  });
+
+  it("the hub is /lol — a page under it has no way back to it, /lolx (a different page) does", () => {
+    expect(ADMIN_HOME_HREF).toBe("/lol");
+    pathname = "/lol/x";
+    const { unmount } = render(<AdminHomeButton />);
+    expect(screen.getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/dashboard"]);
+    unmount();
+    pathname = "/lolx";
+    render(<AdminHomeButton />);
+    expect(screen.getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/dashboard", "/lol"]);
+  });
+
+  it("is the address the login page falls back to, and the proxy gates", () => {
+    expect(loginDestination(null)).toBe(ADMIN_HOME_HREF);
+    expect(config.matcher).toContain(ADMIN_HOME_HREF);
+    expect(config.matcher).toContain(`${ADMIN_HOME_HREF}/:path*`);
   });
 
   it("takes extra classes for its place on the page", () => {
@@ -75,7 +94,7 @@ describe("AdminHomeButton", () => {
     render(<AdminHomeButton guard={guard} />);
     for (const [name, href] of [
       [ADMIN_DASHBOARD_LABEL, "/dashboard"],
-      [ADMIN_HOME_LABEL, "/adminpanel"],
+      [ADMIN_HOME_LABEL, "/lol"],
     ]) {
       const event = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
       screen.getByRole("link", { name }).dispatchEvent(event);
@@ -109,8 +128,8 @@ describe("every admin page uses it", () => {
   const files = tsxFiles(path.join(root, "app"));
   const rel = (f: string) => path.relative(root, f).replace(/\\/g, "/");
 
-  it("no page links to /adminpanel by hand", () => {
-    const offenders = files.filter((f) => /href=["{]\s*["']?\/adminpanel/.test(fs.readFileSync(f, "utf8")));
+  it("no page links to /lol by hand", () => {
+    const offenders = files.filter((f) => /href=["{]\s*["']?\/lol/.test(fs.readFileSync(f, "utf8")));
     expect(offenders.map(rel)).toEqual([]);
   });
 
@@ -122,7 +141,7 @@ describe("every admin page uses it", () => {
 
   it("a page with a leave guard passes it to the buttons, and has no way back of its own", () => {
     const offenders = files.filter((f) =>
-      /guardedNavigate\("\/(adminpanel|dashboard)"\)/.test(fs.readFileSync(f, "utf8"))
+      /guardedNavigate\("\/(lol|dashboard)"\)/.test(fs.readFileSync(f, "utf8"))
     );
     expect(offenders.map(rel)).toEqual([]);
   });
@@ -161,7 +180,7 @@ describe("every admin page uses it", () => {
     const missing = pages.filter((p) => {
       // The hub is where the buttons lead back to: it leads to the dashboard
       // with a card of its own, first among its cards.
-      if (rel(p) === "app/adminpanel/page.tsx") return false;
+      if (rel(p) === "app/lol/page.tsx") return false;
       return !pageAndImports(p).some((src) => src.includes("<AdminHomeButton"));
     });
     expect(missing.map(rel)).toEqual([]);

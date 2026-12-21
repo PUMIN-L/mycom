@@ -220,7 +220,7 @@ describe("after the admin's own edit the page asks before it is left", () => {
     expect(modal()).not.toBeNull();
     expect(pushMock).not.toHaveBeenCalled();
     discard();
-    expect(pushMock).toHaveBeenCalledWith("/adminpanel");
+    expect(pushMock).toHaveBeenCalledWith("/lol");
 
     pushMock.mockClear();
     typeSupplier("บริษัท สอง จำกัด");
@@ -307,7 +307,7 @@ describe("a PO that is only looked at never asks", () => {
     expect(pushMock).toHaveBeenLastCalledWith("/purchase-order/saved");
     fireEvent.click(screen.getByRole("link", { name: /กลับหน้าระบบจัดการ/ }));
     expect(modal()).toBeNull();
-    expect(pushMock).toHaveBeenLastCalledWith("/adminpanel");
+    expect(pushMock).toHaveBeenLastCalledWith("/lol");
     fireEvent.click(newButton());
     await settle();
     expect(modal()).toBeNull();

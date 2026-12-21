@@ -230,8 +230,8 @@ export default async function ShowcaseContentPage({
 
   // Breadcrumb trail for rich results: Home › {category} › Title when the
   // content belongs to a public product, else Home › Title. Never the
-  // /showcase list URL — that is the admin panel now (redirects to
-  // /adminpanel), so it must not appear in a public breadcrumb.
+  // /showcase list URL — that is the admin hub now (it redirects on to /lol
+  // behind the login), so it must not appear in a public breadcrumb.
   const crumbs = [
     { name: "Home", item: SITE_URL },
     ...(linkedCategory

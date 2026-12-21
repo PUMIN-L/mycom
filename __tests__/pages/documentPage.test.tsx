@@ -1,7 +1,7 @@
 /**
  * /document/[id] — the public PDF catalog viewer, reached from /catalog.
  *  - its <title> carried the brand twice ("X - Profin Lab Scale | Profin Lab Scale");
- *  - its back button went to /adminpanel, which sends a visitor to /login;
+ *  - its back button went to /lol, which sends a visitor to /loginlol;
  *  - the PDF was only ever loaded by JavaScript, so a crawler had no link to it.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -50,7 +50,7 @@ describe("/document/[id]", () => {
   it("goes back to the public catalog, not the admin panel", async () => {
     const { container } = render(await DocumentPreviewPage(params));
     expect(container.querySelector("a[href='/catalog']")).not.toBeNull();
-    expect(container.querySelector("a[href='/adminpanel']")).toBeNull();
+    expect(container.querySelector("a[href='/lol']")).toBeNull();
   });
 
   it("links the PDF itself for crawlers, and marks the download nofollow", async () => {

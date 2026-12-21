@@ -67,7 +67,7 @@ export default async function DocumentPreviewPage({ params }: { params: Promise<
       <div className="flex items-center justify-between gap-2 sm:gap-4 px-3 sm:px-6 py-3 sm:py-4 bg-white border-b border-gray-200 shadow-sm shrink-0">
         <div className="flex items-center gap-2 sm:gap-4 min-w-0 flex-1">
           {/* Back to the public catalog this page is opened from. It used to
-              go to /adminpanel — login-only, so a visitor landed on /login. */}
+              go to the admin hub — login-only, so a visitor landed on the login page. */}
           <Link
             href="/catalog"
             className="shrink-0 p-2 text-gray-500 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition"

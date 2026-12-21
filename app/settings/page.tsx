@@ -11,6 +11,7 @@ import PasswordSettings from "../components/PasswordSettings";
 import LoginHistorySettings from "../components/LoginHistorySettings";
 import MissingImagesScanner from "../components/MissingImagesScanner";
 import { ORPHAN_DELETE_MAX, ORPHAN_MIN_AGE_DAYS } from "../lib/orphanDelete";
+import { LOGIN_PATH } from "../lib/loginPath";
 
 interface OrphanAsset {
   publicId: string;
@@ -517,7 +518,7 @@ export default function SettingsPage() {
   // Redirect if not logged in
   useEffect(() => {
     if (!isLoading && !isLoggedIn) {
-      router.replace("/login");
+      router.replace(LOGIN_PATH);
     }
   }, [isLoggedIn, isLoading, router]);
 

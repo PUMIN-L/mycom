@@ -492,7 +492,7 @@ describe("the paper on the page (step D.2)", () => {
     auth = { isLoggedIn: false, isLoading: false };
     const { fetchMock } = stubFetch();
     render(<PurchaseOrderPage />);
-    await waitFor(() => expect(replaceMock).toHaveBeenCalledWith("/login"));
+    await waitFor(() => expect(replaceMock).toHaveBeenCalledWith("/loginlol"));
     await settle();
     const urls = fetchMock.mock.calls.map((c) => String(c[0]));
     expect(urls).not.toContain("/api/settings/company-profile");

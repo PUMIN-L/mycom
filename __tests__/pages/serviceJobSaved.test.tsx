@@ -75,7 +75,7 @@ describe('ใบ Job ที่ออกแล้ว', () => {
   it('redirects a logged-out visitor and lists nothing', async () => {
     auth = { isLoggedIn: false, isLoading: false };
     render(<SavedServiceJobsPage />);
-    await waitFor(() => expect(replace).toHaveBeenCalledWith('/login'));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/loginlol'));
     expect(screen.queryByText('JOB050926-22')).not.toBeInTheDocument();
   });
 

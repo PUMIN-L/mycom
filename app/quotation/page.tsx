@@ -89,6 +89,7 @@ import { signatureOf, withApprover, withDefaultSignatures, withHideSellerSignatu
 import { QUOTATION_LOGOS_URL, logoPickerChoices, parseLogoLibraryAnswer, withDefaultLogo, withLogo } from "./quoteLogo";
 import type { QuotationLogoChoice, QuotationLogoLibraryAnswer } from "../lib/quotationLogo";
 import { usePrintFileTitle } from "../accounting/usePrintFileTitle";
+import { LOGIN_PATH } from "../lib/loginPath";
 
 // ── ใบเสนอราคา (Quotation builder) ──────────────────────────────────────────
 // Admin-only tool: fill the form on the left, see the live A4 paper on the right
@@ -687,7 +688,7 @@ export default function QuotationPage() {
 
   // Redirect if not logged in (same client gate as the other admin pages)
   useEffect(() => {
-    if (!isLoading && !isLoggedIn) router.replace("/login");
+    if (!isLoading && !isLoggedIn) router.replace(LOGIN_PATH);
   }, [isLoggedIn, isLoading, router]);
 
   // Adopt a state as "the document currently open": it becomes the state AND

@@ -79,6 +79,7 @@ import type {
   SourceId,
   TextAnnotation,
 } from "../../lib/pdfTypes";
+import { LOGIN_PATH } from "../../lib/loginPath";
 
 /**
  * The general PDF editor. Replaces the old three-step header/footer wizard at
@@ -407,7 +408,7 @@ export default function PdfEditorPage() {
   // load-bearing half — without it the editor paints for a frame before the
   // redirect lands.
   useEffect(() => {
-    if (!authLoading && !isLoggedIn) router.replace("/login");
+    if (!authLoading && !isLoggedIn) router.replace(LOGIN_PATH);
   }, [isLoggedIn, authLoading, router]);
 
   // Fetch Sarabun up front: a browser loads a web font only once text uses it,

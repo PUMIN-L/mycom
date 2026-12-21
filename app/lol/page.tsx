@@ -1,9 +1,12 @@
 import type { Metadata } from "next";
 import DashboardActions from "./DashboardActions";
 
-// Admin Panel hub (moved from /showcase — see
-// openspec/changes/rename-adminpanel-unblock-content). Gated by proxy.ts;
-// noindex because it's an internal tool, never a public page.
+// The admin hub, at /lol (moved from /showcase, then from its old address —
+// proxy.ts moves a logged-in visitor on from that one). Gated by proxy.ts:
+// without a session a visitor only ever gets the login page, never this
+// address. Its own noindex, not a line in robots.txt (which is public and would
+// name it): app/robots.ts leaves it out on purpose, and
+// __tests__/robots.test.ts checks this metadata is still here.
 export const metadata: Metadata = {
   title: "ระบบจัดการ (Admin Panel)",
   robots: { index: false, follow: false },

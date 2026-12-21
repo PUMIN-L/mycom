@@ -53,6 +53,7 @@ import {
 } from "../../lib/alertThresholds";
 import { daysBetweenDateStrings, daysUntil } from "../../lib/dateFormat";
 import { formatSatang } from "../../lib/accounting/money";
+import { LOGIN_PATH } from "../../lib/loginPath";
 
 /** The snooze durations, in the order the old <select> listed them. Module
  *  scope so the array identity never changes between renders. */
@@ -149,11 +150,11 @@ export default function AlertsPage() {
   const [isDecliningRenewal, setIsDecliningRenewal] = useState(false);
 
   useEffect(() => {
-    if (!authLoading && !isLoggedIn) router.replace("/login");
+    if (!authLoading && !isLoggedIn) router.replace(LOGIN_PATH);
   }, [isLoggedIn, authLoading, router]);
 
   const handleUnauthorized = useCallback(() => {
-    router.replace("/login");
+    router.replace(LOGIN_PATH);
   }, [router]);
 
   // Fetch-and-open state for CustomerDetailsModal/EquipmentDetailsModal —
@@ -182,7 +183,7 @@ export default function AlertsPage() {
         setAlerts(await res.json());
         setAlertsError(null);
       } else if (res.status === 401) {
-        router.replace("/login");
+        router.replace(LOGIN_PATH);
       } else {
         // Keep whatever was already on screen (a refresh that fails should not
         // wipe a working page) and raise the banner. `alertsError` is what

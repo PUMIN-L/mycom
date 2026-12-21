@@ -53,6 +53,7 @@ import {
   type CustomersTab,
   type SortState,
 } from "./listHelpers";
+import { LOGIN_PATH } from "../lib/loginPath";
 
 const CUSTOMERS_PER_PAGE = 50;
 const TAB_ORDER: readonly CustomersTab[] = ["customers", "companies", "salespeople", "equipments"];
@@ -337,7 +338,7 @@ function CustomersInner() {
 
   useEffect(() => {
     if (!isLoading && !isLoggedIn) {
-      router.replace("/login");
+      router.replace(LOGIN_PATH);
     }
   }, [isLoggedIn, isLoading, router]);
 
@@ -392,7 +393,7 @@ function CustomersInner() {
     );
     if (!isLatest()) return;
     if (results.some((r) => "unauthorized" in r)) {
-      routerRef.current.replace("/login");
+      routerRef.current.replace(LOGIN_PATH);
       return;
     }
     const status = {} as Record<ListKey, ListStatus>;
@@ -979,7 +980,7 @@ function CustomersInner() {
                     // database: re-read the list, or the customer window would
                     // open — and its edit form would save — the OLD note.
                     onNotesChanged={fetchData}
-                    onUnauthorized={() => router.replace("/login")}
+                    onUnauthorized={() => router.replace(LOGIN_PATH)}
                   />
                 </div>
               )}

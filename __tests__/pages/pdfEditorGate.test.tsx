@@ -104,11 +104,11 @@ describe('PDF editor — the auth gate', () => {
     expect(replace).not.toHaveBeenCalled();
   });
 
-  it('redirects a logged-out visitor to /login and renders no editor', () => {
+  it('redirects a logged-out visitor to /loginlol and renders no editor', () => {
     setAuth({ isLoggedIn: false, isLoading: false });
     render(<PdfEditorPage />);
 
-    expect(replace).toHaveBeenCalledWith('/login');
+    expect(replace).toHaveBeenCalledWith('/loginlol');
     expect(editorChrome()).not.toBeInTheDocument();
     expect(screen.queryByText(/ลากไฟล์ PDF มาวางที่นี่/)).not.toBeInTheDocument();
   });

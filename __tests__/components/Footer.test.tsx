@@ -245,3 +245,23 @@ describe("Footer — back to top", () => {
     expect(screen.getByRole("button", { name: NAME })).toBeInTheDocument();
   });
 });
+
+describe("Footer — the way to the admin hub, for a logged-in admin only", () => {
+  const hubLinks = () => screen.queryAllByRole("link").filter((a) => a.getAttribute("href") === "/lol");
+
+  it("a logged-in admin gets a link to the hub, at /lol", () => {
+    mockIsLoggedIn = true;
+    render(<Footer {...PROPS} />);
+    const links = hubLinks();
+    expect(links).toHaveLength(1);
+    expect(links[0]).toHaveTextContent("Content");
+  });
+
+  it("a visitor gets none — the footer never names the hub, at any address", () => {
+    mockIsLoggedIn = false;
+    const { container } = render(<Footer {...PROPS} />);
+    expect(hubLinks()).toHaveLength(0);
+    expect(container.innerHTML).not.toContain("/lol");
+    expect(container.innerHTML).not.toContain("adminpanel");
+  });
+});

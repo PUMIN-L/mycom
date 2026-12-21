@@ -68,10 +68,28 @@ const nextConfig: NextConfig = {
   async redirects() {
     return [
       {
-        // The Admin Panel hub moved from /showcase to /adminpanel. Exact path
-        // only — /showcase/{id} content pages are PUBLIC and must not redirect.
+        // The admin hub first moved from /showcase, and is now at /lol — but
+        // this still points at /adminpanel, its old address, which proxy.ts
+        // handles: a visitor without a session goes on to the login page, one
+        // with a session is moved on to /lol. Redirecting straight to /lol
+        // would name the hub's address to anybody who types /showcase, logged
+        // in or not. Exact path only — /showcase/{id} content pages are PUBLIC
+        // and must not redirect.
         source: "/showcase",
         destination: "/adminpanel",
+        permanent: false,
+      },
+      {
+        // The login page moved from /login to /loginlol (app/lib/loginPath.ts).
+        // A bookmark or a tab that predates the move would otherwise get a 404.
+        // Exact path: nothing else starts here — /api/auth/login and
+        // /forgot-password are other addresses and did not move. Next passes
+        // the request's query on, so /login?next=/assets/x keeps its ?next.
+        // `permanent: false` like the others: a 308 would be cached by the
+        // browser forever. This address is not hidden from anybody — every
+        // admin page sends a logged-out visitor to it.
+        source: "/login",
+        destination: "/loginlol",
         permanent: false,
       },
       {

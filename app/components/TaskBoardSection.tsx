@@ -94,7 +94,7 @@ export interface TaskBoardSectionProps {
   onToast?: (message: string, type: "success" | "error") => void;
   /** Fired after a complete / reopen / delete so the page can refresh the bell. */
   onTasksChanged?: () => void;
-  /** Called on a 401 so the page can send the admin to /login. */
+  /** Called on a 401 so the page can send the admin to the login page. */
   onUnauthorized?: () => void;
   /** targetId → current label, per target type. See LinkTargetIndex. */
   linkTargetIndex?: LinkTargetIndex | null;

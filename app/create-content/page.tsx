@@ -17,6 +17,7 @@ import type { ContentBlock } from "../lib/types";
 import { uploadFormData } from "../lib/uploadClient";
 import { errorMessageOf } from "../lib/apiErrorMessage";
 import { smallPictureSize, smallPictureWarning, type PictureSize } from "../lib/pictureSize";
+import { LOGIN_PATH } from "../lib/loginPath";
 
 // What the toast says when the upload's answer has no reason of its own (the
 // network, a proxy's error page) — Thai, never the browser's English.
@@ -110,7 +111,7 @@ function CreateContentInner() {
   // Redirect if not logged in
   useEffect(() => {
     if (!isLoading && !isLoggedIn) {
-      router.replace("/login");
+      router.replace(LOGIN_PATH);
     }
   }, [isLoggedIn, isLoading]);
 

@@ -54,6 +54,7 @@ import {
   primaryButton,
   secondaryButton,
 } from "./inventoryUi";
+import { LOGIN_PATH } from "../../lib/loginPath";
 
 type Dialog =
   | { type: "add"; groupId?: string }
@@ -96,7 +97,7 @@ export default function InventoryListPage({ kind }: { kind: InventoryKind }) {
   const [toast, showToast, closeToast] = useToast();
 
   useEffect(() => {
-    if (!isLoading && !isLoggedIn) router.replace("/login");
+    if (!isLoading && !isLoggedIn) router.replace(LOGIN_PATH);
   }, [isLoading, isLoggedIn, router]);
 
   // A promise chain, not async/await: the state is set in its callbacks, after

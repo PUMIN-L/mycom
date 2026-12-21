@@ -29,12 +29,12 @@ export default function LoginPage() {
   // has (the handler navigates away). A login sets the user, which wakes the
   // effect below; its re-check would then replace() the handler's own
   // destination (e.g. /settings#two-factor after a backup code) with
-  // /adminpanel. A ref, not state: the effect must see it in the same tick.
+  // the admin hub. A ref, not state: the effect must see it in the same tick.
   const signingIn = useRef(false);
 
   // `isLoggedIn` was read when the app loaded. A tab whose session was revoked
   // since ("log out other devices") is sent here by a 401 — trusting the stale
-  // flag would bounce it straight back to /adminpanel, never showing the form.
+  // flag would bounce it straight back to the admin hub, never showing the form.
   useEffect(() => {
     if (isLoading || !isLoggedIn || signingIn.current) return;
     let cancelled = false;

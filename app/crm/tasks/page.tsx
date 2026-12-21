@@ -33,6 +33,7 @@ import EquipmentDetailsModal from "../../components/modals/EquipmentDetailsModal
 import EquipmentEditModal from "../../components/modals/EquipmentEditModal";
 import CustomerDetailsModal from "../../components/modals/CustomerDetailsModal";
 import { useCustomerEquipmentDetails } from "../../components/useCustomerEquipmentDetails";
+import { LOGIN_PATH } from "../../lib/loginPath";
 
 export default function TasksPage() {
   const router = useRouter();
@@ -50,11 +51,11 @@ export default function TasksPage() {
   const [editingEquipment, setEditingEquipment] = useState<CustomerEquipment | null>(null);
 
   useEffect(() => {
-    if (!authLoading && !isLoggedIn) router.replace("/login");
+    if (!authLoading && !isLoggedIn) router.replace(LOGIN_PATH);
   }, [isLoggedIn, authLoading, router]);
 
   const handleUnauthorized = useCallback(() => {
-    router.replace("/login");
+    router.replace(LOGIN_PATH);
   }, [router]);
 
   const {

@@ -27,6 +27,7 @@ import {
   type PoStatusFilter,
   type SavedPo,
 } from "../poSavedFilter";
+import { LOGIN_PATH } from "../../lib/loginPath";
 
 // ── ใบสั่งซื้อที่บันทึกไว้ ───────────────────────────────────────────────────
 //
@@ -84,7 +85,7 @@ export default function SavedPurchaseOrdersPage() {
   const [bulkFailures, setBulkFailures] = useState<BulkFailure[]>([]);
 
   useEffect(() => {
-    if (!isLoading && !isLoggedIn) router.replace("/login");
+    if (!isLoading && !isLoggedIn) router.replace(LOGIN_PATH);
   }, [isLoggedIn, isLoading, router]);
 
   // The list, in the order the server gives it (newest saved first). State changes only once the answer is in, and an answer that arrives after the page has

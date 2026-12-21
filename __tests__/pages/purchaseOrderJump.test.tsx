@@ -1156,7 +1156,7 @@ describe("the default approver of a NEW PO (the same one the quotation uses)", (
     auth = { isLoggedIn: false, isLoading: false };
     const first = stubFetch({ defaultApprover: { salespersonId: "p2" } });
     const { unmount } = render(<PurchaseOrderPage />);
-    await waitFor(() => expect(replaceMock).toHaveBeenCalledWith("/login"));
+    await waitFor(() => expect(replaceMock).toHaveBeenCalledWith("/loginlol"));
     await settle();
     expect(defaultCalls(first.fetchMock)).toHaveLength(0);
     unmount();

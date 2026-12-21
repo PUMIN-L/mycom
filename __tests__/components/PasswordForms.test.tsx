@@ -199,7 +199,7 @@ describe("/forgot-password", () => {
     type("ยืนยันรหัสผ่านใหม่", "brand-new-password-456");
     fireEvent.click(screen.getByRole("button", { name: "ตั้งรหัสผ่านใหม่" }));
 
-    expect(await screen.findByRole("link", { name: "ไปหน้าเข้าสู่ระบบ" })).toHaveAttribute("href", "/login");
+    expect(await screen.findByRole("link", { name: "ไปหน้าเข้าสู่ระบบ" })).toHaveAttribute("href", "/loginlol");
     expect(bodiesTo(fetchMock, "/api/auth/forgot-password")[0]).toEqual({
       username: "admin",
       otp: "482913",

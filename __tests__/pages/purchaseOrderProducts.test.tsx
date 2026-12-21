@@ -98,7 +98,7 @@ describe("the catalog is fetched once, when logged in", () => {
     auth = { isLoggedIn: false, isLoading: false, user: undefined as never };
     const { urls } = stubPoFetch();
     render(<PurchaseOrderPage />);
-    await waitFor(() => expect(replaceMock).toHaveBeenCalledWith("/login"));
+    await waitFor(() => expect(replaceMock).toHaveBeenCalledWith("/loginlol"));
     await new Promise((r) => setTimeout(r, 60));
     expect(urls()).not.toContain("/api/products");
   });
