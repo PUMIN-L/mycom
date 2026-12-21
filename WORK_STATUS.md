@@ -7,7 +7,7 @@ It exists so an AI that picks up the work later is not confused about what was l
 
 The owner is not technical and works in Thai. Report to them in Thai, plainly.
 
-Last updated: 2026-12-21 (Bangkok), `main` = `c03f129`, but **the live site still runs `209d12c`: the Vercel deployments of `2cef7c1` and `c03f129` both FAILED** (the fix, `4f2a1e7`, waits for a push: see item 6 below). Pushed that evening, in two pushes: the test fix under "Known test quirk", all 4 steps of the code audit's fix plan, the whole home page plan (steps 1 to 5), the new addresses `/lol` and `/loginlol`, then the gold of the other public pages to orange (fd8b668). **Pushed, not live yet: the search, item 6 below** (`f938d94`, `607a1ce`, `c1acc02`).
+Last updated: 2026-12-22 (Bangkok), `main` = `f3276e2`, live since 2026-12-22 00:09: the search, item 6 below. No code waits for a push. Before that, on 2026-12-21, in two pushes: the test fix under "Known test quirk", all 4 steps of the code audit's fix plan, the whole home page plan (steps 1 to 5), the new addresses `/lol` and `/loginlol`, then the gold of the other public pages to orange (fd8b668).
 
 ---
 
@@ -21,7 +21,7 @@ Last updated: 2026-12-21 (Bangkok), `main` = `c03f129`, but **the live site stil
   - v71 = `service_job_contacts` (the audit plan's step 3). The live database gets it at the first cold start after the push.
   - A new schema change is v72.
 - There is **no test database**. Step 7 of the work loop (try it on a test DB) is always skipped, and the report must say so. `.env.local` may point at the LIVE database: never run `next dev`, `next start` or `next build` against it, and never connect to it.
-- Full suite at the last push: 553 files / 13,764 tests, all passing.
+- Full suite at the last push: 559 files / 14,068 tests, all passing.
 
 ## Done in December 2026 (all live after the 2026-12-18 and 2026-12-19 pushes)
 
@@ -157,14 +157,15 @@ The owner asked for these two plans on 2026-12-18 and said "เก็บแผ�
    - Not part of it: `/dashboard` has its own gold in the title.
    - Checked in a real browser, offline: every page above at 1440 and 390 wide, the hovers, the share picture; no gold left, and the automatic accessibility check finds only LINE's own green button (white words, 2.25:1) on /contact. No TEST DB (no data is touched).
 
-6. **The search: while typing, and in the text of the product pages. DONE and pushed 2026-12-21 (23:10), NOT LIVE: the deployment failed** (the owner: "เริ่มทำทั้ง 3 ขั้นเลย"). How it works: `ARCHITECTURE.md` §14, "The crawlable catalog".
+6. **The search: while typing, and in the text of the product pages. DONE 2026-12-21, LIVE 2026-12-22** (the owner: "เริ่มทำทั้ง 3 ขั้นเลย"). How it works: `ARCHITECTURE.md` §14, "The crawlable catalog".
    - Step 1 (`f938d94`): `/products` searches by itself 0.5 s after the last key. The box sits ABOVE the heading there, so it does not move while the results change. The little X the browser draws in a search box is hidden, on both pages (the owner asked for it the same day).
    - Step 2 (`607a1ce`): the search also looks in the text of the product pages (`/api/catalog-search`, a static file of about 130 KB, 32 KB compressed, asked for only when somebody is in the box). The products found by name come first. No schema change.
    - Step 3 (`c1acc02`): the home page shows up to 5 products in a list under the box (`app/components/home/HomeSearch.tsx`); Enter or the button goes to all the results. **Visitors do not see it while maintenance mode covers `/`**; they do see steps 1 and 2 on `/products`.
    - Tried in a real browser at 1440 and 390 wide, on a separate small app with saved public data: slow and failing requests, no internet, Back / Forward, words typed before the page was ready, an admin. The full suite: 558 files / 14,054 tests. No TEST DB. Not tried on a real phone with its keyboard open, nor in Safari.
-   - **The two failed deployments** (`2cef7c1` 23:12 and `c03f129` 23:28 Bangkok): **cause found, fixed in `4f2a1e7`, not pushed yet.** The owner sent the build log. `/api/catalog-search` is the only static `route.ts`; for a static route Next hands the handler a proxy in place of the request, `withRoute` read its `method`, and on Node 24 that throws. This PC has Node 22, where it does not, so every check passed here. `__tests__/lib/staticRoutes.test.ts` now refuses such a route. The fixed code was built (152 of 152 pages) and served on Node 24 in a separate copy, and the file refreshed itself after 60 seconds.
+   - **The two failed deployments** (`2cef7c1` 23:12 and `c03f129` 23:28 Bangkok): **cause found, fixed in `4f2a1e7`, live.** The owner sent the build log. `/api/catalog-search` is the only static `route.ts`; for a static route Next hands the handler a proxy in place of the request, `withRoute` read its `method`, and on Node 24 that throws. This PC has Node 22, where it does not, so every check passed here. `__tests__/lib/staticRoutes.test.ts` now refuses such a route. The fixed code was built (152 of 152 pages) and served on Node 24 in a separate copy, and the file refreshed itself after 60 seconds.
      - **For the next AI:** the tests and the pre-push hook run on this PC's Node 22; Vercel runs a newer one. Before a push that adds or changes a static page or route, build a clean copy on Node 24 with a stand-in database (never in the repo: `.env.local` may point at the live one).
      - After a push, check the deployment and not only the push: `https://api.github.com/repos/PUMIN-L/mycom/commits/{sha}/status` says whether it passed, without a login; `/api/catalog-search` is 404 on the old version.
+   - Checked on the live site after the push, 1440 and 390 wide: ohaus 14, ASTM 15, usb 22, กระดาษ 2; the search file is 33 KB and is asked for only when the box is used; the home page is still under the maintenance cover.
    - Not a bug: "ยา" finds nothing in the texts (a Thai word needs three letters there, or half the catalogue would match).
 
 ## Fixes from the code audit of 2026-12-20: all 4 steps DONE and pushed 2026-12-21
