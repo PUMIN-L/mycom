@@ -87,10 +87,18 @@ export const translations = {
     ],
   },
 
-  // Products (data now in database — only section headers for i18n)
-  products: {
-    title: { th: "สินค้าของเรา", en: "Our Products", zh: "我们的产品" },
-    subtitle: { th: "เครื่องมือทดสอบคุณภาพสูง", en: "High-Quality Testing Equipment", zh: "高品质测试设备" },
+  // The home page's catalog part (components/home/*): the categories with the
+  // search box, and the recommended products. {n} is a number.
+  home: {
+    categoriesTitle: { th: "หมวดหมู่สินค้า", en: "Product categories", zh: "产品分类" },
+    categoriesLead: {
+      th: "เครื่องมือวัดและเครื่องทดสอบ {n} รายการ",
+      en: "{n} measuring and testing instruments",
+      zh: "{n} 款测量与测试仪器",
+    },
+    allProducts: { th: "ดูสินค้าทั้งหมด", en: "View all products", zh: "查看全部产品" },
+    showAllCategories: { th: "ดูครบทั้ง {n} หมวด", en: "Show all {n} categories", zh: "显示全部 {n} 个分类" },
+    recommended: { th: "สินค้าแนะนำ", en: "Recommended products", zh: "推荐产品" },
   },
 
   // Clients
@@ -265,7 +273,6 @@ export const translations = {
     seeAllInCategory: { th: "ดูสินค้าทั้งหมดในหมวด", en: "See all products in", zh: "查看此类别全部产品：" },
     viewDetails: { th: "ดูรายละเอียด", en: "View Details", zh: "查看详情" },
     allProducts: { th: "สินค้าทั้งหมด", en: "All Products", zh: "全部产品" },
-    browseByCategory: { th: "ดูสินค้าทั้งหมดแยกตามหมวดหมู่", en: "Browse all products by category", zh: "按类别浏览全部产品" },
     allTitle: {
       th: "เครื่องมือวัดและเครื่องทดสอบทั้งหมด",
       en: "All Testing & Measuring Instruments",
@@ -287,6 +294,19 @@ export const translations = {
     viewCategory: { th: "ดูทั้งหมวด", en: "View category", zh: "查看类别" },
     otherCategories: { th: "หมวดหมู่อื่น", en: "Other Categories", zh: "其他类别" },
     askQuote: { th: "สอบถามราคาและรายละเอียด", en: "Ask for a Quote", zh: "咨询价格与详情" },
+    // The search box (components/CatalogSearchForm.tsx) and the results on
+    // /products?q=… {q} is what was typed, {n} a number.
+    searchLabel: { th: "ค้นหาสินค้า", en: "Search products", zh: "搜索产品" },
+    searchPlaceholder: { th: "พิมพ์ชื่อเครื่อง รุ่น หรือแบรนด์", en: "Machine, model or brand", zh: "输入仪器名称、型号或品牌" },
+    searchButton: { th: "ค้นหา", en: "Search", zh: "搜索" },
+    resultsTitle: { th: "ผลการค้นหา “{q}”", en: "Results for “{q}”", zh: "“{q}” 的搜索结果" },
+    resultsCount: { th: "พบ {n} รายการ", en: "{n} found", zh: "找到 {n} 款" },
+    noResults: { th: "ไม่พบสินค้าที่ตรงกับ “{q}”", en: "Nothing matches “{q}”", zh: "没有找到与“{q}”相符的产品" },
+    noResultsHint: {
+      th: "ลองใช้คำที่สั้นลง หรือติดต่อเรา เราช่วยเลือกเครื่องที่เหมาะกับงานให้ได้",
+      en: "Try a shorter word, or contact us and we will help you choose the right machine.",
+      zh: "请尝试更短的关键词，或联系我们，我们会帮您选择合适的仪器。",
+    },
   },
 
   // The full-screen picture viewer (components/PictureViewer.tsx), opened from

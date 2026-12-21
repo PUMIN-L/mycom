@@ -22,8 +22,20 @@ export const RESPONSIVE_WIDTHS = [480, 800, 1200, 1600] as const;
  * Cloudinary, or already carries a transformation (left exactly as it is).
  * `quality` is the Cloudinary quality parameter: `q_auto` for the page's
  * pictures, `q_auto:best` for the full-screen viewer, where text must stay crisp.
+ *
+ * `trim`: Cloudinary first cuts away the plain edges of the picture (`e_trim`),
+ * then resizes. Product photos carry white margins of very different sizes, so
+ * in a small box one machine looked twice the size of the next; trimmed, the
+ * machine itself fills the box. `e_trim/` is a component of its own, in front
+ * of the resize, so the trim sees the whole picture. Used for the home page's
+ * category pictures and product cards only.
  */
-export function cloudinaryResized(url: string, width: number, quality = "q_auto"): string | null {
+export function cloudinaryResized(
+  url: string,
+  width: number,
+  quality = "q_auto",
+  { trim = false }: { trim?: boolean } = {}
+): string | null {
   let parsed: URL;
   try {
     parsed = new URL(url);
@@ -37,7 +49,8 @@ export function cloudinaryResized(url: string, width: number, quality = "q_auto"
   const rest = parsed.pathname.slice(at + IMAGE_UPLOAD.length);
   const first = rest.split("/")[0];
   if (first.split(",").every((part) => TRANSFORMATION.test(part))) return null;
-  parsed.pathname = `${head}f_auto,${quality},c_limit,w_${Math.round(width)}/${rest}`;
+  const trimmed = trim ? "e_trim/" : "";
+  parsed.pathname = `${head}${trimmed}f_auto,${quality},c_limit,w_${Math.round(width)}/${rest}`;
   return parsed.toString();
 }
 
@@ -52,6 +65,11 @@ export function cloudinaryResized(url: string, width: number, quality = "q_auto"
  */
 export function cloudinaryImageLoader({ src, width }: { src: string; width: number }): string {
   return cloudinaryResized(src, width) ?? src;
+}
+
+/** The same loader, with the plain edges of the photo trimmed away first (see `trim` above). */
+export function cloudinaryTrimmedLoader({ src, width }: { src: string; width: number }): string {
+  return cloudinaryResized(src, width, "q_auto", { trim: true }) ?? src;
 }
 
 /** src (1200 wide) + srcset for an <img>, or null for a non-Cloudinary url. */

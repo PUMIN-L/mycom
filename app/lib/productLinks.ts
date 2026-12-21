@@ -1,5 +1,5 @@
-// Where a product links to. Pure — imported by client components (the home
-// grid) as well as server ones.
+// Where a product links to. Pure — imported by client components (the admin's
+// list, the /products pages) as well as server ones (the home page's cards).
 //
 // A product's real page is its /showcase/{contentId} content page — the one in
 // the sitemap, with Article JSON-LD. /showcase/product/{productId} is only a

@@ -97,6 +97,45 @@ describe('ProductsJsonLd — ItemList URLs', () => {
   });
 });
 
+// Google reads these names. A title is rich text with one paragraph per line, and
+// the tags used to be cut out with nothing in their place, so two lines ran into
+// one word: "MitutoyoThickness Gages".
+describe('ProductsJsonLd — names are read the way a person reads them', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getCompanyInfo).mockResolvedValue({
+      email: 'info@example.com',
+      profile: { phone: '021234567', addressStreet: '', addressLocality: '', addressRegion: '', addressPostalCode: '', addressCountry: 'TH' },
+    } as never);
+  });
+
+  it('joins the lines of a name, an alternate name and a description with a space, and decodes entities', async () => {
+    vi.mocked(getProductsData).mockResolvedValue({
+      products: [
+        {
+          id: 'p1',
+          title_en: '<p>Mitutoyo</p><p>Thickness Gages</p>',
+          title_th: '<p>Mitutoyo</p><p>เครื่องวัดความหนา &amp; ฟิล์ม</p>',
+          title_zh: '<p>三丰</p><p>测厚仪</p>',
+          desc_en: '<p>Measures film.</p><p>Digital display.</p>',
+          image: '/images/x.png',
+        },
+      ],
+      categories: [],
+      contentIdByProduct: {},
+    } as never);
+
+    const payloads = await renderedJsonLd();
+    const itemList = payloads.map((p) => JSON.parse(p)).find((j) => j['@type'] === 'ItemList') as {
+      itemListElement: { item: { name: string; alternateName: string[]; description: string } }[];
+    };
+    const [{ item }] = itemList.itemListElement;
+    expect(item.name).toBe('Mitutoyo Thickness Gages');
+    expect(item.alternateName).toEqual(['Mitutoyo เครื่องวัดความหนา & ฟิล์ม', '三丰 测厚仪']);
+    expect(item.description).toBe('Measures film. Digital display.');
+  });
+});
+
 // A service-area business: customers never come to the premises — the
 // equipment is delivered and serviced at theirs, anywhere in Thailand. Its
 // Google Business Profile hides the address; this markup must agree.

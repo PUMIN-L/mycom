@@ -30,7 +30,7 @@ import Services from "@/app/components/Services";
 import Clients from "@/app/components/Clients";
 import AboutSection from "@/app/components/AboutSection";
 import ProductCatalogView from "@/app/components/ProductCatalogView";
-import ProductsSkeleton from "@/app/components/ProductsSkeleton";
+import HomeCatalogSkeleton from "@/app/components/home/HomeCatalogSkeleton";
 
 afterEach(cleanup);
 
@@ -226,28 +226,55 @@ describe("anchor jumps stop below the fixed menu bar", () => {
     expect(section.textContent).not.toContain("scroll-mt");
   });
 
-  // Products is too heavy to mount here (catalog, drag and drop, admin
-  // controls); its section's class list is read from the source instead.
-  it("Products does too", () => {
-    const src = fs.readFileSync(path.resolve(__dirname, "../../app/components/Products.tsx"), "utf8");
+  // The home page's category section is the target of the menu's /#products.
+  // Its class list is read from the source: the component itself is mounted in
+  // HomeCategories.test.
+  it("the home page's categories section (#products) does too", () => {
+    const src = fs.readFileSync(path.resolve(__dirname, "../../app/components/home/HomeCategories.tsx"), "utf8");
     const tag = src.match(/<section id="products" className="([^"]*)"/)!;
     expect(tag[1].split(/\s+/)).toEqual(expect.arrayContaining(["scroll-mt-20", "md:scroll-mt-24"]));
     // a JS comment written inside JSX renders as text — none next to it
     const after = src.slice(src.indexOf('<section id="products"'), src.indexOf('<section id="products"') + 400);
     expect(after).not.toMatch(/^\s*\/\/ /m);
   });
+
+  // The phone padding stays smaller than the bar's 80px, as on Services and
+  // Clients above: nothing from the 40s up without a width in front of it.
+  it("and keeps a small padding on a phone, the roomy one only from 760px", () => {
+    const src = fs.readFileSync(path.resolve(__dirname, "../../app/components/home/HomeCategories.tsx"), "utf8");
+    const tag = src.match(/<section id="products" className="([^"]*)"/)!;
+    const classes = tag[1].split(/\s+/);
+    expect(classes).toEqual(expect.arrayContaining(["py-14", "min-[760px]:py-24"]));
+    expect(classes.filter((c) => /^py-(2[0-9]|3[0-9]|4[0-9]|[5-9][0-9])$/.test(c))).toEqual([]);
+  });
 });
 
 // The skeleton stands in for the products section while it loads; its box
 // must match the real one, or the page jumps when the products arrive — and
 // an anchor jump to /#products made during loading lands under the menu bar.
-describe("the products skeleton matches the real section", () => {
+describe("the home page's catalog skeleton matches the real section", () => {
   it("same padding at every width, and the same scroll margin", () => {
     const src = (file: string) => fs.readFileSync(path.resolve(__dirname, "../..", file), "utf8");
-    const real = src("app/components/Products.tsx").match(/<section id="products" className="([^"]*)"/)![1].split(/\s+/);
-    const { container } = render(<ProductsSkeleton />);
+    const real = src("app/components/home/HomeCategories.tsx").match(/<section id="products" className="([^"]*)"/)![1].split(/\s+/);
+    const { container } = render(<HomeCatalogSkeleton />);
     const skeleton = classesOf(container.querySelector("section#products"));
-    const layout = (classes: string[]) => classes.filter((c) => /^((sm|md|lg|xl):)?(py|pt|pb|scroll-mt)-/.test(c)).sort();
+    const layout = (classes: string[]) =>
+      classes.filter((c) => /^((sm|md|lg|xl|min-\[\d+px\]):)?(py|pt|pb|scroll-mt)-/.test(c)).sort();
     expect(layout(skeleton)).toEqual(layout(real));
+    expect(layout(skeleton).length).toBeGreaterThan(0);
+  });
+
+  it("the search box's place is level with the heading on a wide screen, as in the real section", () => {
+    const { container } = render(<HomeCatalogSkeleton />);
+    const top = container.querySelector("section#products > div > div")!;
+    expect(classesOf(top)).toEqual(expect.arrayContaining(["min-[1000px]:flex-row", "min-[1000px]:items-start"]));
+    expect(classesOf(top)).not.toContain("min-[1000px]:items-end");
+  });
+
+  it("is busy, and has the one id the menu links to", () => {
+    const { container } = render(<HomeCatalogSkeleton />);
+    const section = container.querySelector("section#products")!;
+    expect(section.getAttribute("aria-busy")).toBe("true");
+    expect(container.querySelectorAll("#products")).toHaveLength(1);
   });
 });

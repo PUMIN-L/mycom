@@ -19,7 +19,8 @@ export interface ProductsData {
 }
 
 // The public catalog, cached across requests (Next.js Data Cache). This result
-// is served to the PUBLIC (home grid SSR, JSON-LD, sitemap, /products).
+// is served to the PUBLIC (the home page's categories and recommended products,
+// JSON-LD, sitemap, /products).
 // Unpublished products must never leak here — the admin UI re-fetches the full
 // list from the authenticated /api/products instead.
 //

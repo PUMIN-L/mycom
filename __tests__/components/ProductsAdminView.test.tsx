@@ -20,11 +20,15 @@ vi.mock("@/app/context/AuthContext", () => ({
 // The shared setup's router has no refresh(); one router object, as in Next.
 const nav = vi.hoisted(() => ({
   router: { push: vi.fn(), replace: vi.fn(), prefetch: vi.fn(), back: vi.fn(), refresh: vi.fn() },
+  // The address's query string, as the page was opened with it: "q=dls07".
+  search: "",
+  useSearchParams: vi.fn(),
 }));
+nav.useSearchParams.mockImplementation(() => new URLSearchParams(nav.search));
 vi.mock("next/navigation", () => ({
   useRouter: () => nav.router,
   usePathname: () => "/products",
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => nav.useSearchParams(),
 }));
 // The manager has its own tests: here it is a marker that shows what it was given.
 vi.mock("@/app/components/ProductManager", () => ({
@@ -60,6 +64,8 @@ const pressed = (name: string) =>
 
 beforeEach(() => {
   loggedIn = false;
+  nav.search = "";
+  nav.useSearchParams.mockClear();
   nav.router.refresh.mockReset();
 });
 
@@ -255,6 +261,127 @@ describe("ProductsAdminView — the customer's view is a fresh copy", () => {
     });
     await screen.findByTestId("manager");
     expect(nav.router.refresh).not.toHaveBeenCalled();
+  });
+});
+
+// The home page's search box sends everybody to /products?q=…, an admin too. An
+// admin who comes that way wants the results, not the tools: the view is what they
+// picked, else the customer's view when the address has a real query, else the
+// manager. The address is read only where an admin is — never in the page's
+// prerender, and never for a visitor.
+describe("ProductsAdminView — arriving with a search", () => {
+  const toPublic = () => fireEvent.click(screen.getByRole("button", { name: "หน้าที่ลูกค้าเห็น" }));
+  const toManage = () => fireEvent.click(screen.getByRole("button", { name: "จัดการสินค้า" }));
+
+  it("an admin with ?q= lands on the results (the customer's view), not on the tools", async () => {
+    loggedIn = true;
+    nav.search = "q=dls07";
+    render(view());
+
+    expect(screen.getByTestId("catalog")).toBeInTheDocument();
+    expect(screen.queryByTestId("manager")).toBeNull();
+    expect(pressed("หน้าที่ลูกค้าเห็น")).toBe("true");
+    expect(pressed("จัดการสินค้า")).toBe("false");
+    expect(headings()).toHaveLength(1); // the catalog's own h1 only
+    expect(headings()[0]).toHaveTextContent("สินค้าทั้งหมด");
+    // the way back to the admin pages is there either way
+    expect(screen.getByRole("link", { name: "กลับหน้าระบบจัดการ" })).toBeInTheDocument();
+    // landing on it is no switch: nothing to refresh
+    expect(nav.router.refresh).not.toHaveBeenCalled();
+  });
+
+  it("can still go to the tools, and back, and the refresh is still only manage → public", async () => {
+    loggedIn = true;
+    nav.search = "q=dls07";
+    render(view());
+
+    toManage();
+    expect(await screen.findByTestId("manager")).toBeInTheDocument();
+    expect(screen.queryByTestId("catalog")).toBeNull();
+    expect(headings()).toHaveLength(1);
+    expect(headings()[0]).toHaveTextContent("จัดการสินค้า");
+    expect(nav.router.refresh).not.toHaveBeenCalled(); // public → manage never refreshes
+
+    toPublic();
+    expect(screen.getByTestId("catalog")).toBeInTheDocument();
+    expect(nav.router.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("pressing the customer's view while already on it is no switch", () => {
+    loggedIn = true;
+    nav.search = "q=dls07";
+    render(view());
+    toPublic();
+    toPublic();
+    expect(nav.router.refresh).not.toHaveBeenCalled();
+  });
+
+  it("what the admin picked beats the address: after the tools are picked, the query does not pull them back", async () => {
+    loggedIn = true;
+    nav.search = "q=dls07";
+    const { rerender } = render(view());
+    toManage();
+    await screen.findByTestId("manager");
+
+    nav.search = "q=other";
+    rerender(view());
+    expect(screen.getByTestId("manager")).toBeInTheDocument();
+    expect(screen.queryByTestId("catalog")).toBeNull();
+  });
+
+  it.each([["no query at all", ""], ["an empty q", "q="], ["a blank q", "q=%20%20"], ["another parameter only", "utm_source=line"]])(
+    "%s lands on the tools, as before",
+    async (_label, search) => {
+      loggedIn = true;
+      nav.search = search;
+      render(view());
+      expect(await screen.findByTestId("manager")).toBeInTheDocument();
+      expect(screen.queryByTestId("catalog")).toBeNull();
+      expect(pressed("จัดการสินค้า")).toBe("true");
+      expect(headings()[0]).toHaveTextContent("จัดการสินค้า");
+    },
+  );
+
+  it("a q with only punctuation is a query, not a blank: the results page says nothing matched", () => {
+    loggedIn = true;
+    nav.search = "q=---";
+    render(view());
+    expect(screen.getByTestId("catalog")).toBeInTheDocument();
+  });
+
+  it("a visitor with ?q= gets the catalog and nothing else, and the address is not even read for them", () => {
+    nav.search = "q=dls07";
+    const { container } = render(view());
+    expect(container.innerHTML).toBe(
+      '<div data-testid="catalog" class="pt-32 pb-24"><h1>สินค้าทั้งหมด</h1></div>',
+    );
+    expect(nav.useSearchParams).not.toHaveBeenCalled();
+  });
+
+  it("an admin whose login check settles after the first paint lands on the results too", async () => {
+    loggedIn = false;
+    nav.search = "q=dls07";
+    const { rerender } = render(view());
+    expect(nav.useSearchParams).not.toHaveBeenCalled();
+
+    loggedIn = true;
+    await act(async () => {
+      rerender(view());
+    });
+    expect(screen.getByTestId("catalog")).toBeInTheDocument();
+    expect(screen.queryByTestId("manager")).toBeNull();
+    expect(pressed("หน้าที่ลูกค้าเห็น")).toBe("true");
+  });
+
+  it("reads the address only in a part that renders for a logged-in admin, inside its own Suspense", () => {
+    const src = fs.readFileSync(path.resolve(__dirname, "../../app/components/ProductsAdminView.tsx"), "utf8");
+    expect(src).toMatch(/<Suspense/);
+    expect(src.match(/useSearchParams\(\)/g)).toHaveLength(1);
+    // the exported component, which a visitor renders, is not the one that reads it
+    const exported = src.slice(src.indexOf("export default function ProductsAdminView"));
+    const visitorPath = exported.slice(0, exported.indexOf("return <>{children}</>"));
+    expect(visitorPath.length).toBeGreaterThan(0);
+    expect(visitorPath).not.toMatch(/useSearchParams/);
   });
 });
 

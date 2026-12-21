@@ -28,12 +28,15 @@ vi.mock("@/app/lib/getProductsData", () => ({ getProductsData: vi.fn() }));
 vi.mock("@/app/lib/companyInfo", () => ({ getCompanyInfo: vi.fn(async () => ({ email: "", phone: "", address: "" })) }));
 vi.mock("@/app/lib/settingsStore", () => ({ isMaintenanceMode: vi.fn(async () => false) }));
 vi.mock("@/app/components/ProductCatalogView", () => ({ default: () => null }));
+vi.mock("@/app/components/ProductCatalogBrowser", () => ({ default: () => null }));
 vi.mock("@/app/components/ProductsAdminView", () => ({ default: () => null }));
 vi.mock("@/app/components/Navbar", () => ({ default: () => null }));
 vi.mock("@/app/components/Footer", () => ({ default: () => null }));
 
 import { getProductsData } from "@/app/lib/getProductsData";
 import ProductsAdminView from "@/app/components/ProductsAdminView";
+import ProductCatalogView from "@/app/components/ProductCatalogView";
+import ProductCatalogBrowser from "@/app/components/ProductCatalogBrowser";
 import ProductsPage, { metadata as productsMetadata } from "@/app/products/page";
 import CategoryPage, {
   generateMetadata as categoryMetadata,
@@ -70,26 +73,31 @@ beforeEach(() => {
 
 type Props = Record<string, unknown>;
 // `wrapper` is the props of the admin wrapper the /products page puts round
-// the catalog, or null when the page has none (a category page).
+// the catalog, or null when the page has none (a category page). `child` is the
+// catalog component itself: ProductCatalogBrowser on /products (the search lives
+// there), ProductCatalogView on a category page.
 function parts(jsx: unknown) {
   const children = Children.toArray((jsx as ReactElement<{ children: ReactNode }>).props.children) as ReactElement<Props>[];
   const main = children.find((c) => c.type === "main")!;
   const only = main.props.children as ReactElement<Props>;
   const wrapped = only.type === ProductsAdminView;
-  const view = (wrapped ? (only.props.children as ReactElement<Props>) : only).props;
+  const child = wrapped ? (only.props.children as ReactElement<Props>) : only;
+  const view = child.props;
   const jsonLd = children
     .filter((c) => c.type === "script")
     .map((c) => JSON.parse((c.props.dangerouslySetInnerHTML as { __html: string }).__html));
-  return { view, wrapper: wrapped ? only.props : null, jsonLd };
+  return { view, child, wrapper: wrapped ? only.props : null, jsonLd };
 }
 
 const slugParams = (slug: string) => ({ params: Promise.resolve({ slug }) });
 
 describe("/products", () => {
   it("lists every category that has products, with its products and the content map", async () => {
-    const { view } = parts(await ProductsPage());
+    const { view, child } = parts(await ProductsPage());
     const sections = view.sections as { id: number; path: string; products: { id: string }[] }[];
-    expect(view.mode).toBe("all");
+    // The browser: the whole catalog in the page, the search is done in the browser.
+    expect(child.type).toBe(ProductCatalogBrowser);
+    expect(Object.keys(view).sort()).toEqual(["contentIdByProduct", "sections"]);
     expect(sections.map((s) => [s.path, s.products.map((p) => p.id)])).toEqual([
       ["/products/1-gloss-meters", ["g1", "g2"]],
       ["/products/2-balances", ["b1"]],
@@ -112,6 +120,9 @@ describe("/products", () => {
     const src = fs.readFileSync(path.resolve(__dirname, "../../app/products/page.tsx"), "utf8");
     expect(src).toMatch(/export const revalidate = 60;/);
     expect(src).not.toMatch(/getSession|cookies\(|headers\(|draftMode/);
+    // The query is read in the browser (ProductCatalogBrowser), never here: a
+    // page that read searchParams would be rendered per request, not cached.
+    expect(src).not.toMatch(/searchParams/);
   });
 
   it("has its own canonical, share tags and a short description", () => {
@@ -123,7 +134,8 @@ describe("/products", () => {
 
 describe("/products/[slug]", () => {
   it("renders one category, and links the others", async () => {
-    const { view, wrapper, jsonLd } = parts(await CategoryPage(slugParams("1-gloss-meters")));
+    const { view, child, wrapper, jsonLd } = parts(await CategoryPage(slugParams("1-gloss-meters")));
+    expect(child.type).toBe(ProductCatalogView); // no search on a category page
     const [section] = view.sections as { name_th: string; products: { id: string; title_th: string }[] }[];
     expect(view.mode).toBe("category");
     expect(wrapper).toBeNull(); // the admin's tools are on /products only

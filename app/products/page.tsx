@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Navbar from "../components/Navbar";
 import Footer from "../components/Footer";
-import ProductCatalogView from "../components/ProductCatalogView";
+import ProductCatalogBrowser from "../components/ProductCatalogBrowser";
 import ProductsAdminView from "../components/ProductsAdminView";
 import { getProductsData } from "../lib/getProductsData";
 import { getCompanyInfo } from "../lib/companyInfo";
@@ -13,13 +13,16 @@ import { jsonLdHtml } from "../lib/jsonLd";
 import { SITE_URL } from "../lib/site";
 
 // /products — every public product, by category, each linking to its content
-// page. The home grid shows 9 at a time and filters in the browser, so before
-// this page most products had no crawlable link from anywhere on the site.
-// Linked from the footer on every page. Same caching as the home page.
+// page, so every product page is one crawlable link away from the site's
+// navigation. Linked from the footer on every page, and from the home page's
+// categories. Same caching as the home page.
+// It is also the search: the home page's box (and the one on this page) is a
+// form to /products?q=…, and ProductCatalogBrowser draws the results in the
+// browser. The page itself does not read the query string — it is the same for
+// everybody, stays cacheable, and its HTML holds every product.
 // The admin's product tools are on this page too, but only in the browser:
 // ProductsAdminView hands a visitor the catalog below as it is, and loads the
-// tools for a logged-in admin after the page has arrived. So the page itself
-// is the same for everybody and stays cacheable.
+// tools for a logged-in admin after the page has arrived.
 export const revalidate = 60;
 
 export const metadata: Metadata = pageMetadata({
@@ -51,8 +54,7 @@ export default async function ProductsPage() {
       <Navbar />
       <main className="bg-white">
         <ProductsAdminView contentIdByProduct={contentIdByProduct}>
-          <ProductCatalogView
-            mode="all"
+          <ProductCatalogBrowser
             sections={catalogSections(categories, products)}
             contentIdByProduct={contentIdByProduct}
           />

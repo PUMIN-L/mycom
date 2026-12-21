@@ -7,6 +7,7 @@ import { getProduct, isProductPublic } from "../../../lib/productStore";
 import { getSession } from "../../../lib/session";
 import { LINE_URL, LINE_QR_IMAGE } from "../../../lib/contact";
 import { richTextInline } from "../../../lib/richTextDisplay";
+import { PRODUCTS_PATH } from "../../../lib/catalogPaths";
 
 export const dynamic = "force-dynamic";
 
@@ -134,7 +135,7 @@ export default async function ProductContentGateway({
         )}
 
         <Link
-          href="/#products"
+          href={PRODUCTS_PATH}
           className="mt-8 inline-block px-6 py-3 bg-gray-100 text-gray-800 font-bold rounded-xl hover:bg-gray-200 transition"
         >
           ← กลับไปหน้าสินค้า

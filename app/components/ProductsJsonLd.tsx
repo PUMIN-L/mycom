@@ -11,7 +11,7 @@ import {
 import { LINE_URL } from "../lib/contact";
 import { toThaiE164 } from "../lib/settingsStore";
 import { getCompanyInfo } from "../lib/companyInfo";
-import { stripHtml } from "../lib/stripHtml";
+import { htmlToText } from "../lib/stripHtml";
 
 // Absolute URL for structured data (relative /images/... and Cloudinary URLs).
 function absUrl(u: string): string {
@@ -23,10 +23,15 @@ function absUrl(u: string): string {
 // list and organisation info. Product names are emitted ENGLISH-FIRST (with the
 // Thai/Chinese names as alternateName) because customers — including Thai B2B
 // buyers — search equipment by its English name, and the JSON-LD is the reliable
-// crawlable channel (the visible grid streams in client-side).
+// crawlable channel (the home page shows categories and a few recommended
+// products, not the whole list; /products has every product's link).
+//
+// Names and descriptions go through htmlToText, not stripHtml: the lines of a
+// rich-text title are joined with a space ("Mitutoyo Thickness Gages"), not run
+// together ("MitutoyoThickness Gages").
 export default async function ProductsJsonLd() {
   // contentIdByProduct maps each product to its canonical, INDEXABLE content
-  // page — the same map the home grid links with. It is best-effort inside
+  // page — the same map /products links with. It is best-effort inside
   // getProductsData: a failed content read leaves it empty, never breaks this.
   const [{ products, contentIdByProduct }, companyInfo] = await Promise.all([
     getProductsData(),
@@ -166,9 +171,9 @@ export default async function ProductsJsonLd() {
     name: "Products",
     numberOfItems: products.length,
     itemListElement: products.map((p, i) => {
-      const name = stripHtml(p.title_en || p.title_th || p.title_zh || "");
+      const name = htmlToText(p.title_en || p.title_th || p.title_zh || "");
       const alternateName = [p.title_th, p.title_zh]
-        .map(n => n ? stripHtml(n) : "")
+        .map(n => n ? htmlToText(n) : "")
         .filter((n): n is string => Boolean(n) && n !== name);
       return {
         "@type": "ListItem",
@@ -184,7 +189,7 @@ export default async function ProductsJsonLd() {
           "@type": "Thing",
           name, // English-first so EN searches match
           alternateName: alternateName.length ? alternateName : undefined,
-          description: stripHtml(p.desc_en || p.desc_th || p.desc_zh || "") || undefined,
+          description: htmlToText(p.desc_en || p.desc_th || p.desc_zh || "") || undefined,
           image: p.image ? absUrl(p.image) : undefined,
           url: productUrl(p.id),
         },

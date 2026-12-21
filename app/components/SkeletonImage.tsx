@@ -16,15 +16,27 @@
 //   * if the resized delivery fails — an account with "strict
 //     transformations" on refuses transformations it was not told about —
 //     the photo is shown from its original URL, as ResponsiveImage does.
+//
+// `trim`: Cloudinary cuts the plain white edges off the photo before it
+// resizes it, so a machine fills its box whatever the margins of its photo
+// were (the home page's category pictures and product cards). The photo is
+// delivered the same way otherwise, with the same fall-back to the original.
 
 import { useState } from "react";
 import Image, { type ImageProps } from "next/image";
 import { IMAGE_SKELETON } from "../lib/imageSkeleton";
-import { cloudinaryImageLoader, cloudinaryResized } from "../lib/cloudinaryUrl";
+import { cloudinaryImageLoader, cloudinaryResized, cloudinaryTrimmedLoader } from "../lib/cloudinaryUrl";
 
 const CLOUDINARY_PREFIX = "https://res.cloudinary.com/";
 
-export default function SkeletonImage({ alt, placeholder, src, onError, ...props }: ImageProps) {
+export default function SkeletonImage({
+  alt,
+  placeholder,
+  src,
+  onError,
+  trim = false,
+  ...props
+}: ImageProps & { trim?: boolean }) {
   // The src whose resized delivery failed — a new src starts over.
   const [resizeFailedFor, setResizeFailedFor] = useState<string | null>(null);
 
@@ -38,7 +50,7 @@ export default function SkeletonImage({ alt, placeholder, src, onError, ...props
       alt={alt}
       src={src}
       placeholder={placeholder ?? IMAGE_SKELETON}
-      {...(useLoader ? { loader: cloudinaryImageLoader } : onCloudinary ? { unoptimized: true } : {})}
+      {...(useLoader ? { loader: trim ? cloudinaryTrimmedLoader : cloudinaryImageLoader } : onCloudinary ? { unoptimized: true } : {})}
       onError={(event) => {
         if (useLoader) setResizeFailedFor(url);
         onError?.(event);

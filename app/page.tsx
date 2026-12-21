@@ -4,17 +4,18 @@ import { SITE_META_DESCRIPTION } from "./lib/site";
 import Navbar from "./components/Navbar";
 import Hero from "./components/Hero";
 import Services from "./components/Services";
-import Products from "./components/Products";
-import ProductsSkeleton from "./components/ProductsSkeleton";
+import HomeCatalog from "./components/home/HomeCatalog";
+import HomeCatalogSkeleton from "./components/home/HomeCatalogSkeleton";
 import ProductsJsonLd from "./components/ProductsJsonLd";
 import Clients from "./components/Clients";
 import Footer from "./components/Footer";
-import { getProductsData } from "./lib/getProductsData";
 import { getCompanyInfo } from "./lib/companyInfo";
 import { isMaintenanceMode } from "./lib/settingsStore";
 
 // Product data is admin-editable, so we use ISR (revalidate) to serve from cache
-// and refresh in the background when needed, instead of force-dynamic.
+// and refresh in the background when needed, instead of force-dynamic. The page
+// reads no session and no search params: the search box is a form to /products,
+// which draws the results in the browser.
 export const revalidate = 60;
 
 // The homepage owns the site-root canonical (moved off the layout so other pages
@@ -28,10 +29,9 @@ export const metadata: Metadata = {
 };
 
 export default async function Home() {
-  // Start fetching on the server immediately, but DON'T await here — the promise
-  // is handed to <Products> (which reads it with `use`) so the rest of the page
-  // streams instantly and the skeleton shows only the products area while it loads.
-  const dataPromise = getProductsData();
+  // The products are NOT fetched here: <HomeCatalog> awaits them inside its own
+  // <Suspense>, so the rest of the page streams instantly and the skeleton shows
+  // only the catalog area while they load.
   // Company info is cached (unstable_cache) so this resolves near-instantly
   // except on a cold cache — safe to await plainly rather than needing its
   // own Suspense boundary like the (uncached, potentially slow) product data.
@@ -45,10 +45,10 @@ export default async function Home() {
       <Navbar isHomePage={true} />
       <main>
         <Hero />
-        <Services />
-        <Suspense fallback={<ProductsSkeleton />}>
-          <Products dataPromise={dataPromise} />
+        <Suspense fallback={<HomeCatalogSkeleton />}>
+          <HomeCatalog />
         </Suspense>
+        <Services />
         {/* <Clients /> */}
       </main>
       <Footer email={companyInfo.email} phone={companyInfo.phone} address={companyInfo.address} maintenanceOn={maintenanceOn} />

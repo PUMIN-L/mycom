@@ -53,6 +53,20 @@
   --accent-light: #a68d6a;
   --accent-dark: #6e5b3f;
   --brand-navy: #170d3e;
+  /* The colours of the home page and the search results (components/home/*,
+     CatalogSearchForm, ProductCatalogView). The components use these names,
+     never the hex codes. -orange-text is the orange dark enough to read as
+     text on white (4.5:1); -orange-on-navy is the lighter one for the navy
+     ground; -text-soft is the quieter text colour (still above 4.5:1). */
+  --brand-orange: #ff6300;
+  --brand-orange-hover: #e85a00;
+  --brand-orange-text: #b84700;
+  --brand-orange-on-navy: #ff8a3d;
+  --brand-tint: #f5f5fa;
+  --brand-tint-strong: #eeedf6;
+  --brand-line: #dddbe8;
+  --brand-text: #443f5c;
+  --brand-text-soft: #615c78;
   --footer-bg: #2d2e38;
   --accent-gradient: linear-gradient(135deg, #87704d, #a68d6a);
   --accent-gradient-hover: linear-gradient(135deg, #a68d6a, #87704d);

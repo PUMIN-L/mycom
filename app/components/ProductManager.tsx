@@ -100,11 +100,11 @@ export default function ProductManager({
     );
   }
 
-  if (state.status === "loading") return <ProductsSkeleton embedded />;
+  if (state.status === "loading") return <ProductsSkeleton />;
 
   return (
-    <Suspense fallback={<ProductsSkeleton embedded />}>
-      <Products dataPromise={state.data} embedded />
+    <Suspense fallback={<ProductsSkeleton />}>
+      <Products dataPromise={state.data} />
     </Suspense>
   );
 }

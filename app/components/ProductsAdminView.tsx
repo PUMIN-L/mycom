@@ -11,11 +11,19 @@
 //     server's copy from when the page was opened, and hiding or deleting a
 //     product in the manager does not refresh it, so switching to it calls
 //     router.refresh() (only that switch) to make it the current one.
+//
+// The home page's search box sends everybody to /products?q=…, an admin too. An
+// admin who arrives that way wants the results, not the tools, so the view
+// they start on is the customer's when the address has a real query, else the
+// manager; what they pick afterwards beats the address. The address is read only
+// in AdminTools — the part a logged-in admin renders, inside its own <Suspense>
+// — never in the prerender and never for a visitor.
 
-import { useState, type ReactNode } from "react";
+import { Suspense, useState, type ReactNode } from "react";
 import dynamic from "next/dynamic";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "../context/AuthContext";
+import { cleanQuery } from "../lib/catalogSearch";
 import AdminHomeButton from "./AdminHomeButton";
 
 // next/dynamic with ssr: false, never a static import: the manager and the rich
@@ -40,25 +48,37 @@ const VIEWS: { id: View; label: string }[] = [
   { id: "public", label: "หน้าที่ลูกค้าเห็น" },
 ];
 
-export default function ProductsAdminView({
-  children,
-  contentIdByProduct,
-}: {
+interface ViewProps {
   children: ReactNode;
   contentIdByProduct: Record<string, string>;
-}) {
-  const { isLoggedIn } = useAuth();
-  const router = useRouter();
-  const [view, setView] = useState<View>("manage");
+}
 
-  // Only the switch FROM the manager TO the customer's view refreshes the page:
-  // not the first paint, not the way back, not a press on the view already shown.
-  const show = (next: View) => {
-    if (next === "public" && view !== "public") router.refresh();
-    setView(next);
-  };
+export default function ProductsAdminView({ children, contentIdByProduct }: ViewProps) {
+  const { isLoggedIn } = useAuth();
 
   if (!isLoggedIn) return <>{children}</>;
+
+  return (
+    <Suspense fallback={null}>
+      <AdminTools contentIdByProduct={contentIdByProduct}>{children}</AdminTools>
+    </Suspense>
+  );
+}
+
+function AdminTools({ children, contentIdByProduct }: ViewProps) {
+  const router = useRouter();
+  const searched = cleanQuery(useSearchParams().get("q")) !== "";
+  // What the admin picked; null until they pick, and then it beats the address.
+  const [picked, setPicked] = useState<View | null>(null);
+  const view: View = picked ?? (searched ? "public" : "manage");
+
+  // Only the switch FROM the manager TO the customer's view refreshes the page:
+  // not the first paint (nor arriving on the results), not the way back, not a
+  // press on the view already shown.
+  const show = (next: View) => {
+    if (next === "public" && view !== "public") router.refresh();
+    setPicked(next);
+  };
 
   return (
     <>

@@ -7,14 +7,22 @@
 // Every product links straight to its content page when it has one
 // (lib/productLinks.ts) — these pages exist so that every product page is one
 // crawlable link away from the site's navigation.
+//
+// /products has the search box in its header. With a `query` (what the visitor
+// typed, already cleaned — see ProductCatalogBrowser) the page becomes the
+// results: one grid of the products found, in place of the categories. Without
+// one it is the whole catalog, as it always was. A category page has neither
+// the box nor the results.
 
 import SkeletonImage from "./SkeletonImage";
+import CatalogSearchForm from "./CatalogSearchForm";
 import Link from "next/link";
 import { useLanguage, useT } from "../i18n/LanguageContext";
 import { translations, type Language } from "../i18n/translations";
 import { localize } from "../lib/localize";
 import { productHref } from "../lib/productLinks";
 import { PRODUCTS_PATH } from "../lib/catalogPaths";
+import { searchCatalog } from "../lib/catalogSearch";
 import type { CatalogCategory, CatalogProduct, CatalogSection } from "../lib/catalogPages";
 
 interface ProductCatalogViewProps {
@@ -24,6 +32,8 @@ interface ProductCatalogViewProps {
   /** The rest of the catalog, linked from a category page. */
   otherCategories?: CatalogCategory[];
   contentIdByProduct: Record<string, string>;
+  /** What was searched for (cleanQuery has been through it). "" or left out: no search. /products only. */
+  query?: string;
 }
 
 export default function ProductCatalogView({
@@ -31,13 +41,21 @@ export default function ProductCatalogView({
   sections,
   otherCategories = [],
   contentIdByProduct,
+  query = "",
 }: ProductCatalogViewProps) {
   const t = useT();
   const { lang } = useLanguage();
   const name = (c: CatalogCategory) => localize(c, "name", lang);
 
   const single = mode === "category" ? sections[0] : undefined;
-  const heading = single ? name(single) : t(translations.productPages.allTitle);
+  const searching = mode === "all" && query !== "";
+  const found = searching ? searchCatalog(sections, query) : [];
+  // The query goes in as text: a function replacer, so "$&" in it is not a pattern.
+  const heading = single
+    ? name(single)
+    : searching
+      ? t(translations.productPages.resultsTitle).replace("{q}", () => query)
+      : t(translations.productPages.allTitle);
   // The English name under a Thai/Chinese heading: it is what buyers search.
   const subheading =
     single && lang !== "en" && single.name_en && single.name_en.toLowerCase() !== heading.toLowerCase()
@@ -83,10 +101,53 @@ export default function ProductCatalogView({
             {heading}
           </h1>
           {subheading && <p className="mb-6 text-lg font-medium text-gray-400">{subheading}</p>}
-          <p className="text-lg leading-relaxed text-gray-600">{intro}</p>
+          {!searching && <p className="text-lg leading-relaxed text-gray-600">{intro}</p>}
+          {searching && found.length > 0 && (
+            <p className="text-lg leading-relaxed text-gray-600">
+              {t(translations.productPages.resultsCount).replace("{n}", () => String(found.length))}
+            </p>
+          )}
+          {searching && found.length === 0 && (
+            <>
+              <p className="text-lg font-semibold leading-relaxed text-[var(--brand-navy)]">
+                {t(translations.productPages.noResults).replace("{q}", () => query)}
+              </p>
+              <p className="mt-2 text-lg leading-relaxed text-gray-600">
+                {t(translations.productPages.noResultsHint)}
+              </p>
+            </>
+          )}
+          {mode === "all" && (
+            <CatalogSearchForm key={query} defaultQuery={query} className="mt-6 max-w-[560px]" />
+          )}
+          {searching && (
+            <Link
+              href={PRODUCTS_PATH}
+              className="mt-4 inline-flex min-h-11 items-center text-[17px] font-bold text-[var(--brand-orange-text)] hover:underline"
+            >
+              {t(translations.home.allProducts)}
+            </Link>
+          )}
         </header>
 
-        {sections.map((section) => (
+        {searching && found.length > 0 && (
+          <section aria-label={heading} className="mb-16">
+            <ul className="grid grid-cols-2 gap-5 md:grid-cols-3 lg:grid-cols-4">
+              {found.map((product) => (
+                <ProductCard
+                  key={product.id}
+                  product={product}
+                  href={productHref(product.id, contentIdByProduct)}
+                  lang={lang}
+                  // The results have no category headings: h2 under the page's h1.
+                  headingLevel={2}
+                />
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {!searching && sections.map((section) => (
           <section
             key={section.id}
             aria-labelledby={single ? undefined : `category-${section.id}`}

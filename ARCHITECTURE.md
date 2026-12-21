@@ -48,8 +48,11 @@ that exports PDFs). Stack:
 app/
 ├── layout.tsx            Root layout + <head> metadata. Wraps app in
 │                         LanguageProvider → AuthProvider → NavProvider.
-├── page.tsx              Home. Streams <Products> via Suspense (force-dynamic).
-├── globals.css           Tailwind + CSS variables (--accent, --bg-*) + the site-wide
+├── page.tsx              Home: Hero, then the categories + search box + recommended
+│                         products (components/home/*, streamed through Suspense;
+│                         ISR, revalidate = 60), then Services.
+├── globals.css           Tailwind + CSS variables (--accent, --bg-*, the --brand-*
+│                         colours of the home page and the search) + the site-wide
 │                         Thai @font-face "CS ChatThai Site" (see "Page weight").
 ├── robots.ts / sitemap.ts   SEO route handlers (use lib/site.ts).
 ├── products/ services/  Public catalog + service pages (§14).
@@ -90,7 +93,10 @@ app/
 │   ├── pagination.ts     pageList() — first-3…last-3 page window.
 │   ├── contact.ts        LINE Official link + QR image + email + the company's legal name & tax id (shared by Contact + product pages).
 │   ├── contactShowcase.ts  pickContactPhotos() — which product photos decorate /contact (public, best sellers first, 6 / 3 / 0).
-│   ├── getProductsData.ts   React.cache'd parallel fetch for the home page.
+│   ├── getProductsData.ts   React.cache'd parallel fetch for the home page, /products and the JSON-LD.
+│   ├── brands.ts         BRANDS (kept by hand) + splitBrand() — the brand off the start of a title — + MISSPELLINGS (OHUAS → OHAUS, in the data until the titles are corrected) and correctBrandSpelling().
+│   ├── homeCatalog.ts    homeCategories(), homeRecommended(), closingCellSpan() — the home page's plain-text categories and recommended cards.
+│   ├── catalogSearch.ts  cleanQuery() + searchCatalog() — the /products?q= search, run in the browser over the catalog the page holds (reads MISSPELLINGS as the right spelling).
 │   └── site.ts           SITE_URL/NAME/etc. for metadata, robots, sitemap.
 │
 ├── context/             Client React contexts: AuthContext, NavContext.
@@ -135,15 +141,44 @@ scratch/                 One-off maintenance scripts (NOT part of the app).
 ## How a request flows
 
 ### Public read (e.g. the home page)
-1. `page.tsx` (Server Component) calls `getProductsData()` but does **not**
-   `await` it — the promise is passed to `<Products>` and read with React `use()`,
-   so the page streams and only the products area shows a skeleton while loading.
-2. `getProductsData` (wrapped in `React.cache`) fetches categories + products in
-   parallel from the stores, which query the DB pool from `db.ts`.
-3. `<Products>` (Client Component) seeds local state from the resolved data so
-   admin add/delete can update the UI optimistically. The admin's product tools
-   (hide / publish, reorder, rename / delete a category, edit, delete) live on
-   `/products` — see "The crawlable catalog" in §14.
+1. `page.tsx` (Server Component) does not fetch the products at all. Its catalog
+   part is `<HomeCatalog>` (`components/home/HomeCatalog.tsx`, an async Server
+   Component) inside its own `<Suspense fallback={<HomeCatalogSkeleton />}>`, so
+   the page streams and only that area shows a skeleton while loading. The home
+   page reads no session and no search params: it stays ISR (`revalidate = 60`).
+2. `<HomeCatalog>` awaits `getProductsData` (wrapped in `React.cache`: categories
+   + products in parallel from the stores, which query the DB pool from `db.ts`)
+   and hands **plain text** to two Client Components: `<HomeCategories>` (the
+   category sheet — one link per category with the picture of its first product
+   that has one — the search box (the heading line says how many products, not
+   how many brands), and a navy "all products" cell; on a phone only
+   the first 8 categories show until a button opens the rest, but every link is
+   in the HTML) and `<HomeRecommended>` (the best-seller-ranked products, by rank,
+   8 at most; with no ranked product, the first 8 in catalog order). The
+   brand / name / sub line of a card are cut on the server (`lib/homeCatalog.ts`,
+   `lib/brands.ts`), and the content map becomes each card's `href` — raw
+   rich-text products never reach the browser (see "Page weight"). 13 of the 14
+   OHAUS products are spelled "OHUAS" in the data: `brands.ts` keeps a small
+   table of such misspellings (`MISSPELLINGS`), so the card shows the brand
+   "OHAUS" and the search finds either spelling; the titles themselves are never
+   changed or shown corrected. Delete the row when the titles are fixed by hand.
+3. The search box is a `next/form` to `/products?q=…` (`CatalogSearchForm`;
+   works without JavaScript). The home page never shows results.
+4. The old long product list (`<Products>`) is **not on the home page any more**.
+   It is the admin's list on `/products` only (`ProductManager` → `<Products>`).
+   The admin's product tools (hide / publish, reorder, rename / delete a
+   category, edit, delete) live there — see "The crawlable catalog" in §14.
+5. The category pictures and the recommended cards are delivered trimmed:
+   `SkeletonImage` has a `trim` prop, which makes the Cloudinary loader
+   (`cloudinaryTrimmedLoader`) put `e_trim/` in front of the resize, so a
+   machine fills its box whatever the white margins of its photo were.
+6. The home page's colours are CSS variables in `:root` of `globals.css`
+   (`--brand-orange`, `-orange-hover`, `-orange-text`, `-orange-on-navy`,
+   `--brand-tint`, `-tint-strong`, `--brand-line`, `--brand-text`,
+   `--brand-text-soft`, beside `--brand-navy`); the components use the variables,
+   never hex codes. The width is one constant, `CONTENT_WIDTH`
+   (`components/home/homeStyles.ts`) — not `.section-wrapper`, whose unlayered
+   padding beats Tailwind's on the same element.
 
 **Page weight — what not to undo:**
 - **Props into a Client Component are serialized into every page.** Structural
@@ -5117,11 +5152,21 @@ fields go into structured `{name,address}` objects to prevent header injection.
   both in [`contact.ts`](./app/lib/contact.ts). The Official Account's own ID,
   `LINE_OA_ID` = `@598bhfvv` (owner, 2026-12-19; the same account `LINE_URL`
   opens), is shown as "LINE ID: …" in the QR pop-up (`LineQrModal`, between the
-  QR and the button) and in the LINE card of `/contact` (in the text column, so a
+  QR and the buttons) and in the LINE card of `/contact` (in the text column, so a
   phone, which hides the QR, shows it too); never on the maintenance screen
   (`MaintenanceOverlay.test.tsx` checks). The old PERSONAL LINE ID is gone
-  from the site, and `__tests__/lib/lineOfficialOnly.test.ts` keeps it (and the
-  `line://` link, and the online QR generator) out of `app/` and `next.config.ts`.
+  from the site, and `__tests__/lib/lineOfficialOnly.test.ts` keeps it (and its
+  `line.me/ti/p` link, and the online QR generator) out of `app/` and
+  `next.config.ts`.
+- **The LINE pop-up (`LineQrModal`) opens on a computer only**; a phone goes
+  straight to `LINE_URL` (`useLineContact`). Under the QR and the ID it asks
+  whether LINE is used on this computer and offers **เปิดแอป LINE เลย**, a plain
+  link to `LINE_APP_URL` (`line://ti/p/%40598bhfvv`, built from `LINE_OA_ID`). The
+  pop-up stays open after the click: a browser does nothing when the LINE program
+  is not installed, so the QR must still be there. The company's window can open
+  behind LINE's main window and a web page cannot change that, so the pop-up says
+  so. `line://oaMessage/…` is refused on a computer. `contact.ts` is the one file
+  that may hold a `line://` link; `lineOfficialOnly.test.ts` fails on a second.
 - **The `/contact` page** (redesigned 2026-12-17,
   [`Contact.tsx`](./app/components/Contact.tsx)). Top to bottom: a header band
   (title, two "trust chips" — on-site service nationwide, business hours — and
@@ -5921,20 +5966,43 @@ only a gateway for products without a content page; its redirect stays
 **temporary (307) on purpose** — where a product leads can change, and browsers
 cache a 308 forever.
 
-**The crawlable catalog.** The home grid shows 9 products at a time and filters
-in the browser, so before these pages most product pages had no link from
-anywhere but the sitemap:
-- `/products` — every category and product; linked from the footer on every page.
-  **It is also where the admin's product tools live.** The page stays ISR and
-  reads no session; `ProductsAdminView` (client) wraps the catalog and returns it
+**The crawlable catalog.** The old home page showed 9 products at a time and
+filtered in the browser, so most product pages had no link from anywhere but the
+sitemap; the home page now shows the categories (each a crawlable link) and a few
+recommended products, and these pages carry every product:
+- `/products` — every category and product; linked from the footer on every page
+  and from the home page's category sheet.
+  **It is also the search.** The home page's box and the one in `/products`' header
+  are a `next/form` to `/products?q=…` (`CatalogSearchForm`). The page itself stays
+  ISR and reads no `searchParams`, so its HTML always holds every product link (what
+  search engines read). `ProductCatalogBrowser` (client) draws it: a tiny child,
+  `QueryReader`, inside its own `<Suspense fallback={null}>`, is the only caller of
+  `useSearchParams()`; it hands `cleanQuery(q)` up in a **layout effect** — before
+  the first paint — so a visitor arriving with `?q=` sees the results at once and
+  never the full list first (the server render has no query). With a query
+  `ProductCatalogView` shows the heading `ผลการค้นหา “{q}”`, the count, a link to all
+  products and ONE grid of the products found (`lib/catalogSearch.ts`: every word
+  must match, in titles / category names / descriptions of all three languages,
+  title matches first; a word of 3+ letters or digits also matches with `-`, spaces
+  and the like left out, so `dls07` finds `DLS-07`; a known misspelling of a brand
+  in the data, `OHUAS`, is read as `OHAUS` on both sides, as a whole word only;
+  the query is always shown as text, never as HTML). Nothing found: the message, a hint, the way to all products
+  and the contact block. A category page has no search.
+  **The admin's product tools live here too.** `ProductsAdminView` (client) wraps
+  the catalog and returns it
   untouched — no extra element, no request, no manager code — until `useAuth()` says
   an admin is there (false on the server render and the first paint). Then it shows
   a top area (`AdminHomeButton`, the one `h1` "จัดการสินค้า", and the switch
   จัดการสินค้า / หน้าที่ลูกค้าเห็น) and, first, `ProductManager`, loaded with
   `next/dynamic` + `ssr: false` so its code (and the editor behind it) never reaches a
-  visitor. `ProductManager` fetches `GET /api/products` (every product, hidden too) and
-  `GET /api/products/categories` once, together, then renders `<Products embedded>`
-  (no section title, no link to `/products`, small top padding) over a promise made
+  visitor. **An admin who arrives with a real `?q=` (the home page's box sends
+  admins there too) starts on หน้าที่ลูกค้าเห็น, the results, not on the tools**;
+  what they pick afterwards beats the address, and arriving that way is no switch (no
+  refresh). The address is read only in `AdminTools`, inside its own `<Suspense>` —
+  never in the prerender, never for a visitor. `ProductManager` fetches `GET
+  /api/products` (every product, hidden too) and
+  `GET /api/products/categories` once, together, then renders `<Products>`
+  (no section title, no link to `/products`, small top padding in classes) over a promise made
   once per loaded result (it reads it with `use()`). A failed, non-OK or non-list
   answer shows a Thai message with ลองใหม่ — never an empty list. It keeps the
   content map from its first render: `<Products>` calls `router.refresh()` after a
@@ -6116,7 +6184,10 @@ the public pages follow; `__tests__/components/MobileLayout.test.tsx` pins them:
 - **Every section the menu links to (`/#services`, `/#products`) carries
   `scroll-mt-20 md:scroll-mt-24`**, the fixed bar's height. The phone padding
   is smaller than the bar, so an anchor jump otherwise lands with the heading
-  under it.
+  under it. `/#products` is the home page's category section
+  (`home/HomeCategories.tsx`, padding `py-14 min-[760px]:py-24`); its skeleton
+  (`HomeCatalogSkeleton`) has the same id, scroll margin and padding, and
+  `MobileLayout.test` compares the two.
 - **The full menu shows from `lg` (1024px)**, the menu button below that. It
   needs about 1,000px (6 links + language), and from `md` it crowded an iPad
   held upright. While the phone menu is open the page behind it does not
@@ -6390,8 +6461,9 @@ Tackle in small, verifiable steps — the test suite is now a safety net for the
 - To prevent database/memory bloat, the `POST /api/quotations` route strictly enforces a payload size limit (`JSON.stringify(body).length <= 200000` bytes). Do not increase this arbitrarily without checking memory impacts.
 
 **3. Product Search Performance**
-- Global search in `app/components/Products.tsx` (the home list, and the admin's list on `/products`) is performed on the client-side across all products and languages.
+- Global search in `app/components/Products.tsx` (the admin's list on `/products`) is performed on the client-side across all products and languages.
 - To prevent UI freezing (especially on low-end devices), the search input is governed by a 300ms debounce (`debouncedSearchProduct`). When modifying this component, maintain the use of the debounced value for any filtering logic.
+- The visitors' search (`/products?q=…`, `lib/catalogSearch.ts` through `ProductCatalogView`) is a different one: it runs on submit, over the plain-text catalog the page already holds (no request), so it needs no debounce; the query is cut to 100 characters (`cleanQuery`).
 
 **4. Testing Updates & Mocks**
 - The `updateProduct` mock in Vitest needs to be carefully constructed because it runs within `withTransaction`. When testing API routes that mutate products, use `mockImplementation` or ensure you return the exact object properties requested (e.g. `pendingDeleteAt`).

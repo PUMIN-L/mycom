@@ -54,6 +54,22 @@ describe("product gateway — a visitor with no content to see gets the LINE Off
   });
 });
 
+describe("product gateway — the way back", () => {
+  // The home page no longer lists the products (it shows the categories and a
+  // few recommended ones): "back to the products" is the catalog page.
+  it.each([
+    ["a visitor", null],
+    ["an admin", { userId: "1", username: "admin" }],
+  ])("%s: ← กลับไปหน้าสินค้า goes to /products, not to the home page's section", async (_who, session) => {
+    getSession.mockResolvedValue(session);
+    getProduct.mockResolvedValue({ id: "p1", title_th: "ตู้อบ", isPublished: true });
+    const { container } = await renderGateway("p1");
+    const back = Array.from(container.querySelectorAll("a")).find((a) => a.textContent?.includes("กลับไปหน้าสินค้า"))!;
+    expect(back.getAttribute("href")).toBe("/products");
+    expect(container.querySelector("a[href='/#products']")).toBeNull();
+  });
+});
+
 describe("product gateway — the product's title", () => {
   it("shows a visible product's rich title as text, not as its tags", async () => {
     getSession.mockResolvedValue(null);

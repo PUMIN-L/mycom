@@ -106,12 +106,74 @@ describe("SkeletonImage — who resizes the photo", () => {
   });
 });
 
+// `trim`: Cloudinary trims the white edges of a product photo before it resizes
+// it (the home page's category pictures and product cards). Without the prop
+// nothing changes for anybody.
+describe("SkeletonImage — trim", () => {
+  const PHOTO = "https://res.cloudinary.com/demo/image/upload/v1712/samples/mycom/scale.jpg";
+  const box = (node: React.ReactNode) => (
+    <div style={{ position: "relative", width: 200, height: 200 }}>{node}</div>
+  );
+  const urlsOf = (img: HTMLImageElement) => [
+    img.getAttribute("src")!,
+    ...(img.getAttribute("srcset") ?? "").split(", ").filter(Boolean).map((s) => s.trim().split(" ")[0]),
+  ];
+
+  it("asks Cloudinary for the trimmed copy at every width, and never /_next/image", () => {
+    const { container } = render(box(<SkeletonImage src={PHOTO} alt="x" fill sizes="200px" trim />));
+    const urls = urlsOf(container.querySelector("img")!);
+    expect(urls.length).toBeGreaterThan(1);
+    for (const url of urls) {
+      expect(url).not.toContain("/_next/image");
+      expect(url).toMatch(
+        /^https:\/\/res\.cloudinary\.com\/demo\/image\/upload\/e_trim\/f_auto,q_auto,c_limit,w_\d+\/v1712\/samples\/mycom\/scale\.jpg$/
+      );
+    }
+  });
+
+  it("is not passed on to the DOM", () => {
+    const { container } = render(box(<SkeletonImage src={PHOTO} alt="x" fill sizes="200px" trim />));
+    const img = container.querySelector("img")!;
+    expect(img.hasAttribute("trim")).toBe(false);
+    expect(container.innerHTML).not.toMatch(/\btrim=/);
+  });
+
+  it("without it the photo is not trimmed", () => {
+    const { container } = render(box(<SkeletonImage src={PHOTO} alt="x" fill sizes="200px" />));
+    for (const url of urlsOf(container.querySelector("img")!)) expect(url).not.toContain("e_trim");
+    const off = render(box(<SkeletonImage src={PHOTO} alt="x" fill sizes="200px" trim={false} />));
+    for (const url of urlsOf(off.container.querySelector("img")!)) expect(url).not.toContain("e_trim");
+  });
+
+  it("falls back to the original URL when the trimmed one fails, and still tells the caller", async () => {
+    const onError = vi.fn();
+    const { container } = render(box(<SkeletonImage src={PHOTO} alt="x" fill sizes="200px" trim onError={onError} />));
+    fireEvent.error(container.querySelector("img")!);
+    await waitFor(() => expect(container.querySelector("img")!.getAttribute("src")).toBe(PHOTO));
+    expect(container.querySelector("img")!.getAttribute("srcset")).toBeNull();
+    expect(onError).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a Cloudinary URL that already carries a transformation exactly as it is, trim or not", () => {
+    const transformed = "https://res.cloudinary.com/demo/image/upload/w_800,f_jpg/v1/doc.jpg";
+    const { container } = render(box(<SkeletonImage src={transformed} alt="x" fill sizes="200px" trim />));
+    expect(container.querySelector("img")!.getAttribute("src")).toBe(transformed);
+  });
+
+  it("leaves the site's own images to next/image, trim or not", () => {
+    const { container } = render(box(<SkeletonImage src="/images/hero-bg.jpg" alt="x" fill sizes="200px" trim />));
+    expect(container.querySelector("img")!.getAttribute("src")).toContain("/_next/image");
+  });
+});
+
 // Every product / content photo on the display pages goes through
 // SkeletonImage (or ResponsiveImage, which has its own). A plain next/image
 // there would be a photo popping into an empty box again.
 describe("product and content photos use the skeleton", () => {
   it.each([
     "app/components/Products.tsx",
+    "app/components/home/HomeCategories.tsx",
+    "app/components/home/HomeRecommended.tsx",
     "app/components/ProductCatalogView.tsx",
     "app/components/ContactProductPhotos.tsx",
     "app/catalog/CatalogClient.tsx",
