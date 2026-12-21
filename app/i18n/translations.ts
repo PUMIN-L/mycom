@@ -289,19 +289,15 @@ export const translations = {
     value3Desc: { th: "เรายืนหยัดเคียงข้างเครื่องมือของเราด้วยบริการซ่อมบำรุงและสอบเทียบที่ครบวงจร", en: "We stand by our equipment with comprehensive maintenance and calibration services.", zh: "我们通过全面的维护 and 校准服务，为我们的设备提供支持。" },
   },
 
-  // Footer
+  // Footer (components/Footer.tsx). The titles of its other two columns are
+  // nav.services and nav.contact; the links and the LINE words are the ones the
+  // rest of the site already has.
   footer: {
-    description: {
-      th: "ผู้เชี่ยวชาญด้านเครื่องมือทดสอบและสร้างห้องปฏิบัติการ ให้บริการจำหน่าย ซ่อมบำรุง และสอบเทียบ",
-      en: "Experts in testing equipment and laboratory construction. Sales, service, and calibration.",
-      zh: "测试设备与实验室建设专家。提供销售、维修和校准服务。",
-    },
-    quickLinks: { th: "ลิงก์ด่วน", en: "Quick Links", zh: "快速链接" },
-    contactInfo: { th: "ข้อมูลติดต่อ", en: "Contact Info", zh: "联系信息" },
+    menu: { th: "เมนู", en: "Menu", zh: "菜单" },
     copyright: {
-      th: "© 2026 Profin Lab Scale",
-      en: "© 2026 Profin Lab Scale",
-      zh: "© 2026 Profin Lab Scale",
+      th: "© 2026 บริษัท โปรฟิน แล็บสเกล จำกัด",
+      en: "© 2026 Profin Lab Scale Co., Ltd.",
+      zh: "© 2026 Profin Lab Scale Co., Ltd.",
     },
   },
 

@@ -232,6 +232,38 @@ scratch/                 One-off maintenance scripts (NOT part of the app).
    the wrong proportions, and for an SVG with a script, an event handler or an
    outside link. **Never take a logo from nextech.co.th (a till-system company) or
    mi-tech.co.jp (water treatment):** same names, other companies.
+9. **The footer** — `components/Footer.tsx`, on every public page (a Client
+   Component; the parent server component passes `email`, `phone`, `address` and
+   `maintenanceOn`). It is **white, with a 1px `--brand-line` line on top** (it used to
+   be a dark area), in `CONTENT_WIDTH`, 56px above and 28px below; the colours are
+   the variables, never hex codes. Four columns from 1000px (`1.3fr 1fr 1.2fr
+   1.3fr`, 40px apart), two below that; on a phone the brand and the contact take a
+   full row each. **Brand:** the penguin logo (`/images/profin-logo-3.png`, `alt=""`,
+   44px tall, 40px on a phone) and the two names make ONE link to `/` — there is no
+   "หน้าแรก" in the menu. **Menu:** a `<nav aria-label>` with a list — บริการ
+   (`/#services`), สินค้า (`/products`), แคตตาล็อก, เกี่ยวกับเรา, ติดต่อเรา, and "Content"
+   (`/lol`) for a logged-in admin only (written out, not imported from
+   `AdminHomeButton`). **Services:** a second `<nav aria-label>`, the three
+   `/services/{slug}` pages built from `translations.services.items` +
+   `serviceByIcon` + `servicePath` — new, the footer had no link to them. A Thai name is
+   drawn as two phrases (`SERVICE_NAME_CUTS` in the file, `Phrases`) so a phone cuts it
+   where the design does and never inside "เครื่องมือ" or "สอบเทียบ"; a test fails if a
+   title is reworded so that its cut no longer matches. **Contact:** the numbers as
+   `tel:` links (`PhoneText`), the e-mail as a `mailto:` link (`break-all`, so a long one
+   wraps on a phone), the address (drawn with `Phrases`), then **LINE as ONE link** —
+   `LineBadge` + "แชทผ่าน LINE" (`translations.hero.ctaLine`), `href={LINE_URL}`,
+   `target="_blank"`, and an `onClick` that stops the link and opens the QR pop-up on a
+   computer or the LINE app on a phone (`useLineContact`); without JavaScript the link
+   still goes to the Official Account. It replaces the old icon button plus the "LINE
+   Official" link. The LINE ID is written by the pop-up only. **A blank phone, e-mail or
+   address draws no line at all.** While maintenance mode is on, a visitor who is not
+   logged in sees "ข้อมูลการติดต่อไม่พร้อมใช้งานในขณะนี้" in place of ALL the contact
+   details (phone, e-mail, address, LINE), on every page the footer is on — the menu
+   and the three services stay. Every link is 17px navy, at least 44px tall,
+   `--brand-orange-text` on hover, with a visible focus ring. The words:
+   `translations.footer` is `menu` and `copyright` only; the titles of the other two
+   columns are `nav.services` and `nav.contact`. `globals.css` no longer has
+   `--footer-bg` / `--color-footer`. Tests: `__tests__/components/Footer.test.tsx`.
 
 **Page weight — what not to undo:**
 - **Props into a Client Component are serialized into every page.** Structural
@@ -5725,9 +5757,9 @@ every admin page — `NavButton` with the home icon, "กลับหน้า�
 `AdminHomeButton.test.tsx` fails if a page links to /lol by hand),
 `SearchBox` (a list's search field with a magnifier and ✕ to clear),
 `LineMark` / `LineBadge` (`components/LineMark.tsx`: the LINE speech-bubble mark,
-written once, and the 28px green badge with it; `LineQrModal` and the home page's
-last call use it — the older copies in Hero, Footer and Contact are left as they
-are), `useModalEscape` (Esc closes a window — only the one on top: the last
+written once, and the 28px green badge with it; `LineQrModal`, the home page's
+last call and the footer use it — the older copies in Hero and Contact are left as
+they are), `useModalEscape` (Esc closes a window — only the one on top: the last
 `aria-modal="true"` in the document, with no dropdown list open; see
 [`lib/dialogLayer.ts`](./app/lib/dialogLayer.ts)). Import the shared version
 instead of defining a local one. A client reading a failed response's message
@@ -5784,7 +5816,7 @@ flow, centred (nothing floats, so it never lands on the admin bell or the "openi
 a sale" pill), and is `print:hidden`. **The layout's copy is a full-width white bar
 with a thin top border** — a deliberate foot under the grey admin pages, where a
 bare button would be a stray white strip. **On the public pages the site footer's
-own copy is used instead**: `Footer.tsx` renders the button above its dark area, on
+own copy is used instead**: `Footer.tsx` renders the button just above itself, on
 the page's own background, and carries `data-site-footer`, which makes the
 layout's copy draw nothing — so there is never a second one. No page mounts its
 own (a test walks `app/` and fails if any file but the layout and the footer

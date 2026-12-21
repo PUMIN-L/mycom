@@ -21,7 +21,7 @@ const BAR = "bg-white border-t border-gray-200";
  *    pages such as /dashboard load their data after mount), and when the route changes. Its own height is taken off
  *    the page's, so a page that is only "tall" because of the button loses it instead of holding itself up.
  *  - `yieldToSiteFooter`: the root layout's copy draws nothing while the site footer is on the page — that footer
- *    carries its own, above its dark area (a button after the page would land below it). It is also what makes the
+ *    carries its own, just above itself (a button after the page would land below it). It is also what makes the
  *    layout's copy a white bar with a top border (BAR); the footer's copy has neither. The bar's border is part of its
  *    offsetHeight, so the own-height subtraction below still holds.
  *  - A click scrolls to the top — smoothly, or at once for someone who asked their system for less motion — then

@@ -3,8 +3,8 @@
  * (app/components/BackToTopButton.tsx). Owner, 2026-12-15: "ทุกหน้าเลยที่มีความยาวเกิน 1 หน้า
  * ให้เพิ่มปุ่มข้างล่างให้เด้งกลับขึ้นด้านบน".
  *
- *  • one instance in the root layout; the public pages' footer carries its own, above its dark
- *    area, and the layout's yields to it (`data-site-footer`), so there is never a second one;
+ *  • one instance in the root layout; the public pages' footer carries its own, just above
+ *    itself, and the layout's yields to it (`data-site-footer`), so there is never a second one;
  *  • drawn only when the page is taller than the window — measured again on a resize and when the
  *    page changes size (pages such as /dashboard load their data after mount);
  *  • one click scrolls to the top (smooth, or at once for reduced motion) and puts keyboard focus
@@ -419,7 +419,7 @@ describe("where it is mounted", () => {
     expect(layout.match(/id="page-top"/g)).toHaveLength(1);
   });
 
-  it("the site footer carries its own button above its dark area, and the marker the layout looks for", () => {
+  it("the site footer carries its own button just above itself, and the marker the layout looks for", () => {
     const footer = read("app/components/Footer.tsx");
     expect(footer).toMatch(/<footer[^>]*\bdata-site-footer\b/);
     expect(footer.indexOf("<BackToTopButton")).toBeGreaterThan(-1);

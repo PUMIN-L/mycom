@@ -1,7 +1,8 @@
 // The LINE speech-bubble mark, and the green square badge the home page's LINE
 // button wears. The mark's path is long, so it is written once, here.
 //
-// The copies in Hero, Footer and Contact are older and are left as they are.
+// The footer uses the badge too; the copies in Hero and Contact are older and are
+// left as they are.
 
 /** The LINE speech-bubble mark. Decoration: the words beside it name the button. */
 export function LineMark({ className }: { className: string }) {

@@ -147,7 +147,7 @@ export default async function RootLayout({
           <AuthProvider>
             <NavProvider>{children}</NavProvider>
             {/* One button at the foot of every page longer than one screen. The
-                public pages' footer draws its own, above its dark area (a button
+                public pages' footer draws its own, just above itself (a button
                 after the page would sit below it), and this one gives way. */}
             <BackToTopButton yieldToSiteFooter />
             <GlobalAdminBell />

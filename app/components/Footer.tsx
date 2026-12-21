@@ -1,19 +1,37 @@
 "use client";
 
+// The site's footer, on every public page. White, with a thin line on top, and
+// four columns (two on a tablet; on a phone the brand and the contact take a
+// full row each): the logo, the menu, the three service pages, the contact.
+// The width is CONTENT_WIDTH (components/home/homeStyles.ts), the site's new
+// width — the older pages' wrapper class is not used here. The colours are the
+// variables in globals.css, never hex codes.
+//
+// The logo is the one link home ("หน้าแรก" is not in the menu). LINE is ONE
+// link: it opens the pop-up with the QR on a computer and the LINE app on a
+// phone (useLineContact), and without JavaScript it simply goes to the LINE
+// Official Account. The LINE ID is written by the pop-up only, never here.
+
+import Image from "next/image";
 import Link from "next/link";
 import PhoneText from "./PhoneText";
+import { LineBadge } from "./LineMark";
+import Phrases from "./home/Phrases";
+import { CONTENT_WIDTH } from "./home/homeStyles";
 import { useT } from "../i18n/LanguageContext";
 import { translations } from "../i18n/translations";
 import { useAuth } from "../context/AuthContext";
 import { useLineContact } from "../hooks/useLineContact";
 import { LINE_URL } from "../lib/contact";
+import { serviceByIcon, servicePath, type ServiceSlug } from "../lib/servicePages";
 import LineQrModal from "./LineQrModal";
 import BackToTopButton from "./BackToTopButton";
 
 interface FooterProps {
   /** Live values from Settings (app/lib/companyInfo.ts) — this is a client
    * component, so the parent server component fetches them and passes them
-   * down as props rather than this component reading them directly. */
+   * down as props rather than this component reading them directly. A blank
+   * one draws no line at all. */
   email: string;
   phone: string;
   address: string;
@@ -22,6 +40,30 @@ interface FooterProps {
    * fetched here on mount, which published the phone and LINE id for a moment
    * on every page before removing them again. */
   maintenanceOn: boolean;
+}
+
+const FOCUS_RING =
+  "focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand-orange)]";
+// A link (or a line) in a column: 17px navy, 44px tall at the least, orange on hover.
+const LINK =
+  "min-h-11 items-center text-[17px] text-[var(--brand-navy)] hover:text-[var(--brand-orange-text)] " + FOCUS_RING;
+// The title of a column: plain words, no capitals, no wide letter-spacing.
+const TITLE = "mb-1.5 text-[17px] leading-[1.7] font-bold text-[var(--brand-navy)]";
+
+// Where a phone may cut each Thai service name — the places the design cuts them.
+// Thai has no spaces and a browser cuts it wherever its word list allows, which
+// splits "เครื่อง" from "มือ" and "สอบ" from "เทียบ". Each entry is the start of
+// the name, and the name is drawn in two phrases (Phrases) split just after it.
+// A name that does not start with it (English, Chinese, or reworded) is drawn as it is.
+const SERVICE_NAME_CUTS: Record<ServiceSlug, string> = {
+  "equipment-sales": "จำหน่าย",
+  "calibration-repair": "ซ่อมบำรุง",
+  "lab-design-construction": "ออกแบบและ",
+};
+
+function cutServiceName(name: string, slug: ServiceSlug): string {
+  const head = SERVICE_NAME_CUTS[slug];
+  return name.startsWith(head) && name.length > head.length ? head + "\u200b" + name.slice(head.length) : name;
 }
 
 export default function Footer({ email, phone, address, maintenanceOn }: FooterProps) {
@@ -46,9 +88,8 @@ export default function Footer({ email, phone, address, maintenanceOn }: FooterP
 
   // Home-section anchors need the leading "/" so they work from any page
   // (navigate to home, then scroll) — matching the Navbar. Without it they only
-  // resolve on the home page itself.
-  const quickLinks = [
-    { href: "/", label: t(translations.nav.home) },
+  // resolve on the home page itself. No "หน้าแรก": the logo is that link.
+  const menuLinks = [
     { href: "/#services", label: t(translations.nav.services) },
     // The full catalog page, not the home page's category sheet: on every page,
     // this is the link that puts every product one click from anywhere
@@ -65,157 +106,125 @@ export default function Footer({ email, phone, address, maintenanceOn }: FooterP
     ...(isLoggedIn ? [{ href: "/lol", label: "Content" }] : []),
   ];
 
+  // The three service pages, in the order the home page lists them.
+  const serviceLinks = translations.services.items.flatMap((item) => {
+    const page = serviceByIcon(item.icon);
+    return page ? [{ href: servicePath(page.slug), label: cutServiceName(t(item.title), page.slug) }] : [];
+  });
+
+  const phoneText = phone.trim();
+  const emailText = email.trim();
+  const addressText = address.trim();
+
   return (
     <>
-    {/* "Back to top" for a page longer than one screen — here, above the dark
-        area on the page's own background (the layout's copy would land below
-        the footer). data-site-footer tells the layout's copy to stand down. */}
+    {/* "Back to top" for a page longer than one screen — here, above the footer
+        on the page's own background (the layout's copy would land below it).
+        data-site-footer tells the layout's copy to stand down. */}
     <BackToTopButton />
-    <footer data-site-footer className="bg-[#2d2e38] text-white pt-24 pb-12">
-      <div className="section-wrapper">
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-16 mb-20">
-          {/* Brand Column */}
-          <div className="md:col-span-1">
-            <Link href="/" className="flex items-center gap-3 mb-8 group cursor-pointer">
-              <div className="w-12 h-12 flex items-center justify-center bg-[var(--accent)] text-white font-serif italic font-bold text-2xl transition-transform group-hover:scale-110">
-                PF
-              </div>
-              <div className="flex flex-col">
-                <span className="text-xl font-serif font-bold tracking-tight group-hover:text-[var(--accent)] transition-colors">
-                  PROFIN LAB SCALE
-                </span>
-                <span className="text-sm font-semibold text-white/80">
-                  โปรฟิน แล็บสเกล
-                </span>
-                <span className="text-xs uppercase  text-[var(--accent)] font-medium">
-                  Premium Testing Equipments
-                </span>
-              </div>
+    <footer data-site-footer className="border-t border-[var(--brand-line)] bg-white">
+      <div className={`${CONTENT_WIDTH} pt-14 pb-7`}>
+        <div className="grid grid-cols-2 gap-x-5 gap-y-2 min-[760px]:gap-x-10 min-[760px]:gap-y-7 min-[1000px]:grid-cols-[1.3fr_1fr_1.2fr_1.3fr] min-[1000px]:gap-10">
+          {/* Brand: the one link home — the logo and the two names. */}
+          <div className="col-span-2 mb-6 min-w-0 min-[760px]:col-span-1 min-[760px]:mb-0">
+            <Link href="/" className={`flex w-fit min-h-11 items-center gap-3 ${FOCUS_RING}`}>
+              <Image
+                src="/images/profin-logo-3.png"
+                alt=""
+                width={300}
+                height={548}
+                sizes="24px"
+                className="block h-10 w-auto min-[760px]:h-11"
+              />
+              <span className="block leading-[1.2]">
+                <span className="block text-[17px] font-bold tracking-[.06em] text-[var(--brand-navy)]">PROFIN LAB SCALE</span>
+                <span className="mt-px block text-[14px] leading-[1.5] text-[var(--brand-text-soft)]">โปรฟิน แล็บสเกล</span>
+              </span>
             </Link>
-            <p className="text-white/60 text-base leading-relaxed font-light">
-              {t(translations.footer.description)}
-            </p>
-            <p className="text-white/40 text-sm mt-4">บริษัท โปรฟิน แล็บสเกล จำกัด</p>
           </div>
 
-          {/* Navigation Column */}
-          <div>
-            <h3 className="text-xl font-bold uppercase tracking-[0.4em] text-[var(--accent)] mb-8">
-              {t(translations.footer.quickLinks)}
-            </h3>
-            <ul className="space-y-4">
-              {quickLinks.map((link) => (
+          {/* Menu */}
+          <nav aria-label={t(translations.footer.menu)} className="min-w-0">
+            <p className={TITLE}>{t(translations.footer.menu)}</p>
+            <ul role="list">
+              {menuLinks.map((link) => (
                 <li key={link.href}>
-                  <Link
-                    href={link.href}
-                    className="text-white/70 hover:text-white transition-all text-base font-light flex items-center group"
-                  >
-                    <span className="w-0 h-[1px] bg-[var(--accent)] transition-all group-hover:w-4 group-hover:mr-3" />
+                  <Link href={link.href} className={`flex ${LINK}`}>
                     {link.label}
                   </Link>
                 </li>
               ))}
             </ul>
-          </div>
+          </nav>
 
-          {/* Contact Column */}
-          <div>
-            <h3 className="text-xl font-bold uppercase tracking-[0.4em] text-[var(--accent)] mb-8">
-              {t(translations.footer.contactInfo)}
-            </h3>
-            <div className="space-y-6 text-white/70 text-base font-light">
-              {hideContact ? (
-                <p className="leading-relaxed text-white/40 italic">ข้อมูลการติดต่อไม่พร้อมใช้งานในขณะนี้</p>
-              ) : (
-                <>
-                  <p className="leading-relaxed">{address}</p>
-                  <div className="space-y-2">
-                    {/* The numbers are tel: links (tap to call on a phone);
-                        min-w-0 + break-all so a long email wraps on a phone
-                        instead of running off the screen. */}
-                    <p className="flex items-center gap-3">
-                      <span className="text-[var(--accent)]">P:</span>
-                      <span><PhoneText phone={phone} linkClassName="hover:text-white transition-colors" /></span>
-                    </p>
-                    <p className="flex items-center gap-3 min-w-0">
-                      <span className="text-[var(--accent)]">E:</span> <span className="min-w-0 break-all">{email}</span>
-                    </p>
-                    <p className="flex items-center gap-3">
-                      <span className="text-[var(--accent)]">L:</span>
-                      <a href={LINE_URL} target="_blank" rel="noopener noreferrer" className="hover:text-white transition-colors">LINE Official</a>
-                    </p>
-                  </div>
-                </>
-              )}
-            </div>
-          </div>
+          {/* The three service pages */}
+          <nav aria-label={t(translations.nav.services)} className="min-w-0">
+            <p className={TITLE}>{t(translations.nav.services)}</p>
+            <ul role="list">
+              {serviceLinks.map((link) => (
+                <li key={link.href}>
+                  {/* Phrases: a phone breaks a Thai name between its two parts (SERVICE_NAME_CUTS); text-balance cuts an English one into two even lines. */}
+                  <Link href={link.href} className={`flex text-balance ${LINK}`}>
+                    {/* In a span of its own: a flex link would make every phrase a flex item of its own. */}
+                    <span>
+                      <Phrases text={link.label} />
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </nav>
 
-          {/* Social/CTA Column — hide LINE button during maintenance */}
-          <div>
-            <h3 className="text-xl font-bold uppercase tracking-[0.4em] text-[var(--accent)] mb-8">
-              Connect
-            </h3>
-            <div className="flex gap-4">
-              {!hideContact && (
-                <button
-                  type="button"
-                  onClick={handleLineClick}
-                  className="w-12 h-12 border border-white/20 flex items-center justify-center hover:bg-white hover:text-footer transition-all cursor-pointer"
-                  aria-label="LINE"
-                >
-                  <svg viewBox="0 0 24 24" className="w-6 h-6 fill-current">
-                    <path d="M19.365 9.863c.349 0 .63.285.63.631 0 .345-.281.63-.63.63H17.61v1.125h1.755c.349 0 .63.283.63.63 0 .344-.281.629-.63.629h-2.386c-.345 0-.627-.285-.627-.629V8.108c0-.345.282-.63.63-.63h2.386c.346 0 .627.285.627.63 0 .349-.281.63-.63.63H17.61v1.125h1.755zm-3.855 3.016c0 .27-.174.51-.432.596-.064.021-.133.031-.199.031-.211 0-.391-.09-.51-.25l-2.443-3.317v2.94c0 .344-.279.629-.631.629-.346 0-.626-.285-.626-.629V8.108c0-.27.173-.51.43-.595.06-.023.136-.033.194-.033.195 0 .375.104.495.254l2.462 3.33V8.108c0-.345.282-.63.63-.63.345 0 .63.285.63.63v4.771zm-5.741 0c0 .344-.282.629-.631.629-.345 0-.627-.285-.627-.629V8.108c0-.345.282-.63.63-.63.346 0 .628.285.628.63v4.771zm-2.466.629H4.917c-.345 0-.63-.285-.63-.629V8.108c0-.345.285-.63.63-.63.348 0 .63.285.63.63v4.141h1.756c.348 0 .629.283.629.63 0 .344-.282.629-.629.629M24 10.314C24 4.943 18.615.572 12 .572S0 4.943 0 10.314c0 4.811 4.27 8.842 10.035 9.608.391.082.923.258 1.058.59.12.301.079.766.038 1.08l-.164 1.02c-.045.301-.24 1.186 1.049.645 1.291-.539 6.916-4.078 9.436-6.975C23.176 14.393 24 12.458 24 10.314" />
-                  </svg>
-                </button>
-              )}
-              {!hideContact && (
+          {/* Contact */}
+          <div className="col-span-2 mt-3.5 min-w-0 min-[760px]:col-span-1 min-[760px]:mt-0">
+            <p className={TITLE}>{t(translations.nav.contact)}</p>
+            {hideContact ? (
+              <p className="py-2 text-[17px] leading-[1.7] text-[var(--brand-text-soft)]">ข้อมูลการติดต่อไม่พร้อมใช้งานในขณะนี้</p>
+            ) : (
+              <>
+                {/* The numbers are tel: links (tap to call on a phone). */}
+                {phoneText && (
+                  <p className="flex min-h-11 items-center text-[17px] text-[var(--brand-navy)]">
+                    <span>
+                      <PhoneText phone={phoneText} linkClassName={`inline-flex ${LINK}`} />
+                    </span>
+                  </p>
+                )}
+                {/* break-all: a long e-mail wraps on a phone instead of running off the screen. */}
+                {emailText && (
+                  <a href={`mailto:${emailText}`} className={`flex break-all ${LINK}`}>
+                    {emailText}
+                  </a>
+                )}
+                {addressText && (
+                  <p className="py-2 text-[17px] leading-[1.7] text-[var(--brand-navy)]">
+                    {/* Phrases: a phone breaks the address between its parts ("ถนนงามวงศ์วาน" / "ตำบลบางเขน"), never inside one. */}
+                    <Phrases text={addressText} />
+                  </p>
+                )}
+                {/* Hidden with the rest while maintenance mode is on, so the pop-up below cannot be reached then. */}
                 <a
-                  href={`mailto:${email}`}
-                  className="w-12 h-12 border border-white/20 flex items-center justify-center hover:bg-white hover:text-footer transition-all"
-                  aria-label="Email"
+                  href={LINE_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={handleLineClick}
+                  className={`flex gap-2.5 ${LINK}`}
                 >
-                  <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M21.75 6.75v10.5a2.25 2.25 0 01-2.25 2.25h-15a2.25 2.25 0 01-2.25-2.25V6.75m19.5 0A2.25 2.25 0 0019.5 4.5h-15a2.25 2.25 0 00-2.25 2.25m19.5 0v.243a2.25 2.25 0 01-1.07 1.916l-7.5 4.615a2.25 2.25 0 01-2.36 0L3.32 8.91a2.25 2.25 0 01-1.07-1.916V6.75" />
-                  </svg>
+                  <LineBadge />
+                  <span>{t(translations.hero.ctaLine)}</span>
                 </a>
-              )}
-            </div>
+              </>
+            )}
           </div>
         </div>
 
-        {/* Bottom Bar */}
-        <div className="pt-8 border-t border-white/10 flex flex-col md:flex-row items-center justify-between gap-4">
-          <p className="text-xl text-white/40 uppercase tracking-widest">
-            {t(translations.footer.copyright)}
-          </p>
-
-          {/* Admin Login / Logout */}
-          {/* 
-          {isLoggedIn ? (
-            <div className="flex items-center gap-3">
-              <span className="text-xs text-white/40 uppercase tracking-widest">
-                {user?.username}
-              </span>
-              <button
-                onClick={logout}
-                className="px-4 py-2 text-xs font-bold uppercase tracking-widest border border-white/20 text-white/50 hover:border-red-400 hover:text-red-400 transition rounded"
-              >
-                Logout
-              </button>
-            </div>
-          ) : (
-            <Link
-              href={LOGIN_PATH}
-              className="px-4 py-2 text-xs font-bold uppercase tracking-widest border border-white/20 text-white/50 hover:border-[var(--accent)] hover:text-[var(--accent)] transition rounded"
-            >
-              Admin Login
-            </Link>
-          )}
-          */}
+        {/* Bottom bar */}
+        <div className="mt-10 border-t border-[var(--brand-line)] pt-[22px]">
+          <p className="text-[15px] leading-[1.7] text-[var(--brand-navy)]">{t(translations.footer.copyright)}</p>
         </div>
       </div>
 
-      {/* Only reachable through the LINE button above, which is itself hidden
+      {/* Only reachable through the LINE link above, which is itself hidden
           while maintenance mode is on — so this cannot become a way around that. */}
       <LineQrModal isOpen={isLineModalOpen} onClose={closeLineModal} />
     </footer>
