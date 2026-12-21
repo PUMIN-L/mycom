@@ -698,3 +698,40 @@ describe("CatalogSearchForm — the callbacks and the end of its life", () => {
     expect(onSearch).not.toHaveBeenCalled();
   });
 });
+
+// The page asks for the catalog's texts the first time somebody goes to the box
+// (ProductCatalogBrowser → useCatalogIndex), so they are in by the time the
+// first word is typed.
+describe("CatalogSearchForm — the box gets the focus", () => {
+  it("calls onFocus when the input gets the focus", () => {
+    const onFocus = vi.fn();
+    render(<CatalogSearchForm onFocus={onFocus} />);
+    const input = screen.getByRole("searchbox");
+    expect(onFocus).not.toHaveBeenCalled();
+    input.focus();
+    expect(onFocus).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(input);
+  });
+
+  it("calls the newest onFocus", () => {
+    const first = vi.fn();
+    const second = vi.fn();
+    const { rerender } = render(<CatalogSearchForm onFocus={first} />);
+    rerender(<CatalogSearchForm onFocus={second} />);
+    fireEvent.focus(screen.getByRole("searchbox"));
+    expect(first).not.toHaveBeenCalled();
+    expect(second).toHaveBeenCalledTimes(1);
+  });
+
+  it("without onFocus the box is as it was (the home page gives none)", () => {
+    render(<CatalogSearchForm />);
+    expect(() => fireEvent.focus(screen.getByRole("searchbox"))).not.toThrow();
+  });
+
+  it("the button's focus is not the box's", () => {
+    const onFocus = vi.fn();
+    render(<CatalogSearchForm onFocus={onFocus} />);
+    screen.getByRole("button", { name: "ค้นหา" }).focus();
+    expect(onFocus).not.toHaveBeenCalled();
+  });
+});

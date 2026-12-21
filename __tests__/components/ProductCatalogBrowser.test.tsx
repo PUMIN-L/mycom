@@ -7,6 +7,11 @@
  * While somebody types in the box, the address follows (history.pushState the
  * first time, replaceState after) and Next's router hands it to useSearchParams;
  * the results are drawn from the products the page holds, with no request.
+ *
+ * The one request there is — the text of the product pages, for the words that
+ * are not in a name — is made by useCatalogIndex (its own tests are in
+ * __tests__/hooks). Here that hook is a stand-in the tests drive, so what is
+ * checked is WHEN the page asks for it and what it does with the answer.
  */
 import { render, screen, cleanup, within, fireEvent, act } from "@testing-library/react";
 import { renderToString } from "react-dom/server";
@@ -58,6 +63,37 @@ vi.mock("@/app/i18n/LanguageContext", () => ({
   useT: () => (o: { th: string } | undefined) => o?.th ?? "",
 }));
 
+// What useCatalogIndex answers: the copy (null until it arrives), whether a request
+// is running, and a load() the tests count.
+const catalogIndex = vi.hoisted(() => {
+  type Snapshot = { index: { texts: Record<string, string>; sections: unknown[]; contentIdByProduct: Record<string, string> } | null; loading: boolean };
+  const listeners = new Set<() => void>();
+  let snapshot: Snapshot = { index: null, loading: false };
+  return {
+    load: vi.fn(),
+    get: () => snapshot,
+    set(next: Snapshot) {
+      snapshot = next;
+      for (const listener of Array.from(listeners)) listener();
+    },
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+});
+vi.mock("@/app/hooks/useCatalogIndex", async () => {
+  const React = await import("react");
+  return {
+    useCatalogIndex: () => {
+      const state = React.useSyncExternalStore(catalogIndex.subscribe, catalogIndex.get, catalogIndex.get);
+      return { index: state.index, loading: state.loading, load: catalogIndex.load };
+    },
+  };
+});
+
 import ProductCatalogBrowser from "@/app/components/ProductCatalogBrowser";
 import { SEARCH_DELAY_MS } from "@/app/lib/catalogSearch";
 import type { CatalogSection } from "@/app/lib/catalogPages";
@@ -78,6 +114,8 @@ const address = () => window.location.pathname + window.location.search;
 
 beforeEach(() => {
   openAt("");
+  catalogIndex.load.mockReset();
+  catalogIndex.set({ index: null, loading: false });
 });
 afterEach(cleanup);
 
@@ -345,7 +383,7 @@ describe("ProductCatalogBrowser — searching while the person types", () => {
     expect(history.replace).not.toHaveBeenCalled();
   });
 
-  it("asks nobody: no request, and no navigation by the router", () => {
+  it("asks nobody for a page: no request of its own, and no navigation by the router", () => {
     const history = followHistory();
     render(withRouter(view()));
     const box = screen.getByRole("searchbox");
@@ -519,5 +557,146 @@ describe("ProductCatalogBrowser — words", () => {
     const { container } = render(view());
     expect(within(container).queryByText(/สินค้าขายดี/)).toBeNull();
     expect(container.innerHTML).not.toMatch(/598bhfvv/);
+  });
+});
+
+// The words that are only in a product's own pages (/showcase/{id}): the page
+// asks for them the first time somebody goes to the box, or arrives with a query,
+// and never before — so the page itself gets no heavier.
+describe("ProductCatalogBrowser — the text of the product pages", () => {
+  const index = (texts: Record<string, string>) => ({ index: { sections: [], contentIdByProduct: {}, texts }, loading: false });
+  const asked = () => catalogIndex.load.mock.calls.length;
+
+  it("asks for nothing while nobody has used the search", () => {
+    render(view());
+    expect(asked()).toBe(0);
+    openAt("q=%20%20");
+    cleanup();
+    render(view());
+    expect(asked()).toBe(0);
+  });
+
+  it("asks when the search box gets the focus", () => {
+    render(view());
+    const box = screen.getByRole("searchbox");
+    expect(asked()).toBe(0);
+    box.focus();
+    expect(asked()).toBe(1);
+    expect(document.activeElement).toBe(box);
+  });
+
+  it("asks when the page arrives with a query (the home page's box, a link)", () => {
+    openAt("q=astm");
+    render(view());
+    expect(asked()).toBeGreaterThanOrEqual(1);
+  });
+
+  it("asks when the first search starts, even if the box never got the focus here", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const push = vi.spyOn(window.history, "pushState").mockImplementation((data, unused, url) => {
+        realPush(data, unused, url);
+        act(() => nav.notify());
+      });
+      render(withRouter(view()));
+      fireEvent.change(screen.getByRole("searchbox"), { target: { value: "astm" } });
+      expect(asked()).toBe(0);
+      act(() => {
+        vi.advanceTimersByTime(SEARCH_DELAY_MS);
+      });
+      expect(push).toHaveBeenCalledTimes(1);
+      expect(asked()).toBeGreaterThanOrEqual(1);
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("finds a product by a word that is only in its pages, once the texts are in", () => {
+    catalogIndex.set(index({ dls: "measured to astm d882", ek: "astm e18" }));
+    openAt("q=astm");
+    render(view());
+    expect(screen.getByText("พบ 2 รายการ")).toBeInTheDocument();
+    expect(productLinks()).toEqual(["/showcase/product/ek", "/showcase/c-dls"]);
+  });
+
+  it("uses only the texts of what it was given: a product that is not on this page is not shown", () => {
+    catalogIndex.set({
+      index: {
+        sections: [{ id: 9, path: "/products/9", name_th: "x", name_en: "x", name_zh: "", products: [{ id: "ghost", title_en: "Ghost" }] }],
+        contentIdByProduct: { ghost: "c-ghost" },
+        texts: { ghost: "astm d882" },
+      },
+      loading: false,
+    });
+    openAt("q=astm");
+    render(view());
+    expect(screen.getByText("ไม่พบสินค้าที่ตรงกับ “astm”")).toBeInTheDocument();
+    expect(productLinks()).toEqual([]);
+    expect(screen.queryByText("Ghost")).toBeNull();
+  });
+
+  it("while the texts are on their way and nothing is found by name: says it is looking, not that nothing was found", () => {
+    catalogIndex.set({ index: null, loading: true });
+    openAt("q=astm");
+    render(view());
+    expect(screen.getByRole("status")).toHaveTextContent("กำลังค้นหาในรายละเอียดสินค้า…");
+    expect(screen.queryByText(/ไม่พบสินค้า/)).toBeNull();
+    expect(productLinks()).toEqual([]);
+  });
+
+  it("while they are on their way, what is found by name is shown at once, and the rest is added after it", () => {
+    catalogIndex.set({ index: null, loading: true });
+    openAt("q=series");
+    render(view());
+    expect(screen.getByText("พบ 2 รายการ")).toBeInTheDocument();
+    expect(productLinks()).toEqual(["/showcase/product/pr", "/showcase/product/ek"]);
+    expect(screen.queryByText("กำลังค้นหาในรายละเอียดสินค้า…")).toBeNull();
+
+    act(() => catalogIndex.set(index({ dls: "a gauge in the series of torque testers" })));
+    expect(screen.getByText("พบ 3 รายการ")).toBeInTheDocument();
+    // the ones found by name keep their places; the one found in the text comes last
+    expect(productLinks()).toEqual(["/showcase/product/pr", "/showcase/product/ek", "/showcase/c-dls"]);
+  });
+
+  it("when the texts arrive for a search that found nothing by name, the results replace the waiting line", () => {
+    catalogIndex.set({ index: null, loading: true });
+    openAt("q=astm");
+    render(view());
+    expect(screen.getByRole("status")).toHaveTextContent("กำลังค้นหาในรายละเอียดสินค้า…");
+
+    act(() => catalogIndex.set(index({ dls: "tested to astm d882" })));
+    expect(screen.getByRole("status")).toHaveTextContent("พบ 1 รายการ");
+    expect(screen.getByRole("status")).not.toHaveTextContent("กำลังค้นหา");
+    expect(productLinks()).toEqual(["/showcase/c-dls"]);
+  });
+
+  it("when the request failed, the names still work and nothing found is said", () => {
+    catalogIndex.set({ index: null, loading: false });
+    openAt("q=ohaus");
+    const { unmount } = render(view());
+    expect(productLinks()).toEqual(["/showcase/product/pr"]);
+    unmount();
+
+    openAt("q=astm");
+    render(view());
+    expect(screen.getByText("ไม่พบสินค้าที่ตรงกับ “astm”")).toBeInTheDocument();
+    expect(screen.queryByText("กำลังค้นหาในรายละเอียดสินค้า…")).toBeNull();
+  });
+
+  it("the page's HTML does not change: the server render has no query, so no texts are looked at", () => {
+    catalogIndex.set(index({ dls: "astm" }));
+    openAt("q=astm");
+    const html = renderToString(view());
+    expect(html).toContain("OHAUS PR Series");
+    expect(html).toContain("DLS-07 Torque Gauge");
+    expect(html).not.toContain("ผลการค้นหา");
+    expect(catalogIndex.load).not.toHaveBeenCalled();
+  });
+
+  it("goes through the hook, and never fetches by itself (the page's own source)", () => {
+    const src = fs.readFileSync(path.resolve(__dirname, "../../app/components/ProductCatalogBrowser.tsx"), "utf8");
+    expect(src).toMatch(/useCatalogIndex/);
+    expect(src).not.toMatch(/\bfetch\(/);
   });
 });

@@ -360,6 +360,13 @@ export const translations = {
       en: "Try a shorter word, or contact us and we will help you choose the right machine.",
       zh: "请尝试更短的关键词，或联系我们，我们会帮您选择合适的仪器。",
     },
+    // Shown in the count's place while the text of the product pages is being
+    // fetched and nothing is found by name yet (ProductCatalogView).
+    searchingDetails: {
+      th: "กำลังค้นหาในรายละเอียดสินค้า…",
+      en: "Searching the product details…",
+      zh: "正在搜索产品详情…",
+    },
   },
 
   // The full-screen picture viewer (components/PictureViewer.tsx), opened from

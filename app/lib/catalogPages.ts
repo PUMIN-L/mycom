@@ -39,7 +39,8 @@ export interface CatalogSection extends CatalogCategory {
   products: CatalogProduct[];
 }
 
-const BLURB_LENGTH = 140;
+/** How much of a description a card holds (characters); the rest is cut with "…". */
+export const BLURB_LENGTH = 140;
 
 export function toCatalogProduct(p: ProductData): CatalogProduct {
   return {

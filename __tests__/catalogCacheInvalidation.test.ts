@@ -35,6 +35,7 @@ const CACHED_READS = [
   { key: 'products_all', tag: 'products' },
   { key: 'categories_all', tag: 'products' },
   { key: 'contents_meta', tag: 'products' },
+  { key: 'contents_text_index', tag: 'products' },
   { key: 'documents_all', tag: 'documents' },
 ];
 

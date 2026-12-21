@@ -71,13 +71,14 @@ app/
 │   ├── contact/          public contact form (stores lead + emails) + messages/ inbox
 │   ├── revisions/        edit history list + [id]/restore/ (product/content/document/customer)
 │   ├── upload/           Cloudinary upload + delete/
+│   ├── catalog-search/   The search's file: the catalog + the text of each product's pages (public, force-static, revalidate = 60)
 │   └── health/           DB reachability probe (public, force-dynamic)
 │
 ├── lib/                  ── Server/shared logic. NO React here. ──
 │   ├── types.ts          ⭐ SINGLE SOURCE OF TRUTH for data models.
 │   ├── db.ts             Pool + schema-version bootstrap/seed + retrying query().
 │   ├── productStore.ts   Product/category queries (re-exports types).
-│   ├── contentStore.ts   Showcase-content queries (re-exports types).
+│   ├── contentStore.ts   Showcase-content queries (re-exports types); getContentImageIndex (image sitemap) and getContentTextIndex (the search's texts) are the cached JSON_EXTRACT reads.
 │   ├── documentStore.ts  PDF-document queries.
 │   ├── quotationStore.ts Quotations + docNo ledger + image-safe delete/purge.
 │   ├── quotationTotals.ts ⭐ Money math (subtotal/discount/VAT) — shared by UI + list.
@@ -101,9 +102,11 @@ app/
 │   ├── brands.ts         BRANDS (kept by hand) + splitBrand() — the brand off the start of a title — + MISSPELLINGS (OHUAS → OHAUS, in the data until the titles are corrected) and correctBrandSpelling().
 │   ├── brandLogos.ts     BRAND_LOGOS — brand → its logo file (public/images/brands/) and the size it is shown at; the trademark rule and how to add one (see "Public read", point 8).
 │   ├── homeCatalog.ts    homeCategories(), homeRecommended(), closingCellSpan() — the home page's plain-text categories and recommended cards.
-│   ├── catalogSearch.ts  cleanQuery() + searchCatalog() — the /products?q= search, run in the browser over the catalog the page holds (reads MISSPELLINGS as the right spelling).
+│   ├── catalogSearch.ts  cleanQuery() + searchCatalog() + searchableText() — the /products?q= search, run in the browser over the catalog the page holds (reads MISSPELLINGS as the right spelling) and, when given `texts`, over what each product's pages say.
+│   ├── catalogIndex.ts   catalogIndex() — what /api/catalog-search returns: the sections, the content map and `texts` (public products only; pure).
 │   └── site.ts           SITE_URL/NAME/etc. for metadata, robots, sitemap.
 │
+├── hooks/               useLineContact (the LINE button's decision), useCatalogIndex (the search's copy of the product pages' text: one per page load, module level).
 ├── context/             Client React contexts: AuthContext, NavContext.
 ├── i18n/                LanguageContext + translations.ts (the string table).
 ├── components/          Shared client UI (see "Shared UI" below).
@@ -342,6 +345,12 @@ scratch/                 One-off maintenance scripts (NOT part of the app).
   inline fonts, and the monospace stack (`font-mono`, `code`, `pre`: serials and
   codes). `__tests__/lib/siteThaiFont.test.ts` pins all of it, compiled CSS
   included. The credit (CC BY 4.0) is `public/fonts/cs-chatthai/CREDITS.txt`.
+- **The text of the product pages is not on `/products`.** The search finds a word that is
+  only on a product's own page (`/showcase/{id}`) — "ASTM" or "USB" are on many
+  product pages and in no title — but that text (about 130 KB, ~32 KB compressed) is NOT in the page's props or its
+  HTML. `useCatalogIndex` fetches it from `GET /api/catalog-search` the first time the
+  search box gets the focus or the page has `?q=…`, once per page load; the page and its
+  HTML are the same as before. Do not move it into `ProductCatalogBrowser`'s props.
 
 ### Mutations (admin)
 Client components call the `/api/**` Route Handlers with `fetch`. Handlers
@@ -432,6 +441,7 @@ manual auth checks — that's the duplication this replaced.
 | — | `GET /api/auth/login-history` (every account's logins, §10) | |
 | `POST /api/contact` (sends email)               | all `/api/quotations/**` (GET/POST/[id]/docnos) | `cleanup` = **cron** (`CRON_SECRET`) |
 | `GET /api/health`                               | `GET`/`PUT /api/settings/contact-email` | |
+| `GET /api/catalog-search` (static, `revalidate = 60`; no session read) | — | |
 | —                                               | all `/api/admin/**`, incl. `POST`/`GET /api/admin/sales` + `[id]/items` and `GET /api/admin/equipments/serial-check` (§8a), plus the task board's `/api/admin/tasks/**` + `/api/admin/task-topics/**` (§8c), and the asset register / stock's `/api/admin/inventory/[kind]/**` (§8d), and the missing-image scan's `/api/admin/missing-images` + `/check` (§7) | |
 | —                                               | `GET`/`PUT /api/salespeople/default-approver` — the salesperson a NEW quotation names as ผู้อนุมัติ until it is changed (§5c) | |
 | —                                               | `GET /api/{customers,companies,salespeople}/[id]/links` — what still points at a record, for /customers' delete dialog (§5c) | |
@@ -6128,7 +6138,9 @@ recommended products, and these pages carry every product:
   `useSearchParams()`; it hands `cleanQuery(q)` up in a **layout effect** — before
   the first paint — so a visitor arriving with `?q=` sees the results at once and
   never the full list first (the server render has no query).
-  **Typing searches by itself, with no request.** `ProductCatalogView` gives the box
+  **Typing searches by itself.** The names need no request; the text of the product
+  pages is fetched once (see "It also searches what each product's pages say" below).
+  `ProductCatalogView` gives the box
   `onSearch` / `onSubmitSearch` (the home page gives none). `SEARCH_DELAY_MS` (500 ms,
   `lib/catalogSearch.ts`) after the last key the box calls `onSearch` with the
   cleaned words, unless they are the ones asked for already; Enter and the button
@@ -6165,6 +6177,44 @@ recommended products, and these pages carry every product:
   in the data, `OHUAS`, is read as `OHAUS` on both sides, as a whole word only;
   the query is always shown as text, never as HTML). Nothing found: the message, a hint, the way to all products
   and the contact block. A category page has no search.
+  **It also searches what each product's own pages say** (`/showcase/{id}`), which
+  `/products` does not carry. `GET /api/catalog-search`
+  (`app/api/catalog-search/route.ts`: `force-static`, `revalidate = 60`, no session,
+  cookie or header read — the same answer for everybody, so the CDN keeps it) returns
+  `catalogIndex()` (`lib/catalogIndex.ts`): `{ sections, contentIdByProduct, texts }`.
+  `texts[productId]` is the content's title and every text body
+  (`getContentTextIndex()`: `JSON_EXTRACT(blocks, '$[*].content')`, `htmlToText`, cached
+  under the `products` tag, `revalidate: 300`) plus each full description the card cuts
+  (`BLURB_LENGTH`), all through `searchableText`. Only PUBLIC products get one, so a
+  hidden or pending-delete product is nowhere in it; a failed text read is logged and
+  gives `{}` (the names still work). It is one small file and not a search on the
+  server: fetched once, then every search is instant and works on a bad connection.
+  `useCatalogIndex` (`app/hooks`) holds ONE copy per page load at module level
+  (`useSyncExternalStore`); `load()` is the only thing that requests it — two at once are one
+  request, a copy under 60 s old is left alone, an older one is refreshed in the
+  background and stays in use meanwhile or if that fails; a failed request (network,
+  non-200, wrong shape, or no answer in 20 s — `AbortSignal.timeout`, body included, so a
+  lost connection does not leave "searching the details" on screen) leaves it null, `loading`
+  false, says nothing, and the next
+  `load()` tries again. `ProductCatalogBrowser` calls `load()` when the box gets the focus
+  (`CatalogSearchForm` `onFocus`) and when the page has a query; it passes only
+  `index.texts` on (the products are the page's own).
+  `searchCatalog(sections, query, texts)` has a fourth tier, last: every word is in a
+  name, category or short description OR in the text, at least one only in the text — so
+  the products found by name come first. `texts` is read with `Object.hasOwn`. A word is
+  looked for in a text by other rules than in a name, because the texts are long and
+  mostly English ("iso" must not find "comparison", "ยา" must not find "ขยาย"): a word
+  that starts with a Latin or Greek letter or a digit must start at a word start (3+
+  letters/digits: a prefix, "calib" finds "calibration"; 1–2: the whole word, "ph" finds
+  "pH meter", not "phase") and is found as written and, when it has a letter, with the
+  punctuation ignored (`d882` finds `D-882`, `iso9001` finds `ISO 9001`, `500n` finds
+  `500 N`; `0.01` finds `0.01` and never `001`); any other word (Thai, Chinese) is a plain
+  "contains" with 3+ letters, marks and digits (Han: 2). One RegExp per word per search,
+  every character written as `\u{…}`, no look-behind (older Safari), only single optional
+  characters (no backtracking on a 100-character query over 100 KB). While the texts are
+  on their way and nothing is found by name the status region says
+  `productPages.searchingDetails` instead of "nothing found"; the ones found by name show
+  at once and the rest are added after them.
   **The admin's product tools live here too.** `ProductsAdminView` (client) wraps
   the catalog and returns it
   untouched — no extra element, no request, no manager code — until `useAuth()` says
@@ -6644,7 +6694,7 @@ Tackle in small, verifiable steps — the test suite is now a safety net for the
 **3. Product Search Performance**
 - Global search in `app/components/Products.tsx` (the admin's list on `/products`) is performed on the client-side across all products and languages.
 - To prevent UI freezing (especially on low-end devices), the search input is governed by a 300ms debounce (`debouncedSearchProduct`). When modifying this component, maintain the use of the debounced value for any filtering logic.
-- The visitors' search (`/products?q=…`, `lib/catalogSearch.ts` through `ProductCatalogView`) is a different one: it runs over the plain-text catalog the page already holds (no request), `SEARCH_DELAY_MS` (500 ms) after the last key or at once on Enter / the button, with its own timer inside `CatalogSearchForm` (not `debouncedSearchProduct`); the query is cut to 100 characters (`cleanQuery`).
+- The visitors' search (`/products?q=…`, `lib/catalogSearch.ts` through `ProductCatalogView`) is a different one: it runs over the plain-text catalog the page already holds (no request for the names; the text of the product pages is fetched once through `useCatalogIndex`), `SEARCH_DELAY_MS` (500 ms) after the last key or at once on Enter / the button, with its own timer inside `CatalogSearchForm` (not `debouncedSearchProduct`); the query is cut to 100 characters (`cleanQuery`).
 
 **4. Testing Updates & Mocks**
 - The `updateProduct` mock in Vitest needs to be carefully constructed because it runs within `withTransaction`. When testing API routes that mutate products, use `mockImplementation` or ensure you return the exact object properties requested (e.g. `pendingDeleteAt`).

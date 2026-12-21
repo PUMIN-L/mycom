@@ -366,3 +366,155 @@ describe("ProductCatalogView — the orange", () => {
     expect(english).toEqual(expect.arrayContaining(["mb-6", "text-lg", "font-medium"]));
   });
 });
+
+// The text of each product's own pages (lib/catalogSearch.ts, the fourth tier) is
+// handed in as `texts` once the browser has it; until then, and when it never
+// comes, the view searches the names as it always did.
+describe("ProductCatalogView — the text of the pages", () => {
+  const sections = [gloss, balances];
+  const texts = { g2: "measured to astm d523 at 60 degrees", b1: "weighs to astm d882 and iso 9001" };
+  const countClasses = ["text-lg", "leading-relaxed", "text-gray-600"];
+  const productHeadings = () => screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
+
+  it("finds a product by a word that is only in its pages", () => {
+    render(<ProductCatalogView mode="all" sections={sections} contentIdByProduct={{}} query="astm" texts={texts} />);
+    expect(screen.getByText("พบ 2 รายการ")).toBeInTheDocument();
+    expect(productHeadings()).toEqual(["สินค้า g2", "สินค้า b1"]);
+  });
+
+  it("shows the ones found by name first, and the ones found only in the pages after them", () => {
+    // "gloss" is in the category's name of g1 and g2; b1 has it only in its pages
+    render(
+      <ProductCatalogView
+        mode="all"
+        sections={sections}
+        contentIdByProduct={{}}
+        query="gloss"
+        texts={{ b1: "reads gloss and haze" }}
+      />
+    );
+    expect(productHeadings()).toEqual(["สินค้า g1", "สินค้า g2", "สินค้า b1"]);
+    expect(screen.getByText("พบ 3 รายการ")).toBeInTheDocument();
+  });
+
+  it("without texts it is the search it was: nothing is found in the pages", () => {
+    render(<ProductCatalogView mode="all" sections={sections} contentIdByProduct={{}} query="astm" />);
+    expect(screen.getByText("ไม่พบสินค้าที่ตรงกับ “astm”")).toBeInTheDocument();
+    expect(screen.getByText(/ลองใช้คำที่สั้นลง หรือติดต่อเรา/)).toBeInTheDocument();
+  });
+
+  it("the texts do nothing while there is no search", () => {
+    render(<ProductCatalogView mode="all" sections={sections} contentIdByProduct={{}} texts={texts} />);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("เครื่องมือวัดและเครื่องทดสอบทั้งหมด");
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+  });
+
+  describe("while the texts are on their way", () => {
+    it("with nothing found by name, says it is looking — in place of 'nothing found' and its hint", () => {
+      render(<ProductCatalogView mode="all" sections={sections} contentIdByProduct={{}} query="astm" textsLoading />);
+      const status = screen.getByRole("status");
+      const waiting = within(status).getByText("กำลังค้นหาในรายละเอียดสินค้า…");
+      expect(waiting.tagName).toBe("P");
+      // the same paragraph as the count
+      expect(Array.from(waiting.classList)).toEqual(countClasses);
+      expect(status.children).toHaveLength(1);
+      expect(screen.queryByText(/ไม่พบสินค้า/)).toBeNull();
+      expect(screen.queryByText(/ลองใช้คำที่สั้นลง/)).toBeNull();
+      expect(screen.queryByText(/พบ \d+ รายการ/)).toBeNull();
+    });
+
+    it("with some found by name, shows them at once with their count — and no waiting line", () => {
+      render(<ProductCatalogView mode="all" sections={sections} contentIdByProduct={{}} query="gloss" textsLoading />);
+      expect(screen.getByText("พบ 2 รายการ")).toBeInTheDocument();
+      expect(productHeadings()).toEqual(["สินค้า g1", "สินค้า g2"]);
+      expect(screen.queryByText("กำลังค้นหาในรายละเอียดสินค้า…")).toBeNull();
+    });
+
+    it("when the texts arrive, the others are added after them, and the count follows", () => {
+      const { rerender } = render(
+        <ProductCatalogView mode="all" sections={sections} contentIdByProduct={{}} query="gloss" textsLoading />
+      );
+      expect(productHeadings()).toEqual(["สินค้า g1", "สินค้า g2"]);
+      rerender(
+        <ProductCatalogView
+          mode="all"
+          sections={sections}
+          contentIdByProduct={{}}
+          query="gloss"
+          texts={{ b1: "reads gloss" }}
+          textsLoading={false}
+        />
+      );
+      expect(productHeadings()).toEqual(["สินค้า g1", "สินค้า g2", "สินค้า b1"]);
+      expect(screen.getByText("พบ 3 รายการ")).toBeInTheDocument();
+    });
+
+    it("when the texts arrive and find something, the waiting line becomes the count", () => {
+      const { rerender } = render(
+        <ProductCatalogView mode="all" sections={sections} contentIdByProduct={{}} query="astm" textsLoading />
+      );
+      const status = screen.getByRole("status");
+      rerender(
+        <ProductCatalogView mode="all" sections={sections} contentIdByProduct={{}} query="astm" texts={texts} textsLoading={false} />
+      );
+      expect(screen.getByRole("status")).toBe(status); // the same region: a reader hears the change
+      expect(status).toHaveTextContent("พบ 2 รายการ");
+      expect(screen.queryByText("กำลังค้นหาในรายละเอียดสินค้า…")).toBeNull();
+    });
+
+    it("when they arrive and find nothing, it says nothing was found", () => {
+      const { rerender } = render(
+        <ProductCatalogView mode="all" sections={sections} contentIdByProduct={{}} query="zzzz" textsLoading />
+      );
+      rerender(
+        <ProductCatalogView mode="all" sections={sections} contentIdByProduct={{}} query="zzzz" texts={texts} textsLoading={false} />
+      );
+      expect(screen.getByText("ไม่พบสินค้าที่ตรงกับ “zzzz”")).toBeInTheDocument();
+      expect(screen.getByText(/ลองใช้คำที่สั้นลง หรือติดต่อเรา/)).toBeInTheDocument();
+    });
+
+    it("when the request failed (loading over, no texts), it says nothing was found", () => {
+      render(<ProductCatalogView mode="all" sections={sections} contentIdByProduct={{}} query="astm" textsLoading={false} />);
+      expect(screen.getByText("ไม่พบสินค้าที่ตรงกับ “astm”")).toBeInTheDocument();
+      expect(screen.queryByText("กำลังค้นหาในรายละเอียดสินค้า…")).toBeNull();
+    });
+
+    it("a query with no letter or digit is 'nothing found' at once, loading or not: there is nothing to look for", () => {
+      render(<ProductCatalogView mode="all" sections={sections} contentIdByProduct={{}} query="---" textsLoading />);
+      expect(screen.getByText("ไม่พบสินค้าที่ตรงกับ “---”")).toBeInTheDocument();
+      expect(screen.queryByText("กำลังค้นหาในรายละเอียดสินค้า…")).toBeNull();
+    });
+
+    it("says nothing while there is no search, and on a category page", () => {
+      const { unmount } = render(<ProductCatalogView mode="all" sections={sections} contentIdByProduct={{}} textsLoading />);
+      expect(screen.getByRole("status")).toBeEmptyDOMElement();
+      unmount();
+      render(<ProductCatalogView mode="category" sections={[gloss]} contentIdByProduct={{}} query="astm" textsLoading />);
+      expect(screen.queryByRole("status")).toBeNull();
+      expect(screen.queryByText("กำลังค้นหาในรายละเอียดสินค้า…")).toBeNull();
+    });
+  });
+
+  it("has the words in all three languages", async () => {
+    const { translations } = await import("@/app/i18n/translations");
+    expect(translations.productPages.searchingDetails).toEqual({
+      th: "กำลังค้นหาในรายละเอียดสินค้า…",
+      en: "Searching the product details…",
+      zh: "正在搜索产品详情…",
+    });
+  });
+});
+
+describe("ProductCatalogView — the box gets the focus", () => {
+  it("tells whoever asked, when the search box does", () => {
+    const onSearchFocus = vi.fn();
+    render(<ProductCatalogView mode="all" sections={[gloss]} contentIdByProduct={{}} onSearchFocus={onSearchFocus} />);
+    fireEvent.focus(screen.getByRole("searchbox"));
+    expect(onSearchFocus).toHaveBeenCalledTimes(1);
+  });
+
+  it("is fine without it", () => {
+    render(<ProductCatalogView mode="all" sections={[gloss]} contentIdByProduct={{}} />);
+    expect(() => fireEvent.focus(screen.getByRole("searchbox"))).not.toThrow();
+  });
+});

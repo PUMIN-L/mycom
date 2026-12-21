@@ -34,6 +34,7 @@ import {
   getAllContents,
   getAllContentsMeta,
   getContentImageIndex,
+  getContentTextIndex,
   getContentByProductId,
   getContentsByProductId,
   deleteContent,
@@ -749,5 +750,86 @@ describe('getContentImageIndex', () => {
       c1: ['https://x/a.jpg', 'https://x/b.jpg', 'https://x/c.jpg'],
       c2: ['https://x/d.jpg'],
     });
+  });
+});
+
+// The search on /products looks in the text of a product's own pages too
+// (app/api/catalog-search): what each linked content says, as plain text.
+describe('getContentTextIndex', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('asks only for the linked contents, and for the text bodies — never SELECT *', async () => {
+    mockedQuery.mockResolvedValue([[]] as never);
+    await getContentTextIndex();
+    const sql = String(callArgs(0)[0]);
+    expect(sql).toContain("JSON_EXTRACT(blocks, '$[*].content')");
+    expect(sql).toContain('productId IS NOT NULL');
+    expect(sql).toContain('title');
+    expect(sql).not.toMatch(/SELECT \*/);
+  });
+
+  it('is the title and every body as plain text — tags and entities gone — joined with a space, by product', async () => {
+    mockedQuery.mockResolvedValue([[
+      // As mysql2 parses a JSON column…
+      { productId: 'p1', title: '<p>Gloss &amp; Meter</p>', bodies: ['<p>First</p>', '<p>Second <b>bold</b></p><p>Third</p>'] },
+      // …or as a driver hands it over as text.
+      { productId: 'p2', title: 'Plain title', bodies: '["<p>Only &lt;one&gt;</p>"]' },
+    ]] as never);
+    expect(await getContentTextIndex()).toEqual({
+      p1: 'Gloss & Meter First Second bold Third',
+      p2: 'Plain title Only <one>',
+    });
+  });
+
+  it('skips junk, never throws: not JSON, bodies that are not text, no bodies at all', async () => {
+    mockedQuery.mockResolvedValue([[
+      { productId: 'p1', title: 'Title one', bodies: 'not json' },
+      { productId: 'p2', title: 'Title two', bodies: [1, null, {}, ['x'], '<p>kept</p>', ''] },
+      { productId: 'p3', title: 'Title three', bodies: null },
+      { productId: 'p4', title: 'Title four', bodies: '{"a": 1}' },
+    ]] as never);
+    expect(await getContentTextIndex()).toEqual({
+      p1: 'Title one',
+      p2: 'Title two kept',
+      p3: 'Title three',
+      p4: 'Title four',
+    });
+  });
+
+  it('a content with no text at all has no entry', async () => {
+    mockedQuery.mockResolvedValue([[
+      { productId: 'p1', title: '', bodies: null },
+      { productId: 'p2', title: '<p> </p>', bodies: ['<p></p>', '<br>'] },
+      { productId: 'p3', title: null, bodies: ['<p>text</p>'] },
+    ]] as never);
+    expect(await getContentTextIndex()).toEqual({ p3: 'text' });
+  });
+
+  it('two contents of one product are one text, in the order they came', async () => {
+    mockedQuery.mockResolvedValue([[
+      { productId: 'p1', title: 'One', bodies: ['<p>a</p>'] },
+      { productId: 'p1', title: 'Two', bodies: ['<p>b</p>'] },
+    ]] as never);
+    expect(await getContentTextIndex()).toEqual({ p1: 'One a Two b' });
+  });
+
+  it('a product id like __proto__ is a key of its own, never the prototype', async () => {
+    mockedQuery.mockResolvedValue([[
+      { productId: '__proto__', title: 'Own key', bodies: ['<p>text</p>'] },
+      { productId: 'constructor', title: 'Another', bodies: null },
+    ]] as never);
+    const index = await getContentTextIndex();
+    expect(Object.getPrototypeOf(index)).toBe(Object.prototype);
+    expect(Object.hasOwn(index, '__proto__')).toBe(true);
+    expect(index['__proto__']).toBe('Own key text');
+    expect(Object.hasOwn(index, 'constructor')).toBe(true);
+    expect(({} as Record<string, string>).title).toBeUndefined();
+  });
+
+  it('is empty for no contents', async () => {
+    mockedQuery.mockResolvedValue([[]] as never);
+    expect(await getContentTextIndex()).toEqual({});
   });
 });

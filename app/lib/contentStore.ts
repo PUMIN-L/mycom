@@ -6,6 +6,7 @@ import type { ContentBlock, ContentData, ContentMeta } from "./types";
 import { sanitizeRichText, sanitizePlainText } from "./sanitizeHtml";
 import { cleanRichText, TITLE_LIMIT } from "./richTextLimits";
 import { saveRevision } from "./revisionStore";
+import { htmlToText } from "./stripHtml";
 
 // Re-exported so existing callers can keep importing these from "./contentStore".
 export type { ContentBlock, ContentData, ContentMeta } from "./types";
@@ -247,6 +248,53 @@ export const getContentImageIndex = cache(
       return index;
     },
     ["contents_image_index"],
+    { tags: ["products"], revalidate: 300 }
+  )
+);
+
+/**
+ * What each product's own pages say, for the search on /products
+ * (app/api/catalog-search): by product id, the linked content's title and every
+ * text body as PLAIN TEXT (htmlToText), joined with a space. A product with two
+ * contents gets both, in the order they were written. A content with no text has
+ * no entry.
+ *
+ * JSON_EXTRACT hands back only the bodies — images, widths and the rest of each
+ * block stay in the database — and only for contents linked to a product, the
+ * only ones a visitor can reach from the catalog. It still reads every body, so
+ * it is cached for as long as the other whole-table reads and under the same
+ * "products" tag, for the same reason as getAllContentsMeta: every content write,
+ * and the product hard-delete that cascades into contents, busts it.
+ *
+ * Junk never throws: a body that is not JSON, or not text, is skipped. The record
+ * is built from a Map, so a product id such as "__proto__" is a key of its own and
+ * never reaches the prototype.
+ *
+ * It holds the texts of EVERY linked content, hidden products' included: the one
+ * public reader (the route) hands the browser only the public products' texts
+ * (lib/catalogIndex.ts).
+ */
+export const getContentTextIndex = cache(
+  unstable_cache(
+    async function fetchContentTextIndex(): Promise<Record<string, string>> {
+      const [rows] = await query<RowDataPacket[]>(
+        "SELECT productId, title, JSON_EXTRACT(blocks, '$[*].content') AS bodies FROM contents WHERE productId IS NOT NULL ORDER BY createdAt, id"
+      );
+      const byProduct = new Map<string, string[]>();
+      for (const row of rows) {
+        if (row.productId === null || row.productId === undefined) continue;
+        const bodies = jsonValue(row.bodies);
+        const parts = [
+          typeof row.title === "string" ? htmlToText(row.title) : "",
+          ...(Array.isArray(bodies) ? bodies : []).map((body) => (typeof body === "string" ? htmlToText(body) : "")),
+        ].filter((part) => part !== "");
+        if (parts.length === 0) continue;
+        const id = String(row.productId);
+        byProduct.set(id, [...(byProduct.get(id) ?? []), ...parts]);
+      }
+      return Object.fromEntries([...byProduct].map(([id, parts]) => [id, parts.join(" ")]));
+    },
+    ["contents_text_index"],
     { tags: ["products"], revalidate: 300 }
   )
 );

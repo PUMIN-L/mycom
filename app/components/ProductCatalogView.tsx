@@ -14,6 +14,12 @@
 // one it is the whole catalog, as it always was. A category page has neither
 // the box nor the results.
 //
+// The search also looks in the text of each product's own pages, once the browser
+// has it (`texts`, see lib/catalogIndex.ts): the products found by name come
+// first, the ones found only there after them. While it is on its way
+// (`textsLoading`) and nothing is found by name, the status region says the
+// details are being searched — "nothing found" is only said when it is true.
+//
 // The box is the FIRST thing in the header, above the heading: the heading and
 // the line under it change length with a search (on a phone the box once jumped
 // 125 px), and the box must not move under the fingers of somebody who types.
@@ -22,6 +28,7 @@
 // status region that is always in the page, so a screen reader hears the new
 // count while the person types.
 
+import { useMemo } from "react";
 import SkeletonImage from "./SkeletonImage";
 import CatalogSearchForm from "./CatalogSearchForm";
 import Link from "next/link";
@@ -30,7 +37,7 @@ import { translations, type Language } from "../i18n/translations";
 import { localize } from "../lib/localize";
 import { productHref } from "../lib/productLinks";
 import { PRODUCTS_PATH } from "../lib/catalogPaths";
-import { searchCatalog } from "../lib/catalogSearch";
+import { isSearchable, searchCatalog } from "../lib/catalogSearch";
 import type { CatalogCategory, CatalogProduct, CatalogSection } from "../lib/catalogPages";
 
 interface ProductCatalogViewProps {
@@ -46,6 +53,12 @@ interface ProductCatalogViewProps {
   onSearch?: (query: string) => void;
   /** The link to every product was pressed: show them at once. /products only; left out, it is a plain link. */
   onShowAll?: () => void;
+  /** What the products' own pages say, by product id (lib/catalogIndex.ts), once the browser has it. /products only; left out, the search looks in the names only. */
+  texts?: Readonly<Record<string, string>>;
+  /** The texts are being fetched and there are none yet. /products only. */
+  textsLoading?: boolean;
+  /** The search box got the focus. /products only. */
+  onSearchFocus?: () => void;
 }
 
 export default function ProductCatalogView({
@@ -56,6 +69,9 @@ export default function ProductCatalogView({
   query = "",
   onSearch,
   onShowAll,
+  texts,
+  textsLoading = false,
+  onSearchFocus,
 }: ProductCatalogViewProps) {
   const t = useT();
   const { lang } = useLanguage();
@@ -63,7 +79,9 @@ export default function ProductCatalogView({
 
   const single = mode === "category" ? sections[0] : undefined;
   const searching = mode === "all" && query !== "";
-  const found = searching ? searchCatalog(sections, query) : [];
+  const found = useMemo(() => (searching ? searchCatalog(sections, query, texts) : []), [searching, sections, query, texts]);
+  // Nothing by name, and the texts that may still have it are on their way.
+  const lookingInDetails = searching && found.length === 0 && textsLoading && isSearchable(query);
   // The query goes in as text: a function replacer, so "$&" in it is not a pattern.
   const heading = single
     ? name(single)
@@ -112,7 +130,13 @@ export default function ProductCatalogView({
 
         <header className="mb-14 max-w-4xl">
           {mode === "all" && (
-            <CatalogSearchForm query={query} onSearch={onSearch} onSubmitSearch={onSearch} className="mb-8 max-w-[560px]" />
+            <CatalogSearchForm
+              query={query}
+              onSearch={onSearch}
+              onSubmitSearch={onSearch}
+              onFocus={onSearchFocus}
+              className="mb-8 max-w-[560px]"
+            />
           )}
           <h1 className="mb-4 text-3xl font-bold leading-tight text-[var(--brand-navy)] md:text-5xl">
             {heading}
@@ -126,7 +150,10 @@ export default function ProductCatalogView({
                   {t(translations.productPages.resultsCount).replace("{n}", () => String(found.length))}
                 </p>
               )}
-              {searching && found.length === 0 && (
+              {lookingInDetails && (
+                <p className="text-lg leading-relaxed text-gray-600">{t(translations.productPages.searchingDetails)}</p>
+              )}
+              {searching && found.length === 0 && !lookingInDetails && (
                 <>
                   <p className="text-lg font-semibold leading-relaxed text-[var(--brand-navy)]">
                     {t(translations.productPages.noResults).replace("{q}", () => query)}

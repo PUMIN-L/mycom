@@ -11,6 +11,9 @@
 // words, and Enter or the button call onSubmitSearch at once, in place of the
 // navigation. Without them (the home page) it is only the form above.
 //
+// The page can also hear when the box gets the focus (onFocus): /products asks for
+// the text of the product pages then, so it is in by the time the first word is typed.
+//
 // The input is UNCONTROLLED (a ref, never value=): words typed before React has
 // started are not wiped when the page hydrates, and the box is never rewritten
 // under the fingers of somebody who is typing — no trimming, nothing. It is
@@ -55,6 +58,8 @@ interface CatalogSearchFormProps {
   onSearch?: (query: string) => void;
   /** Called with the cleaned words on Enter or the button, always, instead of the navigation to /products?q=… */
   onSubmitSearch?: (query: string) => void;
+  /** Called when the input gets the focus (not the button). /products asks for the text of the product pages then. */
+  onFocus?: () => void;
   /** Where it sits: margin, width. */
   className?: string;
 }
@@ -63,6 +68,7 @@ export default function CatalogSearchForm({
   query = "",
   onSearch,
   onSubmitSearch,
+  onFocus,
   className = "",
 }: CatalogSearchFormProps) {
   const t = useT();
@@ -150,6 +156,7 @@ export default function CatalogSearchForm({
         ref={inputRef}
         defaultValue={query}
         onChange={onSearch ? startWaiting : undefined}
+        onFocus={onFocus ? () => onFocus() : undefined}
         placeholder={t(translations.productPages.searchPlaceholder)}
         maxLength={100}
         // The little X the browser draws inside a search box once something is
