@@ -7,7 +7,7 @@ It exists so an AI that picks up the work later is not confused about what was l
 
 The owner is not technical and works in Thai. Report to them in Thai, plainly.
 
-Last updated: 2026-12-21 (Bangkok), `main` = `5b9589a`. Pushed that evening: the test fix under "Known test quirk", all 4 steps of the code audit's fix plan, the whole home page plan (steps 1 to 5), and the new addresses `/lol` and `/loginlol`. No code waits for a push. On hold by the owner: the gold of the other public pages to orange (under "Planned").
+Last updated: 2026-12-21 (Bangkok), `main` = `5b9589a`. Pushed that evening: the test fix under "Known test quirk", all 4 steps of the code audit's fix plan, the whole home page plan (steps 1 to 5), and the new addresses `/lol` and `/loginlol`. **Waiting for a push:** the gold of the other public pages to orange (fd8b668, under "Planned", item 5).
 
 ---
 
@@ -149,12 +149,13 @@ The owner asked for these two plans on 2026-12-18 and said "เก็บแผ�
 
 4. **The admin hub moves from `/adminpanel` to `/lol`** (asked 2026-12-21; `/admin`, `/bg` and `/cat` were named first, `/lol` is the last word). **And the login page from `/login` to `/loginlol`** (asked the same day; `/login` redirects there). **DONE 2026-12-21** (e70ce8f, pushed). A logged-in admin on `/adminpanel` is moved on to `/lol`; a visitor who is not logged in gets the login page and is never told the new address (not in robots.txt, not by a redirect). The stickers' QR codes go on working. No TEST DB, so not tried with a real login. How it works: `ARCHITECTURE.md` §10, "Two addresses moved". `npx tsc` shows 4 errors in `.next/types/validator.ts` (a generated file that still names the old folders) until Next writes it again; they are not in the source.
 
-5. **The gold of the other public pages becomes the home page's orange. PLANNED, ON HOLD.** The owner first said yes (2026-12-21), then the same evening: "แผนเปลี่ยนสี ยังไม่ต้องทำ เดี๋ยวบอกให้ทำค่อยทำ". Nothing was changed. The plan, colours only (no size, shape, wording or layout):
+5. **The gold of the other public pages becomes the home page's orange. DONE 2026-12-21 (fd8b668), not pushed.** The owner first said yes (2026-12-21), then the same evening: "แผนเปลี่ยนสี ยังไม่ต้องทำ เดี๋ยวบอกให้ทำค่อยทำ". Later that evening: "เริ่มทำงานเปลี่ยนสีทองเป็นสีส้ม". The plan, colours only (no size, shape, wording or layout):
    - Pages: about, contact, the services, /products and its category pages, the catalogue, a product's page (its related products), the menu, 404 and the error pages, the picture LINE / Facebook show for a shared link (`opengraph-image.tsx`), `manifest.ts`.
    - `globals.css`: `--accent` = `--brand-orange-text` (the accent as text), `--accent-light` = `--brand-orange-on-navy`, `--accent-dark` = `#8f3700`, `--bg-secondary` = `--brand-tint`. Delete the unused gold: `--accent-gradient(-hover)`, `--border-color-hover`, `.premium-glass`, `.premium-card`, `.gradient-text` (grep first).
    - Filled buttons: `--brand-orange` with NAVY words (white on it is only 2.98:1). The outlined button on a service page: navy. Lines and dots: `--brand-orange`. Round grounds behind icons and numbers: `--brand-peach`. The menu's hover over the big photo: `--brand-orange-on-navy`; at rest the menu stays exactly as it is.
    - Too pale today, fix together: the English name under a product (/products, related products) and under a category's heading (2.6:1), and the small gold heading on /contact (4.4:1). The rule is 4.5:1.
    - Not part of it: `/dashboard` has its own gold in the title.
+   - Checked in a real browser, offline: every page above at 1440 and 390 wide, the hovers, the share picture; no gold left, and the automatic accessibility check finds only LINE's own green button (white words, 2.25:1) on /contact. No TEST DB (no data is touched).
 
 ## Fixes from the code audit of 2026-12-20: all 4 steps DONE and pushed 2026-12-21
 
