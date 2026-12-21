@@ -23,6 +23,28 @@ export const LINE_URL = "https://lin.ee/ucMv0v9";
  */
 export const LINE_OA_ID = "@598bhfvv";
 
+/**
+ * The LINE Official Account as a line:// app link (the account's ID, with its "@"
+ * escaped). For a COMPUTER that has the LINE program only: LINE's own documents say
+ * an https link (LINE_URL) opens a web page and not LINE for PC, while LINE for
+ * Windows registers the line:// link type, so this opens the program when it is
+ * installed. When it is not installed a browser does nothing at all, with no
+ * message — so it is never the only way to reach us: the pop-up always keeps the
+ * QR, the ID and the LINE_URL link beside it. LINE_URL stays the link everywhere
+ * else (LINE has deprecated line:// links on phones). Built from LINE_OA_ID, so the
+ * account is named in one place only.
+ *
+ * Found on 2026-12-21, on the owner's Windows computer: the LINE program opens the
+ * company's account in a window that can come up BEHIND LINE's own main window, and
+ * a web page cannot choose which window is in front, so the pop-up tells the
+ * visitor. The chat link line://oaMessage/%40598bhfvv/ is refused on a computer
+ * ("Feature available on the mobile version of LINE"), so do not swap it in.
+ *
+ * It is the one line:// link the site may have, and this is the one file that may
+ * have it: __tests__/lib/lineOfficialOnly.test.ts fails on a second one.
+ */
+export const LINE_APP_URL = `line://ti/p/${encodeURIComponent(LINE_OA_ID)}`;
+
 /** The owner's QR image of LINE_URL, a file in public/ (served as it is). */
 export const LINE_QR_IMAGE = "/images/line-oa-qr.png";
 

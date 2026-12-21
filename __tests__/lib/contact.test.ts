@@ -5,6 +5,7 @@ import path from 'path';
 import * as contact from '@/app/lib/contact';
 import {
   LINE_URL,
+  LINE_APP_URL,
   LINE_OA_ID,
   LINE_QR_IMAGE,
   LINE_QR_SIZE,
@@ -24,6 +25,20 @@ describe('contact', () => {
 
     it("LINE_OA_ID is the LINE Official Account's own ID, the one a visitor types in LINE's friend search", () => {
       expect(LINE_OA_ID).toBe('@598bhfvv');
+    });
+
+    // For a computer that has the LINE program: a line: link opens it, where an
+    // https link only opens a web page. It is built from LINE_OA_ID, with the "@"
+    // escaped, and it is never the only way to reach us — LINE_URL stays the link
+    // everywhere else.
+    it('LINE_APP_URL is the line: link that opens the LINE program on the Official Account', () => {
+      expect(LINE_APP_URL).toBe('line://ti/p/%40598bhfvv');
+      expect(LINE_APP_URL).toBe(`line://ti/p/${encodeURIComponent(LINE_OA_ID)}`);
+    });
+
+    it('LINE_URL stays the https add-friend link, not the line: link', () => {
+      expect(LINE_URL).toBe('https://lin.ee/ucMv0v9');
+      expect(LINE_URL).not.toBe(LINE_APP_URL);
     });
 
     it('CONTACT_EMAIL is unchanged', () => {
@@ -70,9 +85,11 @@ describe('contact', () => {
   });
 
   describe('the old personal LINE ID is gone', () => {
-    it('no longer exports LINE_ID, LINE_APP_URL or lineQrUrl', () => {
+    // LINE_APP_URL is back (2026-12-21) but it is the Official Account's link, not
+    // the personal one: it is built from LINE_OA_ID, see the constants above.
+    it('no longer exports LINE_ID or lineQrUrl', () => {
       const exported = Object.keys(contact);
-      for (const gone of ['LINE_ID', 'LINE_APP_URL', 'lineQrUrl']) {
+      for (const gone of ['LINE_ID', 'lineQrUrl']) {
         expect(exported, `${gone} must not be exported any more`).not.toContain(gone);
       }
     });
