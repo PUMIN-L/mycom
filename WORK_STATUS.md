@@ -7,7 +7,7 @@ It exists so an AI that picks up the work later is not confused about what was l
 
 The owner is not technical and works in Thai. Report to them in Thai, plainly.
 
-Last updated: 2026-12-20 (Bangkok), `main` = `7a24c73`. Waiting for a push: the test fix under "Known test quirk", and all 4 steps of the code audit's fix plan (below).
+Last updated: 2026-12-21 (Bangkok), `main` = `7a24c73`. Waiting for a push: the test fix under "Known test quirk", all 4 steps of the code audit's fix plan, steps 1 and 2 of the home page, and the new addresses `/lol` and `/loginlol` (all below).
 
 ---
 
@@ -146,7 +146,7 @@ The owner asked for these two plans on 2026-12-18 and said "เก็บแผ�
        - not found (5): 3NH (its site refuses automated visits), NEXTECH, MI-TECH, Shounuo, Yuanyao. **Do not take** nextech.co.th (a till-system company) or mi-tech.co.jp (water treatment): same name, other companies. The owner can ask the suppliers for the files;
        - a brand without a logo stays as a word in the same row, so the row can go live before the last file arrives. Logos are trademarks: the owner was told that a brand may have rules on how a dealer shows its logo.
 
-4. **The admin hub moves from `/adminpanel` to `/lol`** (asked 2026-12-21; `/admin`, `/bg` and `/cat` were named first, `/lol` is the last word). **And the login page from `/login` to `/loginlol`** (asked the same day; `/login` redirects there). **IN PROGRESS** (started 2026-12-21, after step 2 of the home page). The old address keeps working for a logged-in admin; a visitor who is not logged in is never told the new one (not in robots.txt, not by a redirect).
+4. **The admin hub moves from `/adminpanel` to `/lol`** (asked 2026-12-21; `/admin`, `/bg` and `/cat` were named first, `/lol` is the last word). **And the login page from `/login` to `/loginlol`** (asked the same day; `/login` redirects there). **DONE 2026-12-21** (e70ce8f, not pushed). A logged-in admin on `/adminpanel` is moved on to `/lol`; a visitor who is not logged in gets the login page and is never told the new address (not in robots.txt, not by a redirect). The stickers' QR codes go on working. No TEST DB, so not tried with a real login. How it works: `ARCHITECTURE.md` §10, "Two addresses moved". `npx tsc` shows 4 errors in `.next/types/validator.ts` (a generated file that still names the old folders) until Next writes it again; they are not in the source.
 
 ## Fixes from the code audit of 2026-12-20: all 4 steps DONE, waiting for a push
 
