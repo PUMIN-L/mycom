@@ -367,6 +367,11 @@ export const translations = {
       en: "Searching the product details…",
       zh: "正在搜索产品详情…",
     },
+    // The home page's search box (components/home/HomeSearch.tsx): the line while the
+    // catalog is on its way, the same words on the button while the results page is
+    // on its way, and the link under the short list. {n} is the number of products found.
+    searching: { th: "กำลังค้นหา…", en: "Searching…", zh: "正在搜索…" },
+    seeAllResults: { th: "ดูผลทั้งหมด {n} รายการ", en: "See all {n} results", zh: "查看全部 {n} 条结果" },
   },
 
   // The full-screen picture viewer (components/PictureViewer.tsx), opened from

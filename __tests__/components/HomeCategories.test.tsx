@@ -76,7 +76,8 @@ describe("HomeCategories — the top of the section", () => {
 
   it("the search box is level with the heading on a wide screen, not with the line under it", () => {
     const { container } = render(<HomeCategories categories={many(23)} productCount={75} />);
-    const top = screen.getByRole("search").parentElement!;
+    // the form sits in the box that carries the list of products (HomeSearch), and that box in the row
+    const top = screen.getByRole("search").parentElement!.parentElement!;
     expect(classesOf(top)).toEqual(expect.arrayContaining(["min-[1000px]:flex-row", "min-[1000px]:items-start"]));
     expect(classesOf(top)).not.toContain("min-[1000px]:items-end");
     expect(top.contains(screen.getByRole("heading", { level: 2 }))).toBe(true);
@@ -88,6 +89,20 @@ describe("HomeCategories — the top of the section", () => {
     const search = screen.getByRole("search");
     expect(search).toHaveAttribute("action", "/products");
     expect(within(search).getByRole("searchbox")).toHaveAttribute("name", "q");
+  });
+
+  it("has ONE search form, in the box that opens the list of products under it, with the widths it always had", () => {
+    render(<HomeCategories categories={many(23)} productCount={75} />);
+    expect(screen.getAllByRole("search")).toHaveLength(1);
+    const search = screen.getByRole("search");
+    const carrier = search.parentElement!;
+    expect(classesOf(carrier)).toEqual(
+      expect.arrayContaining(["relative", "w-full", "max-w-[560px]", "min-[1000px]:w-[480px]", "min-[1000px]:shrink-0"])
+    );
+    expect(classesOf(search)).toContain("w-full");
+    // nothing of the list is there before the box is used
+    expect(carrier.querySelector("ul")).toBeNull();
+    expect(within(carrier).queryAllByRole("link")).toEqual([]);
   });
 
   it("is in the reader's language", () => {
@@ -344,6 +359,12 @@ describe("HomeCategories — how it is built", () => {
   it("does not count the brands: no BRANDS import, no {b} placeholder", () => {
     expect(src).not.toMatch(/BRANDS|lib\/brands/);
     expect(src).not.toMatch(/\{b\}/);
+  });
+
+  it("uses HomeSearch for the box (the form with its list), not the bare form", () => {
+    expect(src).toMatch(/import HomeSearch from "\.\/HomeSearch"/);
+    expect(src).toMatch(/<HomeSearch\b/);
+    expect(src).not.toMatch(/CatalogSearchForm/);
   });
 
   it("uses the one content-width constant, not .section-wrapper, and the colour variables, not hex codes", () => {

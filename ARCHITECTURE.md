@@ -106,7 +106,7 @@ app/
 │   ├── catalogIndex.ts   catalogIndex() — what /api/catalog-search returns: the sections, the content map and `texts` (public products only; pure).
 │   └── site.ts           SITE_URL/NAME/etc. for metadata, robots, sitemap.
 │
-├── hooks/               useLineContact (the LINE button's decision), useCatalogIndex (the search's copy of the product pages' text: one per page load, module level).
+├── hooks/               useLineContact (the LINE button's decision), useCatalogIndex (the search's copy of the product pages' text: one per page load, module level; used by `/products` and by the home page's search box).
 ├── context/             Client React contexts: AuthContext, NavContext.
 ├── i18n/                LanguageContext + translations.ts (the string table).
 ├── components/          Shared client UI (see "Shared UI" below).
@@ -161,8 +161,8 @@ scratch/                 One-off maintenance scripts (NOT part of the app).
    + products in parallel from the stores, which query the DB pool from `db.ts`)
    and hands **plain text** to two Client Components: `<HomeCategories>` (the
    category sheet — one link per category with the picture of its first product
-   that has one — the search box (the heading line says how many products, not
-   how many brands), and a navy "all products" cell; on a phone only
+   that has one — the search box with its list of products (`HomeSearch`; the heading
+   line says how many products, not how many brands), and a navy "all products" cell; on a phone only
    the first 8 categories show until a button opens the rest, but every link is
    in the HTML) and `<HomeRecommended>` (the best-seller-ranked products, by rank,
    8 at most; with no ranked product, the first 8 in catalog order). The
@@ -173,11 +173,19 @@ scratch/                 One-off maintenance scripts (NOT part of the app).
    table of such misspellings (`MISSPELLINGS`), so the card shows the brand
    "OHAUS" and the search finds either spelling; the titles themselves are never
    changed or shown corrected. Delete the row when the titles are fixed by hand.
-3. The search box is a `next/form` to `/products?q=…` (`CatalogSearchForm`;
-   works without JavaScript). The home page gives it no callbacks, so here it is
-   only that form, and the home page never shows results; on `/products` the same
-   component also searches by itself while somebody types (see "The crawlable
-   catalog" in §14).
+3. The search box is `HomeSearch` (`components/home/HomeSearch.tsx`): the form
+   `CatalogSearchForm` (a `next/form` to `/products?q=…`; without JavaScript it is
+   only that form) and, under it, a short list of products. Type, stop for 0.5 s
+   (`SEARCH_DELAY_MS`), and up to 5 products appear, each a link to its page, with a
+   link to all the results under them; Enter or the button go to `/products?q=…`
+   through the router inside a transition, so the button says it is searching until
+   that page has arrived. Only a person who is in the box gets the list (see §14), and
+   it is scrolled into sight when it opens below the edge. The home page stays ISR all the same: the box reads no
+   session and no search params, and nothing of the catalog is in its HTML (the copy
+   the list is searched in comes from `useCatalogIndex`, asked for when the box gets
+   the focus or a search starts — see "The crawlable catalog" in §14). On `/products`
+   the same form searches while somebody types too, but there the page changes its
+   own address.
 4. The old long product list (`<Products>`) is **not on the home page any more**.
    It is the admin's list on `/products` only (`ProductManager` → `<Products>`).
    The admin's product tools (hide / publish, reorder, rename / delete a
@@ -6141,7 +6149,7 @@ recommended products, and these pages carry every product:
   **Typing searches by itself.** The names need no request; the text of the product
   pages is fetched once (see "It also searches what each product's pages say" below).
   `ProductCatalogView` gives the box
-  `onSearch` / `onSubmitSearch` (the home page gives none). `SEARCH_DELAY_MS` (500 ms,
+  `onSearch` / `onSubmitSearch` (the home page's `HomeSearch` gives its own, below). `SEARCH_DELAY_MS` (500 ms,
   `lib/catalogSearch.ts`) after the last key the box calls `onSearch` with the
   cleaned words, unless they are the ones asked for already; Enter and the button
   call `onSubmitSearch` at once, always, in place of the navigation to
@@ -6199,6 +6207,51 @@ recommended products, and these pages carry every product:
   `load()` tries again. `ProductCatalogBrowser` calls `load()` when the box gets the focus
   (`CatalogSearchForm` `onFocus`) and when the page has a query; it passes only
   `index.texts` on (the products are the page's own).
+  **The home page's box shows a short list under it** (`components/home/HomeSearch.tsx`,
+  client, `HomeCategories` uses it in place of the bare form). It is
+  `CatalogSearchForm` with `onSearch`, `onSubmitSearch`, `onFocus` and `busy`, in a
+  `relative` box. `SEARCH_DELAY_MS` after the last key it keeps the words and, when the
+  focus is inside the box, calls `load()` and opens a panel under it with the first 5 of
+  `searchCatalog(index.sections, query, index.texts)`: a link each (`productHref`,
+  `prefetch={false}`: five pages for nothing on every pause) with a 48 px picture, the
+  title on ONE line (its line breaks are spaces) and the category's name under it, then
+  ONE link "ดูผลทั้งหมด {n} รายการ" (`productPages.seeAllResults`, the full count) to
+  `productsSearchPath(query)` — on screen, so Next loads that page ahead by itself and
+  Enter is quick. While the copy is on its way the panel says `productPages.searching`;
+  nothing found: `noResults` and its hint, no link; the copy could not be loaded: only a
+  link to the results page, which can still search. Enter or the button:
+  `startTransition(() => router.push(productsSearchPath(words)))`; `pending` is the
+  form's `busy` (the button says `productPages.searching`, `aria-busy="true"`, the phone's
+  magnifier pulses, and it stays pressable). It closes on Escape (`preventDefault`, since
+  Chrome empties a search box on Escape; a second Escape is the browser's), on a
+  `pointerdown` outside (a listener on `document`, only while the panel is open), when the
+  focus goes to an element OUTSIDE it, on a press on a link and on an emptied box. **A blur
+  with no `relatedTarget` must not close it**: Safari does not focus a link that is pressed,
+  and closing then removes the link before the click lands. The focus or a click on the box
+  opens it again while there are words. The links are ordinary links in a plain list (Tab,
+  Ctrl-click), not an ARIA listbox; the arrow keys are a shortcut on top (ArrowDown from the
+  box goes to the first link, up and down move between them, ArrowUp on the first goes
+  back). ONE live region (an `sr-only` `role="status"`) says searching, the count or
+  nothing found, so nothing is spoken twice.
+  **Only a person who is in the box gets the list.** A browser may put old words back
+  into the box on a reload or on Back (Firefox does), and the box then searches half a
+  second after the mount with nobody there; likewise somebody may click away within the
+  half second. `handleSearch` remembers the words either way, but calls `load()` and opens
+  the panel only when `wrapperRef.current.contains(document.activeElement)`; the focus
+  coming later (`handleInputFocus`) opens it with those words. Words typed before React had
+  started still work: the box is `document.activeElement` though React heard no focus
+  event. Enter remembers its words too (`handleSubmit` sets the query), so the box, pressed
+  again while the page is on its way, lists what was submitted and not an older search.
+  **The panel is brought into sight.** An effect, run while it is open and whenever the
+  view or the query changes (the "searching" line becoming the list), measures it against
+  `window.visualViewport` (on a phone, the part above the keyboard; the window without it)
+  and calls `window.scrollBy(0, by)` with `by = min(hidden, room)`: `hidden` is the panel's
+  bottom + 16 px of air − the visible bottom, `room` is the box's top − (the visible top +
+  `TOP_CLEARANCE`, 112 px: the fixed bar and some air). So the box never slides under the
+  bar and nothing moves when the panel is in sight. No `behavior` is passed: globals.css
+  makes page scrolling smooth and leaves a person's own setting alone.
+  `CatalogSearchForm`'s input has `autoComplete="off"`: Chrome's own list of old entries for
+  a field called `q` would cover the panel and take the arrow keys.
   `searchCatalog(sections, query, texts)` has a fourth tier, last: every word is in a
   name, category or short description OR in the text, at least one only in the text — so
   the products found by name come first. `texts` is read with `Object.hasOwn`. A word is

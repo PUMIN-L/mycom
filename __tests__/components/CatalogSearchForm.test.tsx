@@ -202,6 +202,68 @@ describe("CatalogSearchForm — the look and the touch targets", () => {
   });
 });
 
+// While the page the search goes to is on its way (the home page), the button
+// says so. It is not disabled: a second press must still work.
+describe("CatalogSearchForm — busy (a page is on its way)", () => {
+  it("not busy it is exactly as it was: ค้นหา, no aria-busy, the magnifier does not pulse", () => {
+    const { rerender } = render(<CatalogSearchForm />);
+    const button = screen.getByRole("button", { name: "ค้นหา" });
+    expect(button).not.toHaveAttribute("aria-busy");
+    expect(button.querySelector("svg")!.getAttribute("class")).not.toMatch(/animate-pulse/);
+    expect(button).toHaveTextContent("ค้นหา");
+    expect(button).not.toHaveTextContent("กำลังค้นหา");
+
+    rerender(<CatalogSearchForm busy={false} />);
+    expect(screen.getByRole("button", { name: "ค้นหา" })).not.toHaveAttribute("aria-busy");
+  });
+
+  it("busy the words and the aria-label say it is searching, and aria-busy is true", () => {
+    render(<CatalogSearchForm busy />);
+    const button = screen.getByRole("button", { name: "กำลังค้นหา…" });
+    expect(button).toHaveAttribute("aria-label", "กำลังค้นหา…");
+    expect(button).toHaveAttribute("aria-busy", "true");
+    expect(button).toHaveTextContent("กำลังค้นหา…");
+    expect(screen.queryByRole("button", { name: "ค้นหา" })).toBeNull();
+  });
+
+  it("busy the phone's magnifier pulses (unless the person asked for less motion); the one inside the box does not", () => {
+    const { container } = render(<CatalogSearchForm busy />);
+    const button = screen.getByRole("button", { name: "กำลังค้นหา…" });
+    expect(classesOf(button.querySelector("svg"))).toContain("motion-safe:animate-pulse");
+    const inside = Array.from(form(container).children).find((child) => child.tagName.toLowerCase() === "svg")!;
+    expect(classesOf(inside)).not.toContain("motion-safe:animate-pulse");
+  });
+
+  it("is said in each language", () => {
+    currentLang = "en";
+    render(<CatalogSearchForm busy />);
+    expect(screen.getByRole("button", { name: "Searching…" })).toHaveAttribute("aria-busy", "true");
+    cleanup();
+
+    currentLang = "zh";
+    render(<CatalogSearchForm busy />);
+    expect(screen.getByRole("button", { name: "正在搜索…" })).toHaveAttribute("aria-busy", "true");
+  });
+
+  it("stays pressable: not disabled, and a press still submits", () => {
+    const onSubmitSearch = vi.fn();
+    render(<CatalogSearchForm busy onSubmitSearch={onSubmitSearch} />);
+    const button = screen.getByRole("button", { name: "กำลังค้นหา…" });
+    expect(button).not.toBeDisabled();
+    expect(button).toHaveAttribute("type", "submit");
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "dls07" } });
+    fireEvent.click(button);
+    expect(onSubmitSearch).toHaveBeenCalledWith("dls07");
+  });
+
+  it("keeps its size classes, so the button does not jump to another shape", () => {
+    render(<CatalogSearchForm busy />);
+    expect(classesOf(screen.getByRole("button", { name: "กำลังค้นหา…" }))).toEqual(
+      expect.arrayContaining(["h-11", "w-[46px]", "min-[760px]:w-auto", "bg-[var(--brand-orange)]", "text-[var(--brand-navy)]"])
+    );
+  });
+});
+
 // The browser draws a little X inside a search box once something is typed. The
 // box searches by itself now, so the X has no job: it is hidden (the engine's
 // own pseudo-element), and the input is still a type="search" one.
@@ -211,6 +273,16 @@ describe("CatalogSearchForm — no X inside the box", () => {
     const input = screen.getByRole("searchbox");
     expect(input).toHaveAttribute("type", "search");
     expect(classesOf(input)).toContain("[&::-webkit-search-cancel-button]:hidden");
+  });
+
+  // Chrome keeps what was typed in a field called q and offers it in a list of its
+  // own, which takes the arrow keys and would cover the page's own list.
+  it("is not offered the browser's own list of old entries", () => {
+    render(<CatalogSearchForm />);
+    expect(screen.getByRole("searchbox")).toHaveAttribute("autocomplete", "off");
+    cleanup();
+    render(<CatalogSearchForm query="ohaus" onSearch={vi.fn()} onSubmitSearch={vi.fn()} busy />);
+    expect(screen.getByRole("searchbox")).toHaveAttribute("autocomplete", "off");
   });
 
   it("is the same box on the home page and on /products (one component)", () => {

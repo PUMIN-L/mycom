@@ -1,7 +1,8 @@
 "use client";
 
 // The home page's category sheet: the site's own categories, each with the
-// picture of one of its products, a search box, and a navy cell to all the
+// picture of one of its products, a search box (HomeSearch: it opens a short list
+// of products under itself while somebody types), and a navy cell to all the
 // products. It is the section the menu's "สินค้า" links to (/#products).
 //
 // EVERY category link is in the HTML from the start. On a phone only the first
@@ -14,7 +15,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import SkeletonImage from "../SkeletonImage";
-import CatalogSearchForm from "../CatalogSearchForm";
+import HomeSearch from "./HomeSearch";
 import { useAuth } from "../../context/AuthContext";
 import { useLanguage, useT } from "../../i18n/LanguageContext";
 import { translations } from "../../i18n/translations";
@@ -97,7 +98,7 @@ export default function HomeCategories({ categories, productCount }: HomeCategor
               <p className="mt-3 text-balance text-base text-[var(--brand-text-soft)] min-[760px]:text-lg">{lead}</p>
             )}
           </div>
-          <CatalogSearchForm className="w-full max-w-[560px] min-[1000px]:w-[480px] min-[1000px]:shrink-0" />
+          <HomeSearch className="w-full max-w-[560px] min-[1000px]:w-[480px] min-[1000px]:shrink-0" />
         </div>
 
         <div className="mt-8 grid auto-rows-fr grid-cols-1 gap-px overflow-hidden rounded-[14px] border border-[var(--brand-line)] bg-[var(--brand-line)] min-[760px]:mt-12 min-[760px]:grid-cols-2 min-[900px]:grid-cols-3 min-[1160px]:grid-cols-4">

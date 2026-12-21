@@ -2,17 +2,23 @@
 
 // The search box of the home page and of /products: a plain GET form to
 // /products?q=… — it works without JavaScript, and next/form turns it into a
-// client-side navigation when JavaScript is there. prefetch={false}: the box is
-// on pages that do not need /products yet, and the results page is built from
-// what the visitor types, so there is nothing worth fetching ahead.
+// client-side navigation when JavaScript is there. prefetch={false}: the form
+// itself has nothing worth fetching ahead (the results page is built from what
+// the visitor types; on the home page the list's own "see all" link is the one
+// Next loads ahead).
 //
-// On /products the page gives it two callbacks and it searches while the person
-// types: SEARCH_DELAY_MS after the last key it calls onSearch with the cleaned
-// words, and Enter or the button call onSubmitSearch at once, in place of the
-// navigation. Without them (the home page) it is only the form above.
+// With callbacks it searches while the person types: SEARCH_DELAY_MS after the
+// last key it calls onSearch with the cleaned words, and Enter or the button call
+// onSubmitSearch at once, in place of the navigation. /products gives them (it
+// changes its own address) and so does the home page (HomeSearch: a short list of
+// products under the box, and the router for Enter and the button). Without them
+// it is only the form above.
 //
-// The page can also hear when the box gets the focus (onFocus): /products asks for
+// The page can also hear when the box gets the focus (onFocus): both ask for
 // the text of the product pages then, so it is in by the time the first word is typed.
+//
+// `busy` is for a page that is on its way (the home page after Enter): the button
+// says it is searching, and stays pressable.
 //
 // The input is UNCONTROLLED (a ref, never value=): words typed before React has
 // started are not wiped when the page hydrates, and the box is never rewritten
@@ -58,8 +64,10 @@ interface CatalogSearchFormProps {
   onSearch?: (query: string) => void;
   /** Called with the cleaned words on Enter or the button, always, instead of the navigation to /products?q=… */
   onSubmitSearch?: (query: string) => void;
-  /** Called when the input gets the focus (not the button). /products asks for the text of the product pages then. */
+  /** Called when the input gets the focus (not the button). The pages ask for the text of the product pages then. */
   onFocus?: () => void;
+  /** The page the search goes to is on its way: the button says so (and its magnifier pulses on a phone). It stays pressable. */
+  busy?: boolean;
   /** Where it sits: margin, width. */
   className?: string;
 }
@@ -69,12 +77,13 @@ export default function CatalogSearchForm({
   onSearch,
   onSubmitSearch,
   onFocus,
+  busy = false,
   className = "",
 }: CatalogSearchFormProps) {
   const t = useT();
   const inputId = useId();
   const label = t(translations.productPages.searchLabel);
-  const buttonText = t(translations.productPages.searchButton);
+  const buttonText = t(busy ? translations.productPages.searching : translations.productPages.searchButton);
 
   const inputRef = useRef<HTMLInputElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -159,6 +168,9 @@ export default function CatalogSearchForm({
         onFocus={onFocus ? () => onFocus() : undefined}
         placeholder={t(translations.productPages.searchPlaceholder)}
         maxLength={100}
+        // Chrome keeps what was typed in a field called q and offers it in a list of
+        // its own, which takes the arrow keys and would cover the page's own list.
+        autoComplete="off"
         // The little X the browser draws inside a search box once something is
         // typed is hidden: it is not part of the design.
         className="h-11 min-w-0 flex-1 bg-transparent text-base text-[var(--brand-navy)] outline-none placeholder:text-[var(--brand-text-soft)] min-[760px]:text-[17px] [&::-webkit-search-cancel-button]:hidden"
@@ -166,10 +178,11 @@ export default function CatalogSearchForm({
       <button
         type="submit"
         aria-label={buttonText}
+        aria-busy={busy ? "true" : undefined}
         className="inline-flex h-11 w-[46px] shrink-0 cursor-pointer items-center justify-center rounded-full bg-[var(--brand-orange)] font-bold text-[var(--brand-navy)] hover:bg-[var(--brand-orange-hover)] min-[760px]:w-auto min-[760px]:px-6 min-[760px]:text-[17px]"
       >
         <span className="hidden min-[760px]:inline">{buttonText}</span>
-        <MagnifierIcon className="min-[760px]:hidden" />
+        <MagnifierIcon className={busy ? "motion-safe:animate-pulse min-[760px]:hidden" : "min-[760px]:hidden"} />
       </button>
     </Form>
   );

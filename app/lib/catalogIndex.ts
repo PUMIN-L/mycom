@@ -4,8 +4,8 @@
 // on /showcase/{id} and nowhere on /products. Pure; it runs on the server.
 //
 // Only the texts are new to the browser. The products are shipped again so one
-// small file says everything the search needs (and the home page's box could use
-// it too); /products itself keeps its own copy.
+// small file says everything the search needs (the home page's box lists products
+// from it); /products itself keeps its own copy.
 //
 // The text of a product is its content's text (lib/contentStore.ts
 // getContentTextIndex) and each full description that the card cuts (a card

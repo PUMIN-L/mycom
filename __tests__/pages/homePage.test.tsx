@@ -200,6 +200,8 @@ describe("the words and the colours", () => {
       ["productPages.resultsCount", translations.productPages.resultsCount, ["{n}"]],
       ["productPages.noResults", translations.productPages.noResults, ["{q}"]],
       ["productPages.noResultsHint", translations.productPages.noResultsHint, []],
+      ["productPages.searching", translations.productPages.searching, []],
+      ["productPages.seeAllResults", translations.productPages.seeAllResults, ["{n}"]],
     ] as [string, Record<"th" | "en" | "zh", string>, string[]][];
     for (const [key, word, placeholders] of words) {
       for (const lang of ["th", "en", "zh"] as const) {
@@ -220,6 +222,13 @@ describe("the words and the colours", () => {
     expect(translations.home.recommended.th).toBe("สินค้าแนะนำ");
     expect(translations.productPages.resultsTitle.th).toBe("ผลการค้นหา “{q}”");
     expect(translations.productPages.noResults.th).toBe("ไม่พบสินค้าที่ตรงกับ “{q}”");
+    // the list under the home page's search box, and the button while a page is on its way
+    expect(translations.productPages.searching).toEqual({ th: "กำลังค้นหา…", en: "Searching…", zh: "正在搜索…" });
+    expect(translations.productPages.seeAllResults).toEqual({
+      th: "ดูผลทั้งหมด {n} รายการ",
+      en: "See all {n} results",
+      zh: "查看全部 {n} 条结果",
+    });
   });
 
   it("the services, steps, brands and last call say what the owner approved, in three languages", () => {
@@ -346,6 +355,7 @@ describe("the words and the colours", () => {
       "app/components/home/HomeSteps.tsx",
       "app/components/home/HomeBrands.tsx",
       "app/components/home/HomeLastCall.tsx",
+      "app/components/home/HomeSearch.tsx",
       "app/components/home/homeStyles.ts",
       "app/components/Services.tsx",
       "app/components/CatalogSearchForm.tsx",
