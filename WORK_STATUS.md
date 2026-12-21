@@ -7,7 +7,7 @@ It exists so an AI that picks up the work later is not confused about what was l
 
 The owner is not technical and works in Thai. Report to them in Thai, plainly.
 
-Last updated: 2026-12-21 (Bangkok), `main` = `209d12c`. Pushed that evening, in two pushes: the test fix under "Known test quirk", all 4 steps of the code audit's fix plan, the whole home page plan (steps 1 to 5), the new addresses `/lol` and `/loginlol`, then the gold of the other public pages to orange (fd8b668). **Waiting for a push: the search, item 6 below** (`f938d94`, `607a1ce`, `c1acc02`).
+Last updated: 2026-12-21 (Bangkok), `main` = `2cef7c1`, but **the live site still runs `209d12c`: the Vercel deployment of `2cef7c1` FAILED** (see item 6 below). Pushed that evening, in two pushes: the test fix under "Known test quirk", all 4 steps of the code audit's fix plan, the whole home page plan (steps 1 to 5), the new addresses `/lol` and `/loginlol`, then the gold of the other public pages to orange (fd8b668). **Pushed, not live yet: the search, item 6 below** (`f938d94`, `607a1ce`, `c1acc02`).
 
 ---
 
@@ -157,11 +157,12 @@ The owner asked for these two plans on 2026-12-18 and said "เก็บแผ�
    - Not part of it: `/dashboard` has its own gold in the title.
    - Checked in a real browser, offline: every page above at 1440 and 390 wide, the hovers, the share picture; no gold left, and the automatic accessibility check finds only LINE's own green button (white words, 2.25:1) on /contact. No TEST DB (no data is touched).
 
-6. **The search: while typing, and in the text of the product pages. DONE 2026-12-21, NOT pushed yet** (the owner: "เริ่มทำทั้ง 3 ขั้นเลย"). How it works: `ARCHITECTURE.md` §14, "The crawlable catalog".
+6. **The search: while typing, and in the text of the product pages. DONE and pushed 2026-12-21 (23:10), NOT LIVE: the deployment failed** (the owner: "เริ่มทำทั้ง 3 ขั้นเลย"). How it works: `ARCHITECTURE.md` §14, "The crawlable catalog".
    - Step 1 (`f938d94`): `/products` searches by itself 0.5 s after the last key. The box sits ABOVE the heading there, so it does not move while the results change. The little X the browser draws in a search box is hidden, on both pages (the owner asked for it the same day).
    - Step 2 (`607a1ce`): the search also looks in the text of the product pages (`/api/catalog-search`, a static file of about 130 KB, 32 KB compressed, asked for only when somebody is in the box). The products found by name come first. No schema change.
    - Step 3 (`c1acc02`): the home page shows up to 5 products in a list under the box (`app/components/home/HomeSearch.tsx`); Enter or the button goes to all the results. **Visitors do not see it while maintenance mode covers `/`**; they do see steps 1 and 2 on `/products`.
    - Tried in a real browser at 1440 and 390 wide, on a separate small app with saved public data: slow and failing requests, no internet, Back / Forward, words typed before the page was ready, an admin. The full suite: 558 files / 14,054 tests. No TEST DB. Not tried on a real phone with its keyboard open, nor in Safari.
+   - **The failed deployment** (`dpl_EMm33xw2957yzn1gBpFjeSDkv7Pn`, 23:12 Bangkok). The cause is NOT known: the build log needs a Vercel login, and the one on the owner's PC has expired. Known so far: the same commit builds in a clean copy (`npm ci`, `next build`, 152 pages) when the database answers; with a database that refuses connections the build stops at `/catalog`, which lets a database error through. So a short database failure during the build is likely, not proven. The live site and its database answered normally a few minutes later. To see whether the new version is live: `/api/catalog-search` is 404 on the old one.
    - Not a bug: "ยา" finds nothing in the texts (a Thai word needs three letters there, or half the catalogue would match).
 
 ## Fixes from the code audit of 2026-12-20: all 4 steps DONE and pushed 2026-12-21
