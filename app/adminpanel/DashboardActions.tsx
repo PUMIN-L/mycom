@@ -85,6 +85,15 @@ export default function DashboardActions() {
       color: "bg-indigo-50 text-indigo-600 border-indigo-200 hover:border-indigo-400 hover:shadow-indigo-100",
     },
     {
+      // The product tools (hide / publish, reorder, rename a category, edit,
+      // delete) live on /products.
+      href: "/products",
+      title: "จัดการสินค้าหน้าเว็บ",
+      description: "เพิ่ม แก้ไข ซ่อน เรียงลำดับสินค้าและหมวดหมู่ที่ลูกค้าเห็น",
+      icon: "🛍️",
+      color: "bg-rose-50 text-rose-600 border-rose-200 hover:border-rose-400 hover:shadow-rose-100",
+    },
+    {
       href: "/product-specs",
       title: "จัดการสเปคสินค้า",
       description: "เพิ่มและแก้ไขข้อมูลสินค้าในระบบ",

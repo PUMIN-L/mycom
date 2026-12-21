@@ -81,6 +81,8 @@ let categoryAnswer: Answer;
 let saveAnswers: Answer[];
 /** When set, GET /api/products/categories waits for it. */
 let holdCategories: Promise<void> | null;
+/** What GET /api/products/p1 answers with: 200, or a refusal (a product that is gone). */
+let productStatus: number;
 
 const callsTo = (url: string, method: string) => calls.filter((c) => c.url === url && c.method === method);
 
@@ -102,6 +104,7 @@ function stubFetch() {
         return reply({ status: 200, body: categories });
       }
       if (url === "/api/products/p1" && method === "GET") {
+        if (productStatus >= 400) return reply({ status: productStatus, body: {} });
         return reply({
           status: 200,
           body: {
@@ -200,6 +203,7 @@ beforeEach(() => {
   categoryAnswer = { status: 201, body: CAT_7 };
   saveAnswers = [{ status: 200, body: {} }];
   holdCategories = null;
+  productStatus = 200;
   nav.router.push.mockReset();
   stubFetch();
   vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -269,7 +273,7 @@ describe("/edit-product — the unsaved-changes warning", () => {
     press(SAVE_EDIT);
     await waitFor(() => expect(dialogText()).toContain("บันทึกการแก้ไขสำเร็จ"));
     expect(callsTo("/api/products/p1", "PUT")).toHaveLength(1);
-    // Still on the page: it leaves for /#products a second later.
+    // Still on the page: it leaves for the product list a second later.
     expect(nav.router.push).not.toHaveBeenCalled();
     expect(await pageWarnsSettled()).toBe(false);
   });
@@ -403,7 +407,8 @@ describe("/create-product — the unsaved-changes warning", () => {
     type(TITLE_TH, "เครื่องชั่งใหม่");
     expect(pageWarns()).toBe(true);
     press(SAVE_CREATE);
-    await waitFor(() => expect(nav.router.push).toHaveBeenCalledWith("/#products"));
+    await waitFor(() => expect(nav.router.push).toHaveBeenCalledWith("/products"));
+    expect(nav.router.push).not.toHaveBeenCalledWith("/#products");
     expect(await pageWarnsSettled()).toBe(false);
   });
 
@@ -442,7 +447,7 @@ describe("/create-product — a new category", () => {
     expect(screen.queryByTestId(`rich:${NEW_CAT_TH}`)).toBeNull();
 
     press(SAVE_CREATE);
-    await waitFor(() => expect(nav.router.push).toHaveBeenCalledWith("/#products"));
+    await waitFor(() => expect(nav.router.push).toHaveBeenCalledWith("/products"));
 
     expect(callsTo("/api/products/categories", "POST")).toHaveLength(1);
     const posts = callsTo("/api/products", "POST");
@@ -463,5 +468,72 @@ describe("/create-product — a new category", () => {
     press(SAVE_CREATE);
     await waitFor(() => expect(dialogText()).toContain("ชื่อหมวดหมู่ยาวเกิน 255 ตัวอักษร"));
     expect(callsTo("/api/products", "POST")).toHaveLength(0);
+  });
+});
+
+describe("where the two forms lead back to — the product list on /products", () => {
+  const BACK = "← กลับหน้าจัดการสินค้า";
+
+  it("/create-product: the back link goes to /products, in the new words, and the guard still asks when there is unsaved work", async () => {
+    await openCreate();
+    await waitFor(() => expect(categoryTrigger().textContent).toContain("Scales"));
+    const back = screen.getByRole("link", { name: BACK });
+    expect(back).toHaveAttribute("href", "/products");
+    expect(screen.queryByText("← กลับหน้าแรก")).toBeNull();
+
+    // A plain link: leaving by it is a page load, which the browser's own
+    // question (beforeunload) covers — armed as soon as there is unsaved work.
+    expect(back.tagName).toBe("A");
+    expect(pageWarns()).toBe(false);
+    type(TITLE_TH, "เครื่องชั่งใหม่");
+    expect(pageWarns()).toBe(true);
+  });
+
+  it("/edit-product: the back link goes to /products, in the new words, and the guard still asks when there is unsaved work", async () => {
+    await openEdit();
+    const back = screen.getByRole("link", { name: BACK });
+    expect(back).toHaveAttribute("href", "/products");
+    expect(screen.queryByText("← กลับหน้าแรก")).toBeNull();
+
+    expect(back.tagName).toBe("A");
+    expect(pageWarns()).toBe(false);
+    type(TITLE_TH, "เครื่องชั่งใหม่");
+    expect(pageWarns()).toBe(true);
+  });
+
+  it("/edit-product: a saved product leaves for /products after its moment on the page", async () => {
+    await openEdit();
+    type(TITLE_TH, "เครื่องชั่งใหม่");
+    press(SAVE_EDIT);
+    await waitFor(() => expect(nav.router.push).toHaveBeenCalledWith("/products"));
+    expect(nav.router.push).not.toHaveBeenCalledWith("/#products");
+    expect(await pageWarnsSettled()).toBe(false);
+  });
+
+  it("/edit-product: after the old-picture question it leaves for /products too", async () => {
+    saveAnswers = [{ status: 200, body: { orphanedImages: ["https://res.cloudinary.com/old.jpg"] } }];
+    await openEdit();
+    type(TITLE_TH, "เครื่องชั่งใหม่");
+    press(SAVE_EDIT);
+    await waitFor(() => expect(screen.getByText("เก็บไว้ไม่ลบ")).toBeInTheDocument());
+    expect(nav.router.push).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("เก็บไว้ไม่ลบ"));
+    await waitFor(() => expect(nav.router.push).toHaveBeenCalledWith("/products"));
+    expect(nav.router.push).not.toHaveBeenCalledWith("/#products");
+  });
+
+  it("/edit-product: a product that cannot be found sends the admin to /products", async () => {
+    productStatus = 404;
+    const params = Promise.resolve({ id: "p1" });
+    await act(async () => {
+      render(
+        <Suspense fallback={null}>
+          <EditProduct params={params} />
+        </Suspense>
+      );
+      await params;
+    });
+    await waitFor(() => expect(nav.router.push).toHaveBeenCalledWith("/products"));
+    expect(nav.router.push).not.toHaveBeenCalledWith("/#products");
   });
 });

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Navbar from "../components/Navbar";
 import Footer from "../components/Footer";
 import ProductCatalogView from "../components/ProductCatalogView";
+import ProductsAdminView from "../components/ProductsAdminView";
 import { getProductsData } from "../lib/getProductsData";
 import { getCompanyInfo } from "../lib/companyInfo";
 import { isMaintenanceMode } from "../lib/settingsStore";
@@ -15,6 +16,10 @@ import { SITE_URL } from "../lib/site";
 // page. The home grid shows 9 at a time and filters in the browser, so before
 // this page most products had no crawlable link from anywhere on the site.
 // Linked from the footer on every page. Same caching as the home page.
+// The admin's product tools are on this page too, but only in the browser:
+// ProductsAdminView hands a visitor the catalog below as it is, and loads the
+// tools for a logged-in admin after the page has arrived. So the page itself
+// is the same for everybody and stays cacheable.
 export const revalidate = 60;
 
 export const metadata: Metadata = pageMetadata({
@@ -45,11 +50,13 @@ export default async function ProductsPage() {
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml(breadcrumbLd) }} />
       <Navbar />
       <main className="bg-white">
-        <ProductCatalogView
-          mode="all"
-          sections={catalogSections(categories, products)}
-          contentIdByProduct={contentIdByProduct}
-        />
+        <ProductsAdminView contentIdByProduct={contentIdByProduct}>
+          <ProductCatalogView
+            mode="all"
+            sections={catalogSections(categories, products)}
+            contentIdByProduct={contentIdByProduct}
+          />
+        </ProductsAdminView>
       </main>
       <Footer email={info.email} phone={info.phone} address={info.address} maintenanceOn={maintenanceOn} />
     </>

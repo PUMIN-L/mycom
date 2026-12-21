@@ -1,21 +1,28 @@
 // Server component — rendered into the static shell as the <Suspense> fallback
 // for <Products> while the product data streams in. Mirrors the real layout so
 // there is no layout shift when the content swaps in.
-export default function ProductsSkeleton() {
+//
+// `embedded` mirrors <Products embedded> (the admin's list on /products): no
+// title above the list and the same small top padding (an inline style, as
+// there), so the swap does not jump.
+export default function ProductsSkeleton({ embedded = false }: { embedded?: boolean }) {
   return (
     <section
-      id="products"
+      id={embedded ? undefined : "products"}
       aria-busy="true"
       aria-label="กำลังโหลดสินค้า"
       className="py-16 md:py-32 lg:py-10 scroll-mt-20 md:scroll-mt-24 bg-[var(--bg-secondary)] relative"
+      style={embedded ? { paddingTop: "1.5rem" } : undefined}
     >
       <div className="absolute top-0 right-0 w-1/3 h-1/3 bg-[var(--accent)] opacity-[0.03] rounded-full blur-[120px] -translate-y-1/2 translate-x-1/2" />
 
       <div className="section-wrapper relative z-10">
         {/* Section header placeholder */}
-        <div className="text-center mb-16 md:mb-24">
-          <div className="mx-auto h-8 md:h-10 w-64 max-w-[70%] rounded-lg bg-gray-200/70 animate-pulse" />
-        </div>
+        {!embedded && (
+          <div className="text-center mb-16 md:mb-24">
+            <div className="mx-auto h-8 md:h-10 w-64 max-w-[70%] rounded-lg bg-gray-200/70 animate-pulse" />
+          </div>
+        )}
 
         <div className="flex flex-col lg:flex-row gap-16 lg:gap-24">
           {/* Sidebar placeholder */}

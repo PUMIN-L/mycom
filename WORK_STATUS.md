@@ -132,7 +132,14 @@ The owner asked for these two plans on 2026-12-18 and said "เก็บแผ�
      - the words "สินค้าขายดี" go. The mockup says "สินค้าแนะนำ". Ask, when H4 is built, whether the "Best Seller 🌟" badge on the public product cards (`Products.tsx`) goes too;
      - no "เลือกจากงานที่ต้องทดสอบ" and no groups: the grouping was invented for the mockup and put machines in the wrong group. Only the site's own categories, with its own names, in its own order (23 with products today);
      - the LINE ID is not shown on the home page. The button opens the pop-up with the QR code and the ID. `LineQrModal` does this already on a computer; on a phone the button opens the LINE app (`useLineContact`). The ID on `/contact` stays (the owner asked for it on 2026-12-19).
-   - 2026-12-21: the second mockup ("แบบ B ปรับใหม่": desktop, phone, and the LINE pop-up) is DONE, first on the same private page as the first two. The search box moved from the hero to the heading "หมวดหมู่สินค้า"; the categories are one sheet of 4 × 6 cells (23 + "ดูสินค้าทั้งหมด"), the first 8 and a button on a phone. **Waiting for the owner's OK; no site code before that.** Then H1 and H3 to H7.
+   - 2026-12-21: the second mockup ("แบบ B ปรับใหม่": desktop, phone, and the LINE pop-up) is DONE, first on the same private page as the first two. The search box moved from the hero to the heading "หมวดหมู่สินค้า"; the categories are one sheet of 4 × 6 cells (23 + "ดูสินค้าทั้งหมด"), the first 8 and a button on a phone.
+   - 2026-12-21: the owner approved it ("แบบนี้ใช้ได้เลย วางแผนและทำทีละขั้น"). **The build, one step at a time, a report and a wait after each** (this replaces H1 to H7). `/` is still behind maintenance mode, so a half-changed page is not seen by visitors; best pushed when all five are done:
+     1. the admin's product tools get a home on `/products` (they live in `Products.tsx`, in the home page's list). Visitors see no change. **DONE 2026-12-21**, waiting for the owner's go for step 2. For a logged-in admin `/products` opens on the tools, with a switch to "หน้าที่ลูกค้าเห็น"; the admin panel has the card "จัดการสินค้าหน้าเว็บ"; the create / edit forms come back there. The home page's list still has the tools too, until step 2 replaces it. Looked at in a real browser, offline, on saved public data (desktop and phone); no TEST DB, so not tried with a real login
+     2. the home page: `หมวดหมู่สินค้า` (the site's own categories, one sheet), the search box, `สินค้าแนะนำ` (the ranked products) in place of the full list; the search needs a results view on `/products`;
+     3. the services as rows, the four steps, the brands, the last call for a quotation;
+     4. the footer (shared by every public page);
+     5. a check of the whole page: desktop, phone, three languages, speed; and ask about the gold accent on the other public pages.
+     - Asked, not answered yet: keep the LINE button opening the LINE app on a phone (recommended, as it is); the "Best Seller 🌟" badge on the product cards.
 
 ## Fixes from the code audit of 2026-12-20: all 4 steps DONE, waiting for a push
 

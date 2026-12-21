@@ -46,11 +46,22 @@ interface ProductsProps {
      *  product added in this session, with no entry, links to the gateway. */
     contentIdByProduct?: Record<string, string>;
   }>;
+  /** The admin's own list on /products (ProductManager): no section title and
+   *  no link to "all products" (that is the page it is on), and a small top
+   *  padding because the page's heading sits right above. Default false = the
+   *  list exactly as the home page has it. */
+  embedded?: boolean;
 }
 
 // Persist list position (category + page) in this key so returning from a
 // product detail via Back restores it (state alone resets on remount).
 const LIST_POS_KEY = "products-list-pos";
+
+// Embedded (the admin's list on /products) turns only the section's TOP padding
+// down, as an inline style: it beats the section's py-* classes at every width,
+// the bottom keeps its padding, and the class list stays the one literal that
+// MobileLayout.test reads from this file. Same value as ProductsSkeleton's.
+const EMBEDDED_TOP = { paddingTop: "1.5rem" } as const;
 
 const SortInput = ({ 
   initialValue, 
@@ -124,7 +135,7 @@ const SortInput = ({
   );
 };
 
-export default function Products({ dataPromise }: ProductsProps) {
+export default function Products({ dataPromise, embedded = false }: ProductsProps) {
   const t = useT();
   const { lang } = useLanguage();
   const { isLoggedIn } = useAuth();
@@ -678,9 +689,23 @@ export default function Products({ dataPromise }: ProductsProps) {
     currentPage * ITEMS_PER_PAGE
   );
 
+  // The admin's "new product" button: in the home page's header it sits
+  // centred under the title, embedded it is the whole header, on the left.
+  const createProductLink = (
+    <Link
+      href="/create-product"
+      className="inline-flex items-center gap-2 px-6 py-3 bg-orange-500 text-white font-bold rounded-lg hover:bg-orange-600 transition-colors shadow-sm"
+    >
+      <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+      </svg>
+      สร้าง Product ใหม่
+    </Link>
+  );
+
   return (
     <>
-    <section id="products" className="py-16 md:py-32 lg:py-10 scroll-mt-20 md:scroll-mt-24 bg-[var(--bg-secondary)] relative overflow-hidden">
+    <section id="products" className="py-16 md:py-32 lg:py-10 scroll-mt-20 md:scroll-mt-24 bg-[var(--bg-secondary)] relative overflow-hidden" style={embedded ? EMBEDDED_TOP : undefined}>
       {/* scroll-mt = the fixed menu bar: the menu links to /#products (see Services). */}
       {toast && <Toast message={toast.message} type={toast.type} onClose={closeToast} />}
       {/* Decorative background element */}
@@ -747,37 +772,30 @@ export default function Products({ dataPromise }: ProductsProps) {
           </div>
         )}
 
-        {/* Section Header */}
-        <div className="text-center mb-16 md:mb-24 animate-fade-in-up">
-          <h2 className="text-xl md:text-4xl font-serif text-[var(--accent)] mb-6">
-            {t(translations.products.title)}
-          </h2>
-          {/* A crawlable way to every product: this grid shows 9 at a time
-              and filters in the browser, so pages 2+ and the category
-              filters have no URL of their own. /products lists them all. */}
-          <Link
-            href={PRODUCTS_PATH}
-            className="text-sm font-semibold text-[var(--accent)] hover:underline"
-          >
-            {t(translations.productPages.browseByCategory)} →
-          </Link>
+        {/* Section Header. Embedded (the admin's list on /products): the page
+            has its own heading, and a link to /products would lead to itself. */}
+        {embedded ? (
+          isLoggedIn && <div className="flex justify-start mb-8">{createProductLink}</div>
+        ) : (
+          <div className="text-center mb-16 md:mb-24 animate-fade-in-up">
+            <h2 className="text-xl md:text-4xl font-serif text-[var(--accent)] mb-6">
+              {t(translations.products.title)}
+            </h2>
+            {/* A crawlable way to every product: this grid shows 9 at a time
+                and filters in the browser, so pages 2+ and the category
+                filters have no URL of their own. /products lists them all. */}
+            <Link
+              href={PRODUCTS_PATH}
+              className="text-sm font-semibold text-[var(--accent)] hover:underline"
+            >
+              {t(translations.productPages.browseByCategory)} →
+            </Link>
 
 
-          {/* Admin Controls */}
-          {isLoggedIn && (
-            <div className="flex justify-center mt-6">
-              <Link
-                href="/create-product"
-                className="inline-flex items-center gap-2 px-6 py-3 bg-orange-500 text-white font-bold rounded-lg hover:bg-orange-600 transition-colors shadow-sm"
-              >
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
-                </svg>
-                สร้าง Product ใหม่
-              </Link>
-            </div>
-          )}
-        </div>
+            {/* Admin Controls */}
+            {isLoggedIn && <div className="flex justify-center mt-6">{createProductLink}</div>}
+          </div>
+        )}
 
         <div id="product-content" className="flex flex-col lg:flex-row gap-12 lg:gap-16 scroll-mt-32">
           {/* Sidebar Navigation */}

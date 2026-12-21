@@ -7,6 +7,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { ReactElement, ReactNode } from "react";
 import { Children } from "react";
+import fs from "fs";
+import path from "path";
 
 class NotFound extends Error {}
 class Redirect extends Error {
@@ -26,10 +28,12 @@ vi.mock("@/app/lib/getProductsData", () => ({ getProductsData: vi.fn() }));
 vi.mock("@/app/lib/companyInfo", () => ({ getCompanyInfo: vi.fn(async () => ({ email: "", phone: "", address: "" })) }));
 vi.mock("@/app/lib/settingsStore", () => ({ isMaintenanceMode: vi.fn(async () => false) }));
 vi.mock("@/app/components/ProductCatalogView", () => ({ default: () => null }));
+vi.mock("@/app/components/ProductsAdminView", () => ({ default: () => null }));
 vi.mock("@/app/components/Navbar", () => ({ default: () => null }));
 vi.mock("@/app/components/Footer", () => ({ default: () => null }));
 
 import { getProductsData } from "@/app/lib/getProductsData";
+import ProductsAdminView from "@/app/components/ProductsAdminView";
 import ProductsPage, { metadata as productsMetadata } from "@/app/products/page";
 import CategoryPage, {
   generateMetadata as categoryMetadata,
@@ -65,14 +69,18 @@ beforeEach(() => {
 });
 
 type Props = Record<string, unknown>;
+// `wrapper` is the props of the admin wrapper the /products page puts round
+// the catalog, or null when the page has none (a category page).
 function parts(jsx: unknown) {
   const children = Children.toArray((jsx as ReactElement<{ children: ReactNode }>).props.children) as ReactElement<Props>[];
   const main = children.find((c) => c.type === "main")!;
-  const view = (main.props.children as ReactElement<Props>).props;
+  const only = main.props.children as ReactElement<Props>;
+  const wrapped = only.type === ProductsAdminView;
+  const view = (wrapped ? (only.props.children as ReactElement<Props>) : only).props;
   const jsonLd = children
     .filter((c) => c.type === "script")
     .map((c) => JSON.parse((c.props.dangerouslySetInnerHTML as { __html: string }).__html));
-  return { view, jsonLd };
+  return { view, wrapper: wrapped ? only.props : null, jsonLd };
 }
 
 const slugParams = (slug: string) => ({ params: Promise.resolve({ slug }) });
@@ -89,6 +97,23 @@ describe("/products", () => {
     expect(view.contentIdByProduct).toEqual({ g1: "c-g1" });
   });
 
+  it("puts the admin wrapper round the catalog, and gives it nothing but the content map and the catalog", async () => {
+    const { view, wrapper } = parts(await ProductsPage());
+    expect(wrapper).not.toBeNull();
+    // Exactly these two props: no raw (rich-text) products reach the client through it.
+    expect(Object.keys(wrapper!).sort()).toEqual(["children", "contentIdByProduct"]);
+    expect(wrapper!.contentIdByProduct).toEqual({ g1: "c-g1" });
+    expect(wrapper!.contentIdByProduct).toBe(view.contentIdByProduct); // one object: serialized once
+    expect(JSON.stringify(wrapper!.contentIdByProduct)).not.toContain("<p>");
+    expect((wrapper!.children as ReactElement).props).toBe(view);
+  });
+
+  it("reads no session: the page is the same for everybody and stays ISR", async () => {
+    const src = fs.readFileSync(path.resolve(__dirname, "../../app/products/page.tsx"), "utf8");
+    expect(src).toMatch(/export const revalidate = 60;/);
+    expect(src).not.toMatch(/getSession|cookies\(|headers\(|draftMode/);
+  });
+
   it("has its own canonical, share tags and a short description", () => {
     expect(productsMetadata.alternates).toEqual({ canonical: "/products" });
     expect(productsMetadata.openGraph).toMatchObject({ url: `${SITE_URL}/products` });
@@ -98,9 +123,10 @@ describe("/products", () => {
 
 describe("/products/[slug]", () => {
   it("renders one category, and links the others", async () => {
-    const { view, jsonLd } = parts(await CategoryPage(slugParams("1-gloss-meters")));
+    const { view, wrapper, jsonLd } = parts(await CategoryPage(slugParams("1-gloss-meters")));
     const [section] = view.sections as { name_th: string; products: { id: string; title_th: string }[] }[];
     expect(view.mode).toBe("category");
+    expect(wrapper).toBeNull(); // the admin's tools are on /products only
     expect(section.name_th).toBe("เครื่องวัดความเงา");
     expect(section.products.map((p) => p.id)).toEqual(["g1", "g2"]);
     expect(section.products[0].title_th).toBe("สินค้า g1"); // plain text, not rich

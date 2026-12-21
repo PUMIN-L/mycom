@@ -1,0 +1,109 @@
+"use client";
+
+// /products around the public catalog. The admin's product tools live here, on a
+// page that stays plain and cacheable for everybody else:
+//   * a visitor — and an admin's browser until the login check has answered,
+//     which is also the server render and the first paint — gets `children`
+//     (the catalog, rendered on the server) and nothing else: no wrapper, no
+//     request, no manager code;
+//   * a logged-in admin gets a top area and, first, the manager. The other
+//     button shows the catalog as a customer sees it. That catalog is the
+//     server's copy from when the page was opened, and hiding or deleting a
+//     product in the manager does not refresh it, so switching to it calls
+//     router.refresh() (only that switch) to make it the current one.
+
+import { useState, type ReactNode } from "react";
+import dynamic from "next/dynamic";
+import { useRouter } from "next/navigation";
+import { useAuth } from "../context/AuthContext";
+import AdminHomeButton from "./AdminHomeButton";
+
+// next/dynamic with ssr: false, never a static import: the manager and the rich
+// text editor behind it are a separate download that only an admin makes.
+const ProductManager = dynamic(() => import("./ProductManager"), {
+  ssr: false,
+  // The padding is on the outer div: .section-wrapper's own (unlayered) padding in
+  // globals.css beats Tailwind's py-* / pt-* on the same element.
+  loading: () => (
+    <div className="pt-6" aria-busy="true" aria-label="กำลังโหลดสินค้า">
+      <div className="section-wrapper">
+        <div className="h-96 animate-pulse rounded-2xl bg-gray-100" />
+      </div>
+    </div>
+  ),
+});
+
+type View = "manage" | "public";
+
+const VIEWS: { id: View; label: string }[] = [
+  { id: "manage", label: "จัดการสินค้า" },
+  { id: "public", label: "หน้าที่ลูกค้าเห็น" },
+];
+
+export default function ProductsAdminView({
+  children,
+  contentIdByProduct,
+}: {
+  children: ReactNode;
+  contentIdByProduct: Record<string, string>;
+}) {
+  const { isLoggedIn } = useAuth();
+  const router = useRouter();
+  const [view, setView] = useState<View>("manage");
+
+  // Only the switch FROM the manager TO the customer's view refreshes the page:
+  // not the first paint, not the way back, not a press on the view already shown.
+  const show = (next: View) => {
+    if (next === "public" && view !== "public") router.refresh();
+    setView(next);
+  };
+
+  if (!isLoggedIn) return <>{children}</>;
+
+  return (
+    <>
+      {/* pt-32 clears the fixed menu bar, as the catalog's own top does; pb-6
+          keeps the switch off the edge of what comes under it. */}
+      <div className="pt-32 pb-6">
+        <div className="section-wrapper">
+          <AdminHomeButton className="mb-6" />
+          {/* One h1 on the page: the catalog has its own, so ours is only on the manager. */}
+          {view === "manage" && (
+            <h1 className="mb-4 text-3xl font-bold leading-tight text-[var(--brand-navy)] md:text-4xl">
+              จัดการสินค้า
+            </h1>
+          )}
+          <div
+            role="group"
+            aria-label="เลือกมุมมอง"
+            className="inline-flex items-center overflow-hidden rounded-xl border border-gray-200 bg-white p-0.5 shadow-sm"
+          >
+            {VIEWS.map((v) => (
+              <button
+                key={v.id}
+                type="button"
+                aria-pressed={view === v.id}
+                onClick={() => show(v.id)}
+                className={`rounded-lg px-4 py-2 text-sm font-semibold transition-colors ${
+                  view === v.id ? "bg-orange-50 text-orange-600" : "text-gray-500 hover:text-gray-700"
+                }`}
+              >
+                {v.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {view === "manage" ? (
+        <ProductManager contentIdByProduct={contentIdByProduct} />
+      ) : (
+        // The catalog starts with its own pt-32 for the menu bar, which the top
+        // area above has already cleared: turn that one down (pt-4 on top of the
+        // area's pb-6), so the space is not doubled. Only here — a visitor's
+        // catalog is untouched.
+        <div className="[&>div]:pt-4">{children}</div>
+      )}
+    </>
+  );
+}

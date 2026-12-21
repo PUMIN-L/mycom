@@ -15,6 +15,7 @@ import AdminHomeButton from "../components/AdminHomeButton";
 import { uploadFormData } from "../lib/uploadClient";
 import { errorMessageOf } from "../lib/apiErrorMessage";
 import { createCategory, withCategory, type ProductCategory } from "../lib/productCategoryClient";
+import { PRODUCTS_PATH } from "../lib/catalogPaths";
 
 // What the toast says when the upload's answer has no reason of its own (the
 // network, a proxy's error page) — Thai, never the browser's English.
@@ -244,10 +245,11 @@ export default function CreateProduct() {
         throw new Error(errMsg);
       }
 
-      // Saved: this is the baseline now, so leaving for /#products does not
-      // ask. Built from the values the save used (the closure still holds "new"
-      // for the category when one was just made, and the form has already moved
-      // on to its id and emptied the new names).
+      // Saved: this is the baseline now, so leaving for the product list
+      // (/products, where the admin's tools are) does not ask. Built from the
+      // values the save used (the closure still holds "new" for the category
+      // when one was just made, and the form has already moved on to its id and
+      // emptied the new names).
       setSnapshot({
         titleTh, titleEn, titleZh, descTh, descEn, descZh, imageUrl,
         selectedCategoryId: finalCategoryId,
@@ -256,7 +258,7 @@ export default function CreateProduct() {
         newCatEn: madeCategory ? "" : newCatEn,
         newCatZh: madeCategory ? "" : newCatZh,
       });
-      router.push("/#products");
+      router.push(PRODUCTS_PATH);
     } catch (error: any) {
       setErrorModal({ isOpen: true, message: error.message || "เกิดข้อผิดพลาดในการบันทึกข้อมูล กรุณาลองใหม่อีกครั้ง" });
       console.error(error);
@@ -593,8 +595,8 @@ export default function CreateProduct() {
 
         {/* Back Link */}
         <div className="mt-4 text-center">
-          <a href="/" className="text-gray-600 hover:text-gray-900">
-            ← กลับหน้าแรก
+          <a href={PRODUCTS_PATH} className="text-gray-600 hover:text-gray-900">
+            ← กลับหน้าจัดการสินค้า
           </a>
         </div>
       </div>

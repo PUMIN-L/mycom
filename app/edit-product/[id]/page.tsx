@@ -16,6 +16,7 @@ import AdminHomeButton from "../../components/AdminHomeButton";
 import { uploadFormData } from "../../lib/uploadClient";
 import { errorMessageOf } from "../../lib/apiErrorMessage";
 import { createCategory, withCategory, type ProductCategory } from "../../lib/productCategoryClient";
+import { PRODUCTS_PATH } from "../../lib/catalogPaths";
 
 // What the toast says when the upload's answer has no reason of its own (the
 // network, a proxy's error page) — Thai, never the browser's English.
@@ -184,7 +185,7 @@ export default function EditProduct({ params }: { params: Promise<{ id: string }
         // Nothing was loaded, so nothing is snapshotted.
         console.error("Error fetching product:", err);
         showToast("ไม่พบข้อมูลสินค้า", "error");
-        router.push("/#products");
+        router.push(PRODUCTS_PATH);
       } finally {
         setLoadingProduct(false);
       }
@@ -292,8 +293,8 @@ export default function EditProduct({ params }: { params: Promise<{ id: string }
       }
 
       // Saved: this is the baseline now, so nothing asks "leave without saving?"
-      // in the second before the page goes to /#products, nor while the
-      // old-picture question is open. Built from the values the save used (the
+      // in the second before the page goes to the product list (/products), nor
+      // while the old-picture question is open. Built from the values the save used (the
       // closure still holds "new" for the category when one was just made, and
       // the form has already moved on to its id and emptied the new names).
       setEditSnapshot({
@@ -316,7 +317,7 @@ export default function EditProduct({ params }: { params: Promise<{ id: string }
         })));
       } else {
         setTimeout(() => {
-          router.push("/#products");
+          router.push(PRODUCTS_PATH);
         }, 1000);
       }
     } catch (error: any) {
@@ -656,8 +657,8 @@ export default function EditProduct({ params }: { params: Promise<{ id: string }
 
         {/* Back Link */}
         <div className="mt-4 text-center">
-          <a href="/#products" className="text-gray-600 hover:text-gray-900">
-            ← กลับหน้าแรก
+          <a href={PRODUCTS_PATH} className="text-gray-600 hover:text-gray-900">
+            ← กลับหน้าจัดการสินค้า
           </a>
         </div>
       </main>
@@ -675,7 +676,7 @@ export default function EditProduct({ params }: { params: Promise<{ id: string }
           images={orphanedImages}
           onComplete={() => {
             setOrphanedImages([]);
-            setTimeout(() => router.push("/#products"), 500);
+            setTimeout(() => router.push(PRODUCTS_PATH), 500);
           }}
         />
       )}

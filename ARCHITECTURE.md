@@ -141,7 +141,9 @@ scratch/                 One-off maintenance scripts (NOT part of the app).
 2. `getProductsData` (wrapped in `React.cache`) fetches categories + products in
    parallel from the stores, which query the DB pool from `db.ts`.
 3. `<Products>` (Client Component) seeds local state from the resolved data so
-   admin add/delete can update the UI optimistically.
+   admin add/delete can update the UI optimistically. The admin's product tools
+   (hide / publish, reorder, rename / delete a category, edit, delete) live on
+   `/products` — see "The crawlable catalog" in §14.
 
 **Page weight — what not to undo:**
 - **Props into a Client Component are serialized into every page.** Structural
@@ -344,7 +346,8 @@ server-side with [`sanitizeRichText`](./app/lib/sanitizeHtml.ts), which uses
 - **After saving, render the server's copy, never your own editor output.**
   quill 2.0.3 (the latest) has an open advisory on its HTML export, so HTML
   from the editor is untrusted until the server has sanitized it. The category
-  rename (`Products.tsx`) shows the names the PUT returns; the showcase
+  rename (`Products.tsx` — the admin's copy of it is `/products`, through
+  `ProductManager`) shows the names the PUT returns; the showcase
   editor's auto-save (`saveBlocks`) takes the PUT's content row as its
   baseline, like the full save does. A reply without them keeps the previous
   value rather than fall back to the local HTML.
@@ -5922,6 +5925,32 @@ cache a 308 forever.
 in the browser, so before these pages most product pages had no link from
 anywhere but the sitemap:
 - `/products` — every category and product; linked from the footer on every page.
+  **It is also where the admin's product tools live.** The page stays ISR and
+  reads no session; `ProductsAdminView` (client) wraps the catalog and returns it
+  untouched — no extra element, no request, no manager code — until `useAuth()` says
+  an admin is there (false on the server render and the first paint). Then it shows
+  a top area (`AdminHomeButton`, the one `h1` "จัดการสินค้า", and the switch
+  จัดการสินค้า / หน้าที่ลูกค้าเห็น) and, first, `ProductManager`, loaded with
+  `next/dynamic` + `ssr: false` so its code (and the editor behind it) never reaches a
+  visitor. `ProductManager` fetches `GET /api/products` (every product, hidden too) and
+  `GET /api/products/categories` once, together, then renders `<Products embedded>`
+  (no section title, no link to `/products`, small top padding) over a promise made
+  once per loaded result (it reads it with `use()`). A failed, non-OK or non-list
+  answer shows a Thai message with ลองใหม่ — never an empty list. It keeps the
+  content map from its first render: `<Products>` calls `router.refresh()` after a
+  category is renamed or deleted and after a reorder (not after hide / publish /
+  delete), which hands it a new map object, and a reload for that would cover the
+  admin's work with the skeleton. **The switch to หน้าที่ลูกค้าเห็น calls
+  `router.refresh()`** (in the click handler; only that switch — not on mount, not
+  on the way back, never for a visitor): the catalog it shows is the server's copy
+  from when the page was opened, and hide / publish / delete in the manager do not
+  refresh it, so without this the admin would see a product they just hid or
+  deleted still there. The top area's vertical padding sits on an outer div, with
+  `section-wrapper` alone on an inner one: `globals.css` has an unlayered
+  `.section-wrapper { padding: 0 1.5rem }`, which beats Tailwind's `py-*` / `pt-*` on
+  the same element (`ProductsAdminView.test.tsx` checks both component sources).
+  The create / edit product forms return to `/products` (`PRODUCTS_PATH`), and the
+  admin panel has the card "จัดการสินค้าหน้าเว็บ" for it.
 - `/products/{id}-{slug}` — one per category with ≥ 1 public product (else 404).
   The id identifies the page; the slug (English name, `lib/catalogPaths.ts`) is
   for reading, and a stale slug **308s** to the current one. ISR with
@@ -6361,7 +6390,7 @@ Tackle in small, verifiable steps — the test suite is now a safety net for the
 - To prevent database/memory bloat, the `POST /api/quotations` route strictly enforces a payload size limit (`JSON.stringify(body).length <= 200000` bytes). Do not increase this arbitrarily without checking memory impacts.
 
 **3. Product Search Performance**
-- Global search in `app/components/Products.tsx` is performed on the client-side across all products and languages.
+- Global search in `app/components/Products.tsx` (the home list, and the admin's list on `/products`) is performed on the client-side across all products and languages.
 - To prevent UI freezing (especially on low-end devices), the search input is governed by a 300ms debounce (`debouncedSearchProduct`). When modifying this component, maintain the use of the debounced value for any filtering logic.
 
 **4. Testing Updates & Mocks**
