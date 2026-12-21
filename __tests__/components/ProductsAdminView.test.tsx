@@ -385,6 +385,113 @@ describe("ProductsAdminView — arriving with a search", () => {
   });
 });
 
+// The search box on the results searches while the person types, so the address
+// can lose its ?q= while the admin is still on the results (they cleared the box
+// to type something else). That must not throw them to the tools: once the
+// address has had a real query while they are here, the customer's view is where
+// they start from, until they pick a view themselves.
+describe("ProductsAdminView — typing on the results", () => {
+  const toPublic = () => fireEvent.click(screen.getByRole("button", { name: "หน้าที่ลูกค้าเห็น" }));
+  const toManage = () => fireEvent.click(screen.getByRole("button", { name: "จัดการสินค้า" }));
+
+  it("an admin who arrived with ?q= and then clears the box stays on the customer's view, with no refresh", () => {
+    loggedIn = true;
+    nav.search = "q=dls07";
+    const { rerender } = render(view());
+    expect(screen.getByTestId("catalog")).toBeInTheDocument();
+
+    nav.search = ""; // the box was cleared: the address has no query now
+    rerender(view());
+    expect(screen.getByTestId("catalog")).toBeInTheDocument();
+    expect(screen.queryByTestId("manager")).toBeNull();
+    expect(pressed("หน้าที่ลูกค้าเห็น")).toBe("true");
+    expect(pressed("จัดการสินค้า")).toBe("false");
+    expect(headings()).toHaveLength(1);
+    expect(headings()[0]).toHaveTextContent("สินค้าทั้งหมด");
+    expect(nav.router.refresh).not.toHaveBeenCalled();
+
+    // and typing again, and clearing again, changes nothing about the view
+    nav.search = "q=other";
+    rerender(view());
+    nav.search = "";
+    rerender(view());
+    expect(screen.getByTestId("catalog")).toBeInTheDocument();
+    expect(screen.queryByTestId("manager")).toBeNull();
+    expect(nav.router.refresh).not.toHaveBeenCalled();
+  });
+
+  it("they can still pick the tools afterwards, and the refresh is still only tools -> customer's view", async () => {
+    loggedIn = true;
+    nav.search = "q=dls07";
+    const { rerender } = render(view());
+    nav.search = "";
+    rerender(view());
+
+    toManage();
+    expect(await screen.findByTestId("manager")).toBeInTheDocument();
+    expect(screen.queryByTestId("catalog")).toBeNull();
+    expect(nav.router.refresh).not.toHaveBeenCalled();
+
+    // what they picked beats the address, as before: a query does not pull them back
+    nav.search = "q=again";
+    rerender(view());
+    expect(screen.getByTestId("manager")).toBeInTheDocument();
+
+    toPublic();
+    expect(screen.getByTestId("catalog")).toBeInTheDocument();
+    expect(nav.router.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("an admin on the tools with no query starts there, and stays there while there is none", async () => {
+    loggedIn = true;
+    nav.search = "";
+    const { rerender } = render(view());
+    expect(await screen.findByTestId("manager")).toBeInTheDocument();
+
+    rerender(view());
+    expect(screen.getByTestId("manager")).toBeInTheDocument();
+    expect(screen.queryByTestId("catalog")).toBeNull();
+    expect(pressed("จัดการสินค้า")).toBe("true");
+  });
+
+  it("a query that appears later brings the customer's view, as it always did", async () => {
+    loggedIn = true;
+    nav.search = "";
+    const { rerender } = render(view());
+    expect(await screen.findByTestId("manager")).toBeInTheDocument();
+
+    nav.search = "q=dls07";
+    rerender(view());
+    expect(screen.getByTestId("catalog")).toBeInTheDocument();
+    expect(screen.queryByTestId("manager")).toBeNull();
+    expect(pressed("หน้าที่ลูกค้าเห็น")).toBe("true");
+  });
+
+  it("and keeps it when that query goes away again", async () => {
+    loggedIn = true;
+    nav.search = "";
+    const { rerender } = render(view());
+    await screen.findByTestId("manager");
+    nav.search = "q=dls07";
+    rerender(view());
+    nav.search = "";
+    rerender(view());
+    expect(screen.getByTestId("catalog")).toBeInTheDocument();
+    expect(screen.queryByTestId("manager")).toBeNull();
+  });
+
+  it("a blank q is no query: it does not set the latch", async () => {
+    loggedIn = true;
+    nav.search = "q=%20%20";
+    const { rerender } = render(view());
+    expect(await screen.findByTestId("manager")).toBeInTheDocument();
+    nav.search = "";
+    rerender(view());
+    expect(screen.getByTestId("manager")).toBeInTheDocument();
+    expect(screen.queryByTestId("catalog")).toBeNull();
+  });
+});
+
 // globals.css has an UNLAYERED `.section-wrapper { padding: 0 1.5rem }`, which beats
 // every Tailwind py-* / pt-* / pb-* utility (they are in a layer) on the same
 // element: the padding is silently lost. The vertical space goes on an outer

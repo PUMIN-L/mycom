@@ -13,6 +13,14 @@
 // results: one grid of the products found, in place of the categories. Without
 // one it is the whole catalog, as it always was. A category page has neither
 // the box nor the results.
+//
+// The box is the FIRST thing in the header, above the heading: the heading and
+// the line under it change length with a search (on a phone the box once jumped
+// 125 px), and the box must not move under the fingers of somebody who types.
+// It is one box all along (no key): its element, its focus and its caret stay
+// while the results change. The count and the "nothing found" words are in one
+// status region that is always in the page, so a screen reader hears the new
+// count while the person types.
 
 import SkeletonImage from "./SkeletonImage";
 import CatalogSearchForm from "./CatalogSearchForm";
@@ -34,6 +42,10 @@ interface ProductCatalogViewProps {
   contentIdByProduct: Record<string, string>;
   /** What was searched for (cleanQuery has been through it). "" or left out: no search. /products only. */
   query?: string;
+  /** The box searched (after a pause, or on Enter / the button): the cleaned words, "" for none. /products only; left out, the box is the plain form to /products?q=… */
+  onSearch?: (query: string) => void;
+  /** The link to every product was pressed: show them at once. /products only; left out, it is a plain link. */
+  onShowAll?: () => void;
 }
 
 export default function ProductCatalogView({
@@ -42,6 +54,8 @@ export default function ProductCatalogView({
   otherCategories = [],
   contentIdByProduct,
   query = "",
+  onSearch,
+  onShowAll,
 }: ProductCatalogViewProps) {
   const t = useT();
   const { lang } = useLanguage();
@@ -97,32 +111,47 @@ export default function ProductCatalogView({
         </nav>
 
         <header className="mb-14 max-w-4xl">
+          {mode === "all" && (
+            <CatalogSearchForm query={query} onSearch={onSearch} onSubmitSearch={onSearch} className="mb-8 max-w-[560px]" />
+          )}
           <h1 className="mb-4 text-3xl font-bold leading-tight text-[var(--brand-navy)] md:text-5xl">
             {heading}
           </h1>
           {subheading && <p className="mb-6 text-lg font-medium text-[var(--brand-text-soft)]">{subheading}</p>}
           {!searching && <p className="text-lg leading-relaxed text-gray-600">{intro}</p>}
-          {searching && found.length > 0 && (
-            <p className="text-lg leading-relaxed text-gray-600">
-              {t(translations.productPages.resultsCount).replace("{n}", () => String(found.length))}
-            </p>
-          )}
-          {searching && found.length === 0 && (
-            <>
-              <p className="text-lg font-semibold leading-relaxed text-[var(--brand-navy)]">
-                {t(translations.productPages.noResults).replace("{q}", () => query)}
-              </p>
-              <p className="mt-2 text-lg leading-relaxed text-gray-600">
-                {t(translations.productPages.noResultsHint)}
-              </p>
-            </>
-          )}
           {mode === "all" && (
-            <CatalogSearchForm key={query} defaultQuery={query} className="mt-6 max-w-[560px]" />
+            <div role="status">
+              {searching && found.length > 0 && (
+                <p className="text-lg leading-relaxed text-gray-600">
+                  {t(translations.productPages.resultsCount).replace("{n}", () => String(found.length))}
+                </p>
+              )}
+              {searching && found.length === 0 && (
+                <>
+                  <p className="text-lg font-semibold leading-relaxed text-[var(--brand-navy)]">
+                    {t(translations.productPages.noResults).replace("{q}", () => query)}
+                  </p>
+                  <p className="mt-2 text-lg leading-relaxed text-gray-600">
+                    {t(translations.productPages.noResultsHint)}
+                  </p>
+                </>
+              )}
+            </div>
           )}
           {searching && (
             <Link
               href={PRODUCTS_PATH}
+              // A plain click shows the whole catalog from the page's own copy, at
+              // once; a Ctrl/Cmd or middle click is not a navigation of this page
+              // (Link does not call onNavigate for it) and still opens a tab.
+              onNavigate={
+                onShowAll
+                  ? (event) => {
+                      event.preventDefault();
+                      onShowAll();
+                    }
+                  : undefined
+              }
               className="mt-4 inline-flex min-h-11 items-center text-[17px] font-bold text-[var(--brand-orange-text)] hover:underline"
             >
               {t(translations.home.allProducts)}

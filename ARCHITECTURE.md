@@ -171,7 +171,10 @@ scratch/                 One-off maintenance scripts (NOT part of the app).
    "OHAUS" and the search finds either spelling; the titles themselves are never
    changed or shown corrected. Delete the row when the titles are fixed by hand.
 3. The search box is a `next/form` to `/products?q=…` (`CatalogSearchForm`;
-   works without JavaScript). The home page never shows results.
+   works without JavaScript). The home page gives it no callbacks, so here it is
+   only that form, and the home page never shows results; on `/products` the same
+   component also searches by itself while somebody types (see "The crawlable
+   catalog" in §14).
 4. The old long product list (`<Products>`) is **not on the home page any more**.
    It is the admin's list on `/products` only (`ProductManager` → `<Products>`).
    The admin's product tools (hide / publish, reorder, rename / delete a
@@ -6117,13 +6120,43 @@ recommended products, and these pages carry every product:
 - `/products` — every category and product; linked from the footer on every page
   and from the home page's category sheet.
   **It is also the search.** The home page's box and the one in `/products`' header
-  are a `next/form` to `/products?q=…` (`CatalogSearchForm`). The page itself stays
+  are the same component, `CatalogSearchForm`: a `next/form` to `/products?q=…`
+  (it works without JavaScript). The page itself stays
   ISR and reads no `searchParams`, so its HTML always holds every product link (what
   search engines read). `ProductCatalogBrowser` (client) draws it: a tiny child,
   `QueryReader`, inside its own `<Suspense fallback={null}>`, is the only caller of
   `useSearchParams()`; it hands `cleanQuery(q)` up in a **layout effect** — before
   the first paint — so a visitor arriving with `?q=` sees the results at once and
-  never the full list first (the server render has no query). With a query
+  never the full list first (the server render has no query).
+  **Typing searches by itself, with no request.** `ProductCatalogView` gives the box
+  `onSearch` / `onSubmitSearch` (the home page gives none). `SEARCH_DELAY_MS` (500 ms,
+  `lib/catalogSearch.ts`) after the last key the box calls `onSearch` with the
+  cleaned words, unless they are the ones asked for already; Enter and the button
+  call `onSubmitSearch` at once, always, in place of the navigation to
+  `/products?q=…` (the input is blurred, so a phone's keyboard closes).
+  `ProductCatalogBrowser` turns both into the address with the History API:
+  `window.history.pushState` for the first search after the whole catalog (Back
+  gives the whole catalog again), `replaceState` for a search that follows another
+  and for clearing the box (Back does not step through half-typed words);
+  `productsSearchPath` (`lib/catalogPaths.ts`) writes it as a plain form would.
+  Next's router picks both up, `useSearchParams` follows and `QueryReader` hands the
+  new query up — every product is in the page already, so nothing is fetched. The
+  link "ดูสินค้าทั้งหมด" is still a real `<Link href="/products">`; its `onNavigate`
+  shows the whole catalog at once with `pushState`, and a Ctrl/middle click still
+  opens a tab. The input is **uncontrolled** (a ref, never `value=`) and is never
+  rewritten while somebody types, trimming included: words typed before React
+  started are not wiped when the page hydrates (they are searched for once it is
+  alive), and the caret never jumps. It is written only when the `query` it is given
+  changes to something that was not asked for (Back, a link). The box does **not**
+  hold back while a keyboard is composing a word: Android composes every Thai word,
+  so the search would never run. The form has no `key`, so its element and its focus
+  stay while the results change, and the browser's own X is hidden
+  (`[&::-webkit-search-cancel-button]:hidden`). In `ProductCatalogView` the box is the
+  first thing in the header, ABOVE the heading — the heading and the line under it
+  change length with a search (on a phone the box once jumped 125 px), and the box
+  must not move under a typing finger — and the count and the nothing-found lines
+  sit in ONE `<div role="status">` that is always in the page for `/products` (empty
+  without a search), so a screen reader hears the new count. With a query
   `ProductCatalogView` shows the heading `ผลการค้นหา “{q}”`, the count, a link to all
   products and ONE grid of the products found (`lib/catalogSearch.ts`: every word
   must match, in titles / category names / descriptions of all three languages,
@@ -6142,7 +6175,11 @@ recommended products, and these pages carry every product:
   visitor. **An admin who arrives with a real `?q=` (the home page's box sends
   admins there too) starts on หน้าที่ลูกค้าเห็น, the results, not on the tools**;
   what they pick afterwards beats the address, and arriving that way is no switch (no
-  refresh). The address is read only in `AdminTools`, inside its own `<Suspense>` —
+  refresh). Once the address has had a real query while they are on the page, the
+  customer's view stays their starting view (`hasSearched` state, set while
+  rendering): the box searches while they type, and clearing it takes `?q=` off the
+  address, which must not throw them to the tools. The address is read only in
+  `AdminTools`, inside its own `<Suspense>` —
   never in the prerender, never for a visitor. `ProductManager` fetches `GET
   /api/products` (every product, hidden too) and
   `GET /api/products/categories` once, together, then renders `<Products>`
@@ -6607,7 +6644,7 @@ Tackle in small, verifiable steps — the test suite is now a safety net for the
 **3. Product Search Performance**
 - Global search in `app/components/Products.tsx` (the admin's list on `/products`) is performed on the client-side across all products and languages.
 - To prevent UI freezing (especially on low-end devices), the search input is governed by a 300ms debounce (`debouncedSearchProduct`). When modifying this component, maintain the use of the debounced value for any filtering logic.
-- The visitors' search (`/products?q=…`, `lib/catalogSearch.ts` through `ProductCatalogView`) is a different one: it runs on submit, over the plain-text catalog the page already holds (no request), so it needs no debounce; the query is cut to 100 characters (`cleanQuery`).
+- The visitors' search (`/products?q=…`, `lib/catalogSearch.ts` through `ProductCatalogView`) is a different one: it runs over the plain-text catalog the page already holds (no request), `SEARCH_DELAY_MS` (500 ms) after the last key or at once on Enter / the button, with its own timer inside `CatalogSearchForm` (not `debouncedSearchProduct`); the query is cut to 100 characters (`cleanQuery`).
 
 **4. Testing Updates & Mocks**
 - The `updateProduct` mock in Vitest needs to be carefully constructed because it runs within `withTransaction`. When testing API routes that mutate products, use `mockImplementation` or ensure you return the exact object properties requested (e.g. `pendingDeleteAt`).

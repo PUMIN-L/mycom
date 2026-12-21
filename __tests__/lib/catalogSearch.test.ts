@@ -5,8 +5,14 @@
  * finds. Pure — it runs in the browser over the catalog the page already holds.
  */
 import { describe, it, expect } from "vitest";
-import { cleanQuery, searchCatalog } from "@/app/lib/catalogSearch";
+import { cleanQuery, searchCatalog, SEARCH_DELAY_MS } from "@/app/lib/catalogSearch";
 import type { CatalogProduct, CatalogSection } from "@/app/lib/catalogPages";
+
+describe("SEARCH_DELAY_MS", () => {
+  it("is half a second: the pause after the last key before the search runs", () => {
+    expect(SEARCH_DELAY_MS).toBe(500);
+  });
+});
 
 describe("cleanQuery", () => {
   it("is empty for nothing", () => {

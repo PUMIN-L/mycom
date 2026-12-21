@@ -5,6 +5,7 @@ import {
   categorySlug,
   categoryPath,
   categoryIdFromSlug,
+  productsSearchPath,
   PRODUCTS_PATH,
 } from "@/app/lib/catalogPaths";
 
@@ -56,5 +57,39 @@ describe("category paths", () => {
     expect(categoryIdFromSlug("3abc")).toBeNull();
     expect(categoryIdFromSlug("")).toBeNull();
     expect(categoryIdFromSlug("1234567890")).toBeNull(); // not a real id, and not a huge number
+  });
+});
+
+// The address of a search on /products: what the search box puts in the address
+// bar while somebody types, written the way a plain GET form writes it.
+describe("productsSearchPath", () => {
+  it("is /products for no words at all", () => {
+    expect(productsSearchPath("")).toBe("/products");
+    expect(productsSearchPath("")).toBe(PRODUCTS_PATH);
+  });
+
+  it("puts the words in ?q=", () => {
+    expect(productsSearchPath("ohaus")).toBe("/products?q=ohaus");
+    expect(productsSearchPath("DLS-07")).toBe("/products?q=DLS-07");
+  });
+
+  it("writes a space as +, as a native form does", () => {
+    expect(productsSearchPath("ohaus pr series")).toBe("/products?q=ohaus+pr+series");
+  });
+
+  it("writes Thai as percent-escapes that read back as the same words", () => {
+    const path = productsSearchPath("เครื่องชั่ง");
+    expect(path).toBe("/products?q=%E0%B9%80%E0%B8%84%E0%B8%A3%E0%B8%B7%E0%B9%88%E0%B8%AD%E0%B8%87%E0%B8%8A%E0%B8%B1%E0%B9%88%E0%B8%87");
+    expect(new URLSearchParams(path.slice(path.indexOf("?"))).get("q")).toBe("เครื่องชั่ง");
+  });
+
+  it("escapes & # + and % so the words stay one value and read back unchanged", () => {
+    const words = "a&b #1 c+d 100%";
+    const path = productsSearchPath(words);
+    expect(path).toBe("/products?q=a%26b+%231+c%2Bd+100%25");
+    // no other parameter, no fragment
+    expect(path).not.toContain("#");
+    expect(path.split("&")).toHaveLength(1);
+    expect(new URLSearchParams(path.slice(path.indexOf("?"))).get("q")).toBe(words);
   });
 });

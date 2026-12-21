@@ -15,9 +15,13 @@
 // The home page's search box sends everybody to /products?q=…, an admin too. An
 // admin who arrives that way wants the results, not the tools, so the view
 // they start on is the customer's when the address has a real query, else the
-// manager; what they pick afterwards beats the address. The address is read only
-// in AdminTools — the part a logged-in admin renders, inside its own <Suspense>
-// — never in the prerender and never for a visitor.
+// manager; what they pick afterwards beats the address. The box on the results
+// searches while the person types, and clearing it takes the ?q= off the
+// address: so once the address has had a real query while the admin is here,
+// the customer's view stays their starting view (it is remembered in state) and
+// they are not thrown to the tools in the middle of typing. The address is read
+// only in AdminTools — the part a logged-in admin renders, inside its own
+// <Suspense> — never in the prerender and never for a visitor.
 
 import { Suspense, useState, type ReactNode } from "react";
 import dynamic from "next/dynamic";
@@ -70,7 +74,12 @@ function AdminTools({ children, contentIdByProduct }: ViewProps) {
   const searched = cleanQuery(useSearchParams().get("q")) !== "";
   // What the admin picked; null until they pick, and then it beats the address.
   const [picked, setPicked] = useState<View | null>(null);
-  const view: View = picked ?? (searched ? "public" : "manage");
+  // Set the first time the address has a real query, and never taken back:
+  // clearing the search box must not change the view. Adjusted while rendering
+  // (React's way to derive state from what a render has just read), not in an effect.
+  const [hasSearched, setHasSearched] = useState(searched);
+  if (searched && !hasSearched) setHasSearched(true);
+  const view: View = picked ?? (searched || hasSearched ? "public" : "manage");
 
   // Only the switch FROM the manager TO the customer's view refreshes the page:
   // not the first paint (nor arriving on the results), not the way back, not a

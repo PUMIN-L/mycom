@@ -2,7 +2,7 @@
  * The catalog pages' body: every product a crawlable link — straight to its
  * content page when it has one — and every category a link to its page.
  */
-import { render, cleanup, screen, within } from "@testing-library/react";
+import { render, cleanup, screen, within, fireEvent, act } from "@testing-library/react";
 import { describe, it, expect, vi, afterEach } from "vitest";
 
 vi.mock("@/app/i18n/LanguageContext", () => ({
@@ -11,6 +11,7 @@ vi.mock("@/app/i18n/LanguageContext", () => ({
 }));
 
 import ProductCatalogView from "@/app/components/ProductCatalogView";
+import { SEARCH_DELAY_MS } from "@/app/lib/catalogSearch";
 import type { CatalogSection } from "@/app/lib/catalogPages";
 
 afterEach(cleanup);
@@ -96,15 +97,163 @@ describe("ProductCatalogView — /products has the search form", () => {
     expect(search.closest("header")).not.toBeNull();
   });
 
-  it("shows the query it was given, and starts again when the query changes (key)", () => {
+  it("shows the query it was given, and keeps the same box when the query changes (no key)", () => {
     const { rerender } = render(
       <ProductCatalogView mode="all" sections={[gloss, balances]} contentIdByProduct={{}} query="เครื่องชั่ง" />
     );
     expect(screen.getByRole("searchbox")).toHaveValue("เครื่องชั่ง");
     const first = screen.getByRole("searchbox");
+    first.focus();
     rerender(<ProductCatalogView mode="all" sections={[gloss, balances]} contentIdByProduct={{}} query="gloss" />);
     expect(screen.getByRole("searchbox")).toHaveValue("gloss");
-    expect(screen.getByRole("searchbox")).not.toBe(first); // a new form, not the old one with its value pushed in
+    // the box is not made again: its element, and so its focus and caret, stay
+    expect(screen.getByRole("searchbox")).toBe(first);
+    expect(document.activeElement).toBe(first);
+    rerender(<ProductCatalogView mode="all" sections={[gloss, balances]} contentIdByProduct={{}} query="" />);
+    expect(screen.getByRole("searchbox")).toBe(first);
+    expect(first).toHaveValue("");
+  });
+
+  // The heading and the line under it change length with a search (on a phone the
+  // box once jumped 125 px), so the box is ABOVE them: it must not move under the
+  // fingers of somebody who is typing.
+  it("has the box at the top of the header, above the heading, with or without a query", () => {
+    for (const query of ["", "gloss", "zzzz"]) {
+      const { unmount } = render(
+        <ProductCatalogView mode="all" sections={[gloss, balances]} contentIdByProduct={{}} query={query} />
+      );
+      const header = screen.getByRole("heading", { level: 1 }).closest("header")!;
+      const search = screen.getByRole("search");
+      expect(header.firstElementChild).toBe(search);
+      expect(search.compareDocumentPosition(screen.getByRole("heading", { level: 1 })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      unmount();
+    }
+  });
+
+  it("gives the box room under it, and no room above it", () => {
+    render(<ProductCatalogView mode="all" sections={[gloss, balances]} contentIdByProduct={{}} />);
+    const classes = Array.from(screen.getByRole("search").classList);
+    expect(classes).toEqual(expect.arrayContaining(["mb-8", "max-w-[560px]"]));
+    expect(classes).not.toContain("mt-6");
+  });
+
+  it("searches while the person types, and at once on Enter", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const onSearch = vi.fn();
+      const { container } = render(
+        <ProductCatalogView mode="all" sections={[gloss, balances]} contentIdByProduct={{}} onSearch={onSearch} />
+      );
+      const input = screen.getByRole("searchbox");
+      fireEvent.change(input, { target: { value: "  gloss " } });
+      act(() => {
+        vi.advanceTimersByTime(SEARCH_DELAY_MS - 1);
+      });
+      expect(onSearch).not.toHaveBeenCalled();
+      act(() => {
+        vi.advanceTimersByTime(1);
+      });
+      expect(onSearch).toHaveBeenCalledTimes(1);
+      expect(onSearch).toHaveBeenLastCalledWith("gloss");
+
+      fireEvent.change(input, { target: { value: "balances" } });
+      expect(fireEvent.submit(container.querySelector("form")!)).toBe(false);
+      expect(onSearch).toHaveBeenCalledTimes(2);
+      expect(onSearch).toHaveBeenLastCalledWith("balances");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("without onSearch the box is the plain form to /products (a view that is only shown)", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { container } = render(
+        <ProductCatalogView mode="all" sections={[gloss, balances]} contentIdByProduct={{}} />
+      );
+      // (the product pictures have timers of their own: count what typing adds)
+      const before = vi.getTimerCount();
+      fireEvent.change(screen.getByRole("searchbox"), { target: { value: "gloss" } });
+      expect(vi.getTimerCount()).toBe(before);
+      expect(fireEvent.submit(container.querySelector("form")!)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+// What a screen reader hears while somebody types: the new count, or that nothing
+// was found. One region that is always in the page (a live region that is added
+// together with its words is often not read), empty when there is no search.
+describe("ProductCatalogView — the status region", () => {
+  const sections = [gloss, balances];
+
+  it("is in the page without a query, and empty", () => {
+    render(<ProductCatalogView mode="all" sections={sections} contentIdByProduct={{}} />);
+    const status = screen.getByRole("status");
+    expect(status).toBeEmptyDOMElement();
+    // the intro is not in it: only the count and the nothing-found words are
+    expect(status).not.toContainElement(screen.getByText(/รวมเครื่องมือวัดและเครื่องทดสอบทุกหมวด/));
+  });
+
+  it("is the same element when the search starts and ends, so a reader hears the change", () => {
+    const { rerender } = render(<ProductCatalogView mode="all" sections={sections} contentIdByProduct={{}} />);
+    const status = screen.getByRole("status");
+    rerender(<ProductCatalogView mode="all" sections={sections} contentIdByProduct={{}} query="gloss" />);
+    expect(screen.getByRole("status")).toBe(status);
+    expect(status).toHaveTextContent("พบ 2 รายการ");
+    rerender(<ProductCatalogView mode="all" sections={sections} contentIdByProduct={{}} query="zzzz" />);
+    expect(screen.getByRole("status")).toBe(status);
+    rerender(<ProductCatalogView mode="all" sections={sections} contentIdByProduct={{}} />);
+    expect(screen.getByRole("status")).toBe(status);
+    expect(status).toBeEmptyDOMElement();
+  });
+
+  it("holds the count, in the same paragraph as before", () => {
+    render(<ProductCatalogView mode="all" sections={sections} contentIdByProduct={{}} query="gloss" />);
+    const status = screen.getByRole("status");
+    const count = within(status).getByText("พบ 2 รายการ");
+    expect(count.tagName).toBe("P");
+    expect(Array.from(count.classList)).toEqual(["text-lg", "leading-relaxed", "text-gray-600"]);
+    expect(status.children).toHaveLength(1);
+  });
+
+  it("holds both nothing-found lines, with their own classes", () => {
+    render(<ProductCatalogView mode="all" sections={sections} contentIdByProduct={{}} query="zzzz" />);
+    const status = screen.getByRole("status");
+    const none = within(status).getByText("ไม่พบสินค้าที่ตรงกับ “zzzz”");
+    const hint = within(status).getByText(/ลองใช้คำที่สั้นลง หรือติดต่อเรา/);
+    expect(Array.from(none.classList)).toEqual(
+      ["text-lg", "font-semibold", "leading-relaxed", "text-[var(--brand-navy)]"]
+    );
+    expect(Array.from(hint.classList)).toEqual(["mt-2", "text-lg", "leading-relaxed", "text-gray-600"]);
+    expect(status.children).toHaveLength(2);
+  });
+
+  it("is only one, and is in the header after the heading", () => {
+    render(<ProductCatalogView mode="all" sections={sections} contentIdByProduct={{}} query="gloss" />);
+    expect(screen.getAllByRole("status")).toHaveLength(1);
+    const h1 = screen.getByRole("heading", { level: 1 });
+    expect(h1.compareDocumentPosition(screen.getByRole("status")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole("status").closest("header")).toBe(h1.closest("header"));
+  });
+
+  it("a category page has none (and no search box)", () => {
+    render(<ProductCatalogView mode="category" sections={[gloss]} contentIdByProduct={{}} query="gloss" />);
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByRole("search")).toBeNull();
+  });
+});
+
+describe("ProductCatalogView — the way back to everything", () => {
+  it("is still a real link to /products", () => {
+    render(<ProductCatalogView mode="all" sections={[gloss]} contentIdByProduct={{}} query="gloss" onShowAll={vi.fn()} />);
+    expect(screen.getByRole("link", { name: "ดูสินค้าทั้งหมด" })).toHaveAttribute("href", "/products");
+  });
+
+  it("is only there while there is a search", () => {
+    render(<ProductCatalogView mode="all" sections={[gloss]} contentIdByProduct={{}} onShowAll={vi.fn()} />);
+    expect(screen.queryByRole("link", { name: "ดูสินค้าทั้งหมด" })).toBeNull();
   });
 });
 

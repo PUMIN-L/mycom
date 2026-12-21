@@ -8,6 +8,9 @@ import type { CatalogProduct, CatalogSection } from "./catalogPages";
 
 const MAX_QUERY_LENGTH = 100;
 
+/** The pause after the last key before the search box searches by itself (ms). */
+export const SEARCH_DELAY_MS = 500;
+
 /**
  * The query as it is used: NFKC (wide letters and compatibility forms become
  * the plain ones), every run of spaces and control characters one space,

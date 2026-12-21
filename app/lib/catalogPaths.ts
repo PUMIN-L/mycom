@@ -12,6 +12,16 @@ import type { ProductCategory } from "./types";
 
 export const PRODUCTS_PATH = "/products";
 
+/**
+ * The address of a search: /products, or /products?q=… with the words written
+ * the way a plain GET form writes them (a space is +, & # + % are escaped), so
+ * the box's own submit and the address the page sets while somebody types read
+ * alike. "" is no search.
+ */
+export function productsSearchPath(query: string): string {
+  return query === "" ? PRODUCTS_PATH : `${PRODUCTS_PATH}?${new URLSearchParams({ q: query })}`;
+}
+
 /** Lower-case ASCII words joined by "-"; "" when nothing ASCII is left. */
 export function slugify(text: string): string {
   return htmlToText(text)
