@@ -7,7 +7,7 @@ It exists so an AI that picks up the work later is not confused about what was l
 
 The owner is not technical and works in Thai. Report to them in Thai, plainly.
 
-Last updated: 2026-12-21 (Bangkok), `main` = `7a24c73`. Waiting for a push: the test fix under "Known test quirk", all 4 steps of the code audit's fix plan, the whole home page plan (steps 1 to 5), and the new addresses `/lol` and `/loginlol` (all below).
+Last updated: 2026-12-21 (Bangkok), `main` = `5b9589a`. Pushed that evening: the test fix under "Known test quirk", all 4 steps of the code audit's fix plan, the whole home page plan (steps 1 to 5), and the new addresses `/lol` and `/loginlol`. No code waits for a push. On hold by the owner: the gold of the other public pages to orange (under "Planned").
 
 ---
 
@@ -15,13 +15,13 @@ Last updated: 2026-12-21 (Bangkok), `main` = `7a24c73`. Waiting for a push: the 
 
 - `main` is the live site (Vercel deploys it). Push only when the owner says "push main". The pre-push hook runs the whole suite with coverage.
 - Working branch: `work-queue-dec10`. It is pushed with `git push origin work-queue-dec10:refs/heads/main`.
-- `SCHEMA_VERSION` = **71** (`app/lib/db.ts`); `main` is still at 70 until the next push:
+- `SCHEMA_VERSION` = **71** (`app/lib/db.ts`), on `main` too since 2026-12-21:
   - v69 = `suppliers.email`;
   - v70 = `sales_records.creditProfitLoss`;
-  - v71 = `service_job_contacts` (the audit plan's step 3, not pushed).
+  - v71 = `service_job_contacts` (the audit plan's step 3). The live database gets it at the first cold start after the push.
   - A new schema change is v72.
 - There is **no test database**. Step 7 of the work loop (try it on a test DB) is always skipped, and the report must say so. `.env.local` may point at the LIVE database: never run `next dev`, `next start` or `next build` against it, and never connect to it.
-- Full suite at the last push: 518 files / 12,821 tests, all passing.
+- Full suite at the last push: 551 files / 13,720 tests, all passing.
 
 ## Done in December 2026 (all live after the 2026-12-18 and 2026-12-19 pushes)
 
@@ -139,7 +139,7 @@ The owner asked for these two plans on 2026-12-18 and said "เก็บแผ�
      3. the services as rows, the four steps, the brands, the last call for a quotation. **DONE 2026-12-21** (54b2f65). `Services.tsx`, `HomeSteps`, `HomeBrands`, `HomeLastCall` in `app/components/home/`. 11 brands show their logo, 7 their name; how to add a logo is at the top of `app/lib/brandLogos.ts`. Looked at in a real browser, offline: 1440 to 360 wide, three languages. No TEST DB;
      4. the footer (shared by every public page). **DONE 2026-12-21** (aac9091). White, four columns: the logo (the link home), the menu, the three service pages (new: only the home page linked to them), the contact. LINE is one link that opens the pop-up. Looked at in a real browser, offline: home, about, contact and a service page, 1440 to 360 wide, three languages, with an admin and in maintenance mode. No TEST DB;
      5. a check of the whole page: desktop, phone, three languages, speed; and ask about the gold accent on the other public pages. **DONE 2026-12-21** (448002f): five small touches (the back-to-top button in the visitor's language, the flags skipped by a screen reader, the photo's gap on a phone, a model name cut in two, the picture size on a wide screen). Looked at in a real browser, offline: 1920 to 360 wide, three languages, an automatic accessibility check (nothing left on the home page), no broken picture, no layout movement. Not measured: the speed of the real server (only possible after a push). No TEST DB.
-     - **The build is finished; it waits for "push main".** ASKED 2026-12-21, no answer yet: change the gold (`--accent`) on the other public pages (about, contact, the services, /products, the catalogue, the menu) to the home page's orange? Recommended: yes, as one separate step. Fix at the same time two texts that are too pale to read well: the grey line under a product's name on /products (2.6:1) and the small gold heading on /contact (4.4:1); 4.5:1 is the rule.
+     - **The build is finished and pushed (2026-12-21).** The other public pages still have the gold: see item 5 below.
      - Decided by the owner 2026-12-21: (1) the "Best Seller 🌟" badge STAYS on the product cards, and the admin goes on turning it on per product (all ranked products have it off today); (2) the LINE button goes on opening the LINE app on a phone; on a computer the pop-up with the QR also asks whether to open the LINE app. LINE's documents say its https links do not open LINE for PC; LINE for Windows registers `line://`, so the button uses that, with the QR and the web link beside it for a computer without the program.
      - Asked by the owner 2026-12-21: (3) the NUMBER of brands goes ("จาก 18 แบรนด์" is off the line under หมวดหมู่สินค้า; do not bring a count back in step 3 either); (4) in step 3 the brands under "แบรนด์ที่เราจำหน่าย" are shown as LOGOS, not words. Logos were looked for on the brands' OWN websites only:
        - usable as they are (11): A&D (weighing.andonline.com), Binder (binder-world.com, the svg in the header), CanNeed (canneed.com), GBPI (gbpitester.com), GESTER (gester-instruments.com), IMADA (forcegauge.net), LONROY (lonroy.com), Memmert (memmert.com), Mitutoyo (mitutoyo.co.jp), SUMSPRING (sumspring.com), YASUDA (yasudaseiki.com);
@@ -147,33 +147,40 @@ The owner asked for these two plans on 2026-12-18 and said "เก็บแผ�
        - not found (5): 3NH (its site refuses automated visits), NEXTECH, MI-TECH, Shounuo, Yuanyao. **Do not take** nextech.co.th (a till-system company) or mi-tech.co.jp (water treatment): same name, other companies. The owner can ask the suppliers for the files;
        - a brand without a logo stays as a word in the same row, so the row can go live before the last file arrives. Logos are trademarks: the owner was told that a brand may have rules on how a dealer shows its logo.
 
-4. **The admin hub moves from `/adminpanel` to `/lol`** (asked 2026-12-21; `/admin`, `/bg` and `/cat` were named first, `/lol` is the last word). **And the login page from `/login` to `/loginlol`** (asked the same day; `/login` redirects there). **DONE 2026-12-21** (e70ce8f, not pushed). A logged-in admin on `/adminpanel` is moved on to `/lol`; a visitor who is not logged in gets the login page and is never told the new address (not in robots.txt, not by a redirect). The stickers' QR codes go on working. No TEST DB, so not tried with a real login. How it works: `ARCHITECTURE.md` §10, "Two addresses moved". `npx tsc` shows 4 errors in `.next/types/validator.ts` (a generated file that still names the old folders) until Next writes it again; they are not in the source.
+4. **The admin hub moves from `/adminpanel` to `/lol`** (asked 2026-12-21; `/admin`, `/bg` and `/cat` were named first, `/lol` is the last word). **And the login page from `/login` to `/loginlol`** (asked the same day; `/login` redirects there). **DONE 2026-12-21** (e70ce8f, pushed). A logged-in admin on `/adminpanel` is moved on to `/lol`; a visitor who is not logged in gets the login page and is never told the new address (not in robots.txt, not by a redirect). The stickers' QR codes go on working. No TEST DB, so not tried with a real login. How it works: `ARCHITECTURE.md` §10, "Two addresses moved". `npx tsc` shows 4 errors in `.next/types/validator.ts` (a generated file that still names the old folders) until Next writes it again; they are not in the source.
 
-## Fixes from the code audit of 2026-12-20: all 4 steps DONE, waiting for a push
+5. **The gold of the other public pages becomes the home page's orange. PLANNED, ON HOLD.** The owner first said yes (2026-12-21), then the same evening: "แผนเปลี่ยนสี ยังไม่ต้องทำ เดี๋ยวบอกให้ทำค่อยทำ". Nothing was changed. The plan, colours only (no size, shape, wording or layout):
+   - Pages: about, contact, the services, /products and its category pages, the catalogue, a product's page (its related products), the menu, 404 and the error pages, the picture LINE / Facebook show for a shared link (`opengraph-image.tsx`), `manifest.ts`.
+   - `globals.css`: `--accent` = `--brand-orange-text` (the accent as text), `--accent-light` = `--brand-orange-on-navy`, `--accent-dark` = `#8f3700`, `--bg-secondary` = `--brand-tint`. Delete the unused gold: `--accent-gradient(-hover)`, `--border-color-hover`, `.premium-glass`, `.premium-card`, `.gradient-text` (grep first).
+   - Filled buttons: `--brand-orange` with NAVY words (white on it is only 2.98:1). The outlined button on a service page: navy. Lines and dots: `--brand-orange`. Round grounds behind icons and numbers: `--brand-peach`. The menu's hover over the big photo: `--brand-orange-on-navy`; at rest the menu stays exactly as it is.
+   - Too pale today, fix together: the English name under a product (/products, related products) and under a category's heading (2.6:1), and the small gold heading on /contact (4.4:1). The rule is 4.5:1.
+   - Not part of it: `/dashboard` has its own gold in the title.
+
+## Fixes from the code audit of 2026-12-20: all 4 steps DONE and pushed 2026-12-21
 
 Another AI audited the code. All 19 findings were checked by reading the code; 15 have a real part. The owner first asked for a plan only, then (2026-12-20) said to fix all 4 steps in order: "วางแผนแก้ให้ครบทั้ง 4 ขั้นเรียงตามลำดับ opus คิด วางแผน ตรวจสอบ sonnet ทำเหมือนเดิม". No push until they say "push main". The commits: step 1 `640c03a`, step 2 `0042488`, step 3 `2725585`, step 4 the commit "audit plan, step 4".
 
-**Until step 1 is live (pushed), do not use the unused-picture delete in `/settings`** (C-1).
+The unused-picture delete in `/settings` (C-1) was unsafe until step 1 went live with the push of 2026-12-21.
 
-1. **Step 1, data that can be lost. DONE 2026-12-20, not pushed.**
+1. **Step 1, data that can be lost. DONE 2026-12-20, pushed 2026-12-21.**
    - C-1: `purchase_orders.data.approverSignatureUrl` is not scanned by `imageUsageHelper.ts` (`isCloudinaryImageInUse`, `getAllUsedImageUrls`) nor by `imageReferences.ts` (`listImageReferences`), so an old PO's signature can be offered as unused.
    - C-2: block the deletes decided above, in the DELETE routes and `deleteBlockers.ts`. Every status counts, drafts and cancelled ones too. `deleteSalesperson` clearing `companies.salespersonId` is by design.
    - L-3: deleting a salesperson who is already gone answers 500; it should be 404.
    - H-1: `POST /api/products` drops `supplierIds`.
    - H-2, first part: `requestCompany()` in `app/service-job/page.tsx` does not clear `additionalContacts` when no machine is picked.
-2. **Step 2, wrong or broken screens. DONE 2026-12-20, not pushed.**
+2. **Step 2, wrong or broken screens. DONE 2026-12-20, pushed 2026-12-21.**
    - H-3: `mapRow` in `saleLineItemStore.ts` clamps on read, so a credit note's lines show 1 / ฿0.00. Also guard the cost APIs against a credit note's sale.
    - M-3: new customers and quotations on the dashboard are 7 hours off (UTC ISO against Bangkok dates). The audit's other half, `getSmartInsights` (top category, "เดือนนี้"), is NOT shown anywhere: the page dropped it long ago, so it is left as it is.
    - Found while reading: opening a sale from /crm/alerts when its COSTS fail to load gave a form with no costs, and saving it deleted the stored ones. Now the form does not open: it says so, with ลองใหม่.
    - Found while reading: saving a debit note's sale (quantity 0) from the dashboard or the CRM writes quantity 1, on the sale and on its line (`cleanInput`, `recalcSaleTotalsTx`).
    - M-1: `EquipmentEditModal` and `SalesRecordEditModal` crash on a failed load when opened from /crm/alerts and /crm/tasks.
    - H-5: after a backup-code login, `router.replace(afterLogin())` can override the move to `/settings#two-factor`; return `userId` from both login routes.
-3. **Step 3, save a job sheet's additional contacts. DONE 2026-12-20, not pushed** (H-2, second part; schema v71, the new table `service_job_contacts`). The owner said yes on 2026-12-20.
+3. **Step 3, save a job sheet's additional contacts. DONE 2026-12-20, pushed 2026-12-21** (H-2, second part; schema v71, the new table `service_job_contacts`). The owner said yes on 2026-12-20.
    - Saved, reopened and reprinted in the order they were picked; names and phones are read live, like the main contact's.
    - Old sheets cannot get back names that were never saved.
    - A person who is an additional contact on a sheet cannot be deleted; /customers says why.
    - **After the push, the first visit to the live site creates the table.** A Vercel preview never does, so job sheets fail on a preview until then.
-4. **Step 4, small ones. DONE 2026-12-20, not pushed.**
+4. **Step 4, small ones. DONE 2026-12-20, pushed 2026-12-21.**
    - M-6, the product pages:
      - the "unsaved" warning compares with what was LOADED or SAVED. `/edit-product` was "unsaved" from the moment it opened;
      - a category the page picks, and stored text the editor rewrites as it opens it, are not edits;
