@@ -1635,7 +1635,7 @@ export default function ShowcaseClient({
                             {htmlToTextLines(localize(item, "title", lang))}
                           </p>
                           {lang !== "en" && en && en.toLowerCase() !== title.toLowerCase() && (
-                            <p className="mt-0.5 text-xs text-gray-400 line-clamp-1">{en}</p>
+                            <p className="mt-0.5 text-xs text-[var(--brand-text-soft)] line-clamp-1">{en}</p>
                           )}
                         </div>
                       </Link>

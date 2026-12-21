@@ -40,13 +40,13 @@ export default function ServicePageView({ service }: { service: ServicePage }) {
             <div className="flex flex-wrap gap-4">
               <Link
                 href="/contact"
-                className="bg-[var(--accent)] px-8 py-3 font-bold text-white transition hover:opacity-90"
+                className="bg-[var(--brand-orange)] px-8 py-3 font-bold text-[var(--brand-navy)] transition hover:bg-[var(--brand-orange-hover)]"
               >
                 {t(translations.nav.contact)}
               </Link>
               <Link
                 href={PRODUCTS_PATH}
-                className="border-2 border-[var(--accent)] px-8 py-3 font-bold text-[var(--accent)] transition hover:bg-[var(--accent)] hover:text-white"
+                className="border-2 border-[var(--brand-navy)] px-8 py-3 font-bold text-[var(--brand-navy)] transition hover:bg-[var(--brand-navy)] hover:text-white"
               >
                 {t(translations.servicePages.browseProducts)}
               </Link>
@@ -74,7 +74,7 @@ export default function ServicePageView({ service }: { service: ServicePage }) {
               <ul className="space-y-3">
                 {items.map((item, j) => (
                   <li key={j} className="flex gap-3 text-gray-700">
-                    <span aria-hidden="true" className="mt-2 h-1.5 w-1.5 flex-none rounded-full bg-[var(--accent)]" />
+                    <span aria-hidden="true" className="mt-2 h-1.5 w-1.5 flex-none rounded-full bg-[var(--brand-orange)]" />
                     <span>{t(item)}</span>
                   </li>
                 ))}
@@ -108,7 +108,7 @@ export default function ServicePageView({ service }: { service: ServicePage }) {
           </div>
           <Link
             href="/contact"
-            className="bg-[var(--accent)] px-8 py-3 font-bold text-white transition hover:opacity-90"
+            className="bg-[var(--brand-orange)] px-8 py-3 font-bold text-[var(--brand-navy)] transition hover:bg-[var(--brand-orange-hover)]"
           >
             {t(translations.nav.contact)}
           </Link>

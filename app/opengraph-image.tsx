@@ -6,6 +6,8 @@ import { SITE_NAME, OG_IMAGE_ALT } from "./lib/site";
 // so every page that doesn't set its own image gets a branded card instead of a
 // blank preview on LINE / Facebook / X / Slack. Text is English so it renders
 // with ImageResponse's built-in font (Thai would need a bundled font file).
+// No stylesheet here: the hex codes copy --brand-navy, --brand-navy-line,
+// --brand-orange, --brand-orange-on-navy and --brand-on-navy-soft (globals.css).
 export const alt = OG_IMAGE_ALT;
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
@@ -21,7 +23,7 @@ export default function OpengraphImage() {
           flexDirection: "column",
           justifyContent: "center",
           padding: "80px",
-          background: "linear-gradient(135deg, #1c1917 0%, #2c2620 100%)",
+          background: "linear-gradient(135deg, #170d3e 0%, #2b2060 100%)",
           color: "#ffffff",
           fontFamily: "sans-serif",
         }}
@@ -30,7 +32,7 @@ export default function OpengraphImage() {
           style={{
             width: 120,
             height: 8,
-            background: "#87704d",
+            background: "#ff6300",
             borderRadius: 4,
             marginBottom: 40,
           }}
@@ -38,10 +40,10 @@ export default function OpengraphImage() {
         <div style={{ fontSize: 86, fontWeight: 700, letterSpacing: -2, lineHeight: 1.05 }}>
           {SITE_NAME}
         </div>
-        <div style={{ fontSize: 42, color: "#a68d6a", marginTop: 24, fontWeight: 600 }}>
+        <div style={{ fontSize: 42, color: "#ff8a3d", marginTop: 24, fontWeight: 600 }}>
           Testing Instruments &amp; Laboratory Solutions
         </div>
-        <div style={{ fontSize: 28, color: "#d6d3d1", marginTop: 32 }}>
+        <div style={{ fontSize: 28, color: "#cfcbe3", marginTop: 32 }}>
           Sales · Repair · Calibration · Lab Construction — Nonthaburi, Thailand
         </div>
       </div>

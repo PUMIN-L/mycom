@@ -100,7 +100,7 @@ export default function ProductCatalogView({
           <h1 className="mb-4 text-3xl font-bold leading-tight text-[var(--brand-navy)] md:text-5xl">
             {heading}
           </h1>
-          {subheading && <p className="mb-6 text-lg font-medium text-gray-400">{subheading}</p>}
+          {subheading && <p className="mb-6 text-lg font-medium text-[var(--brand-text-soft)]">{subheading}</p>}
           {!searching && <p className="text-lg leading-relaxed text-gray-600">{intro}</p>}
           {searching && found.length > 0 && (
             <p className="text-lg leading-relaxed text-gray-600">
@@ -214,7 +214,7 @@ export default function ProductCatalogView({
           </p>
           <Link
             href="/contact"
-            className="bg-[var(--accent)] px-8 py-3 font-bold text-white transition hover:opacity-90"
+            className="bg-[var(--brand-orange)] px-8 py-3 font-bold text-[var(--brand-navy)] transition hover:bg-[var(--brand-orange-hover)]"
           >
             {t(translations.nav.contact)}
           </Link>
@@ -261,7 +261,7 @@ function ProductCard({
             {title}
           </Heading>
           {lang !== "en" && en && en.toLowerCase() !== title.toLowerCase() && (
-            <p className="mt-0.5 line-clamp-1 text-xs text-gray-400">{en}</p>
+            <p className="mt-0.5 line-clamp-1 text-xs text-[var(--brand-text-soft)]">{en}</p>
           )}
           {desc && <p className="mt-2 line-clamp-2 whitespace-pre-wrap text-sm text-gray-500">{desc}</p>}
         </div>

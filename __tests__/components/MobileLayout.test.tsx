@@ -12,9 +12,11 @@ vi.mock("@/app/i18n/LanguageContext", () => ({
   useLanguage: () => ({ lang: "th", setLang: vi.fn() }),
 }));
 
+// The page the Navbar thinks it is on ("/" is the home page, over the big photo).
+const route = vi.hoisted(() => ({ pathname: "/" }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), prefetch: vi.fn(), back: vi.fn() }),
-  usePathname: () => "/",
+  usePathname: () => route.pathname,
   useSearchParams: () => new URLSearchParams(),
 }));
 vi.mock("@/app/context/AuthContext", () => ({
@@ -32,7 +34,10 @@ import AboutSection from "@/app/components/AboutSection";
 import ProductCatalogView from "@/app/components/ProductCatalogView";
 import HomeCatalogSkeleton from "@/app/components/home/HomeCatalogSkeleton";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  route.pathname = "/";
+});
 
 const classesOf = (el: Element | null) => (el?.getAttribute("class") ?? "").split(/\s+/);
 
@@ -203,6 +208,78 @@ describe("Navbar — the flags are decoration", () => {
     expect(flags).toHaveLength(7); // 1 on the button, 3 in the list, 3 in the phone menu
     for (const flag of flags) expect(flag).toHaveAttribute("alt", "");
     expect(screen.queryByAltText(/^(th|en|zh)$/i)).toBeNull();
+  });
+});
+
+// The gold became the home page's orange (2026-12-21). On the home page the menu is
+// white over a dark photo, where the dark orange (the accent as text) cannot be
+// read: the two hover words use the lighter orange made for a navy ground. At rest
+// the menu must look as it did.
+describe("Navbar — the orange", () => {
+  const renderNav = () =>
+    render(
+      <NavProvider>
+        <Navbar />
+        <main>page</main>
+      </NavProvider>
+    );
+  /** The six words of the desktop menu: the only links with `uppercase`. */
+  const menuWords = (container: HTMLElement) =>
+    Array.from(container.querySelectorAll("a")).filter((a) => classesOf(a).includes("uppercase"));
+
+  it("over the photo, the company name is white at rest and the light orange on hover", () => {
+    renderNav();
+    const name = classesOf(screen.getByText("PROFIN LAB SCALE"));
+    expect(name).toEqual(expect.arrayContaining(["text-white", "group-hover:text-[var(--brand-orange-on-navy)]"]));
+    expect(name).not.toContain("group-hover:text-[var(--accent)]");
+  });
+
+  it("over the photo, each menu word is white at rest and the light orange on hover", () => {
+    const { container } = renderNav();
+    const words = menuWords(container);
+    expect(words.length).toBeGreaterThanOrEqual(5);
+    for (const word of words) {
+      expect(classesOf(word)).toEqual(expect.arrayContaining(["text-white", "hover:text-[var(--brand-orange-on-navy)]"]));
+      expect(classesOf(word)).not.toContain("hover:text-[var(--accent)]");
+    }
+  });
+
+  it("the line that grows under a menu word is a fill, so the bright orange", () => {
+    const { container } = renderNav();
+    for (const word of menuWords(container)) {
+      const line = word.querySelector("span.absolute")!;
+      expect(classesOf(line)).toEqual(expect.arrayContaining(["h-[1px]", "w-0", "group-hover:w-full", "bg-[var(--brand-orange)]"]));
+      expect(classesOf(line)).not.toContain("bg-[var(--accent)]");
+    }
+  });
+
+  it("on any other page the name and the words are dark, with no hover colour added", () => {
+    route.pathname = "/about";
+    const { container } = renderNav();
+    expect(classesOf(screen.getByText("PROFIN LAB SCALE"))).toContain("text-black");
+    expect(classesOf(screen.getByText("PROFIN LAB SCALE")).filter((c) => /hover:/.test(c))).toEqual([]);
+    for (const word of menuWords(container)) {
+      expect(classesOf(word)).toContain("text-gray-800");
+      expect(classesOf(word).filter((c) => /^hover:text-/.test(c))).toEqual([]);
+    }
+  });
+
+  it("in the phone menu the picked language is orange with navy words, an orange edge", () => {
+    const { container } = renderNav();
+    fireEvent.click(screen.getByRole("button", { name: "Toggle menu" }));
+    const panel = Array.from(container.querySelectorAll("div")).find((d) => classesOf(d).includes("overflow-y-auto"))!;
+    const picked = Array.from(panel.querySelectorAll("button")).filter((b) => b.textContent === "TH");
+    expect(picked).toHaveLength(1);
+    const classes = classesOf(picked[0]);
+    expect(classes).toEqual(
+      expect.arrayContaining(["bg-[var(--brand-orange)]", "text-[var(--brand-navy)]", "border-[var(--brand-orange)]", "px-4", "py-2", "font-bold"])
+    );
+    expect(classes).not.toContain("text-white");
+    expect(classes).not.toContain("bg-[var(--accent)]");
+    // the other two are as they were
+    for (const other of Array.from(panel.querySelectorAll("button")).filter((b) => b.textContent !== "TH")) {
+      expect(classesOf(other)).toEqual(expect.arrayContaining(["text-gray-600", "border-gray-200"]));
+    }
   });
 });
 

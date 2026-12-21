@@ -83,6 +83,18 @@ describe("ShowcaseClient — related products", () => {
     ]);
   });
 
+  // text-gray-400 on white is 2.6:1; the soft text colour is 6.3:1 (the orange
+  // colour change, 2026-12-21). Only the colour moved: size, spacing and the
+  // one-line clamp stay.
+  it("shows a product's English name in the soft text colour, not the pale grey", () => {
+    renderPage();
+    const english = screen.getByText("Colorimeter");
+    const classes = Array.from(english.classList);
+    expect(classes).toContain("text-[var(--brand-text-soft)]");
+    expect(classes).not.toContain("text-gray-400");
+    expect(classes).toEqual(expect.arrayContaining(["mt-0.5", "text-xs", "line-clamp-1"]));
+  });
+
   it("renders no section when there is nothing to link", () => {
     renderPage({ relatedItems: [] });
     expect(screen.queryByRole("region", { name: "สินค้าที่เกี่ยวข้อง" })).toBeNull();

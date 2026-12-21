@@ -40,14 +40,16 @@ export default function GlobalError({
           <p style={{ color: "#4b5563", maxWidth: 420, marginBottom: 28 }}>
             ระบบขัดข้อง กรุณาลองใหม่อีกครั้ง
           </p>
+          {/* No stylesheet here, so the hex codes of --brand-navy (words) and
+              --brand-orange (ground): white on this orange is only 2.98:1. */}
           <button
             onClick={() => unstable_retry()}
             style={{
               padding: "12px 24px",
               borderRadius: 8,
               fontWeight: 600,
-              color: "#fff",
-              background: "#87704d",
+              color: "#170d3e",
+              background: "#ff6300",
               border: "none",
               cursor: "pointer",
             }}

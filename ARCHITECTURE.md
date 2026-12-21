@@ -54,9 +54,10 @@ app/
 │                         Services.tsx: a picture and three rows, each ONE link to
 │                         its /services page), the four steps (HomeSteps), the
 │                         brand logos (HomeBrands) and the last call (HomeLastCall).
-├── globals.css           Tailwind + CSS variables (--accent, --bg-*, the --brand-*
-│                         colours of the home page and the search) + the site-wide
-│                         Thai @font-face "CS ChatThai Site" (see "Page weight").
+├── globals.css           Tailwind + CSS variables (--accent = the dark orange for
+│                         text, --bg-*, the --brand-* colours of the home page and
+│                         the search) + the site-wide Thai @font-face "CS ChatThai
+│                         Site" (see "Page weight").
 ├── robots.ts / sitemap.ts   SEO route handlers (use lib/site.ts).
 ├── products/ services/  Public catalog + service pages (§14).
 │
@@ -188,6 +189,21 @@ scratch/                 One-off maintenance scripts (NOT part of the app).
    — `Services` too — use the variables, never hex codes. The width is one
    constant, `CONTENT_WIDTH` (`components/home/homeStyles.ts`) — not
    `.section-wrapper`, whose unlayered padding beats Tailwind's on the same element.
+   **The other public pages are orange too (2026-12-21; the old gold is gone).**
+   `--accent` is now `--brand-orange-text`: the accent AS TEXT on a light ground
+   (links, small headings, hover words; 4.5:1), `--accent-light` is
+   `--brand-orange-on-navy` (the accent on navy) and `--accent-dark` (`#8f3700`) is
+   the hover of `--accent`. A FILLED button or a line or a dot is never made from
+   `--accent`: it is `--brand-orange` (a button with NAVY words and
+   `hover:bg-[var(--brand-orange-hover)]`), because white on `--brand-orange` is
+   only 2.98:1 (a test fails on `text-white` together with an orange fill); a
+   round ground behind an icon or a number is `--brand-peach`. On the home page
+   the menu is white over the big photo, where the dark orange cannot be read, so
+   its two hover words use `--brand-orange-on-navy`.
+   `opengraph-image.tsx`, `manifest.ts` and `global-error.tsx` cannot read a
+   variable and carry the hex codes of the same colours. `/dashboard` keeps its own
+   gold in its title (the one file the gold test leaves out). The test is
+   `__tests__/lib/brandColours.test.ts`.
 7. **After the catalog, four more sections** — Client Components that read only
    `translations` (no data, so the page stays ISR). `Services`
    (`components/Services.tsx`; `id="services"` and `scroll-mt-20 md:scroll-mt-24`

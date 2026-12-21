@@ -69,7 +69,7 @@ export default function AboutSection() {
             </h2>
             <ul className="space-y-6">
               <li className="flex gap-4">
-                <div className="w-8 h-8 rounded-full bg-[var(--accent)]/10 flex items-center justify-center flex-shrink-0 text-[var(--accent)] font-bold">1</div>
+                <div className="w-8 h-8 rounded-full bg-[var(--brand-peach)] flex items-center justify-center flex-shrink-0 text-[var(--accent)] font-bold">1</div>
                 <div>
                   <h3 className="font-bold text-[var(--brand-navy)] mb-1 uppercase tracking-wider text-sm">
                     {t(translations.aboutPage.value1Title)}
@@ -80,7 +80,7 @@ export default function AboutSection() {
                 </div>
               </li>
               <li className="flex gap-4">
-                <div className="w-8 h-8 rounded-full bg-[var(--accent)]/10 flex items-center justify-center flex-shrink-0 text-[var(--accent)] font-bold">2</div>
+                <div className="w-8 h-8 rounded-full bg-[var(--brand-peach)] flex items-center justify-center flex-shrink-0 text-[var(--accent)] font-bold">2</div>
                 <div>
                   <h3 className="font-bold text-[var(--brand-navy)] mb-1 uppercase tracking-wider text-sm">
                     {t(translations.aboutPage.value2Title)}
@@ -91,7 +91,7 @@ export default function AboutSection() {
                 </div>
               </li>
               <li className="flex gap-4">
-                <div className="w-8 h-8 rounded-full bg-[var(--accent)]/10 flex items-center justify-center flex-shrink-0 text-[var(--accent)] font-bold">3</div>
+                <div className="w-8 h-8 rounded-full bg-[var(--brand-peach)] flex items-center justify-center flex-shrink-0 text-[var(--accent)] font-bold">3</div>
                 <div>
                   <h3 className="font-bold text-[var(--brand-navy)] mb-1 uppercase tracking-wider text-sm">
                     {t(translations.aboutPage.value3Title)}

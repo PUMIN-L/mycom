@@ -61,7 +61,7 @@ export default function ContactProductPhotos({ photos }: { photos: ContactProduc
 
       {/* mt-4 on a phone; from lg the staggered middle column hangs 24px lower, so it clears it */}
       <div className="mt-4 flex items-center justify-between gap-4 lg:mt-10">
-        <p className="text-sm text-[var(--text-muted)]">{t(translations.contact.photosCaption)}</p>
+        <p className="text-sm text-[var(--brand-text-soft)]">{t(translations.contact.photosCaption)}</p>
         <Link
           href="/products"
           className="shrink-0 text-sm font-semibold text-[var(--accent)] transition-colors hover:text-[var(--accent-dark)]"

@@ -17,7 +17,7 @@ export default function NotFound() {
       <div className="flex gap-3 flex-wrap justify-center">
         <Link
           href="/"
-          className="px-6 py-3 rounded-lg font-semibold text-white bg-[var(--accent)] hover:opacity-90 transition shadow-sm"
+          className="px-6 py-3 rounded-lg font-semibold text-[var(--brand-navy)] bg-[var(--brand-orange)] hover:bg-[var(--brand-orange-hover)] transition shadow-sm"
         >
           กลับหน้าแรก
         </Link>

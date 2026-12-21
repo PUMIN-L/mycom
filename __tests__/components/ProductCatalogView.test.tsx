@@ -175,3 +175,45 @@ describe("ProductCatalogView — /products with a query", () => {
     expect(screen.queryByText(/พบ \d+ รายการ/)).toBeNull();
   });
 });
+
+// The gold of these pages became the home page's orange (2026-12-21): colours
+// only, so every size, shape and spacing class below must still be there.
+describe("ProductCatalogView — the orange", () => {
+  const classes = (el: Element) => Array.from(el.classList);
+
+  it("the contact button is orange with navy words, like the home page's", () => {
+    render(<ProductCatalogView mode="all" sections={[balances]} contentIdByProduct={{}} />);
+    const button = classes(screen.getByRole("link", { name: "ติดต่อเรา" }));
+    expect(button).toEqual(
+      expect.arrayContaining([
+        "bg-[var(--brand-orange)]",
+        "text-[var(--brand-navy)]",
+        "hover:bg-[var(--brand-orange-hover)]",
+        "px-8",
+        "py-3",
+        "font-bold",
+        "transition",
+      ])
+    );
+    // white on this orange is only 2.98:1; the gold's fade-on-hover is gone too
+    expect(button).not.toContain("text-white");
+    expect(button).not.toContain("bg-[var(--accent)]");
+    expect(button).not.toContain("hover:opacity-90");
+  });
+
+  it("a product's English name is in the soft text colour, not the pale grey (2.6:1)", () => {
+    render(<ProductCatalogView mode="all" sections={[balances]} contentIdByProduct={{}} />);
+    const english = classes(screen.getByText("Product b1"));
+    expect(english).toContain("text-[var(--brand-text-soft)]");
+    expect(english).not.toContain("text-gray-400");
+    expect(english).toEqual(expect.arrayContaining(["mt-0.5", "line-clamp-1", "text-xs"]));
+  });
+
+  it("the English name under a category page's heading is too", () => {
+    render(<ProductCatalogView mode="category" sections={[gloss]} contentIdByProduct={{}} />);
+    const english = classes(screen.getByText("Gloss Meters"));
+    expect(english).toContain("text-[var(--brand-text-soft)]");
+    expect(english).not.toContain("text-gray-400");
+    expect(english).toEqual(expect.arrayContaining(["mb-6", "text-lg", "font-medium"]));
+  });
+});

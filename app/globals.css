@@ -43,15 +43,22 @@
 
 :root {
   --bg-primary: #ffffff;
-  --bg-secondary: #f9f7f4;
+  --bg-secondary: var(--brand-tint);
   --bg-card: #ffffff;
   --bg-card-hover: #ffffff;
   --text-primary: #1a1a1a;
   --text-secondary: #4a4a4a;
   --text-muted: #717171;
-  --accent: #87704d; /* Metallic Bronze/Gold */
-  --accent-light: #a68d6a;
-  --accent-dark: #6e5b3f;
+  /* The accent of the public pages, as TEXT on a light ground (4.5:1): the
+     orange of the home page, the dark one that can be read. -light is the
+     accent on a navy ground; -dark is the hover of --accent (and of the
+     scrollbar).
+     A filled button is not made from --accent (nor with white words): it uses
+     --brand-orange with navy words, because white on --brand-orange is only
+     2.98:1. */
+  --accent: var(--brand-orange-text);
+  --accent-light: var(--brand-orange-on-navy);
+  --accent-dark: #8f3700;
   --brand-navy: #170d3e;
   /* The colours of the home page and the search results (components/home/*,
      Services, CatalogSearchForm, ProductCatalogView). The components use these
@@ -72,10 +79,7 @@
   --brand-navy-line: #2b2060; /* lines on navy */
   --brand-on-navy-soft: #cfcbe3; /* quieter text on navy */
   --brand-peach: #ffe9db; /* the ground of the last call */
-  --accent-gradient: linear-gradient(135deg, #87704d, #a68d6a);
-  --accent-gradient-hover: linear-gradient(135deg, #a68d6a, #87704d);
   --border-color: #e5e5e5;
-  --border-color-hover: #87704d;
   --shadow-premium: 0 4px 20px rgba(0, 0, 0, 0.05);
 
   /* What English letters and digits are drawn in: the system stack (Tailwind's
@@ -232,34 +236,6 @@ h1, h2, h3, h4, h5, h6 {
 .delay-600 { animation-delay: 600ms; }
 .delay-700 { animation-delay: 700ms; }
 .delay-800 { animation-delay: 800ms; }
-
-/* Premium effect */
-.premium-glass {
-  background: rgba(255, 255, 255, 0.8);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(135, 112, 77, 0.1);
-}
-
-.premium-card {
-  background: white;
-  border: 1px solid var(--border-color);
-  transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.premium-card:hover {
-  transform: translateY(-8px);
-  border-color: var(--accent);
-  box-shadow: var(--shadow-premium);
-}
-
-/* Gradient text */
-.gradient-text {
-  background: var(--accent-gradient);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
-}
 
 /* Section styling */
 .section-wrapper {

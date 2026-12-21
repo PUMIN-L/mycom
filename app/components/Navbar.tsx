@@ -151,7 +151,7 @@ export default function Navbar({ isHomePage: forceIsHome }: NavbarProps = {}) {
             />
           </div>
           <div className="flex flex-col">
-            <span className={`text-lg font-sans font-bold tracking-tight transition-colors ${scrolled || !isHome || mobileOpen ? "text-black" : "text-white group-hover:text-[var(--accent)]"}`}>
+            <span className={`text-lg font-sans font-bold tracking-tight transition-colors ${scrolled || !isHome || mobileOpen ? "text-black" : "text-white group-hover:text-[var(--brand-orange-on-navy)]"}`}>
               PROFIN LAB SCALE
             </span>
             <span className={`text-[10px] tracking-[-0.015em] ml-[1px] mt-[-2px] transition-colors ${scrolled || !isHome || mobileOpen ? "text-gray-500" : "text-white/60"}`}>
@@ -183,10 +183,10 @@ export default function Navbar({ isHomePage: forceIsHome }: NavbarProps = {}) {
               key={link.href}
               href={link.href}
               className={`text-[15px] font-medium font-thai uppercase transition-all relative group
-                ${scrolled || !isHome ? "text-gray-800" : "text-white hover:text-[var(--accent)]"}`}
+                ${scrolled || !isHome ? "text-gray-800" : "text-white hover:text-[var(--brand-orange-on-navy)]"}`}
             >
               {link.label}
-              <span className="absolute bottom-[-8px] left-1/2 w-0 h-[1px] bg-[var(--accent)] transition-all duration-300 -translate-x-1/2 group-hover:w-full" />
+              <span className="absolute bottom-[-8px] left-1/2 w-0 h-[1px] bg-[var(--brand-orange)] transition-all duration-300 -translate-x-1/2 group-hover:w-full" />
             </Link>
           ))}
 
@@ -267,7 +267,7 @@ export default function Navbar({ isHomePage: forceIsHome }: NavbarProps = {}) {
                     key={l}
                     onClick={() => { setLang(l); setMobileOpen(false); }}
                     className={`px-4 py-2 text-[10px] font-bold uppercase tracking-widest border transition-all flex items-center gap-2 ${lang === l
-                      ? "bg-[var(--accent)] text-white border-[var(--accent)]"
+                      ? "bg-[var(--brand-orange)] text-[var(--brand-navy)] border-[var(--brand-orange)]"
                       : "text-gray-600 border-gray-200"
                       }`}
                   >

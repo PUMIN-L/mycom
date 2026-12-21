@@ -289,6 +289,15 @@ describe("Contact page — the product photos", () => {
     expect(screen.getByText("ตัวอย่างเครื่องมือที่เราจำหน่ายและให้บริการ")).toBeInTheDocument();
   });
 
+  // The caption stands on the header band, --brand-tint since the orange change:
+  // --text-muted (#717171) is 4.49:1 there, just under 4.5, the soft text 5.8.
+  it("the caption under the photos is the soft text colour, size as before", () => {
+    renderContact();
+    const caption = classesOf(screen.getByText("ตัวอย่างเครื่องมือที่เราจำหน่ายและให้บริการ"));
+    expect(caption).toEqual(expect.arrayContaining(["text-sm", "text-[var(--brand-text-soft)]"]));
+    expect(caption).not.toContain("text-[var(--text-muted)]");
+  });
+
   it("shows three photos when only three are given, and the rest of the page is whole", () => {
     renderContact({ photos: PHOTOS.slice(0, 3) });
     expect(screen.getAllByRole("link").filter((a) => /^\/showcase\//.test(a.getAttribute("href") ?? ""))).toHaveLength(3);
@@ -384,6 +393,52 @@ describe("Contact page — the form's fields", () => {
     const { container } = renderContact();
     const card = container.querySelector("form")!.parentElement!;
     expect(classesOf(card)).toEqual(expect.arrayContaining(["rounded-3xl", "bg-white", "p-6", "sm:p-10"]));
+  });
+});
+
+// The gold of this page became the home page's orange (2026-12-21). Colours
+// only: a line, two round grounds and one hover, every size and shape as before.
+describe("Contact page — the orange", () => {
+  it("the 2px line under the title is a fill, so it is the bright orange", () => {
+    const { container } = renderContact();
+    const line = container.querySelector("h1")!.nextElementSibling!;
+    expect(classesOf(line)).toEqual(expect.arrayContaining(["w-20", "h-[2px]", "mb-6", "bg-[var(--brand-orange)]"]));
+    expect(classesOf(line)).not.toContain("bg-[var(--accent)]");
+  });
+
+  it("the round ground behind the phone and the email icon is the peach, the icon keeps the accent text colour", () => {
+    const { container } = renderContact();
+    const grounds = Array.from(container.querySelectorAll("div.h-12.w-12.rounded-full"));
+    expect(grounds).toHaveLength(2); // phone and email (LINE's is a rounded square, in LINE's green)
+    for (const ground of grounds) {
+      expect(classesOf(ground)).toEqual(
+        expect.arrayContaining(["inline-flex", "items-center", "justify-center", "bg-[var(--brand-peach)]", "text-[var(--accent)]"])
+      );
+      expect(classesOf(ground)).not.toContain("bg-[var(--accent)]/10");
+    }
+  });
+
+  it("the submit button turns orange with navy words on hover, and holds its look while it is sending", () => {
+    const { container } = renderContact();
+    const button = classesOf(container.querySelector('button[type="submit"]'));
+    expect(button).toEqual(
+      expect.arrayContaining([
+        "bg-[var(--brand-navy)]",
+        "text-white",
+        "hover:bg-[var(--brand-orange)]",
+        "hover:text-[var(--brand-navy)]",
+        "w-full",
+        "rounded-xl",
+        "py-4",
+        "font-bold",
+        "transition-colors",
+      ])
+    );
+    expect(button).not.toContain("hover:bg-[var(--accent)]");
+    // disabled (while sending): still half-faded navy, no flash of orange on hover
+    expect(button).toEqual(
+      expect.arrayContaining(["disabled:opacity-50", "disabled:hover:bg-[var(--brand-navy)]", "disabled:hover:text-white"])
+    );
   });
 });
 

@@ -134,7 +134,7 @@ export default function Contact({ email, phone, address, photos = [] }: ContactP
               <h1 className="text-4xl md:text-5xl font-bold text-[var(--brand-navy)] mb-6">
                 {t(translations.contact.title)}
               </h1>
-              <div className="w-20 h-[2px] bg-[var(--accent)] mb-6" />
+              <div className="w-20 h-[2px] bg-[var(--brand-orange)] mb-6" />
               <p className="text-[var(--text-secondary)] max-w-xl text-lg md:text-xl font-normal leading-relaxed">
                 {t(translations.contact.subtitle)}
               </p>
@@ -225,7 +225,7 @@ export default function Contact({ email, phone, address, photos = [] }: ContactP
             {/* Phone — each number a tel: link; on a phone, tapping it calls. Left out when there is none. */}
             {hasPhone && (
               <div className="flex flex-col rounded-3xl border border-[var(--border-color)] bg-white p-6 sm:p-8 shadow-[var(--shadow-premium)]">
-                <div className="inline-flex h-12 w-12 items-center justify-center rounded-full bg-[var(--accent)]/10 text-[var(--accent)]">
+                <div className="inline-flex h-12 w-12 items-center justify-center rounded-full bg-[var(--brand-peach)] text-[var(--accent)]">
                   <Icon path={ICON_PHONE} />
                 </div>
                 <h2 className="mt-5 text-sm font-bold uppercase tracking-widest text-[var(--accent)]">
@@ -244,7 +244,7 @@ export default function Contact({ email, phone, address, photos = [] }: ContactP
                 hasPhone ? "" : " lg:col-span-2"
               }`}
             >
-              <div className="inline-flex h-12 w-12 items-center justify-center rounded-full bg-[var(--accent)]/10 text-[var(--accent)]">
+              <div className="inline-flex h-12 w-12 items-center justify-center rounded-full bg-[var(--brand-peach)] text-[var(--accent)]">
                 <Icon path={ICON_MAIL} />
               </div>
               <h2 className="mt-5 text-sm font-bold uppercase tracking-widest text-[var(--accent)]">
@@ -412,7 +412,7 @@ export default function Contact({ email, phone, address, photos = [] }: ContactP
                 <button
                   type="submit"
                   disabled={status === "sending"}
-                  className="mt-6 w-full rounded-xl bg-[var(--brand-navy)] text-white py-4 font-bold hover:bg-[var(--accent)] transition-colors disabled:opacity-50"
+                  className="mt-6 w-full rounded-xl bg-[var(--brand-navy)] text-white py-4 font-bold hover:bg-[var(--brand-orange)] hover:text-[var(--brand-navy)] transition-colors disabled:opacity-50 disabled:hover:bg-[var(--brand-navy)] disabled:hover:text-white"
                 >
                   {status === "sending"
                     ? t(translations.contact.form.sending)
