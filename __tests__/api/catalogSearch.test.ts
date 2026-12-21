@@ -61,11 +61,39 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 });
 
 const call = async () => {
   const res = await (route.GET as unknown as () => Promise<Response>)();
   return { res, body: await res.json() };
+};
+
+// GET is called by Next with whatever it likes; the route must not care.
+const callWith = (...args: unknown[]) => (route.GET as (...args: unknown[]) => Promise<Response>)(...args);
+
+// What Next hands a force-static route in place of the request: a Proxy whose
+// `get` calls Reflect.get(target, prop, receiver) with the proxy as the receiver.
+// On the newer Node that Vercel runs, a Request keeps its data in private fields,
+// so reading `method`, `headers`, `json`… through that receiver throws this
+// TypeError. This stand-in throws it for ANY access, and records what was touched.
+const PRIVATE_FIELD_ERROR = 'Cannot read private member #state from an object whose class did not declare it';
+const unreadableRequest = () => {
+  const touched: string[] = [];
+  const refuse = (trap: string, prop: string | symbol): never => {
+    touched.push(`${trap} ${String(prop)}`);
+    throw new TypeError(PRIVATE_FIELD_ERROR);
+  };
+  const proxy = new Proxy({}, {
+    get: (_target, prop) => refuse('get', prop),
+    has: (_target, prop) => refuse('has', prop),
+    set: (_target, prop) => refuse('set', prop),
+    defineProperty: (_target, prop) => refuse('defineProperty', prop),
+    deleteProperty: (_target, prop) => refuse('deleteProperty', prop),
+    getOwnPropertyDescriptor: (_target, prop) => refuse('getOwnPropertyDescriptor', prop),
+    ownKeys: () => refuse('ownKeys', ''),
+  });
+  return { proxy, touched };
 };
 
 describe('GET /api/catalog-search — the route config', () => {
@@ -116,6 +144,27 @@ describe('GET /api/catalog-search — the answer', () => {
     const b = await (route.GET as unknown as (r?: Request) => Promise<Response>)();
     expect(await a.json()).toEqual(await b.json());
     expect(getSession).not.toHaveBeenCalled();
+  });
+
+  it("answers when Next hands it its request proxy, and reads nothing from it (a static route's request cannot be read on the newer Node)", async () => {
+    vi.mocked(getAllProducts).mockResolvedValue([product('p1'), product('p2')] as never);
+    const { proxy, touched } = unreadableRequest();
+
+    const res = await callWith(proxy);
+    const body = await res.json();
+
+    expect(touched).toEqual([]);
+    expect(res.status).toBe(200);
+    expect(body.sections[0].products.map((p: { id: string }) => p.id)).toEqual(['p1', 'p2']);
+    expect(getSession).not.toHaveBeenCalled();
+  });
+
+  it('answers the same for the proxy and for no argument at all', async () => {
+    const { proxy } = unreadableRequest();
+    const a = await callWith(proxy, { params: Promise.resolve({}) });
+    const b = await callWith();
+    expect(a.status).toBe(200);
+    expect(await a.json()).toEqual(await b.json());
   });
 
   it('has nothing about a hidden product or one waiting to be deleted — not its id, not its text', async () => {
@@ -171,6 +220,33 @@ describe('GET /api/catalog-search — the answer', () => {
     expect(res.status).toBe(200);
     expect(body).toEqual({ sections: [], contentIdByProduct: {}, texts: {} });
     expect(log).toHaveBeenCalled();
+  });
+
+  it('answers a crash it does not swallow with a 500 and the Thai fallback message, and logs it', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    // A throw (not a rejected promise) is not caught by the `.catch` on the texts.
+    vi.mocked(getContentTextIndex).mockImplementation(() => {
+      throw new Error('store exploded');
+    });
+
+    const { res, body } = await call();
+
+    expect(res.status).toBe(500);
+    expect(body.error).toBe('โหลดข้อมูลสำหรับค้นหาไม่สำเร็จ');
+    expect(log).toHaveBeenCalled();
+  });
+
+  it('gives a client nothing but the Thai fallback message in production', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.mocked(getContentTextIndex).mockImplementation(() => {
+      throw new Error('store exploded');
+    });
+
+    const { res, body } = await call();
+
+    expect(res.status).toBe(500);
+    expect(body).toEqual({ error: 'โหลดข้อมูลสำหรับค้นหาไม่สำเร็จ' });
   });
 
   it('reads the catalog and the texts at the same time, not one after the other', async () => {

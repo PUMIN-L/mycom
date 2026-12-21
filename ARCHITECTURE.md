@@ -415,6 +415,17 @@ export const POST = withRoute("เพิ่มสินค้าไม่สำ�
   (`POST/PUT/PATCH/DELETE`) whose `Origin` host ≠ the request host with **403**.
   Requests with no `Origin` header (server-to-server, curl) pass. Tests that hit
   a mutating handler must set matching `origin` + `host` headers.
+- **A static route passes no request to `withRoute`.** `withRoute` reads
+  `req.method` (the guard above) and `req.json` before its own `try`. For a
+  `force-static` / `revalidate` route Next hands the handler a Proxy around the
+  request, not the request, and on the newer Node that Vercel runs, reading
+  anything through that proxy throws `Cannot read private member #state…` — the
+  prerender fails, and so does the whole deployment (it did, twice, on
+  `/api/catalog-search`; an older Node on a PC does not show it). So a static
+  route writes `const answer = withRoute(…)` and
+  `export function GET() { return answer(); }`: no request is read or passed on.
+  `__tests__/lib/staticRoutes.test.ts` fails on a static route that does
+  otherwise. Every other route is dynamic and gets the real request.
 - `requireAuth()` — one-line auth gate; returns the session or throws `ApiError(401)`.
 - `jsonError(message, status, details?)` — the standard `{ error, details? }` shape.
 - For *expected* non-200s (404 / 400 validation) you may either
@@ -6197,6 +6208,8 @@ recommended products, and these pages carry every product:
   hidden or pending-delete product is nowhere in it; a failed text read is logged and
   gives `{}` (the names still work). It is one small file and not a search on the
   server: fetched once, then every search is instant and works on a bad connection.
+  Being static, `GET` takes no parameter and passes no request to `withRoute` (§2: Next
+  gives a static route a proxy that throws when read on the newer Node, and the build fails).
   `useCatalogIndex` (`app/hooks`) holds ONE copy per page load at module level
   (`useSyncExternalStore`); `load()` is the only thing that requests it — two at once are one
   request, a copy under 60 s old is left alone, an older one is refreshed in the

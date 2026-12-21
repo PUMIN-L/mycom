@@ -23,7 +23,15 @@ import { getProductsData } from "../../lib/getProductsData";
 export const dynamic = "force-static";
 export const revalidate = 60;
 
-export const GET = withRoute("โหลดข้อมูลสำหรับค้นหาไม่สำเร็จ", async () => {
+// Why GET takes no request and passes none on to withRoute: for a static route
+// Next hands the handler a Proxy around the request, not the request. Reading
+// anything from it (withRoute reads `method` and `json` first thing) goes through
+// Reflect.get with the proxy as the receiver, and on the newer Node that Vercel
+// runs that throws "Cannot read private member #state…", before withRoute's own
+// try — so the prerender, and with it the whole deployment, fails. Nothing here
+// needs the request, so withRoute is kept for its error answer only.
+// __tests__/lib/staticRoutes.test.ts fails on any static route that does otherwise.
+const answer = withRoute("โหลดข้อมูลสำหรับค้นหาไม่สำเร็จ", async () => {
   const [data, texts] = await Promise.all([
     getProductsData(), // public products only; degrades to an empty catalog by itself
     // The names still work without the texts: a failure here is logged, not an error.
@@ -34,3 +42,7 @@ export const GET = withRoute("โหลดข้อมูลสำหรับ�
   ]);
   return NextResponse.json(catalogIndex(data.categories, data.products, data.contentIdByProduct, texts));
 });
+
+export function GET() {
+  return answer();
+}
