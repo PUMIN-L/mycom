@@ -279,12 +279,16 @@ describe('LineQrModal', () => {
   });
 
   describe('the source', () => {
-    // The LINE mark's path is long. It lives in one small component, not copied
-    // into each place it is drawn.
-    it('draws the LINE mark from one path only', () => {
-      const file = path.resolve(__dirname, '../../app/components/LineQrModal.tsx');
-      const source = fs.readFileSync(file, 'utf8');
-      expect(source.split('M19.365 9.863').length - 1).toBe(1);
+    // The LINE mark's path is long. It lives in one small component
+    // (components/LineMark.tsx, which the home page's LINE button shares), not
+    // copied into each place it is drawn.
+    it('draws the LINE mark from one path only, in LineMark.tsx, which the pop-up imports', () => {
+      const dir = path.resolve(__dirname, '../../app/components');
+      const markSource = fs.readFileSync(path.join(dir, 'LineMark.tsx'), 'utf8');
+      expect(markSource.split('M19.365 9.863').length - 1).toBe(1);
+      const modalSource = fs.readFileSync(path.join(dir, 'LineQrModal.tsx'), 'utf8');
+      expect(modalSource).not.toContain('M19.365 9.863');
+      expect(modalSource).toMatch(/import \{ LineMark \} from ["']\.\/LineMark["']/);
     });
   });
 

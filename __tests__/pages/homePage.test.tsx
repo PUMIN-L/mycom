@@ -1,7 +1,8 @@
 /**
  * The home page: the top as it was, then the site's categories with a search
- * box, then the recommended products, then the services — in place of the old
- * long product list (that list is the admin's, on /products only).
+ * box, then the recommended products, then the services, the four steps, the
+ * brands and the last call — in place of the old long product list (that list
+ * is the admin's, on /products only).
  *
  * The products reach the browser as plain text and nothing more: raw rich-text
  * products must never be serialized into the page (ARCHITECTURE "Page weight").
@@ -23,6 +24,9 @@ vi.mock("@/app/components/Footer", () => ({ default: () => null }));
 vi.mock("@/app/components/ProductsJsonLd", () => ({ default: () => null }));
 vi.mock("@/app/components/home/HomeCategories", () => ({ default: () => null }));
 vi.mock("@/app/components/home/HomeRecommended", () => ({ default: () => null }));
+vi.mock("@/app/components/home/HomeSteps", () => ({ default: () => null }));
+vi.mock("@/app/components/home/HomeBrands", () => ({ default: () => null }));
+vi.mock("@/app/components/home/HomeLastCall", () => ({ default: () => null }));
 vi.mock("@/app/components/home/HomeCatalogSkeleton", () => ({ default: () => null }));
 
 import { getProductsData } from "@/app/lib/getProductsData";
@@ -35,6 +39,9 @@ import ProductsJsonLd from "@/app/components/ProductsJsonLd";
 import HomeCatalog from "@/app/components/home/HomeCatalog";
 import HomeCategories from "@/app/components/home/HomeCategories";
 import HomeRecommended from "@/app/components/home/HomeRecommended";
+import HomeSteps from "@/app/components/home/HomeSteps";
+import HomeBrands from "@/app/components/home/HomeBrands";
+import HomeLastCall from "@/app/components/home/HomeLastCall";
 import HomeCatalogSkeleton from "@/app/components/home/HomeCatalogSkeleton";
 import { CONTENT_WIDTH } from "@/app/components/home/homeStyles";
 import { translations } from "@/app/i18n/translations";
@@ -74,14 +81,14 @@ beforeEach(() => {
 });
 
 describe("the home page — the order of the sections", () => {
-  it("is the top as it was, then the catalog (streamed, with its skeleton), then the services", async () => {
+  it("is the top as it was, then the catalog (streamed, with its skeleton), then the services, the steps, the brands and the last call", async () => {
     const tree = el(await Home());
     const top = Children.toArray(tree.props.children as ReactNode) as ReactElement<Props>[];
     expect(top.map((c) => c.type)).toEqual([Navbar, "main", Footer, Suspense]);
 
     const main = top[1];
     const sections = Children.toArray(main.props.children as ReactNode) as ReactElement<Props>[];
-    expect(sections.map((c) => c.type)).toEqual([Hero, Suspense, Services]);
+    expect(sections.map((c) => c.type)).toEqual([Hero, Suspense, Services, HomeSteps, HomeBrands, HomeLastCall]);
 
     const catalog = sections[1];
     expect(el(catalog.props.fallback as ReactNode).type).toBe(HomeCatalogSkeleton);
@@ -171,6 +178,21 @@ describe("the words and the colours", () => {
       ["home.allProducts", translations.home.allProducts, []],
       ["home.showAllCategories", translations.home.showAllCategories, ["{n}"]],
       ["home.recommended", translations.home.recommended, []],
+      ["home.stepsTitle", translations.home.stepsTitle, []],
+      ["home.brandsTitle", translations.home.brandsTitle, []],
+      ["home.lastCallTitle", translations.home.lastCallTitle, []],
+      ["home.lastCallText", translations.home.lastCallText, []],
+      ["home.askQuotation", translations.home.askQuotation, []],
+      ["services.title", translations.services.title, []],
+      ["services.photoAlt", translations.services.photoAlt, []],
+      ...translations.home.steps.flatMap((step, i) => [
+        [`home.steps[${i}].title`, step.title, []],
+        [`home.steps[${i}].text`, step.text, []],
+      ]),
+      ...translations.services.items.flatMap((item, i) => [
+        [`services.items[${i}].title`, item.title, []],
+        [`services.items[${i}].desc`, item.desc, []],
+      ]),
       ["productPages.searchLabel", translations.productPages.searchLabel, []],
       ["productPages.searchPlaceholder", translations.productPages.searchPlaceholder, []],
       ["productPages.searchButton", translations.productPages.searchButton, []],
@@ -178,7 +200,7 @@ describe("the words and the colours", () => {
       ["productPages.resultsCount", translations.productPages.resultsCount, ["{n}"]],
       ["productPages.noResults", translations.productPages.noResults, ["{q}"]],
       ["productPages.noResultsHint", translations.productPages.noResultsHint, []],
-    ] as const;
+    ] as [string, Record<"th" | "en" | "zh", string>, string[]][];
     for (const [key, word, placeholders] of words) {
       for (const lang of ["th", "en", "zh"] as const) {
         expect(word[lang], `${key}.${lang}`).toBeTruthy();
@@ -200,12 +222,97 @@ describe("the words and the colours", () => {
     expect(translations.productPages.noResults.th).toBe("ไม่พบสินค้าที่ตรงกับ “{q}”");
   });
 
+  it("the services, steps, brands and last call say what the owner approved, in three languages", () => {
+    const { services, home } = translations;
+    expect(services.title).toEqual({
+      th: "ดูแลครบ ก่อนและหลังการขาย",
+      en: "Support before and after the sale",
+      zh: "售前售后，全程支持",
+    });
+    expect(services.photoAlt).toEqual({
+      th: "นักวิทยาศาสตร์กำลังทำงานกับเครื่องมือในห้องแล็บ",
+      en: "A scientist working with an instrument in a laboratory",
+      zh: "科学家在实验室操作仪器",
+    });
+    // the old tag and subtitle of the services are gone: nothing else read them
+    expect("sectionTag" in services).toBe(false);
+    expect("subtitle" in services).toBe(false);
+    const service = services.items.find((i) => i.icon === "service")!;
+    expect(service.desc.th).toBe("ซ่อมบำรุง ดูแลรักษา และสอบเทียบเครื่องมือทดสอบทุกประเภท โดยทีมวิศวกรผู้เชี่ยวชาญ");
+    const lab = services.items.find((i) => i.icon === "lab")!;
+    expect(lab.title.th).toBe("ออกแบบและสร้างห้องแล็บ");
+    expect(lab.desc).toEqual({
+      th: "ออกแบบและก่อสร้างห้องปฏิบัติการมาตรฐานสากล ตั้งแต่ห้อง QC ไปจนถึงห้องแล็บของโรงงาน",
+      en: "Design and build international-standard laboratories, from QC rooms to full factory labs.",
+      zh: "设计和建设国际标准实验室，从QC室到工厂实验室。",
+    });
+    expect(services.items.map((i) => i.icon)).toEqual(["sales", "service", "lab"]);
+
+    expect(home.stepsTitle).toEqual({ th: "เริ่มต้นง่าย 4 ขั้นตอน", en: "Four easy steps to get started", zh: "简单四步，轻松开始" });
+    expect(home.steps).toHaveLength(4);
+    expect(home.steps[0]).toEqual({
+      title: { th: "บอกงานที่ต้องทดสอบ", en: "Tell us what you test", zh: "告诉我们您的测试需求" },
+      text: { th: "วัสดุ มาตรฐาน หรือปัญหาที่เจอ", en: "The material, the standard, or the problem you have", zh: "材料、标准或遇到的问题" },
+    });
+    expect(home.steps[1]).toEqual({
+      title: { th: "รับคำแนะนำและใบเสนอราคา", en: "Get advice and a quotation", zh: "获取建议与报价" },
+      text: { th: "เราช่วยเลือกรุ่นที่ตรงกับงาน", en: "We help you choose the model that fits the job", zh: "我们帮您选择合适的型号" },
+    });
+    expect(home.steps[2]).toEqual({
+      title: { th: "ติดตั้งและสอนการใช้งาน", en: "Installation and training", zh: "安装与培训" },
+      text: { th: "ทีมงานไปถึงที่ทั่วประเทศ", en: "Our team comes to you, anywhere in Thailand", zh: "团队上门服务，覆盖泰国全境" },
+    });
+    expect(home.steps[3]).toEqual({
+      title: { th: "ดูแลต่อเนื่อง", en: "Continued care", zh: "持续服务" },
+      text: { th: "ซ่อมบำรุงและสอบเทียบ หลังการขาย", en: "Maintenance and calibration after the sale", zh: "售后维修与校准" },
+    });
+    expect(home.brandsTitle).toEqual({ th: "แบรนด์ที่เราจำหน่าย", en: "Brands we carry", zh: "我们经营的品牌" });
+    // The Thai title has a zero-width space (written as an escape) where a narrow screen may break the line.
+    expect(home.lastCallTitle).toEqual({
+      th: "ไม่แน่ใจว่า\u200bต้องใช้เครื่องไหน",
+      en: "Not sure which instrument you need?",
+      zh: "不确定需要哪种仪器？",
+    });
+    expect(home.lastCallText).toEqual({
+      th: "บอกวัสดุและสิ่งที่อยากรู้ผล ทีมงานช่วยแนะนำรุ่นและทำใบเสนอราคาให้",
+      en: "Tell us the material and what you want to find out. We will suggest a model and prepare a quotation.",
+      zh: "告诉我们材料和想了解的结果，我们会推荐型号并提供报价。",
+    });
+    expect(home.askQuotation).toEqual({ th: "ขอใบเสนอราคา", en: "Request a quotation", zh: "索取报价" });
+  });
+
+  it("the zero-width space is in ONE word only: the last call's Thai title, where Phrases reads it", () => {
+    const found: string[] = [];
+    const walk = (node: unknown, trail: string) => {
+      if (typeof node === "string") {
+        if (node.includes("\u200b")) found.push(trail);
+      } else if (node && typeof node === "object") {
+        for (const [key, value] of Object.entries(node)) walk(value, `${trail}.${key}`);
+      }
+    };
+    walk(translations, "translations");
+    expect(found).toEqual(["translations.home.lastCallTitle.th"]);
+  });
+
+  it("no number of brands is written anywhere on the page: no number (or {n}) before แบรนด์ / brands / 品牌", () => {
+    const words = JSON.stringify([translations.home, translations.services, translations.hero]);
+    expect(words).not.toMatch(/(\d+|\{\w+\})\s*(แบรนด์|brands?|品牌)/i);
+    for (const file of [
+      "app/components/home/HomeBrands.tsx",
+      "app/components/home/HomeSteps.tsx",
+      "app/components/home/HomeLastCall.tsx",
+      "app/components/Services.tsx",
+    ]) {
+      expect(read(file), file).not.toMatch(/BRANDS\.length|brands?\.length|brandCount|\{b\}/);
+    }
+  });
+
   it("the words of the old home list are gone, and สินค้าขายดี is nowhere in them", () => {
     expect("products" in translations).toBe(false);
     expect(JSON.stringify(translations)).not.toContain("สินค้าขายดี");
   });
 
-  it("globals.css has the nine brand colours beside --brand-navy", () => {
+  it("globals.css has the twelve brand colours beside --brand-navy", () => {
     const css = read("app/globals.css");
     const root_ = /(?:^|\n):root\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
     const want: Record<string, string> = {
@@ -218,6 +325,9 @@ describe("the words and the colours", () => {
       "--brand-line": "#dddbe8",
       "--brand-text": "#443f5c",
       "--brand-text-soft": "#615c78",
+      "--brand-navy-line": "#2b2060",
+      "--brand-on-navy-soft": "#cfcbe3",
+      "--brand-peach": "#ffe9db",
     };
     for (const [name, value] of Object.entries(want)) {
       const found = new RegExp(`${name}:\\s*([^;]+);`).exec(root_)?.[1].trim().toLowerCase();
@@ -233,7 +343,11 @@ describe("the words and the colours", () => {
       "app/components/home/HomeCategories.tsx",
       "app/components/home/HomeRecommended.tsx",
       "app/components/home/HomeCatalogSkeleton.tsx",
+      "app/components/home/HomeSteps.tsx",
+      "app/components/home/HomeBrands.tsx",
+      "app/components/home/HomeLastCall.tsx",
       "app/components/home/homeStyles.ts",
+      "app/components/Services.tsx",
       "app/components/CatalogSearchForm.tsx",
       "app/components/ProductCatalogBrowser.tsx",
     ]) {
@@ -247,6 +361,10 @@ describe("the words and the colours", () => {
       "app/components/home/HomeCategories.tsx",
       "app/components/home/HomeRecommended.tsx",
       "app/components/home/HomeCatalogSkeleton.tsx",
+      "app/components/home/HomeSteps.tsx",
+      "app/components/home/HomeBrands.tsx",
+      "app/components/home/HomeLastCall.tsx",
+      "app/components/Services.tsx",
     ]) {
       expect(read(file), file).toContain("CONTENT_WIDTH");
     }
@@ -256,10 +374,18 @@ describe("the words and the colours", () => {
     // (a JSX comment that names it is not the page showing it)
     const src = read("app/page.tsx").replace(/\{\/\*[\s\S]*?\*\/\}/g, "");
     expect(src).not.toMatch(/<Clients\s*\/>/);
-    for (const file of ["HomeCatalog", "HomeCategories", "HomeRecommended", "HomeCatalogSkeleton"]) {
+    for (const file of ["HomeCatalog", "HomeCategories", "HomeRecommended", "HomeCatalogSkeleton", "HomeSteps", "HomeBrands", "HomeLastCall"]) {
       const code = read(`app/components/home/${file}.tsx`);
       expect(code).not.toMatch(/Clients/);
       expect(code).not.toMatch(/15\+|500\+/);
     }
+    expect(read("app/components/Services.tsx")).not.toMatch(/Clients|15\+|500\+/);
+    // the unused import is gone from the page, not only the tag
+    expect(read("app/page.tsx")).not.toMatch(/import Clients|components\/Clients/);
+  });
+
+  it("the page never writes the LINE ID (the pop-up does, once it is opened), and never สินค้าขายดี", () => {
+    expect(read("app/page.tsx")).not.toMatch(/598bhfvv|LINE_OA_ID|สินค้าขายดี/);
+    expect(JSON.stringify([translations.home, translations.services])).not.toMatch(/598bhfvv/);
   });
 });

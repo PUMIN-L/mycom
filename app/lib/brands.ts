@@ -28,6 +28,9 @@ export const BRANDS = [
   "Yuanyao",
 ] as const;
 
+/** One of the brands above. */
+export type Brand = (typeof BRANDS)[number];
+
 /**
  * Spellings that are in the product titles by mistake, each with the brand it
  * stands for: [as typed in the data, as it should be]. Kept by hand, and only

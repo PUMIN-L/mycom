@@ -6,8 +6,10 @@ import Hero from "./components/Hero";
 import Services from "./components/Services";
 import HomeCatalog from "./components/home/HomeCatalog";
 import HomeCatalogSkeleton from "./components/home/HomeCatalogSkeleton";
+import HomeSteps from "./components/home/HomeSteps";
+import HomeBrands from "./components/home/HomeBrands";
+import HomeLastCall from "./components/home/HomeLastCall";
 import ProductsJsonLd from "./components/ProductsJsonLd";
-import Clients from "./components/Clients";
 import Footer from "./components/Footer";
 import { getCompanyInfo } from "./lib/companyInfo";
 import { isMaintenanceMode } from "./lib/settingsStore";
@@ -49,7 +51,9 @@ export default async function Home() {
           <HomeCatalog />
         </Suspense>
         <Services />
-        {/* <Clients /> */}
+        <HomeSteps />
+        <HomeBrands />
+        <HomeLastCall />
       </main>
       <Footer email={companyInfo.email} phone={companyInfo.phone} address={companyInfo.address} maintenanceOn={maintenanceOn} />
       {/* SEO: product/organisation structured data (shares the cached fetch) */}

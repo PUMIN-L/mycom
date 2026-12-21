@@ -166,9 +166,9 @@ describe("Navbar — phone and tablet menu", () => {
 // the home and contact pages long and empty on a phone. Desktop keeps them.
 describe("section spacing on a phone", () => {
   it.each([
-    ["Services", () => render(<Services />), "section#services", "py-16", "md:py-30"],
+    ["Services", () => render(<Services />), "section#services", "py-14", "min-[760px]:py-24"],
     ["Clients", () => render(<Clients />), "section#clients", "py-16", "md:py-48"],
-  ])("%s: smaller on a phone, the desktop value from md", (_name, renderIt, selector, phone, desktop) => {
+  ])("%s: smaller on a phone, the desktop value from its width (md, or 760px on the home page)", (_name, renderIt, selector, phone, desktop) => {
     const { container } = renderIt();
     const classes = classesOf(container.querySelector(selector));
     expect(classes).toEqual(expect.arrayContaining([phone, desktop]));

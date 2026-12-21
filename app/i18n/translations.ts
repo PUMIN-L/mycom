@@ -45,16 +45,16 @@ export const translations = {
 
   // Services
   services: {
-    sectionTag: { th: "บริการของเรา", en: "Our Services", zh: "我们的服务" },
     title: {
-      th: "บริการครบวงจรที่คุณวางใจ",
-      en: "Comprehensive Services You Can Trust",
-      zh: "您值得信赖的全方位服务",
+      th: "ดูแลครบ ก่อนและหลังการขาย",
+      en: "Support before and after the sale",
+      zh: "售前售后，全程支持",
     },
-    subtitle: {
-      th: "เราให้บริการครอบคลุมทุกความต้องการด้านเครื่องมือทดสอบและห้องปฏิบัติการ",
-      en: "We cover all your testing equipment and laboratory needs.",
-      zh: "我们满足您在测试设备和实验室方面的所有需求。",
+    // The alt text of the picture beside the three rows.
+    photoAlt: {
+      th: "นักวิทยาศาสตร์กำลังทำงานกับเครื่องมือในห้องแล็บ",
+      en: "A scientist working with an instrument in a laboratory",
+      zh: "科学家在实验室操作仪器",
     },
     items: [
       {
@@ -70,25 +70,26 @@ export const translations = {
         icon: "service",
         title: { th: "ซ่อมบำรุงและสอบเทียบ", en: "Service & Calibration", zh: "维修与校准" },
         desc: {
-          th: "บริการซ่อมบำรุง ดูแลรักษา และสอบเทียบเครื่องมือทดสอบทุกประเภท โดยทีมวิศวกรผู้เชี่ยวชาญ",
+          th: "ซ่อมบำรุง ดูแลรักษา และสอบเทียบเครื่องมือทดสอบทุกประเภท โดยทีมวิศวกรผู้เชี่ยวชาญ",
           en: "Maintenance, repair, and calibration for all types of testing equipment by expert engineers.",
           zh: "由专业工程师团队提供各类测试设备的维修、保养和校准服务。",
         },
       },
       {
         icon: "lab",
-        title: { th: "ออกแบบและสร้างห้องแลป", en: "Lab Design & Construction", zh: "实验室设计与建设" },
+        title: { th: "ออกแบบและสร้างห้องแล็บ", en: "Lab Design & Construction", zh: "实验室设计与建设" },
         desc: {
-          th: "ออกแบบและก่อสร้างห้องปฏิบัติการมาตรฐานสากล",
-          en: "Design and build international-standard laboratories.",
-          zh: "设计和建设国际标准实验室。",
+          th: "ออกแบบและก่อสร้างห้องปฏิบัติการมาตรฐานสากล ตั้งแต่ห้อง QC ไปจนถึงห้องแล็บของโรงงาน",
+          en: "Design and build international-standard laboratories, from QC rooms to full factory labs.",
+          zh: "设计和建设国际标准实验室，从QC室到工厂实验室。",
         },
       },
     ],
   },
 
-  // The home page's catalog part (components/home/*): the categories with the
-  // search box, and the recommended products. {n} is a number.
+  // The home page's own parts (components/home/*): the categories with the
+  // search box, the recommended products, then the four steps, the brands and
+  // the last call. {n} is a number.
   home: {
     categoriesTitle: { th: "หมวดหมู่สินค้า", en: "Product categories", zh: "产品分类" },
     categoriesLead: {
@@ -99,6 +100,60 @@ export const translations = {
     allProducts: { th: "ดูสินค้าทั้งหมด", en: "View all products", zh: "查看全部产品" },
     showAllCategories: { th: "ดูครบทั้ง {n} หมวด", en: "Show all {n} categories", zh: "显示全部 {n} 个分类" },
     recommended: { th: "สินค้าแนะนำ", en: "Recommended products", zh: "推荐产品" },
+
+    // The four steps (HomeSteps), the brands (HomeBrands) and the last call
+    // (HomeLastCall). The services' own words are in `services` above. No
+    // number of brands is written anywhere.
+    stepsTitle: { th: "เริ่มต้นง่าย 4 ขั้นตอน", en: "Four easy steps to get started", zh: "简单四步，轻松开始" },
+    steps: [
+      {
+        title: { th: "บอกงานที่ต้องทดสอบ", en: "Tell us what you test", zh: "告诉我们您的测试需求" },
+        text: {
+          th: "วัสดุ มาตรฐาน หรือปัญหาที่เจอ",
+          en: "The material, the standard, or the problem you have",
+          zh: "材料、标准或遇到的问题",
+        },
+      },
+      {
+        title: { th: "รับคำแนะนำและใบเสนอราคา", en: "Get advice and a quotation", zh: "获取建议与报价" },
+        text: {
+          th: "เราช่วยเลือกรุ่นที่ตรงกับงาน",
+          en: "We help you choose the model that fits the job",
+          zh: "我们帮您选择合适的型号",
+        },
+      },
+      {
+        title: { th: "ติดตั้งและสอนการใช้งาน", en: "Installation and training", zh: "安装与培训" },
+        text: {
+          th: "ทีมงานไปถึงที่ทั่วประเทศ",
+          en: "Our team comes to you, anywhere in Thailand",
+          zh: "团队上门服务，覆盖泰国全境",
+        },
+      },
+      {
+        title: { th: "ดูแลต่อเนื่อง", en: "Continued care", zh: "持续服务" },
+        text: {
+          th: "ซ่อมบำรุงและสอบเทียบ หลังการขาย",
+          en: "Maintenance and calibration after the sale",
+          zh: "售后维修与校准",
+        },
+      },
+    ],
+    brandsTitle: { th: "แบรนด์ที่เราจำหน่าย", en: "Brands we carry", zh: "我们经营的品牌" },
+    // The zero-width space (\u200b, always the escape) is where a narrow screen may
+    // break the line: components/home/Phrases.tsx turns it into a <wbr />, and it
+    // never reaches the page itself.
+    lastCallTitle: {
+      th: "ไม่แน่ใจว่า\u200bต้องใช้เครื่องไหน",
+      en: "Not sure which instrument you need?",
+      zh: "不确定需要哪种仪器？",
+    },
+    lastCallText: {
+      th: "บอกวัสดุและสิ่งที่อยากรู้ผล ทีมงานช่วยแนะนำรุ่นและทำใบเสนอราคาให้",
+      en: "Tell us the material and what you want to find out. We will suggest a model and prepare a quotation.",
+      zh: "告诉我们材料和想了解的结果，我们会推荐型号并提供报价。",
+    },
+    askQuotation: { th: "ขอใบเสนอราคา", en: "Request a quotation", zh: "索取报价" },
   },
 
   // Clients

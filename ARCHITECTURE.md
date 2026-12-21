@@ -50,7 +50,10 @@ app/
 │                         LanguageProvider → AuthProvider → NavProvider.
 ├── page.tsx              Home: Hero, then the categories + search box + recommended
 │                         products (components/home/*, streamed through Suspense;
-│                         ISR, revalidate = 60), then Services.
+│                         ISR, revalidate = 60), then Services (components/
+│                         Services.tsx: a picture and three rows, each ONE link to
+│                         its /services page), the four steps (HomeSteps), the
+│                         brand logos (HomeBrands) and the last call (HomeLastCall).
 ├── globals.css           Tailwind + CSS variables (--accent, --bg-*, the --brand-*
 │                         colours of the home page and the search) + the site-wide
 │                         Thai @font-face "CS ChatThai Site" (see "Page weight").
@@ -95,6 +98,7 @@ app/
 │   ├── contactShowcase.ts  pickContactPhotos() — which product photos decorate /contact (public, best sellers first, 6 / 3 / 0).
 │   ├── getProductsData.ts   React.cache'd parallel fetch for the home page, /products and the JSON-LD.
 │   ├── brands.ts         BRANDS (kept by hand) + splitBrand() — the brand off the start of a title — + MISSPELLINGS (OHUAS → OHAUS, in the data until the titles are corrected) and correctBrandSpelling().
+│   ├── brandLogos.ts     BRAND_LOGOS — brand → its logo file (public/images/brands/) and the size it is shown at; the trademark rule and how to add one (see "Public read", point 8).
 │   ├── homeCatalog.ts    homeCategories(), homeRecommended(), closingCellSpan() — the home page's plain-text categories and recommended cards.
 │   ├── catalogSearch.ts  cleanQuery() + searchCatalog() — the /products?q= search, run in the browser over the catalog the page holds (reads MISSPELLINGS as the right spelling).
 │   └── site.ts           SITE_URL/NAME/etc. for metadata, robots, sitemap.
@@ -178,10 +182,56 @@ scratch/                 One-off maintenance scripts (NOT part of the app).
 6. The home page's colours are CSS variables in `:root` of `globals.css`
    (`--brand-orange`, `-orange-hover`, `-orange-text`, `-orange-on-navy`,
    `--brand-tint`, `-tint-strong`, `--brand-line`, `--brand-text`,
-   `--brand-text-soft`, beside `--brand-navy`); the components use the variables,
-   never hex codes. The width is one constant, `CONTENT_WIDTH`
-   (`components/home/homeStyles.ts`) — not `.section-wrapper`, whose unlayered
-   padding beats Tailwind's on the same element.
+   `--brand-text-soft`, beside `--brand-navy`; and, for the four steps and the
+   last call, `--brand-navy-line` (lines on navy), `--brand-on-navy-soft` (quieter
+   text on navy) and `--brand-peach` (the last call's ground)); the components
+   — `Services` too — use the variables, never hex codes. The width is one
+   constant, `CONTENT_WIDTH` (`components/home/homeStyles.ts`) — not
+   `.section-wrapper`, whose unlayered padding beats Tailwind's on the same element.
+7. **After the catalog, four more sections** — Client Components that read only
+   `translations` (no data, so the page stays ISR). `Services`
+   (`components/Services.tsx`; `id="services"` and `scroll-mt-20 md:scroll-mt-24`
+   stay, the menu links to `/#services`): a picture and three ROWS, each ONE
+   `<Link>` to `/services/{slug}` holding the heading, the description and the
+   "ดูรายละเอียดบริการ" line, with a decorative arrow (`aria-hidden`) — never a link
+   inside a link, never an arrow character in the words. `HomeSteps`: a navy panel
+   with an `<ol>` of four steps; the big numbers are `aria-hidden` (the list says
+   the order); from 1000px the four headings share one grid row and the four texts
+   another through a **subgrid** (`grid-rows-subgrid`, `row-span-3`, the wrapper
+   round the words `contents`), not a fixed min-height, whatever the language.
+   `HomeBrands`: one equal cell per brand, in the order of `BRANDS`, no link, no
+   carousel, **no number of brands** (the owner had it removed — a test fails on a
+   number before "แบรนด์" / "brands" / "品牌"). `HomeLastCall`: a peach panel, a link
+   to `/contact` and a LINE button that works as the hero's does
+   (`useLineContact` + `LineQrModal`: the pop-up on a computer, the LINE app on a
+   phone; only the pop-up writes the LINE ID), and our own product photo
+   (`public/images/home-last-call.webp`, `alt=""`) standing on the panel's bottom
+   edge. Maintenance mode needs nothing special there: `MaintenanceOverlay` covers
+   the whole page. The words are `translations.services` and `translations.home`
+   (`stepsTitle`, `steps`, `brandsTitle`, `lastCallTitle`, `lastCallText`,
+   `askQuotation`).
+   **Where a narrow screen may break a Thai line** is told by the text:
+   `components/home/Phrases.tsx` (`<Phrases text={…} />`) cuts it at spaces and at
+   the zero-width space (`\u200b`, always the escape — only
+   `home.lastCallTitle.th` has one today) into `inline-block` phrases, with a plain
+   space or a `<wbr />` between, so a phrase moves down whole but a phrase longer
+   than the line (Chinese has no spaces) still wraps inside itself. The mark never
+   reaches the page. It draws the Services h2, the last call's h2 and each step's
+   text; a no-wrap span would run off a 360px screen.
+8. **The brand logos** — `lib/brandLogos.ts` (`BRAND_LOGOS`: brand → file + the size
+   it is SHOWN at) and `public/images/brands/`. A logo is a **trademark**: shown as
+   the file is, never recoloured, cropped or redrawn, and `unoptimized` (the files
+   are small and already sized; an SVG is not resized anyway). Each file came from
+   the brand's own website on 2026-12-21 (the sites are in the file's top
+   comment). A brand without a row is shown as its name: OHAUS and COMETECH (only a
+   version for a dark ground was found), 3NH, NEXTECH, MI-TECH, Shounuo, Yuanyao.
+   **To add a logo:** put the file (svg or webp, trimmed, under 30 KB) in
+   `public/images/brands/`, add its row with the size (at most 44px tall and 164px
+   wide, the file's own proportions, about the same area as the others);
+   `brandLogos.test.ts` fails for a file without a row or a row without a file, for
+   the wrong proportions, and for an SVG with a script, an event handler or an
+   outside link. **Never take a logo from nextech.co.th (a till-system company) or
+   mi-tech.co.jp (water treatment):** same names, other companies.
 
 **Page weight — what not to undo:**
 - **Props into a Client Component are serialized into every page.** Structural
@@ -5674,7 +5724,10 @@ text-link style comes back), `AdminHomeButton` (the way back to /lol on
 every admin page — `NavButton` with the home icon, "กลับหน้าระบบจัดการ".
 `AdminHomeButton.test.tsx` fails if a page links to /lol by hand),
 `SearchBox` (a list's search field with a magnifier and ✕ to clear),
-`useModalEscape` (Esc closes a window — only the one on top: the last
+`LineMark` / `LineBadge` (`components/LineMark.tsx`: the LINE speech-bubble mark,
+written once, and the 28px green badge with it; `LineQrModal` and the home page's
+last call use it — the older copies in Hero, Footer and Contact are left as they
+are), `useModalEscape` (Esc closes a window — only the one on top: the last
 `aria-modal="true"` in the document, with no dropdown list open; see
 [`lib/dialogLayer.ts`](./app/lib/dialogLayer.ts)). Import the shared version
 instead of defining a local one. A client reading a failed response's message
@@ -6063,9 +6116,9 @@ recommended products, and these pages carry every product:
   The id identifies the page; the slug (English name, `lib/catalogPaths.ts`) is
   for reading, and a stale slug **308s** to the current one. ISR with
   `generateStaticParams() → []`, so the build needs no database.
-- `/services/{slug}` — one per home-page service card. The copy lives in
+- `/services/{slug}` — one per home-page service row. The copy lives in
   `translations.ts` (`servicePages.pages`), the list in `lib/servicePages.ts`.
-  Every claim in it is taken from copy the site already made (the service cards,
+  Every claim in it is taken from copy the site already made (the service rows,
   `SITE_DESCRIPTION`, the Organization JSON-LD) — **add facts only from the
   owner**, never invent certifications, years or numbers.
 - Each `/showcase` page links "สินค้าที่เกี่ยวข้อง" (same category first,
