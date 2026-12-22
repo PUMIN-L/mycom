@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, type ReactNode } from "react";
 import AdminHomeButton from "../../components/AdminHomeButton";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -25,6 +25,8 @@ import {
 import { dueMarkerOf } from "../../lib/taskBoard";
 import { displayText } from "../../lib/stripHtml";
 import { resolveAlertEditRoute } from "../../lib/alertEditRoute";
+import { warrantyDaysText, calibrationDaysText } from "../../lib/alertCardText";
+import { sortAlertsByUrgency } from "../../lib/alertSort";
 
 // Import Modals
 import EquipmentEditModal from "../../components/modals/EquipmentEditModal";
@@ -88,6 +90,29 @@ interface ScheduleEditState {
   assignedToAdminId: string;
   notes: string;
   customerName: string;
+}
+
+/** The look of the customer name on a card: the h4's own font and colour, left
+ *  aligned, underlined on hover, with a visible ring when the keyboard is on it. */
+const CARD_NAME_CLASS =
+  "block w-full text-left rounded hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400";
+
+/** The name line of an alert card. The card is a `<div onClick>` for the mouse;
+ *  this is the real button the keyboard can reach to open the same thing. It
+ *  stops the click so the card's own handler does not run a second time. */
+function AlertCardName({ onOpen, children }: { onOpen: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation();
+        onOpen();
+      }}
+      className={CARD_NAME_CLASS}
+    >
+      <span className="line-clamp-1">{children}</span>
+    </button>
+  );
 }
 
 export default function AlertsPage() {
@@ -436,31 +461,17 @@ export default function AlertsPage() {
       ]
     : [];
 
-  const filteredAlerts = allAlerts.filter((a) => (activeTab === "all" ? true : a.type === activeTab));
-  
-  // Custom sort to put overdue/urgent items first
-  filteredAlerts.sort((a, b) => {
-    // 1. Overdue schedules first — follow-up calls included: an overdue call is
-    //    just as late as an overdue service visit.
-    const aIsOverdue = (a.type === "schedule" || a.type === "customer_call") && a.data.overdue;
-    const bIsOverdue = (b.type === "schedule" || b.type === "customer_call") && b.data.overdue;
-    if (aIsOverdue && !bIsOverdue) return -1;
-    if (!aIsOverdue && bIsOverdue) return 1;
-
-    // 2. Missing documents next — and a bill whose day has come.
-    const aUrgent = a.type === "missing_doc" || (a.type === "billing_due" && a.data.billingDate <= today);
-    const bUrgent = b.type === "missing_doc" || (b.type === "billing_due" && b.data.billingDate <= today);
-    if (aUrgent && !bUrgent) return -1;
-    if (!aUrgent && bUrgent) return 1;
-
-    // 3. Expired warranties next
-    const aIsExp = a.type === "warranty" && warrantyDaysLeft(a.data.warrantyEndDate) !== null && warrantyDaysLeft(a.data.warrantyEndDate)! <= 0;
-    const bIsExp = b.type === "warranty" && warrantyDaysLeft(b.data.warrantyEndDate) !== null && warrantyDaysLeft(b.data.warrantyEndDate)! <= 0;
-    if (aIsExp && !bIsExp) return -1;
-    if (!aIsExp && bIsExp) return 1;
-
-    return 0;
-  });
+  // Most urgent first — overdue, then today's, then the rest (lib/alertSort.ts).
+  const filteredAlerts = sortAlertsByUrgency(
+    allAlerts.filter((a) => (activeTab === "all" ? true : a.type === activeTab)),
+    today,
+    (a) =>
+      a.type === "warranty"
+        ? warrantyDaysLeft(a.data.warrantyEndDate)
+        : a.type === "calibration"
+          ? calibrationDaysLeft(a.data.calibrationDate)
+          : null
+  );
 
   // วางบิล: the TRUE count, not the capped list.
   const billingDueTotal = alerts?.billingDueTotal ?? alerts?.billingDue?.length ?? 0;
@@ -795,6 +806,8 @@ export default function AlertsPage() {
             {filteredAlerts.map((alert, idx) => {
               if (alert.type === "schedule") {
                 const isOverdue = alert.data.overdue;
+                // A visit booked for today is not overdue yet — say so in amber.
+                const isToday = !isOverdue && String(alert.data.scheduledDate ?? "").slice(0, 10) === today;
                 return (
                   <div key={idx} onClick={() => setSelectedAlert(alert)} className="bg-white rounded-2xl p-5 border border-gray-100 hover:border-blue-200 hover:shadow-lg transition-all cursor-pointer group relative overflow-hidden flex flex-col">
                     <div className="absolute top-0 left-0 w-1 h-full bg-blue-500"></div>
@@ -804,10 +817,13 @@ export default function AlertsPage() {
                       </div>
                       <span className={`text-xs font-bold ${isOverdue ? "text-red-600 bg-red-50 px-2 py-0.5 rounded-full" : "text-gray-500"}`}>
                         {formatDisplayDate(alert.data.scheduledDate)} {isOverdue && "(เลยกำหนด)"}
+                        {isToday && <span className="text-amber-700">(วันนี้)</span>}
                       </span>
                     </div>
                     
-                    <h4 className="font-bold text-gray-900 mb-1 line-clamp-1">{alert.data.customerName || "ลูกค้าทั่วไป"}</h4>
+                    <h4 className="font-bold text-gray-900 mb-1">
+                      <AlertCardName onOpen={() => setSelectedAlert(alert)}>{alert.data.customerName || "ลูกค้าทั่วไป"}</AlertCardName>
+                    </h4>
                     <p className="text-sm text-gray-500 mb-4 line-clamp-1">{displayText(alert.data.productName) || "ไม่ระบุสินค้า"}</p>
                     
                     <div className="mt-auto pt-4 flex gap-2 w-full">
@@ -829,6 +845,7 @@ export default function AlertsPage() {
                         onClick={(e) => { e.stopPropagation(); setSnoozeAlertTarget({ type: "schedule", id: alert.data.id }); }}
                         className="px-3 py-2 bg-amber-50 text-amber-700 text-sm font-semibold rounded-xl hover:bg-amber-100 transition-colors flex items-center justify-center gap-1.5"
                         title="เลื่อนแจ้งเตือน"
+                        aria-label="เลื่อนแจ้งเตือน"
                       >
                          ⏱️
                       </button>
@@ -868,7 +885,9 @@ export default function AlertsPage() {
                       )}
                     </div>
 
-                    <h4 className="font-bold text-gray-900 mb-1 line-clamp-1">{alert.data.customerName || "ลูกค้าทั่วไป"}</h4>
+                    <h4 className="font-bold text-gray-900 mb-1">
+                      <AlertCardName onOpen={() => setSelectedAlert(alert)}>{alert.data.customerName || "ลูกค้าทั่วไป"}</AlertCardName>
+                    </h4>
                     {alert.data.companyName && (
                       <p className="text-sm text-gray-500 mb-1 line-clamp-1">{alert.data.companyName}</p>
                     )}
@@ -902,6 +921,7 @@ export default function AlertsPage() {
                         onClick={(e) => { e.stopPropagation(); setSnoozeAlertTarget({ type: "schedule", id: alert.data.id }); }}
                         className="px-3 py-2 bg-amber-50 text-amber-700 text-sm font-semibold rounded-xl hover:bg-amber-100 transition-colors flex items-center justify-center gap-1.5"
                         title="เลื่อนแจ้งเตือน"
+                        aria-label="เลื่อนแจ้งเตือน"
                       >
                         ⏱️
                       </button>
@@ -921,22 +941,30 @@ export default function AlertsPage() {
                         🛡️ {isExp ? "หมดประกันแล้ว" : "ประกันใกล้หมด"}
                       </div>
                       <span className={`text-xs font-bold ${isExp ? "text-red-600 bg-red-50 px-2 py-0.5 rounded-full" : "text-orange-600 bg-orange-50 px-2 py-0.5 rounded-full"}`}>
-                        เหลือ {daysLeft} วัน
+                        {warrantyDaysText(daysLeft)}
                       </span>
                     </div>
                     
-                    <h4 className="font-bold text-gray-900 mb-1 line-clamp-1">{alert.data.customerName || "ลูกค้าทั่วไป"}</h4>
+                    <h4 className="font-bold text-gray-900 mb-1">
+                      <AlertCardName onOpen={() => setSelectedAlert(alert)}>{alert.data.customerName || "ลูกค้าทั่วไป"}</AlertCardName>
+                    </h4>
                     <p className="text-sm text-gray-500 mb-1 line-clamp-1">{displayText(alert.data.productName) || "ไม่ระบุสินค้า"}</p>
                     <p className="text-xs text-gray-400 font-mono mb-4">S/N: {alert.data.serialNumber || "—"}</p>
                     
-                    <div className="mt-auto flex gap-2 w-full opacity-0 group-hover:opacity-100 transition-opacity">
-                      <button className="flex-1 px-3 py-2 bg-gray-50 text-gray-700 text-sm font-semibold rounded-xl hover:bg-gray-100 transition-colors flex items-center justify-center gap-1.5">
+                    {/* Always visible: a phone has no hover to reveal it. */}
+                    <div className="mt-auto pt-2 flex gap-2 w-full">
+                      <button
+                        type="button"
+                        onClick={(e) => { e.stopPropagation(); setSelectedAlert(alert); }}
+                        className="flex-1 px-3 py-2 bg-gray-50 text-gray-700 text-sm font-semibold rounded-xl hover:bg-gray-100 transition-colors flex items-center justify-center gap-1.5"
+                      >
                         ดูรายละเอียด →
                       </button>
                       <button 
                         onClick={(e) => { e.stopPropagation(); setSnoozeAlertTarget({ type: "warranty", id: alert.data.id }); }}
                         className="px-3 py-2 bg-amber-50 text-amber-700 text-sm font-semibold rounded-xl hover:bg-amber-100 transition-colors flex items-center justify-center gap-1.5"
                         title="เลื่อนแจ้งเตือน"
+                        aria-label="เลื่อนแจ้งเตือน"
                       >
                          ⏱️
                       </button>
@@ -956,22 +984,30 @@ export default function AlertsPage() {
                         🔧 {isOverdue ? "เลยกำหนดสอบเทียบ" : "ใกล้ถึงกำหนดสอบเทียบ"}
                       </div>
                       <span className={`text-xs font-bold ${isOverdue ? "text-red-600 bg-red-50 px-2 py-0.5 rounded-full" : "text-cyan-600 bg-cyan-50 px-2 py-0.5 rounded-full"}`}>
-                        {isOverdue ? `เลยมาแล้ว ${Math.abs(daysLeft!)} วัน` : `เหลือ ${daysLeft} วัน`}
+                        {calibrationDaysText(daysLeft)}
                       </span>
                     </div>
 
-                    <h4 className="font-bold text-gray-900 mb-1 line-clamp-1">{alert.data.customerName || "ลูกค้าทั่วไป"}</h4>
+                    <h4 className="font-bold text-gray-900 mb-1">
+                      <AlertCardName onOpen={() => setSelectedAlert(alert)}>{alert.data.customerName || "ลูกค้าทั่วไป"}</AlertCardName>
+                    </h4>
                     <p className="text-sm text-gray-500 mb-1 line-clamp-1">{displayText(alert.data.productName) || "ไม่ระบุสินค้า"}</p>
                     <p className="text-xs text-gray-400 font-mono mb-4">S/N: {alert.data.serialNumber || "—"}</p>
 
-                    <div className="mt-auto flex gap-2 w-full opacity-0 group-hover:opacity-100 transition-opacity">
-                      <button className="flex-1 px-3 py-2 bg-gray-50 text-gray-700 text-sm font-semibold rounded-xl hover:bg-gray-100 transition-colors flex items-center justify-center gap-1.5">
+                    {/* Always visible: a phone has no hover to reveal it. */}
+                    <div className="mt-auto pt-2 flex gap-2 w-full">
+                      <button
+                        type="button"
+                        onClick={(e) => { e.stopPropagation(); setSelectedAlert(alert); }}
+                        className="flex-1 px-3 py-2 bg-gray-50 text-gray-700 text-sm font-semibold rounded-xl hover:bg-gray-100 transition-colors flex items-center justify-center gap-1.5"
+                      >
                         ดูรายละเอียด →
                       </button>
                       <button
                         onClick={(e) => { e.stopPropagation(); setSnoozeAlertTarget({ type: "calibration", id: alert.data.id }); }}
                         className="px-3 py-2 bg-amber-50 text-amber-700 text-sm font-semibold rounded-xl hover:bg-amber-100 transition-colors flex items-center justify-center gap-1.5"
                         title="เลื่อนแจ้งเตือน"
+                        aria-label="เลื่อนแจ้งเตือน"
                       >
                          ⏱️
                       </button>
@@ -1004,7 +1040,9 @@ export default function AlertsPage() {
                       )}
                     </div>
 
-                    <h4 className="font-bold text-gray-900 mb-0.5 line-clamp-1">{alert.data.customerName || "ลูกค้าทั่วไป"}</h4>
+                    <h4 className="font-bold text-gray-900 mb-0.5">
+                      <AlertCardName onOpen={() => setSelectedAlert(alert)}>{alert.data.customerName || "ลูกค้าทั่วไป"}</AlertCardName>
+                    </h4>
                     {alert.data.companyName && (
                       <p className="text-xs text-gray-400 mb-1 line-clamp-1">{alert.data.companyName}</p>
                     )}
@@ -1034,7 +1072,11 @@ export default function AlertsPage() {
                     </div>
 
                     <div className="mt-auto flex gap-2 w-full">
-                      <button className="flex-1 px-3 py-2 bg-rose-50 text-rose-700 text-sm font-semibold rounded-xl hover:bg-rose-100 transition-colors flex items-center justify-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={(e) => { e.stopPropagation(); setSelectedAlert(alert); }}
+                        className="flex-1 px-3 py-2 bg-rose-50 text-rose-700 text-sm font-semibold rounded-xl hover:bg-rose-100 transition-colors flex items-center justify-center gap-1.5"
+                      >
                         <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" /></svg>
                         {missingSerial ? "ใส่ Serial Number" : "เพิ่มข้อมูล"}
                       </button>
@@ -1042,6 +1084,7 @@ export default function AlertsPage() {
                         onClick={(e) => { e.stopPropagation(); setSnoozeAlertTarget({ type: "incomplete", id: alert.data.id }); }}
                         className="px-3 py-2 bg-amber-50 text-amber-700 text-sm font-semibold rounded-xl hover:bg-amber-100 transition-colors flex items-center justify-center gap-1.5"
                         title="เลื่อนแจ้งเตือน"
+                        aria-label="เลื่อนแจ้งเตือน"
                       >
                          ⏱️
                       </button>
@@ -1066,7 +1109,17 @@ export default function AlertsPage() {
                       <div className="px-2.5 py-1 rounded-md text-xs font-bold bg-sky-50 text-sky-700 flex items-center gap-1.5">📮 วางบิล</div>
                       <span className="text-xs font-bold text-gray-400">{formatDisplayDate(alert.data.billingDate)}</span>
                     </div>
-                    <h4 className="font-bold text-gray-900 mb-1 line-clamp-1">{alert.data.buyerName || "ลูกค้า"}</h4>
+                    <h4 className="font-bold text-gray-900 mb-1">
+                      {/* The link goes where the card goes; the stopped click keeps the
+                          card's own router.push from running as well. */}
+                      <Link
+                        href={`/accounting/invoices/${encodeURIComponent(alert.data.id)}`}
+                        onClick={(e) => e.stopPropagation()}
+                        className={CARD_NAME_CLASS}
+                      >
+                        <span className="line-clamp-1">{alert.data.buyerName || "ลูกค้า"}</span>
+                      </Link>
+                    </h4>
                     <p className="text-sm text-gray-500 mb-3 line-clamp-1">{alert.data.docNo}</p>
                     <p className="text-2xl font-bold text-gray-900 leading-none tabular-nums">฿{formatSatang(alert.data.owedSatang)}</p>
                     <p className={`text-xs font-semibold mt-1 ${daysLeft < 0 ? "text-red-600" : daysLeft === 0 ? "text-amber-700" : "text-gray-500"}`}>
@@ -1084,6 +1137,7 @@ export default function AlertsPage() {
                         onClick={(e) => { e.stopPropagation(); setSnoozeAlertTarget({ type: "billing_date", id: alert.data.id }); }}
                         className="px-3 py-2 bg-amber-50 text-amber-700 text-sm font-semibold rounded-xl hover:bg-amber-100 transition-colors flex items-center justify-center gap-1.5"
                         title="เลื่อนแจ้งเตือน"
+                        aria-label="เลื่อนแจ้งเตือน"
                       >
                          ⏱️
                       </button>
@@ -1104,7 +1158,9 @@ export default function AlertsPage() {
                       <span className="text-xs font-bold text-gray-400">{alert.data.saleDate}</span>
                     </div>
                     
-                    <h4 className="font-bold text-gray-900 mb-1 line-clamp-1">{alert.data.customerName || "ลูกค้าทั่วไป"}</h4>
+                    <h4 className="font-bold text-gray-900 mb-1">
+                      <AlertCardName onOpen={() => setSelectedAlert(alert)}>{alert.data.customerName || "ลูกค้าทั่วไป"}</AlertCardName>
+                    </h4>
                     <p className="text-sm text-gray-500 mb-3 line-clamp-1">{displayText(alert.data.productName) || "ไม่ระบุสินค้า"}</p>
                     
                     <div className="flex flex-col gap-1 mb-4 text-xs font-medium text-gray-500">
@@ -1113,13 +1169,18 @@ export default function AlertsPage() {
                     </div>
                     
                     <div className="mt-auto flex gap-2 w-full">
-                      <button className="flex-1 px-3 py-2 bg-indigo-600 text-white text-sm font-semibold rounded-xl hover:bg-indigo-700 transition-colors flex items-center justify-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={(e) => { e.stopPropagation(); setSelectedAlert(alert); }}
+                        className="flex-1 px-3 py-2 bg-indigo-600 text-white text-sm font-semibold rounded-xl hover:bg-indigo-700 transition-colors flex items-center justify-center gap-1.5"
+                      >
                         ตามเอกสาร →
                       </button>
                       <button 
                         onClick={(e) => { e.stopPropagation(); setSnoozeAlertTarget({ type: "missing_doc", id: alert.data.id }); }}
                         className="px-3 py-2 bg-amber-50 text-amber-700 text-sm font-semibold rounded-xl hover:bg-amber-100 transition-colors flex items-center justify-center gap-1.5"
                         title="เลื่อนแจ้งเตือน"
+                        aria-label="เลื่อนแจ้งเตือน"
                       >
                          ⏱️
                       </button>
