@@ -55,7 +55,9 @@ function renderPage() {
   return render(<CreateContent />);
 }
 
-const toast = () => document.querySelector(".animate-slideUp") as HTMLElement | null;
+// The corner toast sits at the top of the screen here: the save bar owns the bottom (Toast `placement`).
+const TOAST = ".animate-slideUp, .animate-fade-in";
+const toast = () => document.querySelector(TOAST) as HTMLElement | null;
 const toastText = () => toast()?.textContent ?? "";
 const fileInputs = () => Array.from(document.querySelectorAll<HTMLInputElement>('input[type="file"]'));
 const file = (name: string) => new File(["x"], name, { type: "image/jpeg" });

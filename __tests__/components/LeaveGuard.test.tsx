@@ -140,6 +140,29 @@ describe("useLeaveGuard — patchSnapshot", () => {
     });
     expect(result.current.guard.isDirty).toBe(false);
   });
+
+  it("a patch can be worked out from the baseline it moves (one entry of a list, say)", () => {
+    const { result } = mount();
+    act(() => {
+      result.current.setForm((f) => ({ ...f, rank: f.rank + 5 }));
+      // The page cannot see the baseline, only the hook can: it hands it over.
+      result.current.guard.patchSnapshot((baseline) => ({ rank: baseline.rank + 5 }));
+    });
+    expect(result.current.guard.isDirty).toBe(false);
+    // Only that key moved: the title is still what it was.
+    act(() => result.current.setForm((f) => ({ ...f, title: "b" })));
+    expect(result.current.guard.isDirty).toBe(true);
+  });
+
+  it("two worked-out patches in one tick build on each other", () => {
+    const { result } = mount();
+    act(() => {
+      result.current.setForm((f) => ({ ...f, rank: f.rank + 2 }));
+      result.current.guard.patchSnapshot((baseline) => ({ rank: baseline.rank + 1 }));
+      result.current.guard.patchSnapshot((baseline) => ({ rank: baseline.rank + 1 }));
+    });
+    expect(result.current.guard.isDirty).toBe(false);
+  });
 });
 
 describe("useLeaveGuard — leaving", () => {
@@ -177,6 +200,19 @@ describe("useLeaveGuard — leaving", () => {
     expect(result.current.guard.showModal).toBe(false);
     expect(result.current.guard.isDirty).toBe(false);
     expect(leave()).toBe(false);
+  });
+
+  it("pendingHref is where the admin was going while the question is open (for 'save, then go')", () => {
+    const { result, change } = mount();
+    expect(result.current.guard.pendingHref).toBeNull();
+    change({ title: "b" });
+    act(() => result.current.guard.guardedNavigate("/next"));
+    expect(result.current.guard.pendingHref).toBe("/next");
+    act(() => result.current.guard.cancelLeave());
+    expect(result.current.guard.pendingHref).toBeNull();
+    act(() => result.current.guard.guardedNavigate("/other"));
+    act(() => result.current.guard.confirmLeave());
+    expect(result.current.guard.pendingHref).toBeNull();
   });
 });
 

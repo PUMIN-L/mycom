@@ -2,11 +2,12 @@
  * /showcase/[id] editor — a small picture is uploaded WITH a warning.
  *
  * The three uploads (replace, add image, add to a gallery) measure the file the
- * admin chose, in the browser, while it uploads. After the save succeeded: a
- * large picture gets the same green toast as before; a small one gets ONE amber
- * toast "{the usual words} — {the warning}", kept for 8 seconds. The upload and
- * the save are the same either way, and a browser that cannot measure the file
- * (or fails to) changes nothing.
+ * admin chose, in the browser, while it uploads. Once the picture is on the page
+ * (not yet saved — "บันทึก" is the one save): a large picture gets a green toast
+ * saying so; a small one gets ONE amber toast "{those words} — {the warning}",
+ * kept for 8 seconds. The upload and the save are the same either way, and a
+ * browser that cannot measure the file (or fails to) changes nothing. The toasts
+ * sit at the top while the save bar is shown, so they carry no icon there.
  */
 
 import { render, screen, fireEvent, waitFor, cleanup, configure } from "@testing-library/react";
@@ -61,7 +62,7 @@ function renderEditor(blocks: ContentBlock[]) {
   );
   return render(
     <ShowcaseClient
-      initialContent={{ id: "c1", title: "เครื่องชั่ง", blocks, createdAt: "2026-09-01", productId: null }}
+      initialContent={{ id: "c1", title: "เครื่องชั่ง", blocks, createdAt: "2026-09-01", productId: "p1" }}
       initialAllContents={[]}
       initialProducts={[]}
       initialCategories={[]}
@@ -72,8 +73,9 @@ function renderEditor(blocks: ContentBlock[]) {
   );
 }
 
-/** The page's Toast: a fixed, animated panel. */
-const toast = () => document.querySelector(".animate-slideUp") as HTMLElement | null;
+/** The page's Toast: a fixed, animated panel — at the top while the save bar is shown. */
+const TOAST = ".animate-slideUp, .animate-fade-in";
+const toast = () => document.querySelector(TOAST) as HTMLElement | null;
 const toastText = () => toast()?.textContent ?? "";
 
 /** [replace, add image, gallery] — the page's three hidden file inputs, in that order. */
@@ -133,10 +135,10 @@ describe("replacing a picture", () => {
     renderEditor([imageBlock()]);
     await enterEditMode();
     await replacePicture(file("a4.jpg"));
-    await waitFor(() => expect(toastText()).toContain("เปลี่ยนรูปสำเร็จ"));
-    expect(toastText()).toBe(`⚠️ เปลี่ยนรูปสำเร็จ — ${SMALL_WARNING}`);
+    await waitFor(() => expect(toastText()).toContain("เปลี่ยนรูปแล้ว"));
+    expect(toastText()).toBe(`เปลี่ยนรูปแล้ว (ยังไม่ได้บันทึก) — ${SMALL_WARNING}`);
     expect(toast()!.className).toMatch(/\bbg-amber-/);
-    expect(document.querySelectorAll(".animate-slideUp")).toHaveLength(1);
+    expect(document.querySelectorAll(TOAST)).toHaveLength(1);
     expect(timers.at(-1)?.ms).toBe(8000);
   });
 
@@ -145,24 +147,26 @@ describe("replacing a picture", () => {
     renderEditor([imageBlock()]);
     await enterEditMode();
     await replacePicture(file("big.jpg"));
-    await waitFor(() => expect(toastText()).toContain("เปลี่ยนรูปสำเร็จ"));
-    expect(toastText()).toBe("✅ เปลี่ยนรูปสำเร็จ");
-    expect(toast()!.className).toContain("bg-green-500");
+    await waitFor(() => expect(toastText()).toContain("เปลี่ยนรูปแล้ว"));
+    expect(toastText()).toBe("เปลี่ยนรูปแล้ว (ยังไม่ได้บันทึก)");
+    expect(toast()!.className).toContain("bg-emerald-500");
     expect(timers.at(-1)?.ms).toBe(3000);
   });
 
-  it("saves the same picture whether it is small or large", async () => {
+  it("puts the same picture on the page whether it is small or large, and one บันทึก sends the last", async () => {
     measuring({ "a4.jpg": { width: 595, height: 842 }, "big.jpg": { width: 4000, height: 3000 } });
     renderEditor([imageBlock()]);
     await enterEditMode();
     await replacePicture(file("a4.jpg"));
-    await waitFor(() => expect(putBodies).toHaveLength(1));
-    await waitFor(() => expect(toastText()).toContain("เปลี่ยนรูปสำเร็จ"));
+    await waitFor(() => expect(toastText()).toContain("เปลี่ยนรูปแล้ว"));
     await replacePicture(file("big.jpg"));
-    await waitFor(() => expect(putBodies).toHaveLength(2));
-    expect(uploads).toBe(2);
-    expect(putBodies[0].blocks[0].imageUrl).toBe("https://res.cloudinary.com/demo/image/upload/v1/mycom/new1.jpg");
-    expect(putBodies[1].blocks[0].imageUrl).toBe("https://res.cloudinary.com/demo/image/upload/v1/mycom/new2.jpg");
+    await waitFor(() => expect(uploads).toBe(2));
+    await waitFor(() => expect(toastText()).toBe("เปลี่ยนรูปแล้ว (ยังไม่ได้บันทึก)"));
+    // Both pictures went to the server at once; the page was sent to it never.
+    expect(putBodies).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
+    await waitFor(() => expect(putBodies).toHaveLength(1));
+    expect(putBodies[0].blocks[0].imageUrl).toBe("https://res.cloudinary.com/demo/image/upload/v1/mycom/new2.jpg");
   });
 
   it("a browser that cannot measure the file changes nothing: the green toast, the save", async () => {
@@ -170,9 +174,10 @@ describe("replacing a picture", () => {
     renderEditor([imageBlock()]);
     await enterEditMode();
     await replacePicture(file("a4.jpg"));
-    await waitFor(() => expect(toastText()).toContain("เปลี่ยนรูปสำเร็จ"));
-    expect(toastText()).toBe("✅ เปลี่ยนรูปสำเร็จ");
-    expect(putBodies).toHaveLength(1);
+    await waitFor(() => expect(toastText()).toContain("เปลี่ยนรูปแล้ว"));
+    expect(toastText()).toBe("เปลี่ยนรูปแล้ว (ยังไม่ได้บันทึก)");
+    fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
+    await waitFor(() => expect(putBodies).toHaveLength(1));
   });
 
   it("a file that cannot be read changes nothing either", async () => {
@@ -180,9 +185,10 @@ describe("replacing a picture", () => {
     renderEditor([imageBlock()]);
     await enterEditMode();
     await replacePicture(file("a4.jpg"));
-    await waitFor(() => expect(toastText()).toContain("เปลี่ยนรูปสำเร็จ"));
-    expect(toastText()).toBe("✅ เปลี่ยนรูปสำเร็จ");
-    expect(putBodies).toHaveLength(1);
+    await waitFor(() => expect(toastText()).toContain("เปลี่ยนรูปแล้ว"));
+    expect(toastText()).toBe("เปลี่ยนรูปแล้ว (ยังไม่ได้บันทึก)");
+    fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
+    await waitFor(() => expect(putBodies).toHaveLength(1));
   });
 
   it("measures while it uploads — the file goes to the server as it always did", async () => {
@@ -195,34 +201,34 @@ describe("replacing a picture", () => {
     await waitFor(() => expect(uploads).toBe(1));
   });
 
-  it("a failed save shows the error, not the warning", async () => {
+  it("a failed upload shows the error, not the warning", async () => {
     measuring({ "a4.jpg": { width: 595, height: 842 } });
     renderEditor([imageBlock()]);
     const fetchMock = globalThis.fetch as unknown as MockInstance;
     const original = fetchMock.getMockImplementation()!;
     fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) =>
-      init?.method === "PUT"
-        ? ({ ok: false, status: 500, json: async () => ({ error: "บันทึกเนื้อหาไม่สำเร็จ" }) } as unknown as Response)
+      String(input) === "/api/upload"
+        ? ({ ok: false, status: 500, json: async () => ({}) } as unknown as Response)
         : original(input, init)
     );
     await enterEditMode();
     await replacePicture(file("a4.jpg"));
-    await waitFor(() => expect(toastText()).toContain("เปลี่ยนรูปไม่สำเร็จ"));
+    await waitFor(() => expect(toastText()).toContain("อัปโหลดรูปใหม่ไม่สำเร็จ"));
     expect(toast()!.className).toContain("bg-red-500");
     expect(toastText()).not.toContain("ภาพนี้เล็ก");
   });
 });
 
 describe("adding an image block", () => {
-  it("a small one: the amber toast with เพิ่มรูปภาพสำเร็จ", async () => {
+  it("a small one: the amber toast with เพิ่มรูปภาพแล้ว", async () => {
     measuring({ "a4.jpg": { width: 595, height: 842 } });
     renderEditor([]);
     await enterEditMode();
     fireEvent.change(fileInputs()[1], { target: { files: [file("a4.jpg")] } });
-    await waitFor(() => expect(toastText()).toContain("เพิ่มรูปภาพสำเร็จ"));
-    expect(toastText()).toBe(`⚠️ เพิ่มรูปภาพสำเร็จ — ${SMALL_WARNING}`);
+    await waitFor(() => expect(toastText()).toContain("เพิ่มรูปภาพแล้ว"));
+    expect(toastText()).toBe(`เพิ่มรูปภาพแล้ว (ยังไม่ได้บันทึก) — ${SMALL_WARNING}`);
     expect(toast()!.className).toMatch(/\bbg-amber-/);
-    expect(putBodies).toHaveLength(1);
+    expect(putBodies).toHaveLength(0);
     expect(timers.at(-1)?.ms).toBe(8000);
   });
 
@@ -231,9 +237,9 @@ describe("adding an image block", () => {
     renderEditor([]);
     await enterEditMode();
     fireEvent.change(fileInputs()[1], { target: { files: [file("big.jpg")] } });
-    await waitFor(() => expect(toastText()).toContain("เพิ่มรูปภาพสำเร็จ"));
-    expect(toastText()).toBe("✅ เพิ่มรูปภาพสำเร็จ");
-    expect(putBodies).toHaveLength(1);
+    await waitFor(() => expect(toastText()).toContain("เพิ่มรูปภาพแล้ว"));
+    expect(toastText()).toBe("เพิ่มรูปภาพแล้ว (ยังไม่ได้บันทึก)");
+    expect(putBodies).toHaveLength(0);
   });
 });
 
@@ -248,8 +254,8 @@ describe("adding pictures to a gallery", () => {
     renderEditor([galleryBlock()]);
     await enterEditMode();
     await addToGallery([file("tiny.jpg")]);
-    await waitFor(() => expect(toastText()).toContain("เพิ่มรูปลงแกลลอรี่สำเร็จ"));
-    expect(toastText()).toBe("⚠️ เพิ่มรูปลงแกลลอรี่สำเร็จ — ภาพนี้เล็ก (300×200) ขยายแล้วอาจไม่ชัด");
+    await waitFor(() => expect(toastText()).toContain("เพิ่มรูปลงแกลลอรี่แล้ว"));
+    expect(toastText()).toBe("เพิ่มรูปลงแกลลอรี่แล้ว (ยังไม่ได้บันทึก) — ภาพนี้เล็ก (300×200) ขยายแล้วอาจไม่ชัด");
   });
 
   it("several at once: ONE toast, with how many are small", async () => {
@@ -261,11 +267,14 @@ describe("adding pictures to a gallery", () => {
     renderEditor([galleryBlock()]);
     await enterEditMode();
     await addToGallery([file("a.jpg"), file("b.jpg"), file("c.jpg")]);
-    await waitFor(() => expect(toastText()).toContain("เพิ่มรูปลงแกลลอรี่สำเร็จ"));
-    expect(toastText()).toBe("⚠️ เพิ่มรูปลงแกลลอรี่สำเร็จ — มี 2 ภาพที่เล็ก ขยายแล้วอาจไม่ชัด");
-    expect(document.querySelectorAll(".animate-slideUp")).toHaveLength(1);
+    await waitFor(() => expect(toastText()).toContain("เพิ่มรูปลงแกลลอรี่แล้ว"));
+    expect(toastText()).toBe("เพิ่มรูปลงแกลลอรี่แล้ว (ยังไม่ได้บันทึก) — มี 2 ภาพที่เล็ก ขยายแล้วอาจไม่ชัด");
+    expect(document.querySelectorAll(TOAST)).toHaveLength(1);
     expect(uploads).toBe(3);
-    expect(putBodies).toHaveLength(1);
+    expect(putBodies).toHaveLength(0);
+    // The three pictures go with the page, in the one save.
+    fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
+    await waitFor(() => expect(putBodies).toHaveLength(1));
     expect(putBodies[0].blocks[0].imageUrls).toHaveLength(4);
   });
 
@@ -274,9 +283,9 @@ describe("adding pictures to a gallery", () => {
     renderEditor([galleryBlock()]);
     await enterEditMode();
     await addToGallery([file("a.jpg"), file("b.jpg")]);
-    await waitFor(() => expect(toastText()).toContain("เพิ่มรูปลงแกลลอรี่สำเร็จ"));
-    expect(toastText()).toBe("✅ เพิ่มรูปลงแกลลอรี่สำเร็จ");
-    expect(toast()!.className).toContain("bg-green-500");
+    await waitFor(() => expect(toastText()).toContain("เพิ่มรูปลงแกลลอรี่แล้ว"));
+    expect(toastText()).toBe("เพิ่มรูปลงแกลลอรี่แล้ว (ยังไม่ได้บันทึก)");
+    expect(toast()!.className).toContain("bg-emerald-500");
   });
 });
 
@@ -286,7 +295,7 @@ describe("the toast's timer", () => {
     renderEditor([imageBlock()]);
     await enterEditMode();
     await replacePicture(file("big.jpg"));
-    await waitFor(() => expect(toastText()).toBe("✅ เปลี่ยนรูปสำเร็จ"));
+    await waitFor(() => expect(toastText()).toBe("เปลี่ยนรูปแล้ว (ยังไม่ได้บันทึก)"));
     const greenTimer = timers.at(-1)!;
     expect(greenTimer.ms).toBe(3000);
 

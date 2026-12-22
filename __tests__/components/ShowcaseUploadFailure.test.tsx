@@ -5,7 +5,7 @@
  * the answer away: a toast with no reason, and for the gallery the English
  * "Upload failed". Now the toast carries the reason the answer has ({ error }, in
  * Thai — e.g. the picture is over 10 MB). The words each toast had before are what
- * is left when the answer carries none. Nothing is saved after a failed upload.
+ * is left when the answer carries none. Nothing is changed on the page after a failed upload.
  */
 
 import { render, screen, fireEvent, waitFor, cleanup, configure, within } from "@testing-library/react";
@@ -79,7 +79,8 @@ function renderEditor(blocks: ContentBlock[]) {
   );
 }
 
-const toast = () => document.querySelector(".animate-slideUp") as HTMLElement | null;
+// The toast is at the top of the screen while the save bar is shown (see Toast `placement`).
+const toast = () => document.querySelector(".animate-slideUp, .animate-fade-in") as HTMLElement | null;
 const toastText = () => toast()?.textContent ?? "";
 /** [replace, add image, gallery] — the page's three hidden file inputs, in that order. */
 const fileInputs = () => Array.from(document.querySelectorAll<HTMLInputElement>('input[type="file"]'));

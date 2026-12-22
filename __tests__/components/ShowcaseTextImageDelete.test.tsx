@@ -1,10 +1,13 @@
 /**
  * Showcase editor — deleting a "ข้อความ + รูป" block offers its picture for
- * deletion from Cloudinary, as deleting an image block or a gallery already did.
+ * deletion from Cloudinary, as deleting an image block or a gallery does — once
+ * the page is SAVED.
  *
  * handleDeleteBlock collected the pictures of `image` and `gallery` blocks only,
  * so the picture of a deleted text-and-image block stayed in Cloudinary with
- * nothing to say it was left behind.
+ * nothing to say it was left behind. The offer now comes after "บันทึก" (it used
+ * to come right after the delete, before anything was saved, so a cancelled edit
+ * could have deleted a file the saved page still shows).
  */
 import { render, screen, fireEvent, waitFor, cleanup, within, configure } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -37,10 +40,16 @@ const BLOCKS: ContentBlock[] = [
   { id: "t2", type: "text-image", imageUrl: "", content: "<p>ไม่มีรูป</p>", imagePosition: "right" } as ContentBlock,
 ];
 
+let putCount = 0;
+
 function renderEditor() {
+  putCount = 0;
   vi.stubGlobal(
     "fetch",
-    vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ id: "c1" }) }) as unknown as Response)
+    vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "PUT") putCount += 1;
+      return { ok: true, status: 200, json: async () => ({ id: "c1" }) } as unknown as Response;
+    })
   );
   render(
     <ShowcaseClient
@@ -49,7 +58,7 @@ function renderEditor() {
         title: "หัวข้อทดสอบ",
         blocks: BLOCKS.map((b) => ({ ...b })),
         createdAt: "2026-09-01",
-        productId: null,
+        productId: "p1",
       }}
       initialAllContents={[]}
       initialProducts={[]}
@@ -73,8 +82,10 @@ async function deleteBlock(n: number) {
   fireEvent.click(within(question.parentElement!).getByRole("button", { name: "ลบ" }));
 }
 
-const toastText = () => document.querySelector(".animate-slideUp")?.textContent ?? "";
+const save = () => fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
+const toastText = () => document.querySelector(".animate-slideUp, .animate-fade-in")?.textContent ?? "";
 const remaining = () => Array.from(document.querySelectorAll('[id^="block-"]')).map((el) => el.id);
+const dialog = () => screen.queryByText("ยืนยันการลบรูปภาพจาก Cloudinary", { exact: false });
 
 beforeEach(() => {
   Element.prototype.scrollIntoView = vi.fn();
@@ -86,19 +97,33 @@ afterEach(() => {
 });
 
 describe("ShowcaseClient — deleting a text-and-picture block", () => {
-  it("offers its picture for deletion, with the reason", async () => {
+  it("asks nothing about the picture until the page is saved", async () => {
     renderEditor();
     await enterEditMode();
 
     await deleteBlock(0);
 
-    await waitFor(() => expect(screen.getByText("ยืนยันการลบรูปภาพจาก Cloudinary", { exact: false })).toBeInTheDocument());
+    await waitFor(() => expect(remaining()).toEqual(["block-t2"]));
+    expect(toastText()).toContain("ลบบล็อกแล้ว — กดบันทึกเพื่อยืนยัน");
+    await new Promise((r) => setTimeout(r, 60));
+    expect(dialog()).toBeNull();
+    expect(putCount).toBe(0);
+  });
+
+  it("offers its picture for deletion after บันทึก, with the reason", async () => {
+    renderEditor();
+    await enterEditMode();
+
+    await deleteBlock(0);
+    await waitFor(() => expect(remaining()).toEqual(["block-t2"]));
+    save();
+
+    await waitFor(() => expect(dialog()).toBeInTheDocument());
+    expect(putCount).toBe(1);
     expect(screen.getByText("ลบบล็อกข้อความ + รูป", { exact: false })).toBeInTheDocument();
     expect(screen.getByText("รูปที่ 1 จาก 1")).toBeInTheDocument();
     const shown = document.querySelector<HTMLImageElement>('img[alt="รูปที่จะลบ"]');
     expect(shown?.getAttribute("src")).toContain("with-text.jpg");
-    expect(remaining()).toEqual(["block-t2"]);
-    expect(toastText()).toContain("กรุณายืนยันการลบรูปจาก Cloudinary");
   });
 
   it("a text-and-picture block with no picture offers nothing", async () => {
@@ -106,9 +131,11 @@ describe("ShowcaseClient — deleting a text-and-picture block", () => {
     await enterEditMode();
 
     await deleteBlock(1);
-
     await waitFor(() => expect(remaining()).toEqual(["block-t1"]));
-    await waitFor(() => expect(toastText()).toContain("ลบข้อความแล้ว"));
-    expect(screen.queryByText("ยืนยันการลบรูปภาพจาก Cloudinary", { exact: false })).toBeNull();
+    save();
+
+    await waitFor(() => expect(putCount).toBe(1));
+    await waitFor(() => expect(toastText()).toContain("บันทึกสำเร็จ"));
+    expect(dialog()).toBeNull();
   });
 });

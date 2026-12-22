@@ -516,9 +516,9 @@ server-side with [`sanitizeRichText`](./app/lib/sanitizeHtml.ts), which uses
   from the editor is untrusted until the server has sanitized it. The category
   rename (`Products.tsx` — the admin's copy of it is `/products`, through
   `ProductManager`) shows the names the PUT returns; the showcase
-  editor's auto-save (`saveBlocks`) takes the PUT's content row as its
-  baseline, like the full save does. A reply without them keeps the previous
-  value rather than fall back to the local HTML.
+  editor's one save (`handleSaveEdit`) takes the PUT's content row as its
+  baseline. A reply without them keeps the previous value rather than fall
+  back to the local HTML (and asks the server for the page again).
 - `xlsx` comes from SheetJS's own CDN
   (`https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz`, pinned by sha512 in
   the lockfile) — npm's `xlsx` stopped at 0.18.5, which has a prototype-pollution
@@ -1331,6 +1331,9 @@ one not. (1) Until 2026-08-12 the showcase editor deleted a file the moment ✕
 or "replace" was pressed — before the page was saved and without checking
 anything else used it (Aug 10–12 it checked, but excluded the page being
 edited); a cancelled edit kept pointing at a file that no longer existed.
+(Since December 2026 the editor does not even save a block move, delete or
+picture swap on its own — see "The content editors save in one place" in §11 — so the
+saved page cannot point at a file an unsaved edit gave up.)
 (2) The three pages that still show broken pictures come from a sweep on
 **2026-07-25, 00:51–01:07 Thai time**: every picture on the public pages
 uploaded before then (10 of 10) was deleted from Cloudinary in one go, while
@@ -5916,6 +5919,71 @@ get yesterday's). `isValidDateString` is the one validator for a
 Date()` rolls it over into March instead of failing, and a DATE column then
 rejects it with a 500).
 
+**The content editors save in one place** (`/showcase/[id]` in edit mode and
+`/create-content`; 2026-12). Nothing is lost, nothing is published by mistake:
+- **Showcase edit mode has ONE write: "บันทึก" (`handleSaveEdit` → one PUT).**
+  Moving a block, deleting one (after its confirm dialog), replacing / adding a
+  picture and the gallery ✕ only change `editBlocks` in the browser — a picture
+  is still uploaded to Cloudinary at once (that is how its address is had), but
+  the page is not saved by it. There used to be an auto-save (`saveBlocks`)
+  with a rollback behind each of these; it is gone. The save takes the server's
+  returned row as the new saved page (not the editor's own HTML, §5), then offers
+  to delete from Cloudinary exactly the pictures the SAVED page had and the new
+  one does not (`ImageDeleteConfirmDialog`; the rule is
+  [`lib/blockImageUrls.ts`](./app/lib/blockImageUrls.ts) `removedPictures`: Cloudinary
+  URLs only, once each, never one still used by another block). A failed save
+  offers nothing and keeps every edit; a picture uploaded in an edit that was
+  cancelled is never offered (the orphan scan, §7, finds it). `collectContentImageUrls`
+  (`cloudinaryHelper.ts`, server) walks the same URLs through `collectBlockImageUrls`:
+  the client cannot import `cloudinaryHelper` (it imports the `cloudinary` SDK, and
+  `cloudinaryDeleteSource.test.ts` forbids that import anywhere else).
+  `editSession` (a ref bumped when an edit starts or ends) drops an upload that
+  finishes after its edit was saved or thrown away.
+- **Cancel asks, leaving warns.** "Dirty" = title, blocks or product differ from the
+  saved page (`useLeaveGuard<EditData>`; while not editing it watches a constant, so
+  it is clean). Quill rewrites stored HTML as it opens it with source `"api"`: that
+  goes into the baseline through `patchSnapshot` (its function form updates one
+  block) so opening the editor is not "unsaved". "ยกเลิก" when dirty opens a
+  `ConfirmDialog` (ทิ้งการแก้ไข / แก้ต่อ). While dirty, `beforeunload` warns and
+  `useLinkLeaveGuard(isDirty, guardedNavigate)` (in `LeaveGuard.tsx`) holds back a
+  plain left click on a same-site `<a href>` anywhere (the navbar too) and opens
+  `LeaveGuardModal`; "บันทึกแล้วออก" saves first and goes to the held link
+  (`pendingHref`) only if the save landed. **Not covered: the browser's Back
+  button** (no event the page can cancel). Same-page links (any #hash included),
+  new-tab, download, modified clicks, mailto and other sites are left alone.
+  `/create-content` uses the same hook.
+- **`EditorSaveBar`** ([`components/EditorSaveBar.tsx`](./app/components/EditorSaveBar.tsx)):
+  fixed to the bottom of the screen, `z-40` — under every dialog (ErrorModal
+  z-50, ConfirmDialog z-100, the leave / picture-deletion dialogs z-9999) and
+  under SearchableDropdown's open panel (z-9999). A bar covers the corner toast
+  at the bottom, so both pages pass `Toast placement="top"` while it shows (the
+  showcase page only while editing). Left: a `role="status"` line (uploading > unsaved >
+  nothing changed); right: an optional secondary button and the orange primary,
+  which is off while saving or uploading. "Uploading" is a picture really on its
+  way (`uploadingBlockId` / `addingImage` / `isUploading`) — not
+  `galleryUploadingId`, which stays set when a file picker is closed without a file.
+  **Room for it is made by the document, not by the page**: a fixed bar takes no space,
+  and what comes AFTER the page component (the layout's `BackToTopButton`, the showcase
+  page's `Footer`) would stay hidden behind it at the end of the scroll — a `pb-*` on
+  the page cannot help. While at least one bar is mounted it sets
+  `data-editor-save-bar="<number of bars>"` on `<html>` (counted, so two bars or a
+  remount do not clear it early) and its measured height in `--editor-save-bar-height`
+  (a `ResizeObserver` keeps it right when the bar wraps on a phone). Two unlayered
+  rules at the end of `globals.css` read them: `html[data-editor-save-bar] body`
+  pads the bottom by that height (fallback 4.5rem), and `html[data-editor-save-bar]
+  .global-admin-bell` lifts the bell (`GlobalAdminBell`'s wrapper carries that class;
+  it is fixed bottom-left, z-90) to bar height + 1rem. They are unlayered on purpose:
+  the bell's own `bottom-8` / `md:bottom-10` are utilities, and a layered rule would
+  lose to them. A page therefore adds **no** bottom padding for the bar. Tests:
+  `EditorSaveBar` (the mark, the count, the height), `editorSaveBarCss` (the two rules
+  exist and are outside every `@layer`), `GlobalAdminBell` (the class).
+- **/create-content needs a product**: a publish with none picked is refused before it
+  takes its lock — no POST, a Thai toast, the picker's card scrolled into view.
+  Tests: `ShowcaseEditorSave`, `ShowcaseEditorLeave`, `ShowcaseClientSaveBlocks`,
+  `ShowcaseTextImageDelete`, `ShowcaseSmallPictureWarning`, `EditorSaveBar`,
+  `editorSaveBarCss`, `LeaveGuard`, `LeaveGuardLinks`, `blockImageUrls`, `createContentSubmit`
+  (the helper `__tests__/helpers/showcaseEditorPage.tsx` renders the editor page).
+
 ### 12. i18n strings
 Add UI copy to [`app/i18n/translations.ts`](./app/i18n/translations.ts) and read
 it with `useT()` / `useLanguage()`. Don't hardcode user-facing strings in
@@ -6452,8 +6520,9 @@ Esc / ✕ and tells the gallery the picture last looked at. Texts are
 **A small picture is warned about on upload** (`lib/pictureSize.ts`): the chosen
 file is measured in the browser with `createImageBitmap` while it uploads; a
 longer side under 1000px gives an amber `Toast type="warning"` (8s) —
-"{usual words} — ภาพนี้เล็ก (595×842) ขยายแล้วอาจไม่ชัด" in the showcase editor,
-the warning alone in `/create-content`. The upload and the save never depend on
+"{usual words} — ภาพนี้เล็ก (595×842) ขยายแล้วอาจไม่ชัด" in the showcase editor
+(the usual words are "เปลี่ยนรูปแล้ว (ยังไม่ได้บันทึก)" and its two siblings, since
+an upload no longer saves the page), the warning alone in `/create-content`. The upload and the save never depend on
 it (no `createImageBitmap`, an unreadable file or a stalled browser → no warning).
 Content pictures only.
 

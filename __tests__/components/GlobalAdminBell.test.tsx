@@ -190,6 +190,14 @@ describe('GlobalAdminBell existing behaviour', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('its wrapper carries the class globals.css moves above the content editors\u0027 save bar', () => {
+    mockFetchOnce(payload());
+    render(<GlobalAdminBell />);
+    const wrapper = screen.getByTitle(/CRM Alerts/).parentElement as HTMLElement;
+    expect(wrapper.classList.contains('global-admin-bell')).toBe(true);
+    expect(wrapper.className).toContain('fixed');
+  });
+
   it('renders nothing when logged out', () => {
     mockIsLoggedIn = false;
     const fetchMock = mockFetchOnce(payload({ dueTaskCount: 5 }));

@@ -11,7 +11,8 @@ import BlockRangeControl from "../components/BlockRangeControl";
 import Toast, { useToastMessage } from "../components/Toast";
 import ErrorModal from "../components/ErrorModal";
 import { stripHtml } from "../lib/stripHtml";
-import { useLeaveGuard, LeaveGuardModal } from "../components/LeaveGuard";
+import { useLeaveGuard, useLinkLeaveGuard, LeaveGuardModal } from "../components/LeaveGuard";
+import EditorSaveBar from "../components/EditorSaveBar";
 import YoutubeEmbed from "../components/YoutubeEmbed";
 import type { ContentBlock } from "../lib/types";
 import { uploadFormData } from "../lib/uploadClient";
@@ -101,7 +102,19 @@ function CreateContentInner() {
 
   // ── Unsaved-changes guard ──
   const formData = { title, blocks, selectedProductId };
-  const { guardedNavigate, setSnapshot, showModal, confirmLeave, cancelLeave, setShowModal } = useLeaveGuard(formData);
+  const { isDirty, guardedNavigate, setSnapshot, showModal, confirmLeave, cancelLeave, setShowModal } = useLeaveGuard(formData);
+  // A link of the site (the navbar's too) is held back while something is typed. The
+  // browser's Back button is NOT covered: it gives the page nothing to cancel.
+  useLinkLeaveGuard(isDirty, guardedNavigate);
+
+  // A picture is on its way to Cloudinary: it cannot be published until it is in.
+  // Not `galleryUploadingId`: that only says which gallery the file picker was opened
+  // for, and stays set when the picker is closed without a file.
+  const uploading = isUploading || uploadingBlockId !== null;
+
+  // The product picker's card, brought into view when a publish is refused for
+  // having no product.
+  const productCardRef = useRef<HTMLDivElement>(null);
 
   // Products from API
   const [allProducts, setAllProducts] = useState<ProductItem[]>([]);
@@ -401,6 +414,14 @@ function CreateContentInner() {
       setErrorModal({ isOpen: true, message: "หัวข้อคอนเทนต์ต้องมีความยาวไม่เกิน 255 ตัวอักษร" });
       return;
     }
+    // A content always belongs to a product (the edit page refuses one without,
+    // and the content list is read through it). Before the lock below, so a
+    // refused press can be repeated once a product is picked.
+    if (!selectedProductId) {
+      showToast("กรุณาเลือกสินค้าที่จะผูกกับเนื้อหานี้", "error");
+      productCardRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
     if (blocks.length === 0) {
       showToast("กรุณาเพิ่มเนื้อหาอย่างน้อย 1 บล็อก", "error");
       return;
@@ -450,7 +471,8 @@ function CreateContentInner() {
 
   return (
     <div className="min-h-screen bg-gray-50 py-12">
-      {toast && <Toast message={toast.message} type={toast.type} onClose={closeToast} />}
+      {/* At the top: at the bottom it would sit on the save bar's button. */}
+      {toast && <Toast message={toast.message} type={toast.type} onClose={closeToast} placement="top" />}
       <LeaveGuardModal
         show={showModal}
         onSave={async () => { setShowModal(false); await handleSubmit(); }}
@@ -485,7 +507,7 @@ function CreateContentInner() {
         </div>
 
         {/* Product Selector */}
-        <div className="bg-white rounded-lg shadow p-6 mb-6">
+        <div ref={productCardRef} className="bg-white rounded-lg shadow p-6 mb-6">
           <label className="block text-sm font-semibold mb-2 text-gray-700">
             ผูกกับ Product (จำเป็น)
           </label>
@@ -854,16 +876,6 @@ function CreateContentInner() {
           )}
         </div>
 
-        <button
-          onClick={handleSubmit}
-          disabled={saving || isUploading || uploadingBlockId !== null || galleryUploadingId !== null}
-          className="w-full px-8 py-4 bg-orange-500 text-white font-bold text-lg rounded-lg hover:bg-orange-600 transition disabled:opacity-50 disabled:cursor-not-allowed"
-        >
-          {saving
-            ? "กำลังบันทึก..."
-            : isUploading || uploadingBlockId !== null || galleryUploadingId !== null ? "กำลังอัปโหลด..." : "Publish Content"}
-        </button>
-
         {/* Back Link */}
         <div className="mt-4 text-center">
           <a href="/" className="text-gray-600 hover:text-gray-900">
@@ -871,6 +883,16 @@ function CreateContentInner() {
           </a>
         </div>
       </div>
+
+      {/* The one way to publish; it lives in the bar so it is always in reach. */}
+      <EditorSaveBar
+        dirty={isDirty}
+        uploading={uploading}
+        saving={saving}
+        onSave={handleSubmit}
+        saveLabel="เผยแพร่เนื้อหา"
+        uploadingSaveLabel="กำลังอัปโหลด..."
+      />
 
       <ErrorModal
         isOpen={errorModal.isOpen}

@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 
 /**
@@ -10,7 +10,11 @@ import { useRouter } from "next/navigation";
  *
  * - Call `setSnapshot()` after loading or saving to mark the current state as "clean".
  * - Call `patchSnapshot({ key: value })` for a change the admin did not make
- *   (a default the page filled in, an editor rewriting stored HTML).
+ *   (a default the page filled in, an editor rewriting stored HTML). When the
+ *   new value depends on the baseline (one entry of a list), pass a function:
+ *   `patchSnapshot((baseline) => ({ key: ... }))`.
+ * - A link anywhere on the page (the site's own navbar too) knows nothing of this
+ *   hook: `useLinkLeaveGuard(isDirty, guardedNavigate)` below holds those back.
  * - Use `guardedNavigate(href)` instead of `router.push(href)` on navigation buttons.
  * - Render `<LeaveGuardModal onSave={handleSave} />` in your JSX.
  */
@@ -43,8 +47,12 @@ export function useLeaveGuard<T>(data: T) {
    * the key order of the baseline is kept (the fingerprint is a JSON string).
    * Only for object `data`; a string or a number has no keys to patch.
    */
-  const patchSnapshot = useCallback((patch: Partial<T>) => {
-    setSnapshotState((prev) => JSON.stringify({ ...JSON.parse(prev), ...patch }));
+  const patchSnapshot = useCallback((patch: Partial<T> | ((baseline: T) => Partial<T>)) => {
+    setSnapshotState((prev) => {
+      const baseline = JSON.parse(prev) as T;
+      const changes = typeof patch === "function" ? (patch as (baseline: T) => Partial<T>)(baseline) : patch;
+      return JSON.stringify({ ...baseline, ...changes });
+    });
   }, []);
 
   // Native browser warning on tab close / refresh
@@ -89,11 +97,63 @@ export function useLeaveGuard<T>(data: T) {
     setSnapshot,
     patchSnapshot,
     guardedNavigate,
+    /** Where the admin was going while the question is open; null otherwise.
+     *  A page that saves before it leaves ("บันทึกแล้วออก") goes there itself. */
+    pendingHref,
     showModal,
     confirmLeave,
     cancelLeave,
     setShowModal,
   };
+}
+
+/**
+ * Holds back a click on a link of this site while the page has unsaved work, and
+ * hands the link's address to the page's own guard (`guardedNavigate`) instead.
+ *
+ * `useLeaveGuard` covers a closed or reloaded tab and the page's own buttons; a
+ * plain link — the navbar's, the footer's — would navigate away without a word.
+ * This is a capture-phase listener on the document, so it runs before any link
+ * (Next's `Link` checks `defaultPrevented` and stays put). It acts only on a plain
+ * left click on an `<a href>` to this site that opens in this tab and goes to
+ * ANOTHER page: a new tab, a download, a modified click (ctrl / ⌘ / shift / alt), a
+ * mailto, another site, and a jump within the page the admin is already on all
+ * leave this tab and its work alone. Nothing unsaved: it does nothing at all.
+ *
+ * The browser's Back button is NOT covered: it gives the page no event it can
+ * cancel (only `beforeunload` on a real unload, which `useLeaveGuard` handles).
+ */
+export function useLinkLeaveGuard(isDirty: boolean, onLeave: (href: string) => void) {
+  // The listener is not re-bound on every render of the page; it calls the latest.
+  const onLeaveRef = useRef(onLeave);
+  useEffect(() => {
+    onLeaveRef.current = onLeave;
+  });
+
+  useEffect(() => {
+    if (!isDirty) return;
+    const handler = (e: MouseEvent) => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      if (!(e.target instanceof Element)) return;
+      const anchor = e.target.closest("a[href]");
+      if (!(anchor instanceof HTMLAnchorElement)) return;
+      if (anchor.hasAttribute("download")) return;
+      if (anchor.target && anchor.target !== "_self") return;
+      let url: URL;
+      try {
+        url = new URL(anchor.href, window.location.href);
+      } catch {
+        return;
+      }
+      if (url.origin !== window.location.origin) return;
+      // The page the admin is on already (an in-page #anchor included): nothing to lose.
+      if (url.pathname === window.location.pathname && url.search === window.location.search) return;
+      e.preventDefault();
+      onLeaveRef.current(`${url.pathname}${url.search}${url.hash}`);
+    };
+    document.addEventListener("click", handler, true);
+    return () => document.removeEventListener("click", handler, true);
+  }, [isDirty]);
 }
 
 /**

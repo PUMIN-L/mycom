@@ -1,5 +1,6 @@
 import { v2 as cloudinary } from "cloudinary";
 import type { ContentData } from "./types";
+import { collectBlockImageUrls } from "./blockImageUrls";
 import { CLOUDINARY_DELETE_BLOCKED, cloudinaryDeletesAllowed } from "./cloudinaryDeleteGuard";
 import { UPLOAD_FOLDER } from "./uploadLimits";
 
@@ -185,14 +186,9 @@ export async function deleteCloudinaryImages(imageUrls: string[]): Promise<void>
  * deleted. Returns a de-duplicated list.
  */
 export function collectContentImageUrls(content: ContentData): string[] {
-  const urls = new Set<string>();
-  for (const b of content.blocks) {
-    if (typeof b.imageUrl === "string" && b.imageUrl) urls.add(b.imageUrl);
-    if (Array.isArray(b.imageUrls)) {
-      for (const u of b.imageUrls) if (typeof u === "string" && u) urls.add(u);
-    }
-  }
-  return [...urls];
+  // The rule itself lives in lib/blockImageUrls.ts, which has no Cloudinary SDK in
+  // it: the showcase editor (a client component) reads the same one.
+  return collectBlockImageUrls(content.blocks);
 }
 
 /**

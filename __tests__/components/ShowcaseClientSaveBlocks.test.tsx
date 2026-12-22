@@ -1,16 +1,15 @@
 /**
- * Showcase editor — block operations that PERSIST IMMEDIATELY (reorder, delete)
- * must never report success for a save that did not land.
+ * Showcase editor — "บันทึก" never reports a save that did not land.
  *
- * `saveBlocks` used to do `if (res.ok) { ... }` with no else, so it resolved
- * normally on a 401/500. Every caller awaits it inside a try/catch and then
- * shows a success toast on the next line, which meant an expired session
- * produced: the block visibly moved, "ลบข้อความแล้ว" on a failed delete, and
- * nothing at all to say the database still held the old order. The admin only
- * found out on the next reload.
+ * Block operations (reorder, delete, add a picture) used to PUT at once through
+ * `saveBlocks`, and an expired session or a server error left the screen showing
+ * a change the database never had ("ลบข้อความแล้ว" on a delete that failed). They
+ * now change only the screen; "บันทึก" is the one PUT (handleSaveEdit), and when it
+ * fails every edit stays on the screen, with the reason in Thai — never the
+ * route's English "Unauthorized", never a success toast.
  */
 
-import { render, screen, fireEvent, waitFor, cleanup, within, act, configure } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, cleanup, within, configure } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 // ShowcaseClient is the heaviest component rendered in the suite. Alone this
@@ -53,6 +52,9 @@ function renderEditor(put: () => Response) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url.startsWith("/api/contents/") && init?.method === "PUT") return put();
+    if (url === "/api/upload") {
+      return { ok: true, status: 200, json: async () => ({ url: "https://res.cloudinary.com/demo/image/upload/v1/mycom/new.jpg" }) } as unknown as Response;
+    }
     return { ok: true, status: 200, json: async () => ({}) } as unknown as Response;
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -64,7 +66,7 @@ function renderEditor(put: () => Response) {
         title: "หัวข้อทดสอบ",
         blocks: BLOCKS.map((b) => ({ ...b })),
         createdAt: "2026-09-01",
-        productId: null,
+        productId: "p1",
       }}
       initialAllContents={[]}
       initialProducts={[]}
@@ -99,10 +101,30 @@ function blockOrder(): string[] {
   return Array.from(document.querySelectorAll('[id^="block-"]')).map((el) => el.id);
 }
 
-/** The page's Toast renders as a fixed, animated panel; its text is the only
- *  thing the admin is told about a failed background save. */
+/** The page's Toast: a fixed, animated panel — at the top of the screen while the
+ *  save bar is shown (the bottom would sit on it), at the bottom otherwise. Its
+ *  text is the only thing the admin is told about a failed save. */
 function toastText(): string {
-  return document.querySelector(".animate-slideUp")?.textContent ?? "";
+  return document.querySelector(".animate-slideUp, .animate-fade-in")?.textContent ?? "";
+}
+
+const puts = (m: ReturnType<typeof renderEditor>) =>
+  m.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "PUT");
+
+/** Press ✕ on the first block and answer ลบ in the question that opens. */
+async function confirmDelete() {
+  fireEvent.click(screen.getAllByTitle("ลบบล็อกนี้")[0]);
+  const question = await screen.findByText("ต้องการลบข้อความนี้ใช่ไหม?");
+  fireEvent.click(within(question.parentElement!).getByRole("button", { name: "ลบ" }));
+}
+
+/** The hidden file input behind the 🖼️ เพิ่มรูปภาพ button. */
+function dropFile() {
+  const inputs = Array.from(document.querySelectorAll('input[type="file"]')) as HTMLInputElement[];
+  // [0] replace-image, [1] add-image, [2] gallery — the order they are
+  // declared in, and the add button is the middle one.
+  const file = new File(["x"], "pic.png", { type: "image/png" });
+  fireEvent.change(inputs[1], { target: { files: [file] } });
 }
 
 beforeEach(() => {
@@ -119,35 +141,25 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("ShowcaseClient — reordering blocks (moveBlock)", () => {
-  it("keeps the new order when the PUT succeeds", async () => {
-    const fetchMock = renderEditor(ok);
-    await enterEditMode();
-
-    expect(blockOrder()).toEqual(["block-b1", "block-b2"]);
-    fireEvent.click(screen.getAllByTitle("เลื่อนบล็อกลง")[0]);
-
-    await waitFor(() => expect(blockOrder()).toEqual(["block-b2", "block-b1"]));
-    const put = fetchMock.mock.calls.find(([, init]) => (init as RequestInit)?.method === "PUT")!;
-    expect(JSON.parse(String((put[1] as RequestInit).body)).blocks.map((b: ContentBlock) => b.id))
-      .toEqual(["block-b2".slice(6), "block-b1".slice(6)]);
-  });
-
-  it("PUTS THE ORDER BACK and says why when the session has expired", async () => {
-    // The scenario from the report: the admin clicks ▲, the PUT answers 401
-    // from requireAuth(), and the old code left the swapped order on screen
-    // with no toast at all.
-    renderEditor(unauthorized);
+describe("ShowcaseClient — a save that never reached the database", () => {
+  it("after a reorder: the Thai reason, no success message, and the order stays on screen", async () => {
+    // The scenario from the old report: ▲ pressed, the session had expired, and the
+    // screen said nothing at all about the database still holding the old order.
+    const fetchMock = renderEditor(unauthorized);
     await enterEditMode();
 
     fireEvent.click(screen.getAllByTitle("เลื่อนบล็อกลง")[0]);
+    expect(blockOrder()).toEqual(["block-b2", "block-b1"]);
+    expect(puts(fetchMock)).toHaveLength(0); // the move alone sends nothing
 
-    await waitFor(() => expect(toastText()).toMatch(/เรียงลำดับบล็อกไม่สำเร็จ/));
+    fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
+    await waitFor(() => expect(toastText()).toMatch(/เซสชันหมดอายุ/));
     // Thai, and actionable — not the route's English "Unauthorized".
-    expect(toastText()).toMatch(/เซสชันหมดอายุ/);
     expect(toastText()).not.toMatch(/Unauthorized/);
-    // The screen agrees with the database again.
-    expect(blockOrder()).toEqual(["block-b1", "block-b2"]);
+    expect(toastText()).not.toMatch(/บันทึกสำเร็จ/);
+    // Nothing was thrown away: the admin can sign in again and press บันทึก.
+    expect(blockOrder()).toEqual(["block-b2", "block-b1"]);
+    expect(screen.getByRole("button", { name: "บันทึก" })).toBeInTheDocument();
   });
 
   it("surfaces the route's own Thai message on a non-auth failure", async () => {
@@ -155,105 +167,64 @@ describe("ShowcaseClient — reordering blocks (moveBlock)", () => {
     await enterEditMode();
 
     fireEvent.click(screen.getAllByTitle("เลื่อนบล็อกลง")[0]);
+    fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
 
     await waitFor(() => expect(toastText()).toMatch(/บันทึกเนื้อหาไม่สำเร็จ/));
-    expect(blockOrder()).toEqual(["block-b1", "block-b2"]);
+    expect(blockOrder()).toEqual(["block-b2", "block-b1"]);
   });
-});
 
-describe("ShowcaseClient — deleting a block", () => {
-  // ConfirmDialog has no role="dialog": waiting for one used up the whole wait
-  // on every run, then searched the entire page (Quill toolbar and all) for
-  // "ลบ". It is found by its question instead — once its module has loaded
-  // (next/dynamic) — and its own "ลบ" is clicked.
-  async function confirmDelete() {
-    fireEvent.click(screen.getAllByTitle("ลบบล็อกนี้")[0]);
-    const question = await screen.findByText("ต้องการลบข้อความนี้ใช่ไหม?");
-    fireEvent.click(within(question.parentElement!).getByRole("button", { name: "ลบ" }));
-  }
-
-  it('does not say "ลบข้อความแล้ว" when the delete never reached the database', async () => {
-    renderEditor(unauthorized);
+  it('a delete says "กดบันทึกเพื่อยืนยัน", and a failed save does not bring the block back or say it was saved', async () => {
+    const fetchMock = renderEditor(unauthorized);
     await enterEditMode();
 
     await confirmDelete();
-
-    await waitFor(() => expect(toastText()).toMatch(/ลบบล็อกไม่สำเร็จ/));
-    expect(toastText()).not.toMatch(/ลบข้อความแล้ว/);
-    // The block is back: it was never actually deleted.
-    expect(blockOrder()).toEqual(["block-b1", "block-b2"]);
-  });
-
-  it("reports success and removes the block when the PUT lands", async () => {
-    renderEditor(ok);
-    await enterEditMode();
-
-    await confirmDelete();
-
     await waitFor(() => expect(blockOrder()).toEqual(["block-b2"]));
-    expect(toastText()).toMatch(/ลบข้อความแล้ว/);
+    expect(toastText()).toMatch(/ลบบล็อกแล้ว — กดบันทึกเพื่อยืนยัน/);
+    expect(puts(fetchMock)).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
+    await waitFor(() => expect(toastText()).toMatch(/เซสชันหมดอายุ/));
+    expect(toastText()).not.toMatch(/ลบข้อความแล้ว|บันทึกสำเร็จ/);
+    expect(blockOrder()).toEqual(["block-b2"]);
   });
-});
 
-/**
- * The same guarantee for the three IMAGE operations, which are optimistic in
- * exactly the same way. `saveBlocks` throwing is only half the cure: the
- * picture was already put on screen before the save was attempted, so a
- * refused save that leaves it there shows a gallery the database does not
- * have — the identical divergence, one handler along.
- */
-describe("ShowcaseClient — adding an image block", () => {
-  /** The hidden file input behind the 🖼️ เพิ่มรูปภาพ button. */
-  function dropFile() {
-    const inputs = Array.from(
-      document.querySelectorAll('input[type="file"]')
-    ) as HTMLInputElement[];
-    // [0] replace-image, [1] add-image, [2] gallery — the order they are
-    // declared in, and the add button is the middle one.
-    const file = new File(["x"], "pic.png", { type: "image/png" });
-    fireEvent.change(inputs[1], { target: { files: [file] } });
-  }
+  it("a delete that is saved removes the block for good", async () => {
+    const fetchMock = renderEditor(() =>
+      ({ ok: true, status: 200, json: async () => ({ id: "c1", title: "หัวข้อทดสอบ", blocks: [BLOCKS[1]], createdAt: "2026-09-01", productId: "p1" }) }) as unknown as Response
+    );
+    await enterEditMode();
 
-  it("TAKES THE PICTURE BACK OFF and says why when the session has expired", async () => {
-    renderEditor(unauthorized);
+    await confirmDelete();
+    await waitFor(() => expect(blockOrder()).toEqual(["block-b2"]));
+    fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
+
+    await waitFor(() => expect(toastText()).toMatch(/บันทึกสำเร็จ/));
+    expect(puts(fetchMock)).toHaveLength(1);
+    expect(blockOrder()).toEqual(["block-b2"]);
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("an added picture block: on the screen at once, sent only with บันทึก, and kept when the save fails", async () => {
+    const fetchMock = renderEditor(unauthorized);
     await enterEditMode();
 
     dropFile();
-
-    await waitFor(() => expect(toastText()).toMatch(/เพิ่มรูปไม่สำเร็จ/));
-    expect(toastText()).toMatch(/เซสชันหมดอายุ/);
-    expect(toastText()).not.toMatch(/เพิ่มรูปภาพสำเร็จ/);
-    // Two blocks, exactly as before — the new one never reached the database.
-    expect(blockOrder()).toEqual(["block-b1", "block-b2"]);
-  });
-
-  it("keeps the new block when the PUT lands", async () => {
-    renderEditor(ok);
-    await enterEditMode();
-
-    dropFile();
-
     await waitFor(() => expect(blockOrder()).toHaveLength(3));
-    expect(toastText()).toMatch(/เพิ่มรูปภาพสำเร็จ/);
+    expect(puts(fetchMock)).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
+    await waitFor(() => expect(toastText()).toMatch(/เซสชันหมดอายุ/));
+    expect(toastText()).not.toMatch(/บันทึกสำเร็จ/);
+    expect(blockOrder()).toHaveLength(3);
   });
 });
 
-// After an auto-persisting block operation the editor's `content` baseline is
-// what the SERVER stored, never the local editor copy: view mode renders
-// `content` as HTML, and local editor output has not been through the
-// server's sanitizer (quill 2.0.3 has an open advisory on its HTML export).
-/** Waits until the block PUT has been sent and its reply applied. */
-async function savedWith(fetchMock: ReturnType<typeof renderEditor>) {
-  await waitFor(() =>
-    expect(fetchMock.mock.calls.some(([, init]) => (init as RequestInit)?.method === "PUT")).toBe(true)
-  );
-  await act(async () => {
-    await new Promise((r) => setTimeout(r, 0));
-  });
-}
-
+// After a save the editor's `content` baseline is what the SERVER stored, never
+// the local editor copy: view mode renders `content` as HTML, and local editor
+// output has not been through the server's sanitizer (quill 2.0.3 has an open
+// advisory on its HTML export).
 describe("ShowcaseClient — the saved baseline is the server's copy", () => {
-  it("shows what the server stored once the admin leaves edit mode", async () => {
+  it("shows what the server stored once the save is done", async () => {
     const serverCopy = {
       id: "c1",
       title: "<p>หัวข้อที่เซิร์ฟเวอร์เก็บ</p>",
@@ -262,14 +233,14 @@ describe("ShowcaseClient — the saved baseline is the server's copy", () => {
         { id: "b1", type: "text", content: "<p>บล็อกแรก (เก็บแล้ว)</p>", fontSize: "16" },
       ],
       createdAt: "2026-09-01",
-      productId: null,
+      productId: "p1",
     };
     const fetchMock = renderEditor(() => ({ ok: true, status: 200, json: async () => serverCopy }) as unknown as Response);
     await enterEditMode();
 
     fireEvent.click(screen.getAllByTitle("เลื่อนบล็อกลง")[0]);
-    await savedWith(fetchMock);
-    fireEvent.click(screen.getByRole("button", { name: "ยกเลิก" }));
+    fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
+    await waitFor(() => expect(puts(fetchMock)).toHaveLength(1));
 
     await waitFor(() => expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("หัวข้อที่เซิร์ฟเวอร์เก็บ"));
     expect(document.body.textContent).toContain("บล็อกแรก (เก็บแล้ว)");
@@ -281,10 +252,11 @@ describe("ShowcaseClient — the saved baseline is the server's copy", () => {
     await enterEditMode();
 
     fireEvent.click(screen.getAllByTitle("เลื่อนบล็อกลง")[0]);
-    await savedWith(fetchMock);
-    fireEvent.click(screen.getByRole("button", { name: "ยกเลิก" }));
+    fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
+    await waitFor(() => expect(puts(fetchMock)).toHaveLength(1));
 
     await waitFor(() => expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("หัวข้อทดสอบ"));
+    expect(blockOrder()).toEqual(["block-b1", "block-b2"]);
   });
 });
 
@@ -311,13 +283,11 @@ describe("ShowcaseClient — saving the edited title (handleSaveEdit)", () => {
     );
     return fetchMock;
   }
-  const puts = (m: ReturnType<typeof renderWithTitle>) =>
-    m.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "PUT");
 
   it("stops a title over 255 characters of text before saving, and says why", async () => {
     const fetchMock = renderWithTitle(`<p><strong>${"ก".repeat(256)}</strong></p>`, ok);
     await enterEditMode();
-    fireEvent.click(screen.getByRole("button", { name: "💾 บันทึก" }));
+    fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
     await waitFor(() => expect(toastText()).toMatch(/ไม่เกิน 255 ตัวอักษร/));
     expect(puts(fetchMock)).toHaveLength(0);
   });
@@ -329,7 +299,7 @@ describe("ShowcaseClient — saving the edited title (handleSaveEdit)", () => {
       ({ ok: true, status: 200, json: async () => ({ id: "c1", title, blocks: BLOCKS, createdAt: "2026-09-01", productId: "p1" }) }) as unknown as Response;
     const fetchMock = renderWithTitle(title, savedRow);
     await enterEditMode();
-    fireEvent.click(screen.getByRole("button", { name: "💾 บันทึก" }));
+    fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
     await waitFor(() => expect(puts(fetchMock)).toHaveLength(1));
     await waitFor(() => expect(toastText()).toMatch(/บันทึกสำเร็จ/));
   });
@@ -339,7 +309,7 @@ describe("ShowcaseClient — saving the edited title (handleSaveEdit)", () => {
       ({ ok: false, status: 400, json: async () => ({ error: "หัวข้อคอนเทนต์ ต้องมีความยาวไม่เกิน 255 ตัวอักษร" }) }) as unknown as Response
     );
     await enterEditMode();
-    fireEvent.click(screen.getByRole("button", { name: "💾 บันทึก" }));
+    fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
     await waitFor(() => expect(toastText()).toContain("หัวข้อคอนเทนต์ ต้องมีความยาวไม่เกิน 255 ตัวอักษร"));
     expect(toastText()).not.toContain("บันทึกไม่สำเร็จ");
   });

@@ -14,10 +14,14 @@ import Navbar from "../../components/Navbar";
 import Footer from "../../components/Footer";
 import ColorPickerDropdown from "../../components/ColorPickerDropdown";
 import Toast, { useToastMessage } from "../../components/Toast";
+import EditorSaveBar from "../../components/EditorSaveBar";
+import { useLeaveGuard, useLinkLeaveGuard, LeaveGuardModal } from "../../components/LeaveGuard";
+import type { RichTextChangeSource } from "../../components/RichTextEditor";
 import type { OrphanedImage } from "../../components/ImageDeleteConfirmDialog";
 import { stripHtml, htmlToText } from "../../lib/stripHtml";
 import { escapeHtmlText, richTextHtml, richTextInline, htmlToTextLines } from "../../lib/richTextDisplay";
 import type { ContentBlock, Supplier } from "../../lib/types";
+import { removedPictures } from "../../lib/blockImageUrls";
 import SupplierInfo from "../../components/SupplierInfo";
 import type { SearchableDropdownOption } from "../../components/SearchableDropdown";
 import YoutubeEmbed from "../../components/YoutubeEmbed";
@@ -143,6 +147,30 @@ const PRODUCT_PLACEHOLDER = "-- กรุณาเลือก Product --";
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
 
+/** What the leave guard watches while an edit is open: the three things "บันทึก" sends. */
+interface EditData {
+  title: string;
+  blocks: ContentBlock[];
+  productId: string;
+}
+
+/** The guard's data while nothing is being edited — it is only compared with itself, so it is
+ *  always clean then, whatever a late upload does to the edit state. */
+const NOT_EDITING: EditData = { title: "", blocks: [], productId: "" };
+
+/** An edit starts from the saved page. */
+function editSeed(content: ContentData): EditData {
+  return { title: content.title, blocks: content.blocks, productId: content.productId ?? "" };
+}
+
+/** Whether the server answered a save with the content row (a reply of any other
+ *  shape is not taken as the new saved page). */
+function isContentRow(value: unknown): value is ContentData {
+  if (typeof value !== "object" || value === null) return false;
+  const row = value as Partial<ContentData>;
+  return typeof row.title === "string" && Array.isArray(row.blocks);
+}
+
 
 
 // ── The content column, and image `sizes` worked from it ───────────────────
@@ -178,7 +206,6 @@ function GalleryViewer({
   setGalleryUploadingId,
   galleryInputRef,
   contentId,
-  onImageOrphaned,
   isFirstBlock,
   imageAlt,
 }: {
@@ -189,7 +216,6 @@ function GalleryViewer({
   setGalleryUploadingId: (id: string) => void;
   galleryInputRef: React.RefObject<HTMLInputElement | null>;
   contentId: string;
-  onImageOrphaned?: (url: string, reason: string) => void;
   isFirstBlock?: boolean;
   /** What the page is about — the alt text of its images. */
   imageAlt: string;
@@ -331,16 +357,15 @@ function GalleryViewer({
               </div>
               {isEditing && (
                 <button
-                  onClick={async (e) => {
+                  onClick={(e) => {
                     e.stopPropagation();
                     const newUrls = images.filter((_, i) => i !== idx);
                     let newIndex = activeIndex;
                     if (newIndex >= newUrls.length) newIndex = Math.max(0, newUrls.length - 1);
+                    // Only the screen changes. The file is offered for deletion from
+                    // Cloudinary after "บันทึก", when the page no longer shows it — asking
+                    // now could delete a picture the saved page still has (a cancelled edit).
                     updateBlock(block.id, { imageUrls: newUrls, selectedImageIndex: newIndex });
-                    // Queue for confirmation dialog instead of auto-deleting
-                    if (url.includes("cloudinary.com") && onImageOrphaned) {
-                      onImageOrphaned(url, "ลบรูปจากแกลเลอรี");
-                    }
                   }}
                   className="absolute -top-2 -right-2 bg-red-500 text-white rounded-full w-6 h-6 flex items-center justify-center text-xs opacity-0 group-hover:opacity-100 transition-opacity shadow-sm font-bold"
                 >
@@ -433,15 +458,29 @@ export default function ShowcaseClient({
   const [isEditing, setIsEditing] = useState(false);
   const [editTitle, setEditTitle] = useState(initialContent.title);
   const [editBlocks, setEditBlocks] = useState<ContentBlock[]>(initialContent.blocks);
-  // Mirror the latest blocks in a ref so async handlers (image upload/delete)
-  // that also persist to the DB read the up-to-date list — not a stale snapshot
-  // captured before the user kept typing during the upload.
-  const editBlocksRef = useRef(editBlocks);
-  useEffect(() => {
-    editBlocksRef.current = editBlocks;
-  }, [editBlocks]);
   const [editProductId, setEditProductId] = useState<string>(initialContent.productId ?? "");
   const [saving, setSaving] = useState(false);
+  // One press, one save: checked and set in the same breath (the state would still
+  // read false for a second press in the same tick).
+  const savingRef = useRef(false);
+  // Counts the edits: bumped when one starts and when one ends. A picture is uploaded
+  // at once (that is how its address is had), and may finish after the edit it was
+  // chosen in was thrown away or saved — it must not land in the next one. The file
+  // it leaves on Cloudinary is found later by the unused-picture scan.
+  const editSession = useRef(0);
+
+  // ── Unsaved-changes guard ──
+  // "Dirty" is the title, the blocks or the product differing from the saved page.
+  // While nothing is being edited the guard watches a constant, so it is clean then.
+  const guard = useLeaveGuard<EditData>(
+    isEditing ? { title: editTitle, blocks: editBlocks, productId: editProductId } : NOT_EDITING
+  );
+  const dirty = isEditing && guard.isDirty;
+  // The tab closing or reloading is warned about by useLeaveGuard itself. A link of the
+  // site (the navbar's too) is held back by this. The browser's Back button is NOT
+  // covered: it gives the page nothing to cancel.
+  useLinkLeaveGuard(dirty, guard.guardedNavigate);
+  const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
 
   const [allProducts, setAllProducts] = useState<ProductItem[]>(initialProducts);
   const [allCategories, setAllCategories] = useState<ProductCategory[]>(initialCategories);
@@ -487,6 +526,10 @@ export default function ShowcaseClient({
   const [showDeleteContentConfirm, setShowDeleteContentConfirm] = useState(false);
   const [deletingContent, setDeletingContent] = useState(false);
   const [orphanedImages, setOrphanedImages] = useState<OrphanedImage[]>([]);
+  // Where to go when the picture-deletion dialog is done: the admin hub after the
+  // whole content was deleted, the link the admin was leaving by when "บันทึกแล้วออก"
+  // saved first, nowhere after a plain save.
+  const afterOrphans = useRef<string | null>(null);
 
   // Delete block confirm
   const [pendingDeleteBlock, setPendingDeleteBlock] = useState<ContentBlock | null>(null);
@@ -510,11 +553,14 @@ export default function ShowcaseClient({
   const [replacingBlockId, setReplacingBlockId] = useState<string | null>(null);
   const [uploadingBlockId, setUploadingBlockId] = useState<string | null>(null);
   const [addingImage, setAddingImage] = useState(false);
+  /** A picture is on its way to Cloudinary: the page cannot be saved without it. */
+  const uploading = uploadingBlockId !== null || addingImage;
 
   /**
-   * The toast after a picture upload was saved: the usual words in green — or,
-   * when a picture just uploaded is small, ONE amber toast with the usual words
-   * and the warning, kept longer. `sizes` is one entry per file uploaded.
+   * The toast after a picture was uploaded and put on the page (not saved yet): the
+   * usual words in green — or, when a picture just uploaded is small, ONE amber
+   * toast with the usual words and the warning, kept longer. `sizes` is one entry
+   * per file uploaded.
    */
   function showUploadedToast(done: string, sizes: (PictureSize | null)[]) {
     const warning = smallPictureWarning(sizes);
@@ -582,6 +628,7 @@ export default function ShowcaseClient({
         const data = await res.json();
         // Show image deletion confirmation dialog if there are orphaned images
         if (data.orphanedImages?.length > 0) {
+          afterOrphans.current = ADMIN_HOME_HREF;
           setOrphanedImages(data.orphanedImages.map((url: string) => ({
             url,
             reason: "ลบ content"
@@ -602,164 +649,144 @@ export default function ShowcaseClient({
     }
   }
 
-  const [isDeletingBlock, setIsDeletingBlock] = useState(false);
+  // ── Edit mode: start, leave ────────────────────────────────────────────────
+  /** Opens an edit from the saved page — never from what an earlier edit left behind. */
+  function startEditing() {
+    editSession.current += 1;
+    const seed = editSeed(content);
+    setEditTitle(seed.title);
+    setEditBlocks(seed.blocks);
+    setEditProductId(seed.productId);
+    guard.setSnapshot(seed);
+    setIsEditing(true);
+  }
+
+  /** Closes the edit (saved, or thrown away): the guard goes back to its constant. */
+  function leaveEditing() {
+    editSession.current += 1;
+    guard.setSnapshot(NOT_EDITING);
+    setIsEditing(false);
+    setShowDiscardConfirm(false);
+  }
+
+  /** "ยกเลิก": at once when nothing changed, otherwise only after asking. */
+  function handleCancelEdit() {
+    if (saving) return;
+    if (!dirty) {
+      leaveEditing();
+      return;
+    }
+    setShowDiscardConfirm(true);
+  }
 
   // ── Delete single block ────────────────────────────────────────────────────
-  async function handleDeleteBlock(block: ContentBlock) {
-    setIsDeletingBlock(true);
-    // Snapshot for the rollback below: the removal is applied optimistically,
-    // and a failed save must not leave the block missing from the screen while
-    // it is still in the database.
-    const blocksBeforeDelete = editBlocksRef.current;
-    try {
-      // Remove from edit blocks immediately (from the latest list)
-      const newBlocks = blocksBeforeDelete.filter((b) => b.id !== block.id);
-      setEditBlocks(newBlocks);
-
-      // Collect images for confirmation dialog instead of auto-deleting
-      const blockOrphanedImages: OrphanedImage[] = [];
-      if (block.type === "image" && block.imageUrl) {
-        blockOrphanedImages.push({ url: block.imageUrl, reason: "ลบบล็อกรูปภาพ" });
-      }
-      // A text-and-picture block carries a picture of its own, in `imageUrl`
-      // like an image block's: it was left behind in Cloudinary.
-      if (block.type === "text-image" && block.imageUrl) {
-        blockOrphanedImages.push({ url: block.imageUrl, reason: "ลบบล็อกข้อความ + รูป" });
-      }
-      if (block.type === "gallery" && block.imageUrls) {
-        for (const url of block.imageUrls) {
-          blockOrphanedImages.push({ url, reason: "ลบบล็อกแกลเลอรี" });
-        }
-      }
-
-      // Persist update to DB
-      await saveBlocks(newBlocks);
-
-      if (blockOrphanedImages.length > 0) {
-        setOrphanedImages(blockOrphanedImages);
-        showToast("ลบบล็อกแล้ว — กรุณายืนยันการลบรูปจาก Cloudinary", "success");
-      } else {
-        showToast("ลบข้อความแล้ว", "success");
-      }
-    } catch (err) {
-      setEditBlocks(blocksBeforeDelete);
-      showToast(
-        err instanceof Error && err.message
-          ? `ลบบล็อกไม่สำเร็จ: ${err.message}`
-          : "เกิดข้อผิดพลาดในการลบบล็อก",
-        "error"
-      );
-    } finally {
-      setIsDeletingBlock(false);
-      setPendingDeleteBlock(null);
-    }
+  // Only the screen changes (after the block's own question): "บันทึก" is the one
+  // save, and only then are its pictures offered for deletion from Cloudinary.
+  function handleDeleteBlock(block: ContentBlock) {
+    setEditBlocks((prev) => prev.filter((b) => b.id !== block.id));
+    setPendingDeleteBlock(null);
+    showToast("ลบบล็อกแล้ว — กดบันทึกเพื่อยืนยัน", "success");
   }
 
   // ── Save (PUT) ─────────────────────────────────────────────────────────────
-  // THROWS on any non-OK response. Every caller (delete, reorder, image
-  // replace, add image, gallery upload) awaits this inside a try/catch that
-  // shows a Thai error toast, and then shows a SUCCESS toast on the next line —
-  // so swallowing a non-OK response here reported a failed save as a save that
-  // worked. The expired-session case is the one that bites: requireAuth()
-  // answers 401, the screen says the block moved/was deleted, and the change is
-  // gone on the next reload with nothing to tell the admin it never happened.
-  async function saveBlocks(blocks: ContentBlock[]) {
-    if (!content) return;
-    const res = await fetch(`/api/contents/${content.id}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title: editTitle, blocks }),
-    });
-    if (!res.ok) {
-      // 401 first: requireAuth() answers the English "Unauthorized", and the
-      // admin reading this toast reads Thai. Every other status carries the
-      // route's own Thai fallback message in `error`.
-      const body = await res.json().catch(() => null);
-      const reason =
-        res.status === 401
-          ? "เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่แล้วลองอีกครั้ง"
-          : body && typeof body.error === "string" && body.error
-            ? body.error
-            : "บันทึกไม่สำเร็จ";
-      throw new Error(reason);
+  // The ONLY write on this page. It takes the server's row as the new saved page —
+  // not our own title/blocks: view mode renders `content` as HTML, and local editor
+  // output has not been through the server's sanitizer (quill 2.0.3 has an open
+  // advisory on its HTML export). A reply that is not a content row leaves the
+  // saved page alone, rather than fall back to the unsanitized local copy, and asks
+  // the server for it again.
+  //
+  // After a save that landed, the pictures the saved page had and no longer has are
+  // offered for deletion from Cloudinary. A save that failed offers nothing and
+  // leaves every edit on the screen. `thenGo` is where "บันทึกแล้วออก" was heading:
+  // it goes there once the save landed (and the offer, if any, is answered).
+  // Resolves to whether the save landed.
+  async function handleSaveEdit(thenGo?: string): Promise<boolean> {
+    if (!content || savingRef.current) return false;
+    if (uploading) {
+      showToast("กำลังอัปโหลดรูปอยู่ — รอให้เสร็จก่อน แล้วกดบันทึกอีกครั้ง", "error");
+      return false;
     }
-    // Image/gallery/block operations auto-persist immediately. Keep the
-    // `content` baseline in sync with what was just saved so that Cancel
-    // (which resets editTitle/editBlocks from `content`) can't make the UI
-    // "revert" a change that already lives in the DB — otherwise the view and
-    // the database diverge.
-    //
-    // The baseline is the SERVER's copy (as handleSaveEdit already does), not
-    // our local title/blocks: view mode renders `content` as HTML, and local
-    // editor output has not been through the server's sanitizer — it can
-    // carry markup (e.g. from pasted content) that the stored copy does not.
-    // A reply that is not a content row leaves the baseline alone rather
-    // than fall back to the unsanitized local copy.
-    const saved = await res.json().catch(() => null);
-    if (saved && typeof saved === "object" && Array.isArray(saved.blocks)) {
-      setContent(saved);
-    }
-  }
-
-  async function handleSaveEdit() {
-    if (!content) return;
-    if (!editTitle.trim()) {
-      showToast("Title cannot be empty", "error");
-      return;
+    // The title is Quill HTML: an emptied editor holds "<p><br></p>", so judge its TEXT
+    // (as /create-content does), not the markup.
+    if (!stripHtml(editTitle).trim()) {
+      showToast("กรุณากรอกหัวข้อคอนเทนต์", "error");
+      return false;
     }
     // Same limit, counted the same way, as the create form and the server
     // (lib/richTextLimits.ts): characters of TEXT, formatting not counted.
     if (stripHtml(editTitle).length > 255) {
       showToast("หัวข้อคอนเทนต์ต้องมีความยาวไม่เกิน 255 ตัวอักษร", "error");
-      return;
+      return false;
     }
     if (!editProductId) {
       showToast("กรุณาเลือก Product ที่จะผูกกับ Content นี้", "error");
-      return;
+      return false;
     }
+    savingRef.current = true;
     setSaving(true);
     try {
+      const sent = editBlocks;
       const res = await fetch(`/api/contents/${content.id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title: editTitle, blocks: editBlocks, productId: editProductId || null }),
+        body: JSON.stringify({ title: editTitle, blocks: sent, productId: editProductId || null }),
       });
       if (res.ok) {
-        const updated = await res.json();
-        setContent(updated);
-        setIsEditing(false);
+        const updated: unknown = await res.json().catch(() => null);
+        const row = isContentRow(updated) ? updated : null;
+        const removed = removedPictures(content.blocks, row ? row.blocks : sent);
+        if (row) setContent(row);
+        else router.refresh();
+        leaveEditing();
         showToast("บันทึกสำเร็จ", "success");
-      } else {
-        // The server says why (a title over 255 characters is refused, not
-        // cut) — show that, as saveBlocks does.
-        const body = await res.json().catch(() => null);
-        showToast(
-          res.status === 401
-            ? "เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่แล้วลองอีกครั้ง"
-            : body && typeof body.error === "string" && body.error
-              ? body.error
-              : "บันทึกไม่สำเร็จ",
-          "error"
-        );
+        if (removed.length > 0) {
+          afterOrphans.current = thenGo ?? null;
+          setOrphanedImages(removed);
+        } else if (thenGo) {
+          router.push(thenGo);
+        }
+        return true;
       }
+      // The server says why (a title over 255 characters is refused, not
+      // cut) — show that. 401 first: requireAuth() answers the English
+      // "Unauthorized", and the admin reading this toast reads Thai.
+      const body = await res.json().catch(() => null);
+      showToast(
+        res.status === 401
+          ? "เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่แล้วลองอีกครั้ง"
+          : body && typeof body.error === "string" && body.error
+            ? body.error
+            : "บันทึกไม่สำเร็จ",
+        "error"
+      );
+      return false;
     } catch {
       showToast("เกิดข้อผิดพลาด", "error");
+      return false;
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   }
 
+  /** "บันทึกแล้วออก" in the leave dialog: close it (it would hide the toast of a
+   *  failed save), save, and go where the click was heading once that landed. */
+  async function handleLeaveSave() {
+    const href = guard.pendingHref;
+    guard.cancelLeave();
+    await handleSaveEdit(href ?? undefined);
+  }
+
   // ── Replace image in a block ───────────────────────────────────────────────
+  // The picture is uploaded at once; the page is not saved. Its old file is offered
+  // for deletion after "บันทึก".
   async function handleReplaceImage(blockId: string, file: File) {
+    const session = editSession.current;
     setUploadingBlockId(blockId);
     // Measured while the file uploads (never rejects, never holds the upload up).
     const sizeCheck = smallPictureSize(file);
     try {
-      // Collect old image for confirmation dialog (don't auto-delete)
-      const oldBlock = editBlocksRef.current.find((b) => b.id === blockId);
-      const oldImageUrl = oldBlock?.imageUrl;
-
-      // Upload new image
       const formData = new FormData();
       formData.append("file", file);
       const uploadRes = await uploadFormData(formData);
@@ -769,36 +796,13 @@ export default function ShowcaseClient({
         return;
       }
       const { url } = await uploadRes.json();
-
-      // Merge into the LATEST blocks (so text typed during the upload isn't
-      // lost), then persist that same version. The snapshot is taken here, one
-      // line before the optimistic write, so a failed save can put the old
-      // picture back instead of leaving a new one on screen that the database
-      // never accepted.
-      const blocksBeforeReplace = editBlocksRef.current;
-      const newBlocks = blocksBeforeReplace.map((b) =>
-        b.id === blockId ? { ...b, imageUrl: url } : b
-      );
-      setEditBlocks(newBlocks);
-      try {
-        await saveBlocks(newBlocks);
-      } catch (err) {
-        setEditBlocks(blocksBeforeReplace);
-        throw err;
-      }
-      showUploadedToast("เปลี่ยนรูปสำเร็จ", [await sizeCheck]);
-
-      // Show confirmation dialog for old image
-      if (oldImageUrl && oldImageUrl.includes("cloudinary.com")) {
-        setOrphanedImages([{ url: oldImageUrl, reason: "เปลี่ยนรูปในบล็อก" }]);
-      }
+      if (session !== editSession.current) return; // that edit is over
+      // Merge into the LATEST blocks, so text typed during the upload isn't lost.
+      setEditBlocks((prev) => prev.map((b) => (b.id === blockId ? { ...b, imageUrl: url } : b)));
+      showUploadedToast("เปลี่ยนรูปแล้ว (ยังไม่ได้บันทึก)", [await sizeCheck]);
     } catch (err) {
-      showToast(
-        err instanceof Error && err.message
-          ? `เปลี่ยนรูปไม่สำเร็จ: ${err.message}`
-          : "เกิดข้อผิดพลาดในการเปลี่ยนรูป",
-        "error"
-      );
+      console.error(err);
+      showToast("เกิดข้อผิดพลาดในการเปลี่ยนรูป", "error");
     } finally {
       setUploadingBlockId(null);
       setReplacingBlockId(null);
@@ -812,33 +816,35 @@ export default function ShowcaseClient({
     );
   }
 
-  // ── Reorder blocks ─────────────────────────────────────────────────────────
-  // Persists immediately (like delete) rather than waiting for "บันทึก" —
-  // order is a structural change, not in-progress text, so there's nothing to
-  // lose by saving it right away.
-  async function moveBlock(id: string, direction: "up" | "down") {
-    const prev = editBlocksRef.current;
-    const index = prev.findIndex((b) => b.id === id);
-    const swapIndex = direction === "up" ? index - 1 : index + 1;
-    if (index === -1 || swapIndex < 0 || swapIndex >= prev.length) return;
+  /** The title editor's onChange. When the editor rewrites the text it was given
+   *  (it tidies stored HTML as it opens it) nobody typed that: the new text is also
+   *  the new baseline, so opening the editor does not make the page "unsaved". */
+  function onTitleChange(html: string, source?: RichTextChangeSource) {
+    setEditTitle(html);
+    if (source !== undefined && source !== "user") guard.patchSnapshot({ title: html });
+  }
 
-    const newBlocks = [...prev];
-    [newBlocks[index], newBlocks[swapIndex]] = [newBlocks[swapIndex], newBlocks[index]];
-    setEditBlocks(newBlocks);
-    try {
-      await saveBlocks(newBlocks);
-    } catch (err) {
-      // Put the order back. The swap was applied optimistically, so leaving it
-      // on screen after a failed save shows an order the database does not
-      // have — the admin would only find out on the next reload.
-      setEditBlocks(prev);
-      showToast(
-        err instanceof Error && err.message
-          ? `เรียงลำดับบล็อกไม่สำเร็จ: ${err.message}`
-          : "เกิดข้อผิดพลาดในการเรียงลำดับบล็อก",
-        "error"
-      );
+  /** A text block's editor onChange — the same, for one block of the baseline. */
+  function onBlockText(blockId: string, text: string, source?: RichTextChangeSource) {
+    updateBlock(blockId, { content: text });
+    if (source !== undefined && source !== "user") {
+      guard.patchSnapshot((baseline) => ({
+        blocks: baseline.blocks.map((b) => (b.id === blockId ? { ...b, content: text } : b)),
+      }));
     }
+  }
+
+  // ── Reorder blocks ─────────────────────────────────────────────────────────
+  // The screen only, like every other edit: "บันทึก" sends the order with the rest.
+  function moveBlock(id: string, direction: "up" | "down") {
+    setEditBlocks((prev) => {
+      const index = prev.findIndex((b) => b.id === id);
+      const swapIndex = direction === "up" ? index - 1 : index + 1;
+      if (index === -1 || swapIndex < 0 || swapIndex >= prev.length) return prev;
+      const next = [...prev];
+      [next[index], next[swapIndex]] = [next[swapIndex], next[index]];
+      return next;
+    });
   }
 
   const scrollToBlock = (id: string) => {
@@ -880,7 +886,9 @@ export default function ShowcaseClient({
   }
 
   // ── Add new image block ────────────────────────────────────────────────────
+  // Uploaded at once, put on the page, saved with "บันทึก".
   async function handleAddImage(file: File) {
+    const session = editSession.current;
     setAddingImage(true);
     const sizeCheck = smallPictureSize(file);
     try {
@@ -892,32 +900,18 @@ export default function ShowcaseClient({
         return;
       }
       const { url } = await uploadRes.json();
+      if (session !== editSession.current) return; // that edit is over
       const newBlock: ContentBlock = {
         id: crypto.randomUUID(),
         type: "image",
         imageUrl: url,
       };
-      // Snapshot before the optimistic append, so a save the server refused
-      // takes the block back off the screen rather than leaving a picture the
-      // admin would only discover was missing on his next reload.
-      const blocksBeforeAdd = editBlocksRef.current;
-      const newBlocks = [...blocksBeforeAdd, newBlock];
-      setEditBlocks(newBlocks);
-      try {
-        await saveBlocks(newBlocks);
-      } catch (err) {
-        setEditBlocks(blocksBeforeAdd);
-        throw err;
-      }
+      setEditBlocks((prev) => [...prev, newBlock]);
       scrollToBlock(newBlock.id);
-      showUploadedToast("เพิ่มรูปภาพสำเร็จ", [await sizeCheck]);
+      showUploadedToast("เพิ่มรูปภาพแล้ว (ยังไม่ได้บันทึก)", [await sizeCheck]);
     } catch (err) {
-      showToast(
-        err instanceof Error && err.message
-          ? `เพิ่มรูปไม่สำเร็จ: ${err.message}`
-          : "เกิดข้อผิดพลาดในการเพิ่มรูป",
-        "error"
-      );
+      console.error(err);
+      showToast("เกิดข้อผิดพลาดในการเพิ่มรูป", "error");
     } finally {
       setAddingImage(false);
     }
@@ -927,7 +921,8 @@ export default function ShowcaseClient({
     const files = e.target.files;
     if (!files || !galleryUploadingId) return;
 
-    const block = editBlocksRef.current.find(b => b.id === galleryUploadingId);
+    const targetId = galleryUploadingId;
+    const block = editBlocks.find((b) => b.id === targetId);
     if (!block) return;
 
     const currentCount = block.imageUrls?.length || 0;
@@ -938,7 +933,8 @@ export default function ShowcaseClient({
       return;
     }
 
-    setUploadingBlockId(galleryUploadingId);
+    const session = editSession.current;
+    setUploadingBlockId(targetId);
     // Each file measured while they upload (never rejects, never holds an upload up).
     const sizeChecks = filesArray.map((file) => smallPictureSize(file));
 
@@ -954,22 +950,12 @@ export default function ShowcaseClient({
       });
 
       const uploadedUrls = await Promise.all(uploadPromises);
+      if (session !== editSession.current) return; // that edit is over
 
-      // Same snapshot-then-restore as the other optimistic writes on this
-      // screen: a gallery that shows six pictures while the database holds
-      // four is the divergence this whole change exists to stop.
-      const blocksBeforeGallery = editBlocksRef.current;
-      const newBlocks = blocksBeforeGallery.map(b =>
-        b.id === galleryUploadingId ? { ...b, imageUrls: [...(b.imageUrls || []), ...uploadedUrls] } : b
+      setEditBlocks((prev) =>
+        prev.map((b) => (b.id === targetId ? { ...b, imageUrls: [...(b.imageUrls || []), ...uploadedUrls] } : b))
       );
-      setEditBlocks(newBlocks);
-      try {
-        await saveBlocks(newBlocks);
-      } catch (err) {
-        setEditBlocks(blocksBeforeGallery);
-        throw err;
-      }
-      showUploadedToast("เพิ่มรูปลงแกลลอรี่สำเร็จ", await Promise.all(sizeChecks));
+      showUploadedToast("เพิ่มรูปลงแกลลอรี่แล้ว (ยังไม่ได้บันทึก)", await Promise.all(sizeChecks));
     } catch (err) {
       showToast(
         err instanceof Error && err.message
@@ -1022,7 +1008,38 @@ export default function ShowcaseClient({
       <Navbar />
       <div className="min-h-screen bg-white pt-25">
         {/* ── Toast ── */}
-        {toast && <Toast message={toast.message} type={toast.type} onClose={closeToast} />}
+        {/* At the top while the save bar is on screen: at the bottom it would sit on its buttons. */}
+        {toast && (
+          <Toast
+            message={toast.message}
+            type={toast.type}
+            onClose={closeToast}
+            placement={isEditing ? "top" : "bottom"}
+          />
+        )}
+
+        {/* ── Cancel with edits not saved ── */}
+        {showDiscardConfirm && (
+          <ConfirmDialog
+            title="ทิ้งการแก้ไขที่ยังไม่ได้บันทึก?"
+            message="การเปลี่ยนแปลงที่ทำไว้ทั้งหมดจะหายไป และหน้านี้จะกลับเป็นเหมือนตอนที่บันทึกไว้ล่าสุด"
+            confirmText="ทิ้งการแก้ไข"
+            cancelText="แก้ต่อ"
+            onConfirm={leaveEditing}
+            onCancel={() => setShowDiscardConfirm(false)}
+          />
+        )}
+
+        {/* ── Leaving by a link or button with edits not saved ── */}
+        <LeaveGuardModal
+          show={guard.showModal}
+          onSave={handleLeaveSave}
+          onDiscard={guard.confirmLeave}
+          onCancel={guard.cancelLeave}
+          saving={saving}
+          saveDisabled={uploading}
+          documentLabel="เนื้อหา"
+        />
 
         {/* ── Confirm delete content ── */}
         {showDeleteContentConfirm && (
@@ -1039,12 +1056,11 @@ export default function ShowcaseClient({
           <ConfirmDialog
             message={
               pendingDeleteBlock.type === "image"
-                ? "ต้องการลบรูปภาพนี้ใช่ไหม? รูปจะถูกลบออกจาก Cloudinary ด้วย"
+                ? "ต้องการลบรูปภาพนี้ใช่ไหม? การลบจะมีผลเมื่อกดบันทึก"
                 : "ต้องการลบข้อความนี้ใช่ไหม?"
             }
             onConfirm={() => handleDeleteBlock(pendingDeleteBlock)}
             onCancel={() => setPendingDeleteBlock(null)}
-            loading={isDeletingBlock}
           />
         )}
 
@@ -1092,7 +1108,7 @@ export default function ShowcaseClient({
                   <div className="w-full bg-white border border-gray-200 rounded">
                     <RichTextEditor
                       value={editTitle}
-                      onChange={setEditTitle}
+                      onChange={onTitleChange}
                       placeholder="หัวข้อ..."
                     />
                   </div>
@@ -1155,35 +1171,8 @@ export default function ShowcaseClient({
 
               {/* Action buttons — only logged-in users */}
               <div className="flex items-center gap-2 flex-shrink-0">
-                {isLoggedIn && (
-                  isEditing ? (
-                    <>
-                      <button
-                        onClick={() => {
-                          setIsEditing(false);
-                          setEditTitle(content.title);
-                          setEditBlocks(content.blocks);
-                          setEditProductId(content.productId ?? "");
-                        }}
-                        className="px-4 py-2 rounded-lg border border-gray-300 text-gray-700 font-semibold hover:bg-gray-50 transition text-sm"
-                      >
-                        ยกเลิก
-                      </button>
-                      <button
-                        onClick={handleSaveEdit}
-                        disabled={saving}
-                        className="px-4 py-2 rounded-lg bg-green-500 text-white font-semibold hover:bg-green-600 transition text-sm disabled:opacity-60 flex items-center gap-2"
-                      >
-                        {saving && (
-                          <svg className="animate-spin h-4 w-4" viewBox="0 0 24 24" fill="none">
-                            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                          </svg>
-                        )}
-                        {saving ? "กำลังบันทึก..." : "💾 บันทึก"}
-                      </button>
-                    </>
-                  ) : (
+                {/* While editing, ยกเลิก / บันทึก live in the bar at the foot of the screen. */}
+                {isLoggedIn && !isEditing && (
                     <>
                       {content.productId && (
                         <button
@@ -1198,7 +1187,7 @@ export default function ShowcaseClient({
                         </button>
                       )}
                       <button
-                        onClick={() => setIsEditing(true)}
+                        onClick={startEditing}
                         className="px-4 py-2 rounded-lg border border-orange-400 text-orange-600 font-semibold hover:bg-orange-50 transition text-sm"
                       >
                         ✏️ แก้ไข
@@ -1212,7 +1201,6 @@ export default function ShowcaseClient({
                       </button>
 
                     </>
-                  )
                 )}
               </div>
             </div>
@@ -1225,7 +1213,7 @@ export default function ShowcaseClient({
           {isEditing && (
             <div className="mb-4 space-y-3">
               <div className="p-3 bg-orange-50 border border-orange-200 rounded-lg text-sm text-orange-700 font-medium">
-                🖊️ โหมดแก้ไข — แก้ไขข้อความในแต่ละบล็อกได้โดยตรง กดปุ่ม ✕ เพื่อลบบล็อก
+                🖊️ โหมดแก้ไข — แก้ไขข้อความในแต่ละบล็อกได้โดยตรง กดปุ่ม ✕ เพื่อลบบล็อก การเปลี่ยนแปลงทั้งหมดจะมีผลเมื่อกดบันทึกที่แถบด้านล่าง
               </div>
               {/* Add block toolbar */}
               <div className="flex flex-wrap gap-3">
@@ -1328,16 +1316,13 @@ export default function ShowcaseClient({
                     contentId={content.id}
                     isFirstBlock={blockIndex === 0}
                     imageAlt={imageAlt}
-                    onImageOrphaned={(url, reason) => {
-                      setOrphanedImages((prev) => [...prev, { url, reason }]);
-                    }}
                   />
                 ) : block.type === "text" ? (
                   isEditing ? (
                     <div className="flex flex-col gap-4">
                       <RichTextEditor
                         value={block.content ?? ""}
-                        onChange={(content) => updateBlock(block.id, { content })}
+                        onChange={(text, source) => onBlockText(block.id, text, source)}
                         placeholder="พิมพ์ข้อความของคุณที่นี่..."
                       />
                     </div>
@@ -1435,7 +1420,7 @@ export default function ShowcaseClient({
                         <div className="flex flex-col gap-4">
                           <RichTextEditor
                             value={block.content ?? ""}
-                            onChange={(content) => updateBlock(block.id, { content })}
+                            onChange={(text, source) => onBlockText(block.id, text, source)}
                             placeholder="พิมพ์ข้อความของคุณที่นี่..."
                           />
                         </div>
@@ -1783,8 +1768,23 @@ export default function ShowcaseClient({
           images={orphanedImages}
           onComplete={() => {
             setOrphanedImages([]);
-            setTimeout(() => router.push(ADMIN_HOME_HREF), 500);
+            const next = afterOrphans.current;
+            afterOrphans.current = null;
+            if (next) setTimeout(() => router.push(next), 500);
           }}
+        />
+      )}
+
+      {/* The one place the edits are saved or thrown away. */}
+      {isEditing && (
+        <EditorSaveBar
+          dirty={dirty}
+          uploading={uploading}
+          saving={saving}
+          onSave={() => void handleSaveEdit()}
+          saveLabel="บันทึก"
+          onCancel={handleCancelEdit}
+          containerClassName="max-w-4xl lg:max-w-5xl xl:max-w-6xl 2xl:max-w-7xl px-6 sm:px-10 lg:px-16"
         />
       )}
     </>

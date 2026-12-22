@@ -423,3 +423,19 @@ input[type="number"] {
 .rich-text-editor .ql-editor {
   line-height: 1.6;
 }
+
+/* Room for the content editors' fixed save bar (components/EditorSaveBar.tsx).
+   While a bar is mounted it sets data-editor-save-bar on <html> and its measured
+   height in --editor-save-bar-height. The page component cannot leave this room
+   itself: the layout's "back to top" button and the site footer come after it. So
+   <body> is padded by the bar's height (4.5rem is only the fallback before it is
+   measured), and the admin bell, fixed in the bottom-left corner, sits 1rem above the
+   bar. Both rules are OUTSIDE every @layer on purpose: the bell's own bottom-8 /
+   md:bottom-10 are utilities, and a layered rule would lose to them. */
+html[data-editor-save-bar] body {
+  padding-bottom: var(--editor-save-bar-height, 4.5rem);
+}
+
+html[data-editor-save-bar] .global-admin-bell {
+  bottom: calc(var(--editor-save-bar-height, 4.5rem) + 1rem);
+}

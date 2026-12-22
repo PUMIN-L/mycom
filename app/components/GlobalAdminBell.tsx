@@ -112,9 +112,11 @@ export default function GlobalAdminBell() {
 
   if (!isLoggedIn || hideBell) return null;
 
-  // Floating Action Button at Bottom-Left to avoid colliding with Toasts at Bottom-Right
+  // Floating Action Button at Bottom-Left to avoid colliding with Toasts at Bottom-Right.
+  // `global-admin-bell` is the hook globals.css uses to lift it above the content editors'
+  // fixed save bar (components/EditorSaveBar.tsx) while one is on the page.
   return (
-    <div className="fixed bottom-8 left-6 md:bottom-10 md:left-10 z-[90] animate-fade-in group">
+    <div className="global-admin-bell fixed bottom-8 left-6 md:bottom-10 md:left-10 z-[90] animate-fade-in group">
       <Link
         href="/crm/alerts"
         className="relative flex items-center justify-center w-14 h-14 bg-white hover:bg-gray-50 border-2 border-indigo-600 rounded-full transition-transform duration-300 group-hover:scale-110 shadow-[0_8px_30px_rgb(0,0,0,0.12)] hover:shadow-[0_8px_30px_rgb(79,70,229,0.2)]"

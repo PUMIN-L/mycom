@@ -41,7 +41,9 @@ function renderPage() {
   return render(<CreateContent />);
 }
 
-const toast = () => document.querySelector(".animate-slideUp") as HTMLElement | null;
+// The corner toast sits at the top of the screen here: the save bar owns the bottom (Toast `placement`).
+const TOAST = ".animate-slideUp, .animate-fade-in";
+const toast = () => document.querySelector(TOAST) as HTMLElement | null;
 const toastText = () => toast()?.textContent ?? "";
 const fileInputs = () => Array.from(document.querySelectorAll<HTMLInputElement>('input[type="file"]'));
 const file = (name: string) => new File(["x"], name, { type: "image/jpeg" });
@@ -79,7 +81,7 @@ describe("create-content — adding an image block", () => {
     renderPage();
     fireEvent.change(fileInputs()[0], { target: { files: [file("a4.jpg")] } });
     await waitFor(() => expect(toastText()).toContain("ภาพนี้เล็ก"));
-    expect(toastText()).toBe("⚠️ ภาพนี้เล็ก (595×842) ขยายแล้วอาจไม่ชัด");
+    expect(toastText()).toBe("ภาพนี้เล็ก (595×842) ขยายแล้วอาจไม่ชัด");
     expect(toast()!.className).toMatch(/\bbg-amber-/);
     expect(timers.at(-1)?.ms).toBe(8000);
     // The block was added all the same.
@@ -128,7 +130,7 @@ describe("create-content — replacing the picture of a text-and-image block", (
     renderPage();
     await pickPicture(file("a4.jpg"));
     await waitFor(() => expect(toastText()).toContain("ภาพนี้เล็ก"));
-    expect(toastText()).toBe("⚠️ ภาพนี้เล็ก (595×842) ขยายแล้วอาจไม่ชัด");
+    expect(toastText()).toBe("ภาพนี้เล็ก (595×842) ขยายแล้วอาจไม่ชัด");
     expect(timers.at(-1)?.ms).toBe(8000);
     await waitFor(() => expect(document.querySelector('img[alt="Content"]')).not.toBeNull());
   });
@@ -154,7 +156,7 @@ describe("create-content — adding pictures to a gallery", () => {
     renderPage();
     await addToGallery([file("tiny.jpg")]);
     await waitFor(() => expect(toastText()).toContain("ภาพนี้เล็ก"));
-    expect(toastText()).toBe("⚠️ ภาพนี้เล็ก (300×200) ขยายแล้วอาจไม่ชัด");
+    expect(toastText()).toBe("ภาพนี้เล็ก (300×200) ขยายแล้วอาจไม่ชัด");
   });
 
   it("several at once: how many are small, in ONE toast", async () => {
@@ -166,8 +168,8 @@ describe("create-content — adding pictures to a gallery", () => {
     renderPage();
     await addToGallery([file("a.jpg"), file("b.jpg"), file("c.jpg")]);
     await waitFor(() => expect(toastText()).toContain("ที่เล็ก"));
-    expect(toastText()).toBe("⚠️ มี 2 ภาพที่เล็ก ขยายแล้วอาจไม่ชัด");
-    expect(document.querySelectorAll(".animate-slideUp")).toHaveLength(1);
+    expect(toastText()).toBe("มี 2 ภาพที่เล็ก ขยายแล้วอาจไม่ชัด");
+    expect(document.querySelectorAll(TOAST)).toHaveLength(1);
     expect(uploads).toBe(3);
     expect(timers.at(-1)?.ms).toBe(8000);
   });
