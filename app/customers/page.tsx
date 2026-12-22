@@ -61,15 +61,18 @@ const COMPANIES_PER_PAGE = 50;
 
 /** One look for every list on this page (and the equipment tab): a light
  *  header band, compact rows — a few thousand customers is a list to scan,
- *  not a gallery. */
-const TH = "px-4 py-3 text-xs font-semibold";
-const TD = "px-4 py-3";
+ *  not a gallery. px-3, not px-4: the customers table is the widest, and
+ *  eight columns of px-4 padding were a few dozen pixels too many. */
+const TH = "px-3 py-3 text-xs font-semibold";
+const TD = "px-3 py-3";
 /** A row reached with Tab shows it — the same ring on every list. */
 const ROW_FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-orange-300";
+// whitespace-nowrap: on a phone a header button squeezed into a narrow row used
+// to break its words onto three lines; its group wraps to a second row instead.
 const PRIMARY_BUTTON =
-  "bg-orange-500 hover:bg-orange-600 text-white px-5 py-2.5 rounded-xl font-medium transition-all shadow-sm hover:shadow-md flex items-center gap-2";
+  "bg-orange-500 hover:bg-orange-600 text-white px-5 py-2.5 rounded-xl font-medium transition-all shadow-sm hover:shadow-md flex items-center gap-2 whitespace-nowrap";
 const SECONDARY_BUTTON =
-  "bg-white border border-gray-200 text-gray-700 hover:bg-gray-50 px-5 py-2.5 rounded-xl font-medium transition-all shadow-sm flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed";
+  "bg-white border border-gray-200 text-gray-700 hover:bg-gray-50 px-5 py-2.5 rounded-xl font-medium transition-all shadow-sm flex items-center gap-2 whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed";
 
 /** The empty-table message: "nothing matches" when a search is narrowing the
  *  list (with a way to clear it) — not "there is no data", which is what the
@@ -110,15 +113,18 @@ function EmptyRows({
  * "อัปเดตล่าสุด" cell. Laid out in parts so every row's date lines up: the day
  * is zero-padded and the digits are tabular (the cell sets `tabular-nums`;
  * Inter supports it), and the month — the one part whose LETTERS differ in
- * width, `Jul` vs `Sep` — sits in a fixed-width box, so the year and time
- * start at the same x on every row.
+ * width, `Jul` vs `Sep` — sits in a fixed-width box, so the year starts at
+ * the same x on every row. The time is a small gray second line under
+ * the date: date and time on one line made this column wide, and at 1,024 px
+ * the table was 24 px wider than its box. (The space before the block keeps
+ * the cell's text reading "24 Sep 2026 14:30".)
  */
 function NoteUpdatedAt({ value }: { value: string | null }) {
   const p = displayDateTimeParts(value);
   if (!p) return <>-</>;
   return (
     <>
-      {p.day} <span className="inline-block w-[2.2em]">{p.month}</span> {p.year} {p.time}
+      {p.day} <span className="inline-block w-[2.2em]">{p.month}</span> {p.year} <span className="block text-xs text-gray-400">{p.time}</span>
     </>
   );
 }
@@ -765,14 +771,16 @@ function CustomersInner() {
                     )}
                   </h2>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => { setCompanyForm({}); }}
-                  className={PRIMARY_BUTTON}
-                >
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 4v16m8-8H4"></path></svg>
-                  เพิ่มบริษัท
-                </button>
+                <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+                  <button
+                    type="button"
+                    onClick={() => { setCompanyForm({}); }}
+                    className={PRIMARY_BUTTON}
+                  >
+                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 4v16m8-8H4"></path></svg>
+                    เพิ่มบริษัท
+                  </button>
+                </div>
               </div>
 
               {/* One box: name, address or phone — every word must match. */}
@@ -796,13 +804,12 @@ function CustomersInner() {
                       {/* How many of its people are on the customers tab. */}
                       <SortableTh className={TH} dir={companySort?.key === "customers" ? companySort.dir : null} onSort={() => sortCompaniesBy("customers")}>ลูกค้า</SortableTh>
                       <th className={TH}>เบอร์โทร</th>
-                      <th className={TH}>หมายเหตุ</th>
                       <th className={`${TH} text-right rounded-r-xl`}>จัดการ</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-50">
                     {listStatus.companies === "error" ? (
-                      <LoadErrorRow colSpan={8} message={LOAD_FAILED.companies} onRetry={retryLoad} />
+                      <LoadErrorRow colSpan={7} message={LOAD_FAILED.companies} onRetry={retryLoad} />
                     ) : firstLoad("companies") ? (
                       Array.from({ length: 5 }).map((_, i) => (
                         <tr key={i} className="animate-pulse">
@@ -812,7 +819,6 @@ function CustomersInner() {
                           <td className={TD}><div className="h-5 bg-gray-200 rounded w-24"></div></td>
                           <td className={TD}><div className="h-5 bg-gray-200 rounded w-8"></div></td>
                           <td className={TD}><div className="h-5 bg-gray-200 rounded w-24"></div></td>
-                          <td className={TD}><div className="h-5 bg-gray-200 rounded w-48"></div></td>
                           <td className={`${TD} text-right`}><div className="h-5 bg-gray-200 rounded w-12 ml-auto"></div></td>
                         </tr>
                       ))
@@ -825,8 +831,12 @@ function CustomersInner() {
                         onKeyDown={openOnKey(() => setViewingCompany(c))}
                         className={`hover:bg-gray-50 ${ROW_FOCUS} transition-colors group cursor-pointer`}
                       >
-                        <td className={TD}>
+                        {/* The name may wrap; the note is ONE gray line under it
+                            (the whole note on hover) — it was a column of its
+                            own, 350 px wide, which pushed จัดการ off the screen. */}
+                        <td className={`${TD} whitespace-normal min-w-[10rem]`}>
                           <p className="font-semibold text-gray-900">{c.name}</p>
+                          {c.note && <p className="text-sm text-gray-500 truncate max-w-[18rem]" title={c.note}>{c.note}</p>}
                         </td>
                         <td className={`${TD} text-gray-600 text-sm`}>{companyProvince(c) || "-"}</td>
                         <td className={`${TD} text-gray-600 text-sm`}>{companyDistrict(c) || "-"}</td>
@@ -836,9 +846,6 @@ function CustomersInner() {
                         </td>
                         <td className={`${TD} text-gray-600`}>
                           <CopyText value={formatThaiPhone(c.phone)} onCopied={copied} onFailed={copyFailed} />
-                        </td>
-                        <td className={TD}>
-                          <p className="text-gray-500 text-sm truncate max-w-xs">{c.note || "-"}</p>
                         </td>
                         <td className={TD}>
                           <RowActions
@@ -851,7 +858,7 @@ function CustomersInner() {
                     ))}
                     {listStatus.companies === "ok" && filteredCompanies.length === 0 && (
                       <EmptyRows
-                        colSpan={8}
+                        colSpan={7}
                         searching={companySearching}
                         emptyText="ยังไม่มีข้อมูลบริษัท"
                         noMatchText="ไม่พบบริษัทที่ตรงกับคำค้น"
@@ -891,7 +898,7 @@ function CustomersInner() {
                     )}
                   </h2>
                 </div>
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-2 sm:gap-3">
                   <button
                     type="button"
                     onClick={handleExportCustomers}
@@ -995,7 +1002,6 @@ function CustomersInner() {
                       <SortableTh className={TH} dir={customerSort.key === "province" ? customerSort.dir : null} onSort={() => sortCustomersBy("province")}>จังหวัด</SortableTh>
                       {/* Their company's เซลล์ผู้ดูแล — the companies tab's, not a copy. */}
                       <SortableTh className={TH} dir={customerSort.key === "salesperson" ? customerSort.dir : null} onSort={() => sortCustomersBy("salesperson")}>เซลล์ผู้ดูแล</SortableTh>
-                      <th className={TH}>แผนก</th>
                       <th className={TH}>เบอร์โทร</th>
                       <SortableTh className={TH} dir={customerSort.key === "activity" ? customerSort.dir : null} onSort={() => sortCustomersBy("activity")}>บันทึกล่าสุด</SortableTh>
                       <th className={`${TH} text-right rounded-r-xl`}>จัดการ</th>
@@ -1003,14 +1009,13 @@ function CustomersInner() {
                   </thead>
                   <tbody className="divide-y divide-gray-50">
                     {listStatus.customers === "error" ? (
-                      <LoadErrorRow colSpan={8} message={LOAD_FAILED.customers} onRetry={retryLoad} />
+                      <LoadErrorRow colSpan={7} message={LOAD_FAILED.customers} onRetry={retryLoad} />
                     ) : firstLoad("customers") ? (
                       Array.from({ length: 5 }).map((_, i) => (
                         <tr key={i} className="animate-pulse">
                           <td className={TD}><div className="h-5 bg-gray-200 rounded w-28 mb-1.5"></div><div className="h-3.5 bg-gray-200 rounded w-36"></div></td>
                           <td className={TD}><div className="h-5 bg-gray-200 rounded w-32"></div></td>
                           <td className={TD}><div className="h-5 bg-gray-200 rounded w-20"></div></td>
-                          <td className={TD}><div className="h-5 bg-gray-200 rounded w-24"></div></td>
                           <td className={TD}><div className="h-5 bg-gray-200 rounded w-24"></div></td>
                           <td className={TD}><div className="h-5 bg-gray-200 rounded w-24"></div></td>
                           <td className={TD}><div className="h-5 bg-gray-200 rounded w-32"></div></td>
@@ -1030,16 +1035,23 @@ function CustomersInner() {
                       >
                         {/* No initial-letter avatar: most names start with
                             "คุณ", so nearly every circle read "ค". */}
-                        <td className={TD}>
+                        {/* The name and company cells may wrap — the rest of the
+                            table stays on one line. */}
+                        <td className={`${TD} whitespace-normal min-w-[9rem]`}>
                           <p className="font-semibold text-gray-900">{c.name}</p>
                           {c.email && (
                             <CopyText value={c.email} onCopied={copied} onFailed={copyFailed} className="text-sm text-gray-500" />
                           )}
                         </td>
-                        <td className={`${TD} text-gray-700 font-medium`}>{c.companyName || "-"}</td>
+                        {/* The department is not a column of its own (it was
+                            one, and pushed จัดการ off the screen): a small gray
+                            line under the company, only when there is one. */}
+                        <td className={`${TD} whitespace-normal min-w-[10rem]`}>
+                          <p className="text-gray-700 font-medium">{c.companyName || "-"}</p>
+                          {c.department && <p className="text-sm text-gray-500">{c.department}</p>}
+                        </td>
                         <td className={`${TD} text-gray-600 text-sm`}>{customerProvince(c, provinces) || "-"}</td>
                         <td className={`${TD} text-gray-600`}>{customerSalespersonName(c, caretakers) || "-"}</td>
-                        <td className={`${TD} text-gray-600`}>{c.department || "-"}</td>
                         <td className={`${TD} text-gray-600 tabular-nums`}>
                           <CopyText value={formatThaiPhone(c.phone)} onCopied={copied} onFailed={copyFailed} />
                         </td>
@@ -1057,7 +1069,7 @@ function CustomersInner() {
                     ))}
                     {listStatus.customers === "ok" && filteredCustomers.length === 0 && (
                       <EmptyRows
-                        colSpan={8}
+                        colSpan={7}
                         searching={customerSearching}
                         emptyText="ยังไม่มีข้อมูลลูกค้า"
                         noMatchText="ไม่พบลูกค้าที่ตรงกับคำค้น"
@@ -1097,14 +1109,16 @@ function CustomersInner() {
                     )}
                   </h2>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => { setSalespersonForm({}); }}
-                  className={PRIMARY_BUTTON}
-                >
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 4v16m8-8H4"></path></svg>
-                  เพิ่มพนักงานขาย
-                </button>
+                <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+                  <button
+                    type="button"
+                    onClick={() => { setSalespersonForm({}); }}
+                    className={PRIMARY_BUTTON}
+                  >
+                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 4v16m8-8H4"></path></svg>
+                    เพิ่มพนักงานขาย
+                  </button>
+                </div>
               </div>
 
               <DefaultApproverPicker

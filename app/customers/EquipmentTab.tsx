@@ -56,7 +56,7 @@ function stripHtml(html: string | null | undefined): string {
 const TH = "px-4 py-3 text-xs font-semibold";
 /** The white button the other tabs use for ส่งออก Excel. */
 const SECONDARY_BUTTON =
-  "bg-white border border-gray-200 text-gray-700 hover:bg-gray-50 px-5 py-2.5 rounded-xl font-medium transition-all shadow-sm flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed";
+  "bg-white border border-gray-200 text-gray-700 hover:bg-gray-50 px-5 py-2.5 rounded-xl font-medium transition-all shadow-sm flex items-center gap-2 whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed";
 
 /** Full Thai wording for the machine's origin — the raw DB value never reaches
  * a screen or an export file. Rows written before the column existed read back
@@ -563,7 +563,9 @@ export default function EquipmentTab({ showToast }: EquipmentTabProps) {
           </div>
           <h2 className="text-xl font-bold text-gray-800">อุปกรณ์ที่ขาย <span className="text-gray-400 text-base font-normal">({filtered.length})</span></h2>
         </div>
-        <div className="flex gap-3">
+        {/* wrap: on a phone the three buttons go onto a second row — squeezed
+            side by side each one broke its words onto three lines. */}
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
           <button
             type="button"
             onClick={exportToExcel}
@@ -579,13 +581,13 @@ export default function EquipmentTab({ showToast }: EquipmentTabProps) {
           </button>
           <Link
             href="/crm/alerts"
-            className="px-5 py-2.5 bg-white border border-gray-200 text-gray-700 font-medium rounded-xl hover:bg-gray-50 transition-all shadow-sm flex items-center gap-2"
+            className="px-5 py-2.5 bg-white border border-gray-200 text-gray-700 font-medium rounded-xl hover:bg-gray-50 transition-all shadow-sm flex items-center gap-2 whitespace-nowrap"
           >
             🔔 แจ้งเตือน
           </Link>
           <button
             onClick={() => { setEditing({}); setSubmitAttempted(false); setIsModalOpen(true); }}
-            className="px-5 py-2.5 bg-orange-500 hover:bg-orange-600 text-white font-medium rounded-xl transition-all shadow-sm hover:shadow-md flex items-center gap-2"
+            className="px-5 py-2.5 bg-orange-500 hover:bg-orange-600 text-white font-medium rounded-xl transition-all shadow-sm hover:shadow-md flex items-center gap-2 whitespace-nowrap"
           >
             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 4v16m8-8H4"></path></svg>
             เพิ่มอุปกรณ์
@@ -634,8 +636,12 @@ export default function EquipmentTab({ showToast }: EquipmentTabProps) {
         </div>
       )}
 
-      {/* Table */}
-      <div className="overflow-x-auto">
+      {/* Table. `relative` is not decoration: the จัดการ header holds an
+          `sr-only` span, which is position: absolute. With no positioned
+          ancestor inside this scroll box its containing block is OUTSIDE it —
+          the span sat where that column is in the unscrolled table and
+          widened a 390 px phone's page to 772 px. */}
+      <div className="relative overflow-x-auto">
         <table className="w-full text-left">
           <thead>
             <tr className="bg-gray-50 text-gray-500 uppercase tracking-wider">

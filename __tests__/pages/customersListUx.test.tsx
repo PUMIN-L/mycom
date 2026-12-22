@@ -235,12 +235,15 @@ describe("/customers — the customers list's เซลล์ผู้ดูแ�
     render(<Customers />);
     await loaded();
     const headers = within(customerTable()).getAllByRole("columnheader").map((h) => (h.textContent ?? "").replace(/[↕↑↓]/g, ""));
-    expect(headers).toEqual(["ชื่อลูกค้า", "บริษัท", "จังหวัด", "เซลล์ผู้ดูแล", "แผนก", "เบอร์โทร", "บันทึกล่าสุด", "จัดการ"]);
+    // No แผนก column any more (2026-12-22): the department is the gray line under the company.
+    expect(headers).toEqual(["ชื่อลูกค้า", "บริษัท", "จังหวัด", "เซลล์ผู้ดูแล", "เบอร์โทร", "บันทึกล่าสุด", "จัดการ"]);
     expect(caretaker("คุณมานี")).toBe("คุณวิชัย");
     expect(caretaker("คุณสมชาย")).toBe("-");
     expect(caretaker("คุณกมล")).toBe("-");
-    // The department moved along, intact.
-    expect(within(screen.getByRole("row", { name: "ดูข้อมูล คุณสมชาย" })).getAllByRole("cell")[4].textContent).toBe("แล็บ");
+    // The department is still there, intact — under the company's name.
+    const company = within(screen.getByRole("row", { name: "ดูข้อมูล คุณสมชาย" })).getAllByRole("cell")[1];
+    expect(company.textContent).toBe("บริษัท กแล็บ");
+    expect(within(company).getByText("แล็บ")).toBeInTheDocument();
   });
 
   it("the search box finds customers by that name", async () => {

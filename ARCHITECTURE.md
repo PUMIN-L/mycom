@@ -1121,6 +1121,32 @@ lists and which window is open; the windows live beside it.
   (`GlobalAdminBell`, `z-90`), which used to float on top of them and lead off
   the page when clicked. The page has `pb-32` so the bell does not cover the
   pager either.
+- **The tables fit the screen** (2026-12-22; measured in a browser: the customers
+  table was 1,311 px wide in a 1,166 px box, so จัดการ sat past the right edge).
+  The customers table has seven columns, not eight: **แผนก is gone** — the
+  department is a small gray line (`text-sm text-gray-500`) under the company's
+  name in the บริษัท cell, only when there is one (no "-" line). The companies
+  table lost **หมายเหตุ** the same way: the note is one gray line under the
+  company's name (`truncate max-w-[18rem]`, the whole note in `title`), only when
+  there is one. The name and company cells are `whitespace-normal` with a
+  `min-w` (`9rem` / `10rem`) so long names wrap instead of widening the table,
+  which stays `whitespace-nowrap` for every other cell; `TH` / `TD` are `px-3`
+  (the equipment tab keeps its own `px-4`). In บันทึกล่าสุด the time is a small
+  gray second line under the date (`NoteUpdatedAt`), for the same reason — date
+  and time on one line left the table 24 px too wide at 1,024 px. The skeleton,
+  load-failed and empty
+  rows span 7. The search (the customers' one still finds the department),
+  the sorts, the Excel export (it still has แผนก and บันทึกลูกค้า), opening a
+  row, and the green "recently noted" row are unchanged. On a phone: the
+  equipment tab's scroll box is `relative` — the จัดการ header holds an `sr-only`
+  span, which is `position: absolute`, and with no positioned ancestor inside
+  the box its containing block was OUTSIDE it, so it sat where that column is
+  in the unscrolled table and widened a 390 px page to 772 px; and each tab's
+  header buttons sit in `flex flex-wrap items-center gap-2 sm:gap-3` with
+  `whitespace-nowrap` buttons (`PRIMARY_BUTTON` / `SECONDARY_BUTTON`), so they
+  go onto a second row rather than breaking their words onto three lines.
+  [`customersTablesFit.test.tsx`](./__tests__/pages/customersTablesFit.test.tsx)
+  pins the markup (the pixel widths themselves are only measured in a browser).
 
 ### 6. Security headers & CSRF
 - [`next.config.ts`](./next.config.ts) sets an **enforced**
