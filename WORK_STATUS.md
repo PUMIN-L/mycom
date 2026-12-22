@@ -81,9 +81,10 @@ Quotation and contact (pushed 2026-12-19):
 
 ## Planned, waiting on the owner's go (do NOT start until told)
 
-The owner asked for these two plans on 2026-12-18 and said "เก็บแผนไว้ก่อน เดี๋ยวบอกให้ทำ". Nothing has been built.
+The owner asked for these two plans on 2026-12-18 and said "เก็บแผนไว้ก่อน เดี๋ยวบอกให้ทำ". Nothing has been built. **Item 1 is now APPROVED (2026-12-23) — see its first bullet.**
 
 1. **Remove maintenance mode** (โหมดปรับปรุง).
+   - **APPROVED 2026-12-23, at the END of the queue (after item 12), on its OWN branch, NOT pushed** — the owner: "ทำต่อท้ายคิว แยกกิ่งไว้ยังไม่ push (ให้ลบโค๊ด ปิดโหมดปรับปรุงเว็บ ไปเลย แต่เขียนบันทึกไว้ด้วยเผื่อจะเอาโค๊ดกลับมาใช้อีก แค่เขียนเป็นแนวทางไว้ว่าเคยทำไว้ยังไง)". So: remove the code for good (not the /settings switch), on a branch of its own (e.g. `remove-maintenance-mode`, from the work branch at that time) that the normal pushes do NOT include; it goes live only when the owner says, after merging it with the latest work and running every check again. Also write a short guide (a file in the repo, e.g. `docs/maintenance-mode-how-it-worked.md`) of HOW the mode worked — the setting, the overlay, the OTP-guarded switch, who could still see the site, the footer/SEO behaviour — and where the old code is in git (the commit before the removal), so it can be brought back; a guide, not a copy of the code.
    - **Before the deploy:** the owner must fix the placeholder phone 0888888888 and the house number in `/settings`, because the footer shows them to everyone the moment the mode is gone.
    - **Suggested trial:** switch the mode off in `/settings` first. That can be undone at once; removing the code cannot.
    - [`MAINTENANCE-MODE-REMOVAL.md`](./MAINTENANCE-MODE-REMOVAL.md) is **out of date**. Besides its list:
