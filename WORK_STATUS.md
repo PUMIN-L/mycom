@@ -191,7 +191,12 @@ The owner asked for these two plans on 2026-12-18 and said "เก็บแผ�
        - a clean build on Node 24;
        - a real browser on that build: 30 step-2 scenarios plus 10 for a paste in the middle of a block (computer and phone sizes), and the 28 step-1 scenarios again.
        - No TEST DB.
-   - Step 3, easier to use: one shared editor in Thai for both pages, "+" between blocks, a settings menu per block, a preview, the gallery (buttons always visible, order, first picture), a description for each picture, a shorter title box, a better empty start.
+   - Step 3, easier to use: one shared editor in Thai for both pages, "+" between blocks, a settings menu per block, a preview, the gallery (buttons always visible, order, first picture), a description for each picture, a shorter title box, a better empty start. Split in five, told to the owner:
+     - 3.1 **DONE 2026-12-22, not pushed.** The block list and the add-block bar of `/showcase/[id]` moved to `app/components/contentBlocks/` (`ContentBlockList`, `GalleryViewer`, `AddBlockBar`, `columnSizes`). Nothing visible changed: a canonical dump of the page's DOM (visitor, admin, edit mode, at 1440 and 390 px) is identical before and after on a Node 24 build, and the step 1–2 browser runs pass again. Suite 577 files / 14,525 tests.
+     - 3.2 `/create-content` uses the shared list (it looks like the edit mode and the real page), in Thai, a shorter title box, an empty start with big buttons.
+     - 3.3 a frame per block: a type label, "+ เพิ่มตรงนี้" between blocks, a "⚙ ตั้งค่า" menu (spacing, picture size, picture side).
+     - 3.4 the gallery (buttons always visible, order, "ตั้งเป็นรูปแรก") and a description for each picture (stored in the block JSON; clean it in `contentStore.sanitizeBlocks`).
+     - 3.5 "ดูตัวอย่าง" on both pages.
    - Step 4, larger: a spec-table block, a ready-made product page to start from, content in several languages (ask the owner how before building it).
 9. **The `/dashboard`, a second round. QUEUED after item 8, all 3 steps approved** (asked 2026-12-22, "ทำให้สวยและดูง่ายขึ้น ใช้ง่ายขึ้นได้ยังไงบ้าง"; then "ต่อคิว dashboard ไว้เลย ทำทั้ง 3 ขั้น"). An earlier 12-item round was done in November (`ARCHITECTURE.md` §8f). No figure is computed differently. The permanent note under the charts must stay visible (it may become short lines under the chart, never hidden).
    - Step 1, looks and words: one set of colours like `/lol` (orange as the main colour; green and red only for up and down), Thai names in place of "Profit Margin", "Conversion Rate", "Top 10", "Margin", the header down to the main button + Excel with the other links in one menu, the category pie as horizontal bars, the note as short lines under the chart.

@@ -19,17 +19,17 @@ import { useLeaveGuard, useLinkLeaveGuard, LeaveGuardModal } from "../../compone
 import type { RichTextChangeSource } from "../../components/RichTextEditor";
 import type { OrphanedImage } from "../../components/ImageDeleteConfirmDialog";
 import { stripHtml, htmlToText } from "../../lib/stripHtml";
-import { escapeHtmlText, richTextBlockHtml, richTextHtml, richTextInline, htmlToTextLines } from "../../lib/richTextDisplay";
+import { escapeHtmlText, richTextHtml, richTextInline, htmlToTextLines } from "../../lib/richTextDisplay";
 import type { ContentBlock, Supplier } from "../../lib/types";
 import { removedPictures } from "../../lib/blockImageUrls";
 import SupplierInfo from "../../components/SupplierInfo";
 import type { SearchableDropdownOption } from "../../components/SearchableDropdown";
-import YoutubeEmbed from "../../components/YoutubeEmbed";
-import ResponsiveImage from "../../components/ResponsiveImage";
 import { uploadFormData } from "../../lib/uploadClient";
 import { errorMessageOf } from "../../lib/apiErrorMessage";
-import { browserSavesData } from "../../lib/browserSavesData";
 import { smallPictureSize, smallPictureWarning, type PictureSize } from "../../lib/pictureSize";
+import AddBlockBar from "../../components/contentBlocks/AddBlockBar";
+import ContentBlockList from "../../components/contentBlocks/ContentBlockList";
+import { columnSizes } from "../../components/contentBlocks/columnSizes";
 
 // The full-screen viewer is loaded only when a picture's "ขยายภาพ" is pressed,
 // so no visitor downloads it (or its pointer / zoom code) before then.
@@ -41,13 +41,13 @@ const PictureViewer = dynamic(() => import("../../components/PictureViewer"), { 
 // the rich-text editor (Quill), its CSS, and these dialogs out of the JS
 // every public showcase pageview has to download.
 const RichTextEditor = dynamic(() => import("../../components/RichTextEditor"), { ssr: false });
-const BlockRangeControl = dynamic(() => import("../../components/BlockRangeControl"), { ssr: false });
 const ConfirmDialog = dynamic(() => import("../../components/ConfirmDialog"), { ssr: false });
 const ImageDeleteConfirmDialog = dynamic(() => import("../../components/ImageDeleteConfirmDialog"), { ssr: false });
-// Same reasoning: both dropdowns below (product link, image position) live
-// behind `isEditing`, which is false for every anonymous visitor — so the
-// component and its portal code never reach the public bundle. The
-// `SearchableDropdownOption` import above is type-only, erased at build time.
+// Same reasoning: the product dropdown below lives behind `isEditing`, which is
+// false for every anonymous visitor — so the component and its portal code never
+// reach the public bundle. The `SearchableDropdownOption` import above is
+// type-only, erased at build time. (The block list loads its own editors the
+// same way, in components/contentBlocks/.)
 const SearchableDropdown = dynamic(() => import("../../components/SearchableDropdown"), { ssr: false });
 
 interface ContentData {
@@ -120,24 +120,6 @@ interface ShowcaseClientProps {
   adminView: boolean;
 }
 
-/**
- * PROJECT RULE — every dropdown is `SearchableDropdown`, never a native
- * `<select>` (AGENTS.md / ARCHITECTURE.md §11). A native one is painted by the
- * OPERATING SYSTEM, so on a dark-mode machine it opens as a dark grey popup in
- * the middle of this white page.
- *
- * Two fixed options, so `searchable={false}`. The values stay the exact strings
- * `ContentBlock.imagePosition` has always held ("left" / "right") — they are
- * written straight into the blocks JSON this page saves.
- *
- * The twin of this control is in `app/create-content/page.tsx`; the two edit the
- * same field of the same blocks, so they must stay identical.
- */
-const IMAGE_POSITION_OPTIONS: SearchableDropdownOption[] = [
-  { value: "right", label: "รูปอยู่ขวา" },
-  { value: "left", label: "รูปอยู่ซ้าย" },
-];
-
 /** The unpicked state of the product dropdown. Kept as a real (disabled) option
  * rather than only a placeholder so it renders in the list exactly like the
  * native `<option value="" disabled>` it replaces: visible, never re-selectable
@@ -169,252 +151,6 @@ function isContentRow(value: unknown): value is ContentData {
   if (typeof value !== "object" || value === null) return false;
   const row = value as Partial<ContentData>;
   return typeof row.title === "string" && Array.isArray(row.blocks);
-}
-
-
-
-// ── The content column, and image `sizes` worked from it ───────────────────
-// The page used to be one max-w-4xl column (864px of content) on every screen,
-// which left a large monitor mostly empty. It now widens with the screen, up
-// to the 1280px the rest of the site uses (.section-wrapper):
-//   lg  max-w-5xl  1024 − 2×64 padding =  896px
-//   xl  max-w-6xl  1152 − 128          = 1024px
-//   2xl max-w-7xl  1280 − 128          = 1152px
-// Every image `sizes` below comes from these, so the browser asks Cloudinary
-// for a photo as wide as it is shown. Fixed widths from the old column would
-// have fetched one too small, and blurred it.
-const COLUMN_PX = { lg: 1024 - 128, xl: 1152 - 128, xxl: 1280 - 128 } as const;
-
-/** `sizes` for an image: `small` below lg, then `px(column)` at each width. */
-function columnSizes(small: string, px: (column: number) => number): string {
-  const at = (column: number) => `${Math.round(px(column))}px`;
-  return `${small}, (max-width: 1279px) ${at(COLUMN_PX.lg)}, (max-width: 1535px) ${at(COLUMN_PX.xl)}, ${at(COLUMN_PX.xxl)}`;
-}
-
-/** A picture's own "ขยายภาพ" button, the same look on every picture: round, icon only. */
-const ENLARGE_ICON = (
-  <svg aria-hidden="true" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-    <path strokeLinecap="round" strokeLinejoin="round" d="M4 8V4h4M20 8V4h-4M4 16v4h4M20 16v4h-4" />
-  </svg>
-);
-
-function GalleryViewer({
-  block,
-  isEditing,
-  updateBlock,
-  uploadingBlockId,
-  setGalleryUploadingId,
-  galleryInputRef,
-  contentId,
-  isFirstBlock,
-  imageAlt,
-}: {
-  block: ContentBlock;
-  isEditing: boolean;
-  updateBlock: (id: string, updates: Partial<ContentBlock>) => void;
-  uploadingBlockId: string | null;
-  setGalleryUploadingId: (id: string) => void;
-  galleryInputRef: React.RefObject<HTMLInputElement | null>;
-  contentId: string;
-  isFirstBlock?: boolean;
-  /** What the page is about — the alt text of its images. */
-  imageAlt: string;
-}) {
-  const images = block.imageUrls || [];
-  const [localIndex, setLocalIndex] = useState(block.selectedImageIndex || 0);
-  // A stored index past the end (a picture removed since) shows the last
-  // picture, never none — no picture would be "visible", the box would stay
-  // empty and nothing would ever warm the others up.
-  const activeIndex = Math.min(
-    isEditing ? (block.selectedImageIndex || 0) : localIndex,
-    Math.max(images.length - 1, 0)
-  );
-
-  const setIndex = (idx: number) => {
-    if (isEditing) {
-      updateBlock(block.id, { selectedImageIndex: idx });
-    } else {
-      setLocalIndex(idx);
-    }
-  };
-
-  // Picking a thumbnail must show its picture at once. The big box used to
-  // hold ONE <img> whose src changed on click, so the large size of a picture
-  // was first requested at that moment (only its 96px thumbnail had been
-  // fetched) — plus, the first time, Cloudinary making that size — and the box
-  // sat on the loading skeleton every time. Now every picture has its own
-  // large <img> in the box, stacked, and only the chosen one is visible: a
-  // click just changes which one shows.
-  //
-  // The others are mounted only once the visible one has loaded (or the
-  // visitor reaches for the gallery), so they never compete with the first
-  // picture — the page's LCP when the gallery opens the page — and the
-  // server-rendered HTML still carries the chosen picture alone. `lazy` keeps
-  // a gallery far down the page from fetching them before it is near.
-  //
-  // A visitor whose browser asks to save data (Save-Data / Lite mode) gets no
-  // background loading: each picture is fetched when picked, as before.
-  const [warm, setWarm] = useState(false);
-  const warmUp = () => {
-    if (!browserSavesData()) setWarm(true);
-  };
-  const [initialIndex] = useState(activeIndex);
-  const mainSizes = columnSizes("(max-width: 1023px) 100vw", (column) => column - 32);
-
-  // The full-screen viewer. Not in edit mode: there the picture is being worked on.
-  // It is rendered at the foot of this component, beside the big box and not
-  // inside it — React events bubble through its portal to the box's own click.
-  const t = useT();
-  const [viewerOpen, setViewerOpen] = useState(false);
-  const enlargeLabel = t(translations.pictureViewer.enlarge);
-  const canEnlarge = !isEditing && images.length > 0;
-
-  return (
-    <div className="flex flex-col items-center gap-4 w-full">
-      {/* Main Image */}
-      <div className="relative w-full flex items-center justify-center bg-gray-50 rounded-lg p-4 min-h-[300px] border border-gray-200">
-        {canEnlarge && (
-          <button
-            type="button"
-            data-testid="enlarge-picture"
-            onPointerEnter={warmUp}
-            onTouchStart={warmUp}
-            onClick={() => setViewerOpen(true)}
-            className="absolute top-2 right-2 z-10 inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-white/90 px-3 text-sm font-semibold text-gray-800 shadow-md backdrop-blur-sm transition hover:bg-white"
-          >
-            {ENLARGE_ICON}
-            {enlargeLabel}
-          </button>
-        )}
-        {images.length > 0 ? (
-          // Shorter on a phone (400px was most of its screen), taller on a
-          // wide one, where the column is too.
-          <div
-            className={`relative w-full h-72 sm:h-100 xl:h-128 ${canEnlarge ? "cursor-zoom-in" : ""}`}
-            onPointerEnter={warmUp}
-            onTouchStart={warmUp}
-            onClick={canEnlarge ? () => setViewerOpen(true) : undefined}
-          >
-            {images.map((url, idx) => {
-              const active = idx === activeIndex;
-              if (!active && !warm) return null;
-              return (
-                <SkeletonImage
-                  key={`${idx}-${url}`}
-                  src={url}
-                  // A hidden picture is not part of the page for a screen
-                  // reader: one image, the visible one.
-                  alt={active ? (images.length > 1 ? `${imageAlt} – รูปที่ ${idx + 1}` : imageAlt) : ""}
-                  aria-hidden={active ? undefined : true}
-                  fill
-                  sizes={mainSizes}
-                  className={`object-contain rounded-lg shadow-sm ${active ? "" : "opacity-0 pointer-events-none"}`}
-                  priority={isFirstBlock && idx === initialIndex}
-                  loading={isFirstBlock && idx === initialIndex ? undefined : "lazy"}
-                  fetchPriority={active ? undefined : "low"}
-                  onLoad={active ? warmUp : undefined}
-                  onError={active ? warmUp : undefined}
-                />
-              );
-            })}
-          </div>
-        ) : (
-          <div className="flex flex-col items-center justify-center h-full text-gray-400">
-            {uploadingBlockId === block.id ? (
-              <div className="flex flex-col items-center">
-                <svg className="animate-spin h-8 w-8 text-orange-500 mb-2" viewBox="0 0 24 24" fill="none">
-                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                </svg>
-                <span className="text-sm">กำลังอัปโหลด...</span>
-              </div>
-            ) : (
-              <span>ยังไม่มีรูปภาพ</span>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* Thumbnails */}
-      {images.length > 0 && (
-        <div className="flex flex-wrap gap-3 justify-center w-full p-2">
-          {images.map((url, idx) => (
-            <div key={idx} className="relative group">
-              <div
-                className={`relative w-16 h-16 sm:w-24 sm:h-24 rounded-md overflow-hidden border-4 cursor-pointer ${activeIndex === idx ? "border-orange-500 shadow-md" : "border-transparent"
-                  } hover:border-orange-300 transition-all`}
-                onClick={() => setIndex(idx)}
-                onPointerEnter={warmUp}
-                onTouchStart={warmUp}
-              >
-                <SkeletonImage
-                  src={url}
-                  alt={`${imageAlt} – รูปที่ ${idx + 1}`}
-                  fill
-                  sizes="96px"
-                  className="object-cover"
-                />
-              </div>
-              {isEditing && (
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    const newUrls = images.filter((_, i) => i !== idx);
-                    let newIndex = activeIndex;
-                    if (newIndex >= newUrls.length) newIndex = Math.max(0, newUrls.length - 1);
-                    // Only the screen changes. The file is offered for deletion from
-                    // Cloudinary after "บันทึก", when the page no longer shows it — asking
-                    // now could delete a picture the saved page still has (a cancelled edit).
-                    updateBlock(block.id, { imageUrls: newUrls, selectedImageIndex: newIndex });
-                  }}
-                  className="absolute -top-2 -right-2 bg-red-500 text-white rounded-full w-6 h-6 flex items-center justify-center text-xs opacity-0 group-hover:opacity-100 transition-opacity shadow-sm font-bold"
-                >
-                  ✕
-                </button>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* Upload button for gallery */}
-      {isEditing && images.length < 10 && (
-        <button
-          onClick={() => {
-            setGalleryUploadingId(block.id);
-            galleryInputRef.current?.click();
-          }}
-          disabled={uploadingBlockId === block.id}
-          className="px-6 py-2.5 mt-4 text-sm rounded-lg bg-orange-100 text-orange-600 hover:bg-orange-200 transition font-bold border border-orange-300 disabled:opacity-50 flex items-center gap-2 shadow-sm"
-        >
-          {uploadingBlockId === block.id ? (
-            <>
-              <svg className="animate-spin h-4 w-4" viewBox="0 0 24 24" fill="none">
-                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-              </svg>
-              กำลังอัปโหลด...
-            </>
-          ) : (
-            `➕ เพิ่มรูปภาพ (${images.length}/10)`
-          )}
-        </button>
-      )}
-
-      {viewerOpen && canEnlarge && (
-        <PictureViewer
-          images={images}
-          startIndex={activeIndex}
-          alt={imageAlt}
-          onClose={(lastIndex) => {
-            setViewerOpen(false);
-            // The gallery shows the picture last looked at.
-            setLocalIndex(Math.min(Math.max(lastIndex, 0), Math.max(images.length - 1, 0)));
-          }}
-        />
-      )}
-    </div>
-  );
 }
 
 // ─── Main Component ───────────────────────────────────────────────────────────
@@ -543,7 +279,6 @@ export default function ShowcaseClient({
   // gallery opens its own, and remembers the picture last looked at). Rendered
   // at the foot of this component, outside every element with a click of its own.
   const [viewerPicture, setViewerPicture] = useState<string | null>(null);
-  const enlargeLabel = t(translations.pictureViewer.enlarge);
 
   // Image upload refs
   const fileInputRef = useRef<HTMLInputElement>(null);    // for replacing existing image
@@ -1233,373 +968,36 @@ export default function ShowcaseClient({
                 🖊️ โหมดแก้ไข — แก้ไขข้อความในแต่ละบล็อกได้โดยตรง กดปุ่ม ✕ เพื่อลบบล็อก การเปลี่ยนแปลงทั้งหมดจะมีผลเมื่อกดบันทึกที่แถบด้านล่าง
               </div>
               {/* Add block toolbar */}
-              <div className="flex flex-wrap gap-3">
-                <button
-                  onClick={addTextBlock}
-                  className="flex items-center gap-2 px-4 py-2 rounded-lg border-2 border-dashed border-gray-300 text-gray-600 hover:border-orange-400 hover:text-orange-600 hover:bg-orange-50 transition text-sm font-semibold"
-                >
-                  📝 เพิ่มบล็อกข้อความ
-                </button>
-                <button
-                  onClick={() => addImageFileRef.current?.click()}
-                  disabled={addingImage}
-                  className="flex items-center gap-2 px-4 py-2 rounded-lg border-2 border-dashed border-gray-300 text-gray-600 hover:border-orange-400 hover:text-orange-600 hover:bg-orange-50 transition text-sm font-semibold disabled:opacity-60"
-                >
-                  {addingImage ? (
-                    <>
-                      <svg className="animate-spin h-4 w-4" viewBox="0 0 24 24" fill="none">
-                        <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                        <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                      </svg>
-                      กำลังอัปโหลด...
-                    </>
-                  ) : (
-                    <>🖼️ เพิ่มรูปภาพ</>
-                  )}
-                </button>
-                <button
-                  onClick={addTextImageBlock}
-                  className="flex items-center gap-2 px-4 py-2 rounded-lg border-2 border-dashed border-gray-300 text-gray-600 hover:border-orange-400 hover:text-orange-600 hover:bg-orange-50 transition text-sm font-semibold"
-                >
-                  📝🖼️ เพิ่มข้อความและรูปภาพ
-                </button>
-                <button
-                  onClick={addGalleryBlock}
-                  className="flex items-center gap-2 px-4 py-2 rounded-lg border-2 border-dashed border-gray-300 text-gray-600 hover:border-orange-400 hover:text-orange-600 hover:bg-orange-50 transition text-sm font-semibold"
-                >
-                  🖼️🖼️ เพิ่มแกลลอรี่ (Gallery)
-                </button>
-                <button
-                  onClick={addYoutubeBlock}
-                  className="flex items-center gap-2 px-4 py-2 rounded-lg border-2 border-dashed border-gray-300 text-gray-600 hover:border-orange-400 hover:text-orange-600 hover:bg-orange-50 transition text-sm font-semibold"
-                >
-                  ▶️ เพิ่มลิงก์ YouTube
-                </button>
-              </div>
+              <AddBlockBar
+                onAddText={addTextBlock}
+                onAddImage={() => addImageFileRef.current?.click()}
+                addingImage={addingImage}
+                onAddTextImage={addTextImageBlock}
+                onAddGallery={addGalleryBlock}
+                onAddYoutube={addYoutubeBlock}
+              />
             </div>
           )}
 
-          <div>
-            {displayBlocks.map((block, blockIndex) => (
-              <div
-                key={block.id}
-                id={`block-${block.id}`}
-                // Each block owns its bottom gap (spacingBelow) — applied in EDIT
-                // mode too so dragging the "ระยะห่างล่าง" slider updates the gap
-                // live. 16px default matches the old space-y-4 look for legacy blocks.
-                style={{ marginBottom: block.spacingBelow ?? 16 }}
-                className={`relative group transition-all duration-300 ${isEditing ? "bg-white rounded-xl p-6 border-2 border-dashed border-gray-200 hover:border-orange-400" : "py-2"
-                  }`}
-              >
-                {/* Delete block button (shown in edit mode or on hover when editing) */}
-                {isEditing && (
-                  <>
-                    <div className="absolute -top-3 left-3 z-10 flex gap-1">
-                      <button
-                        onClick={() => moveBlock(block.id, "up")}
-                        disabled={blockIndex === 0}
-                        title="เลื่อนบล็อกขึ้น"
-                        className="w-8 h-8 rounded-full bg-white border border-gray-200 text-gray-500 hover:bg-orange-50 hover:text-orange-600 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:bg-white disabled:hover:text-gray-500 transition flex items-center justify-center text-sm font-bold shadow-md"
-                      >
-                        ▲
-                      </button>
-                      <button
-                        onClick={() => moveBlock(block.id, "down")}
-                        disabled={blockIndex === displayBlocks.length - 1}
-                        title="เลื่อนบล็อกลง"
-                        className="w-8 h-8 rounded-full bg-white border border-gray-200 text-gray-500 hover:bg-orange-50 hover:text-orange-600 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:bg-white disabled:hover:text-gray-500 transition flex items-center justify-center text-sm font-bold shadow-md"
-                      >
-                        ▼
-                      </button>
-                    </div>
-                    <button
-                      onClick={() => setPendingDeleteBlock(block)}
-                      title="ลบบล็อกนี้"
-                      className="absolute -top-3 -right-3 z-10 w-8 h-8 rounded-full bg-red-100 text-red-500 hover:bg-red-500 hover:text-white transition flex items-center justify-center text-sm font-bold shadow-md"
-                    >
-                      ✕
-                    </button>
-                  </>
-                )}
-
-                {block.type === "gallery" ? (
-                  <GalleryViewer
-                    block={block}
-                    isEditing={isEditing}
-                    updateBlock={updateBlock}
-                    uploadingBlockId={uploadingBlockId}
-                    setGalleryUploadingId={setGalleryUploadingId}
-                    galleryInputRef={galleryInputRef}
-                    contentId={content.id}
-                    isFirstBlock={blockIndex === 0}
-                    imageAlt={imageAlt}
-                  />
-                ) : block.type === "text" ? (
-                  isEditing ? (
-                    <div className="flex flex-col gap-4">
-                      <RichTextEditor
-                        value={block.content ?? ""}
-                        onChange={(text, source) => onBlockText(block.id, text, source)}
-                        placeholder="พิมพ์ข้อความของคุณที่นี่..."
-                        contentTools
-                      />
-                    </div>
-                  ) : (
-                    <div
-                      className="rich-text content-body w-full"
-                      style={{
-                        fontSize: `${block.fontSize}px`,
-                        fontWeight: block.fontWeight as any,
-                        textAlign: block.textAlign as any,
-                        color: block.textColor,
-                        lineHeight: "1.6",
-                      }}
-                      dangerouslySetInnerHTML={{ __html: richTextBlockHtml(block.content) }}
-                    />
-                  )
-                ) : block.type === "image" ? (
-                  <div className="flex flex-col items-center gap-3">
-                    <div className="relative w-full flex justify-center">
-                      {uploadingBlockId === block.id ? (
-                        <div className="flex items-center justify-center w-64 h-40 bg-gray-100 rounded-lg">
-                          <svg className="animate-spin h-8 w-8 text-orange-500" viewBox="0 0 24 24" fill="none">
-                            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                          </svg>
-                        </div>
-                      ) : block.imageUrl ? (
-                        // The wrapper carries the imageWidth % (the picture
-                        // fills it), so the full-screen button sits on the
-                        // PICTURE's own corner, not on the column. Same
-                        // wrapper in edit mode, minus the button and the click.
-                        <div
-                          className={`relative ${isEditing ? "" : "cursor-zoom-in"}`}
-                          style={{ width: `${block.imageWidth ?? 100}%` }}
-                          onClick={isEditing ? undefined : () => setViewerPicture(block.imageUrl ?? null)}
-                        >
-                          {/* Resized by Cloudinary to the width it is shown at:
-                              imageWidth % of the content column (COLUMN_PX). */}
-                          <ResponsiveImage
-                            src={block.imageUrl}
-                            alt={imageAlt}
-                            sizes={columnSizes(
-                              `(max-width: 1023px) ${block.imageWidth ?? 100}vw`,
-                              (column) => (column * (block.imageWidth ?? 100)) / 100
-                            )}
-                            loading={blockIndex === 0 ? "eager" : "lazy"}
-                            className="h-auto"
-                            style={{ width: "100%" }}
-                          />
-                          {!isEditing && (
-                            <button
-                              type="button"
-                              data-testid="enlarge-picture"
-                              aria-label={enlargeLabel}
-                              title={enlargeLabel}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setViewerPicture(block.imageUrl ?? null);
-                              }}
-                              className="absolute top-2 right-2 z-10 inline-flex h-10 w-10 items-center justify-center rounded-full bg-white/90 text-gray-800 shadow-md backdrop-blur-sm transition hover:bg-white"
-                            >
-                              {ENLARGE_ICON}
-                            </button>
-                          )}
-                        </div>
-                      ) : null}
-                    </div>
-                    {isEditing && (
-                      <div className="flex flex-wrap gap-2 justify-center items-center">
-                        <button
-                          onClick={() => {
-                            setReplacingBlockId(block.id);
-                            fileInputRef.current?.click();
-                          }}
-                          className="px-4 py-1.5 text-sm rounded-lg bg-orange-100 text-orange-600 hover:bg-orange-200 transition font-semibold border border-orange-300"
-                        >
-                          🔄 เปลี่ยนรูป
-                        </button>
-                        <BlockRangeControl
-                          label="🔍 ขนาดรูป"
-                          value={block.imageWidth ?? 100}
-                          min={25}
-                          max={100}
-                          step={5}
-                          unit="%"
-                          onChange={(v) => updateBlock(block.id, { imageWidth: v })}
-                        />
-                      </div>
-                    )}
-                  </div>
-                ) : block.type === "text-image" ? (
-                  <div className={`flex flex-col-reverse md:flex-row gap-8 items-center ${block.imagePosition === 'left' ? 'md:flex-row-reverse' : ''}`}>
-                    <div className="flex-1 w-full min-w-0">
-                      {isEditing ? (
-                        <div className="flex flex-col gap-4">
-                          <RichTextEditor
-                            value={block.content ?? ""}
-                            onChange={(text, source) => onBlockText(block.id, text, source)}
-                            placeholder="พิมพ์ข้อความของคุณที่นี่..."
-                            contentTools
-                          />
-                        </div>
-                      ) : (
-                        <div
-                          className="rich-text content-body w-full"
-                          style={{
-                            fontSize: `${block.fontSize}px`,
-                            fontWeight: block.fontWeight as any,
-                            textAlign: block.textAlign as any,
-                            color: block.textColor,
-                            lineHeight: "1.6",
-                          }}
-                          dangerouslySetInnerHTML={{ __html: richTextBlockHtml(block.content) }}
-                        />
-                      )}
-                    </div>
-                    <div className="flex-1 w-full min-w-0 flex flex-col items-center">
-                      <div className="relative w-full">
-                        {uploadingBlockId === block.id ? (
-                          <div className="flex items-center justify-center w-full h-64 bg-gray-100 rounded-lg">
-                            <span className="text-sm text-gray-500">กำลังอัปโหลด...</span>
-                          </div>
-                        ) : block.imageUrl ? (
-                          // The wrapper carries the imageWidth % and the
-                          // centring; the picture fills it. The full-screen
-                          // button sits on the picture's own corner (none, and
-                          // no click, in edit mode).
-                          <div
-                            className={`relative mx-auto ${isEditing ? "" : "cursor-zoom-in"}`}
-                            style={{ width: `${block.imageWidth ?? 100}%` }}
-                            onClick={isEditing ? undefined : () => setViewerPicture(block.imageUrl ?? null)}
-                          >
-                            {/* Half of the content column (less the gap-8) from md. */}
-                            <ResponsiveImage
-                              src={block.imageUrl}
-                              alt={imageAlt}
-                              sizes={columnSizes(
-                                `(max-width: 767px) ${block.imageWidth ?? 100}vw, (max-width: 1023px) ${(block.imageWidth ?? 100) / 2}vw`,
-                                (column) => (((column - 32) / 2) * (block.imageWidth ?? 100)) / 100
-                              )}
-                              loading={blockIndex === 0 ? "eager" : "lazy"}
-                              className="h-auto object-cover"
-                              style={{ width: "100%" }}
-                            />
-                            {!isEditing && (
-                              <button
-                                type="button"
-                                data-testid="enlarge-picture"
-                                aria-label={enlargeLabel}
-                                title={enlargeLabel}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setViewerPicture(block.imageUrl ?? null);
-                                }}
-                                className="absolute top-2 right-2 z-10 inline-flex h-10 w-10 items-center justify-center rounded-full bg-white/90 text-gray-800 shadow-md backdrop-blur-sm transition hover:bg-white"
-                              >
-                                {ENLARGE_ICON}
-                              </button>
-                            )}
-                          </div>
-                        ) : isEditing ? (
-                          <button
-                            onClick={() => {
-                              setReplacingBlockId(block.id);
-                              fileInputRef.current?.click();
-                            }}
-                            className="flex flex-col items-center justify-center w-full h-64 bg-gray-50 border-2 border-dashed border-gray-300 hover:border-orange-400 hover:text-orange-500 text-gray-400 transition cursor-pointer"
-                          >
-                            <span className="text-sm font-semibold">+ เพิ่มรูปภาพ</span>
-                          </button>
-                        ) : (
-                          <div className="flex items-center justify-center w-full h-64 bg-gray-50 border-2 border-dashed border-gray-300">
-                            <span className="text-sm text-gray-400">ยังไม่มีรูปภาพ</span>
-                          </div>
-                        )}
-                      </div>
-                      {isEditing && (
-                        <div className="mt-4 flex flex-wrap gap-2 w-full justify-center items-center">
-                          {block.imageUrl && (
-                            <button
-                              onClick={() => {
-                                setReplacingBlockId(block.id);
-                                fileInputRef.current?.click();
-                              }}
-                              className="px-4 py-1.5 text-sm rounded-lg bg-orange-100 text-orange-600 hover:bg-orange-200 transition font-semibold border border-orange-300"
-                            >
-                              🔄 เปลี่ยนรูป
-                            </button>
-                          )}
-                          <SearchableDropdown
-                            searchable={false}
-                            options={IMAGE_POSITION_OPTIONS}
-                            value={block.imagePosition || "right"}
-                            onChange={(value) =>
-                              updateBlock(block.id, {
-                                imagePosition: value as "left" | "right",
-                              })
-                            }
-                            className="w-40"
-                          />
-                          {block.imageUrl && (
-                            <BlockRangeControl
-                              label="🔍 ขนาดรูป"
-                              value={block.imageWidth ?? 100}
-                              min={25}
-                              max={100}
-                              step={5}
-                              unit="%"
-                              onChange={(v) => updateBlock(block.id, { imageWidth: v })}
-                            />
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex flex-col gap-3">
-                    {isEditing && (
-                      <input
-                        type="url"
-                        value={block.youtubeUrl ?? ""}
-                        onChange={(e) => updateBlock(block.id, { youtubeUrl: e.target.value })}
-                        placeholder="วางลิงก์ YouTube ที่นี่ เช่น https://www.youtube.com/watch?v=..."
-                        className="w-full px-4 py-2.5 text-sm border border-gray-300 rounded-lg focus:outline-none focus:border-orange-400"
-                      />
-                    )}
-                    {block.youtubeUrl ? (
-                      <YoutubeEmbed url={block.youtubeUrl} />
-                    ) : isEditing ? (
-                      <div className="aspect-video w-full rounded-lg bg-gray-50 border-2 border-dashed border-gray-300 flex items-center justify-center text-sm text-gray-400">
-                        วางลิงก์ YouTube ด้านบนเพื่อดูตัวอย่าง
-                      </div>
-                    ) : null}
-                  </div>
-                )}
-
-                {/* Per-block spacing control (all block types) */}
-                {isEditing && (
-                  <div className="mt-4 pt-3 border-t border-dashed border-gray-200 flex justify-center">
-                    <BlockRangeControl
-                      label="↕ ระยะห่างล่าง"
-                      value={block.spacingBelow ?? 16}
-                      min={0}
-                      max={100}
-                      step={4}
-                      unit="px"
-                      onChange={(v) => updateBlock(block.id, { spacingBelow: v })}
-                    />
-                  </div>
-                )}
-              </div>
-            ))}
-
-            {displayBlocks.length === 0 && (
-              <div className="bg-white rounded-xl shadow-sm p-12 text-center border border-dashed border-gray-300">
-                <p className="text-gray-500">ไม่มีบล็อกใดแล้ว</p>
-              </div>
-            )}
-          </div>
+          <ContentBlockList
+            blocks={displayBlocks}
+            editing={isEditing}
+            imageAlt={imageAlt}
+            uploadingBlockId={uploadingBlockId}
+            onUpdateBlock={updateBlock}
+            onBlockText={onBlockText}
+            onMoveBlock={moveBlock}
+            onDeleteBlock={(block) => setPendingDeleteBlock(block)}
+            onPickPicture={(blockId) => {
+              setReplacingBlockId(blockId);
+              fileInputRef.current?.click();
+            }}
+            onPickGalleryPictures={(blockId) => {
+              setGalleryUploadingId(blockId);
+              galleryInputRef.current?.click();
+            }}
+            onOpenPicture={(url) => setViewerPicture(url)}
+          />
 
 
 

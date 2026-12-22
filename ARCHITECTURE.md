@@ -110,6 +110,7 @@ app/
 ├── context/             Client React contexts: AuthContext, NavContext.
 ├── i18n/                LanguageContext + translations.ts (the string table).
 ├── components/          Shared client UI (see "Shared UI" below).
+│   └── contentBlocks/   The blocks of a content page: ContentBlockList, GalleryViewer, AddBlockBar (§11, "The content editors save in one place").
 ├── about/ catalog/ contact/   Public pages.
 ├── create-product/ edit-product/ create-content/   Admin product/content pages.
 ├── document/            PDF document viewer/manager page.
@@ -6092,6 +6093,22 @@ rejects it with a 500).
   lose to them. A page therefore adds **no** bottom padding for the bar. Tests:
   `EditorSaveBar` (the mark, the count, the height), `editorSaveBarCss` (the two rules
   exist and are outside every `@layer`), `GlobalAdminBell` (the class).
+- **The block list and the add bar are shared components** (editor step 3.1, 2026-12), in
+  [`components/contentBlocks/`](./app/components/contentBlocks/): `ContentBlockList` (every
+  block type — text, image, text-image, gallery, YouTube — each block's wrapper and its
+  ▲ ▼ ✕, the per-block gap control, the empty state), `GalleryViewer`, `AddBlockBar` (the
+  five "add block" buttons), `columnSizes.ts` (`COLUMN_PX` + `columnSizes()`) and
+  `enlargeIcon.tsx`. They keep **no page state**: what the page decides (the blocks, edit or
+  view, the picture's alt text, which block is uploading) comes in as props, and every
+  change goes out through a callback (`onUpdateBlock`, `onBlockText`, `onMoveBlock`,
+  `onDeleteBlock`, `onPickPicture`, `onPickGalleryPictures`, `onOpenPicture`; the bar:
+  `onAddText` … `onAddYoutube`, `addingImage`). `/showcase/[id]` renders them in view mode (the
+  visitor's page) AND in edit mode, with the page's HTML exactly what it was before the code
+  moved; `ShowcaseClient` keeps the state, the handlers, the hidden file inputs, the dialogs
+  and the save bar. **`/create-content` still has its own older copy of the block markup**
+  and moves to this list in the next step (3.2), so the two editors become one — until
+  then a change to a block's look is made in both. Tests: `ContentBlockList`,
+  `AddBlockBar`, and every `Showcase*` test (they render the whole page).
 - **/create-content needs a product**: a publish with none picked is refused before it
   takes its lock — no POST, a Thai toast, the picker's card scrolled into view.
   Tests: `ShowcaseEditorSave`, `ShowcaseEditorLeave`, `ShowcaseClientSaveBlocks`,
@@ -6617,7 +6634,7 @@ account with strict transformations) the image falls back to the original.
 
 **A content picture opens full screen** (`components/PictureViewer.tsx`): a
 gallery picture sits in a box at most 512px high, so an A4 page (text) was too
-small to read. `ShowcaseClient` shows a "ขยายภาพ" button on the gallery's big box
+small to read. The showcase page (`ContentBlockList` / `GalleryViewer`, §11) shows a "ขยายภาพ" button on the gallery's big box
 (and a small round icon on each `image` / `text-image` block's picture — a
 wrapper carries the `imageWidth` %, the picture fills it), plus a click on the
 picture itself; **not in edit mode**. The viewer is loaded with `next/dynamic`
@@ -6646,7 +6663,7 @@ max-w-4xl, then lg max-w-5xl, xl max-w-6xl, 2xl max-w-7xl (the 1280px of
 `.section-wrapper`). That gives 960, 1088 and 1216px of content. It was one
 864px column on every screen, which left a large monitor mostly empty. Header
 and blocks share the container. Every image `sizes` there comes from
-`COLUMN_PX` through `columnSizes()`, so a photo is fetched as wide as it is
+`COLUMN_PX` through `columnSizes()` (`components/contentBlocks/columnSizes.ts`), so a photo is fetched as wide as it is
 shown. Change the container and you must change `COLUMN_PX` with it. The product badge under
 the title is a box (`rounded-xl`), not a pill: product titles are often
 several lines (brand / type / model).
@@ -6909,7 +6926,9 @@ Tackle in small, verifiable steps — the test suite is now a safety net for the
    repeated `res.ok` / `res.json()` boilerplate across pages.
 2. **`create-content/page.tsx` and the showcase editor are large** and duplicate
    block-styling controls (font size/weight/align/color repeated for `text` and
-   `text-image` blocks). Extract a shared `BlockEditor` / `BlockToolbar`.
+   `text-image` blocks). Extract a shared `BlockEditor` / `BlockToolbar`. (Started: the showcase
+   page's block list is one shared component in `components/contentBlocks/` — §11; `/create-content`
+   moves to it next.)
 3. **Auth redirect is duplicated** in admin pages
    (`useEffect(() => { if (!loading && !loggedIn) router.replace(LOGIN_PATH) })`).
    Extract a `useRequireAuth()` hook.
