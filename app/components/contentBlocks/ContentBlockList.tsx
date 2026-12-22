@@ -15,6 +15,7 @@ import { ENLARGE_ICON } from "./enlargeIcon";
 import GalleryViewer from "./GalleryViewer";
 import { pictureAlt } from "./pictureAlt";
 import PictureDescriptionField from "./PictureDescriptionField";
+import SpecTableBlock from "./SpecTableBlock";
 
 // These are only ever rendered in edit mode, which stays off for every anonymous
 // visitor — loading them via next/dynamic keeps the rich-text editor (Quill), its
@@ -81,7 +82,7 @@ export interface ContentBlockListProps {
    *  editors give it a panel that says what to start with). Left out: the empty state
    *  below. The visitor's empty state does not change. */
   emptyEditing?: React.ReactNode;
-  /** Edit mode: the page's five "add a block" handlers. Given, every block gets a "+ เพิ่มตรงนี้" row above it
+  /** Edit mode: the page's six "add a block" handlers. Given, every block gets a "+ เพิ่มตรงนี้" row above it
    *  that adds a block right before it (the handler is called with that block's id). Left out: no rows. */
   addBlockHandlers?: AddBlockHandlers;
   /** What every block's wrapper id starts with: "block-" (so a block is `block-<id>`) unless given. The editors' preview
@@ -91,7 +92,7 @@ export interface ContentBlockListProps {
 }
 
 /**
- * The blocks of a content page — text, image, text + image, gallery, YouTube — the
+ * The blocks of a content page — text, image, text + image, gallery, YouTube, spec table — the
  * same markup for the visitor and for the admin editing it (the edit controls are
  * added around it: a header row in each block's frame, its ⚙ settings and, between
  * the blocks, the "+ เพิ่มตรงนี้" rows). It keeps no PAGE state — every change goes out
@@ -480,6 +481,8 @@ export default function ContentBlockList({
                 )}
               </div>
             </div>
+          ) : block.type === "spec-table" ? (
+            <SpecTableBlock block={block} editing={editing} onUpdateBlock={onUpdateBlock} />
           ) : (
             <div className="flex flex-col gap-3">
               {editing && (

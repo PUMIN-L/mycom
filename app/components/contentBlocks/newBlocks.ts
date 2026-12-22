@@ -9,6 +9,7 @@
 // galleries cannot end up holding one list of pictures).
 
 import type { ContentBlock } from "../../lib/types";
+import { emptySpecRow } from "./specTable";
 
 /** The text style every new text block starts in: what the page shows its text with. */
 const TEXT_STYLE = {
@@ -39,6 +40,11 @@ export function newGalleryBlock(): ContentBlock {
 
 export function newYoutubeBlock(): ContentBlock {
   return { id: crypto.randomUUID(), type: "youtube", youtubeUrl: "" };
+}
+
+/** A spec table (ตารางสเปก) with three empty rows to start in — each its own object, never shared. */
+export function newSpecTableBlock(): ContentBlock {
+  return { id: crypto.randomUUID(), type: "spec-table", specRows: [emptySpecRow(), emptySpecRow(), emptySpecRow()] };
 }
 
 /** A picture block for a picture that has just been uploaded (`imageUrl` is its address). */

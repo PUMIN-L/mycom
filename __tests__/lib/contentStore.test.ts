@@ -252,6 +252,142 @@ describe('contentStore', () => {
       });
     });
 
+    // A spec table (editor step 4.1): `specRows` on a "spec-table" block — the rows of a two-column table, shown as
+    // TEXT on the public page. Plain text a client controls: tags stripped, trimmed, a label cut to 200 characters, a
+    // value to 500, at most 200 rows, and anything of the wrong shape is cleaned to an empty row or dropped.
+    describe('spec tables', () => {
+      const asBlock = (b: Record<string, unknown>) => b as unknown as ContentBlock;
+      /** Saves one spec table; what the INSERT stored, and what addContent returned, for it. */
+      async function save(specRows: unknown, extra: Record<string, unknown> = {}) {
+        stubNoConflict();
+        const result = await addContent({ ...base, blocks: [asBlock({ id: 'sp', type: 'spec-table', specRows, ...extra })] });
+        const stored = JSON.parse(connInsertCall()[1][2] as string)[0] as Record<string, unknown>;
+        return { stored, returned: result.blocks[0] as unknown as Record<string, unknown> };
+      }
+
+      it('rows of { label, value } are stored as they are, a heading with heading: true', async () => {
+        const rows = [
+          { label: 'ข้อมูลทั่วไป', value: '', heading: true },
+          { label: 'พิกัดน้ำหนัก', value: '220 g' },
+          { label: 'ความละเอียด', value: '0.001 g' },
+        ];
+        const { stored, returned } = await save(rows, { spacingBelow: 24 });
+        expect(stored.specRows).toEqual(rows);
+        expect(returned.specRows).toEqual(rows);
+        // The rest of the block is as it came.
+        expect(stored).toMatchObject({ id: 'sp', type: 'spec-table', spacingBelow: 24 });
+      });
+
+      it('tags are stripped and the texts are trimmed', async () => {
+        const { stored, returned } = await save([
+          { label: '  <b>พิกัด</b> ', value: ' <i>220</i> g <script>alert(1)</script> ' },
+          { label: '<script>evil()</script>', value: '<img src=x onerror=alert(1)>' },
+        ]);
+        expect(stored.specRows).toEqual([
+          { label: 'พิกัด', value: '220 g' },
+          { label: '', value: '' },
+        ]);
+        expect(returned.specRows).toEqual(stored.specRows);
+        expect(JSON.stringify(stored)).not.toContain('<script');
+        expect(JSON.stringify(stored)).not.toContain('onerror');
+      });
+
+      it('characters that look like markup stay characters: "A&D <5 g>" is kept', async () => {
+        const { stored } = await save([{ label: 'A&D', value: '<5 g> & 2 < 3' }]);
+        expect(stored.specRows).toEqual([{ label: 'A&D', value: '<5 g> & 2 < 3' }]);
+      });
+
+      it('a label is cut to 200 characters and a value to 500', async () => {
+        const { stored } = await save([{ label: 'ก'.repeat(300), value: 'ข'.repeat(700) }]);
+        expect(stored.specRows).toEqual([{ label: 'ก'.repeat(200), value: 'ข'.repeat(500) }]);
+      });
+
+      it('at most 200 rows are kept', async () => {
+        const many = Array.from({ length: 250 }, (_, i) => ({ label: `ข้อ ${i}`, value: `ค่า ${i}` }));
+        const { stored } = await save(many);
+        expect(stored.specRows).toHaveLength(200);
+        expect((stored.specRows as Array<{ label: string }>)[199].label).toBe('ข้อ 199');
+      });
+
+      it('heading is kept only when it is exactly true, and a heading\'s value is emptied', async () => {
+        const { stored } = await save([
+          { label: 'a', value: 'v', heading: true },
+          { label: 'b', value: 'v', heading: 'true' },
+          { label: 'c', value: 'v', heading: 1 },
+          { label: 'd', value: 'v', heading: false },
+          { label: 'e', value: 'v', heading: null },
+          { label: 'f', value: 'v' },
+        ]);
+        expect(stored.specRows).toEqual([
+          { label: 'a', value: '', heading: true },
+          { label: 'b', value: 'v' },
+          { label: 'c', value: 'v' },
+          { label: 'd', value: 'v' },
+          { label: 'e', value: 'v' },
+          { label: 'f', value: 'v' },
+        ]);
+        expect(stored.specRows).not.toContainEqual(expect.objectContaining({ heading: false }));
+      });
+
+      it('a row that is not an object becomes an empty row (the places stay lined up)', async () => {
+        const { stored } = await save([5, null, 'text', ['a', 'b'], undefined, true, { label: 'k', value: 'v' }]);
+        expect(stored.specRows).toEqual([
+          { label: '', value: '' },
+          { label: '', value: '' },
+          { label: '', value: '' },
+          { label: '', value: '' },
+          { label: '', value: '' },
+          { label: '', value: '' },
+          { label: 'k', value: 'v' },
+        ]);
+      });
+
+      it('a label or a value that is not text becomes empty', async () => {
+        const { stored } = await save([
+          { label: 5, value: { a: 1 } },
+          { label: null, value: ['x'] },
+          { label: 'only label' },
+          { value: 'only value' },
+          {},
+        ]);
+        expect(stored.specRows).toEqual([
+          { label: '', value: '' },
+          { label: '', value: '' },
+          { label: 'only label', value: '' },
+          { label: '', value: 'only value' },
+          { label: '', value: '' },
+        ]);
+      });
+
+      it('an empty list stays an empty list', async () => {
+        const { stored } = await save([]);
+        expect(stored.specRows).toEqual([]);
+      });
+
+      it.each([['text'], [5], [null], [{ 0: { label: 'a', value: 'b' } }], [true]])(
+        'specRows: %j is not an array — the field is removed',
+        async (value) => {
+          const { stored, returned } = await save(value);
+          expect(stored).not.toHaveProperty('specRows');
+          expect(returned).not.toHaveProperty('specRows');
+          expect(stored).toMatchObject({ id: 'sp', type: 'spec-table' });
+        }
+      );
+
+      it('a block without specRows is stored without them', async () => {
+        stubNoConflict();
+        await addContent({ ...base, blocks: [{ id: 'sp', type: 'spec-table' }] });
+        const stored = JSON.parse(connInsertCall()[1][2] as string)[0] as Record<string, unknown>;
+        expect(stored).not.toHaveProperty('specRows');
+      });
+
+      it('the rows the caller passed in are not changed', async () => {
+        const rows = [{ label: ' <b>a</b> ', value: ' b ' }];
+        await save(rows);
+        expect(rows).toEqual([{ label: ' <b>a</b> ', value: ' b ' }]);
+      });
+    });
+
     it('rejects when the product already has a DIFFERENT content linked (race-safe check)', async () => {
       conn.query.mockReset();
       conn.query.mockImplementation(async (sql: string) => {
@@ -774,6 +910,106 @@ describe('contentStore', () => {
       });
     });
 
+    // A spec table is part of the page too: a changed cell, a moved row or a new heading is an edit (a revision, a new
+    // lastmod); sending the stored rows back — in whatever key order, with spaces or tags round them — is not.
+    describe('a spec table', () => {
+      const stored: ContentBlock = {
+        id: 'sp',
+        type: 'spec-table',
+        specRows: [
+          { label: 'ข้อมูลทั่วไป', value: '', heading: true },
+          { label: 'รุ่น', value: 'PR224' },
+          { label: 'พิกัด', value: '220 g' },
+        ],
+      };
+      const rowWith = (block: ContentBlock) => ({ ...existingRow, blocks: JSON.stringify([block]) });
+      const stub = () => {
+        mockedQuery
+          .mockResolvedValueOnce([[rowWith(stored)]] as never)
+          .mockResolvedValueOnce([{ affectedRows: 1 }] as never);
+      };
+      const asBlock = (b: Record<string, unknown>) => b as unknown as ContentBlock;
+
+      it('the same rows with their keys in another order change nothing: no revision, and no new updatedAt', async () => {
+        stub();
+        await updateContent('c-1', {
+          blocks: [
+            asBlock({
+              type: 'spec-table',
+              id: 'sp',
+              specRows: [
+                { heading: true, value: '', label: 'ข้อมูลทั่วไป' },
+                { value: 'PR224', label: 'รุ่น' },
+                { value: '220 g', label: 'พิกัด' },
+              ],
+            }),
+          ],
+        });
+        expect(saveRevision).not.toHaveBeenCalled();
+        expect(callArgs(1)[0]).not.toContain('updatedAt');
+      });
+
+      it('the same rows with spaces and tags round them change nothing either', async () => {
+        stub();
+        await updateContent('c-1', {
+          blocks: [
+            asBlock({
+              id: 'sp',
+              type: 'spec-table',
+              specRows: [
+                { label: ' <b>ข้อมูลทั่วไป</b> ', value: 'ignored for a heading', heading: true },
+                { label: 'รุ่น ', value: ' PR224' },
+                { label: 'พิกัด', value: '<i>220</i> g' },
+              ],
+            }),
+          ],
+        });
+        expect(saveRevision).not.toHaveBeenCalled();
+      });
+
+      const changes: Array<[string, unknown[]]> = [
+        ['a value is changed', [
+          { label: 'ข้อมูลทั่วไป', value: '', heading: true },
+          { label: 'รุ่น', value: 'PR224' },
+          { label: 'พิกัด', value: '320 g' },
+        ]],
+        ['a label is changed', [
+          { label: 'ข้อมูลทั่วไป', value: '', heading: true },
+          { label: 'โมเดล', value: 'PR224' },
+          { label: 'พิกัด', value: '220 g' },
+        ]],
+        ['two rows swap places', [
+          { label: 'ข้อมูลทั่วไป', value: '', heading: true },
+          { label: 'พิกัด', value: '220 g' },
+          { label: 'รุ่น', value: 'PR224' },
+        ]],
+        ['a heading becomes a normal row', [
+          { label: 'ข้อมูลทั่วไป', value: '' },
+          { label: 'รุ่น', value: 'PR224' },
+          { label: 'พิกัด', value: '220 g' },
+        ]],
+        ['a row is added', [
+          { label: 'ข้อมูลทั่วไป', value: '', heading: true },
+          { label: 'รุ่น', value: 'PR224' },
+          { label: 'พิกัด', value: '220 g' },
+          { label: '', value: '' },
+        ]],
+        ['a row is removed', [
+          { label: 'ข้อมูลทั่วไป', value: '', heading: true },
+          { label: 'รุ่น', value: 'PR224' },
+        ]],
+      ];
+
+      it.each(changes)('%s: a real change — exactly one revision, and the new rows are written', async (_label, specRows) => {
+        stub();
+        await updateContent('c-1', { blocks: [asBlock({ id: 'sp', type: 'spec-table', specRows })] });
+        expect(saveRevision).toHaveBeenCalledTimes(1);
+        expect(callArgs(1)[0]).toContain('updatedAt = ?');
+        const written = JSON.parse(callArgs(1)[1][0] as string)[0] as { specRows: unknown[] };
+        expect(written.specRows).toHaveLength(specRows.length);
+      });
+    });
+
     it('still snapshots a genuine re-link, and only after the FOR UPDATE conflict check has passed', async () => {
       mockedQuery.mockResolvedValueOnce([[existingRow]] as any); // getContent
       conn.query.mockReset();
@@ -964,6 +1200,96 @@ describe('getContentTextIndex', () => {
     expect(index['__proto__']).toBe('Own key text');
     expect(Object.hasOwn(index, 'constructor')).toBe(true);
     expect(({} as Record<string, string>).title).toBeUndefined();
+  });
+
+  // The rows of a spec table (editor step 4.1) are searchable too: the label and the value of every row, as text,
+  // after the page's bodies.
+  describe('spec table rows', () => {
+    it('the query also reads the spec rows, beside the bodies', async () => {
+      mockedQuery.mockResolvedValue([[]] as never);
+      await getContentTextIndex();
+      const sql = String(callArgs(0)[0]);
+      expect(sql).toContain("JSON_EXTRACT(blocks, '$[*].content') AS bodies");
+      expect(sql).toContain("JSON_EXTRACT(blocks, '$[*].specRows') AS specs");
+      expect(sql).toContain('productId IS NOT NULL');
+      expect(sql).not.toMatch(/SELECT \*/);
+    });
+
+    it('every row\'s label and value are in the text, after the title and the bodies, in order', async () => {
+      mockedQuery.mockResolvedValue([[
+        {
+          productId: 'p1',
+          title: 'Balance PR224',
+          bodies: ['<p>Intro</p>'],
+          // one array of rows per spec table block
+          specs: [
+            [{ label: 'ข้อมูลทั่วไป', value: '', heading: true }, { label: 'พิกัดน้ำหนัก', value: '220 g' }],
+            [{ label: 'ความละเอียด', value: '0.001 g' }],
+          ],
+        },
+      ]] as never);
+      expect(await getContentTextIndex()).toEqual({
+        p1: 'Balance PR224 Intro ข้อมูลทั่วไป พิกัดน้ำหนัก 220 g ความละเอียด 0.001 g',
+      });
+    });
+
+    it('is the same when the driver hands the JSON over as text', async () => {
+      mockedQuery.mockResolvedValue([[
+        { productId: 'p1', title: 'T', bodies: null, specs: '[[{"label":"รุ่น","value":"PR224"}]]' },
+      ]] as never);
+      expect(await getContentTextIndex()).toEqual({ p1: 'T รุ่น PR224' });
+    });
+
+    it('a page with spec rows and nothing else still has an entry', async () => {
+      mockedQuery.mockResolvedValue([[
+        { productId: 'p1', title: '', bodies: null, specs: [[{ label: 'รุ่น', value: 'PR224' }]] },
+      ]] as never);
+      expect(await getContentTextIndex()).toEqual({ p1: 'รุ่น PR224' });
+    });
+
+    it('texts that look like markup are searched as they are written, not decoded as HTML', async () => {
+      mockedQuery.mockResolvedValue([[
+        { productId: 'p1', title: 'T', bodies: null, specs: [[{ label: 'A&D', value: '<5 g> &amp; x' }]] },
+      ]] as never);
+      expect(await getContentTextIndex()).toEqual({ p1: 'T A&D <5 g> &amp; x' });
+    });
+
+    it('only strings that are not empty are used, trimmed', async () => {
+      mockedQuery.mockResolvedValue([[
+        {
+          productId: 'p1',
+          title: 'T',
+          bodies: null,
+          specs: [[{ label: '  รุ่น  ', value: '' }, { label: '', value: '   ' }, { label: 5, value: null }, { value: ' PR224 ' }]],
+        },
+      ]] as never);
+      expect(await getContentTextIndex()).toEqual({ p1: 'T รุ่น PR224' });
+    });
+
+    it('skips junk, never throws: not JSON, not an array, rows that are not objects, tables that are not arrays', async () => {
+      mockedQuery.mockResolvedValue([[
+        { productId: 'p1', title: 'One', bodies: null, specs: 'not json' },
+        { productId: 'p2', title: 'Two', bodies: null, specs: '{"a": 1}' },
+        { productId: 'p3', title: 'Three', bodies: null, specs: null },
+        { productId: 'p4', title: 'Four', bodies: null, specs: [5, null, 'x', {}, [5, null, 'x', ['y'], { label: 'ok', value: 'v' }]] },
+        { productId: 'p5', title: 'Five', bodies: ['<p>b</p>'], specs: 12 },
+      ]] as never);
+      expect(await getContentTextIndex()).toEqual({
+        p1: 'One',
+        p2: 'Two',
+        p3: 'Three',
+        p4: 'Four ok v',
+        p5: 'Five b',
+      });
+    });
+
+    it('two contents of one product: each one\'s rows come with its own text, in the order they came', async () => {
+      mockedQuery.mockResolvedValue([[
+        { productId: 'p1', title: 'One', bodies: ['<p>a</p>'], specs: [[{ label: 'x', value: '1' }]] },
+        { productId: 'p1', title: 'Two', bodies: null, specs: [[{ label: 'y', value: '2' }]] },
+      ]] as never);
+      expect(await getContentTextIndex()).toEqual({ p1: 'One a x 1 Two y 2' });
+    });
   });
 
   it('is empty for no contents', async () => {

@@ -56,7 +56,7 @@ import ContentBlockList from "@/app/components/contentBlocks/ContentBlockList";
 import { BLOCK_TYPE_LABELS } from "@/app/components/contentBlocks/addBlockButtons";
 import { columnSizes } from "@/app/components/contentBlocks/columnSizes";
 import { richTextBlockHtml } from "@/app/lib/richTextDisplay";
-import type { ContentBlock } from "@/app/lib/types";
+import type { ContentBlock, SpecRow } from "@/app/lib/types";
 
 const BASE = "https://res.cloudinary.com/demo/image/upload/v1/mycom";
 const PHOTO = `${BASE}/photo.jpg`;
@@ -101,7 +101,7 @@ function handlers() {
   };
 }
 
-/** The five "add a block" handlers a page hands to the list for its "+ เพิ่มตรงนี้" rows. */
+/** The six "add a block" handlers a page hands to the list for its "+ เพิ่มตรงนี้" rows. */
 function addHandlers(addingImage = false) {
   return {
     onAddText: vi.fn(),
@@ -110,6 +110,7 @@ function addHandlers(addingImage = false) {
     onAddTextImage: vi.fn(),
     onAddGallery: vi.fn(),
     onAddYoutube: vi.fn(),
+    onAddSpecTable: vi.fn(),
   };
 }
 
@@ -160,6 +161,7 @@ const ADD_NAMES = [
   "📝🖼️ เพิ่มข้อความและรูปภาพ",
   "🖼️🖼️ เพิ่มแกลลอรี่ (Gallery)",
   "▶️ เพิ่มลิงก์ YouTube",
+  "📋 เพิ่มตารางสเปก",
 ];
 
 afterEach(() => {
@@ -367,6 +369,7 @@ describe("ContentBlockList — edit mode: the frame's header", () => {
       "text-image": { icon: "📝🖼️", name: "ข้อความและรูปภาพ" },
       gallery: { icon: "🖼️🖼️", name: "แกลลอรี่" },
       youtube: { icon: "▶️", name: "วิดีโอ YouTube" },
+      "spec-table": { icon: "📋", name: "ตารางสเปก" },
     });
   });
 
@@ -1050,16 +1053,16 @@ describe("ContentBlockList — edit mode: + เพิ่มตรงนี้ (a
     expect(screen.queryByRole("button", { name: "ยกเลิก" })).toBeNull();
   });
 
-  it("pressing a pill swaps it for the five add buttons and ยกเลิก, right above THAT block", async () => {
+  it("pressing a pill swaps it for the six add buttons and ยกเลิก, right above THAT block", async () => {
     renderList(ALL, { editing: true, addBlockHandlers: addHandlers() });
     await editControlsLoaded();
     fireEvent.click(pillBefore(1)); // above the 2nd block, i1
     expect(pills()).toHaveLength(ALL.length - 1);
     const buttons = ADD_NAMES.map((name) => screen.getByRole("button", { name }));
     expect(screen.getByRole("button", { name: "ยกเลิก" })).toBeInTheDocument();
-    // The open row is one named group with the five buttons and ยกเลิก in it.
+    // The open row is one named group with the six buttons and ยกเลิก in it.
     const group = screen.getByRole("group", { name: "เพิ่มบล็อกตรงนี้" });
-    expect(within(group).getAllByRole("button")).toHaveLength(6);
+    expect(within(group).getAllByRole("button")).toHaveLength(7);
     for (const button of buttons) {
       expect(group.contains(button)).toBe(true);
       expect(button.getAttribute("type")).toBe("button");
@@ -1075,6 +1078,7 @@ describe("ContentBlockList — edit mode: + เพิ่มตรงนี้ (a
     ["onAddTextImage", ADD_NAMES[2]],
     ["onAddGallery", ADD_NAMES[3]],
     ["onAddYoutube", ADD_NAMES[4]],
+    ["onAddSpecTable", ADD_NAMES[5]],
   ] as const)("%s from the row above the 2nd block is called once with THAT block's id, and the row closes", async (handler, name) => {
     const add = addHandlers();
     renderList(ALL, { editing: true, addBlockHandlers: add });
@@ -1084,7 +1088,7 @@ describe("ContentBlockList — edit mode: + เพิ่มตรงนี้ (a
     expect(add[handler]).toHaveBeenCalledTimes(1);
     expect(add[handler]).toHaveBeenCalledWith("i1"); // the id, not a click event
     expect(typeof add[handler].mock.calls[0][0]).toBe("string");
-    for (const other of ["onAddText", "onAddImage", "onAddTextImage", "onAddGallery", "onAddYoutube"] as const) {
+    for (const other of ["onAddText", "onAddImage", "onAddTextImage", "onAddGallery", "onAddYoutube", "onAddSpecTable"] as const) {
       if (other !== handler) expect(add[other]).not.toHaveBeenCalled();
     }
     // closed: the pill is back, the buttons are gone
@@ -1113,7 +1117,7 @@ describe("ContentBlockList — edit mode: + เพิ่มตรงนี้ (a
     fireEvent.click(screen.getByRole("button", { name: "ยกเลิก" }));
     expect(pills()).toHaveLength(ALL.length);
     expect(screen.queryByRole("button", { name: ADD_NAMES[0] })).toBeNull();
-    for (const key of ["onAddText", "onAddImage", "onAddTextImage", "onAddGallery", "onAddYoutube"] as const) {
+    for (const key of ["onAddText", "onAddImage", "onAddTextImage", "onAddGallery", "onAddYoutube", "onAddSpecTable"] as const) {
       expect(add[key]).not.toHaveBeenCalled();
     }
   });
@@ -1168,7 +1172,7 @@ describe("ContentBlockList — edit mode: + เพิ่มตรงนี้ (a
     expect(gear("i1").getAttribute("aria-expanded")).toBe("false");
   });
 
-  it("while a picture uploads, the row's picture button shows the spinner and is off; the other four are on", async () => {
+  it("while a picture uploads, the row's picture button shows the spinner and is off; the other five are on", async () => {
     const add = addHandlers(true);
     renderList(ALL, { editing: true, addBlockHandlers: add });
     await editControlsLoaded();
@@ -1443,6 +1447,133 @@ describe("ContentBlockList — a picture's description (imageAlt / imageAlts)", 
       { ...gallery, imageAlts: ["", " "] },
     ]);
     expect(empty.container.innerHTML).toBe(html);
+  });
+});
+
+// ─── the spec table (editor step 4.1) ────────────────────────────────────────
+
+describe("ContentBlockList — a spec table block (ตารางสเปก)", () => {
+  const rows: SpecRow[] = [
+    { label: "ข้อมูลทั่วไป", value: "", heading: true },
+    { label: "พิกัดน้ำหนัก", value: "220 g" },
+    { label: "ความละเอียด", value: "0.001 g" },
+  ];
+  const spec: ContentBlock = { id: "sp1", type: "spec-table", specRows: rows };
+
+  it("view mode: the table of its rows, in the visitor's wrapper — no header, no controls", () => {
+    const { container } = renderList([text, spec]);
+    expect(blockIds()).toEqual(["t1", "sp1"]);
+    expect(block("sp1").className).toBe("relative group transition-all duration-300 py-2");
+    expect(block("sp1").style.marginBottom).toBe("16px");
+    const trs = Array.from(block("sp1").querySelectorAll("tbody > tr"));
+    expect(trs.map((tr) => tr.textContent)).toEqual(["ข้อมูลทั่วไป", "พิกัดน้ำหนัก220 g", "ความละเอียด0.001 g"]);
+    expect(block("sp1").querySelector("input, button")).toBeNull();
+    expect(container.innerHTML).not.toContain("📋 ตารางสเปก");
+    expect(screen.queryByTitle("ลบบล็อกนี้")).toBeNull();
+  });
+
+  it("view mode: a table with nothing filled in draws no table at all, only its wrapper", () => {
+    renderList([{ id: "sp2", type: "spec-table", specRows: [{ label: "", value: "" }] }]);
+    expect(block("sp2").querySelector("table")).toBeNull();
+    expect(block("sp2").textContent).toBe("");
+  });
+
+  it("view mode: the spacing below still applies", () => {
+    renderList([{ ...spec, spacingBelow: 40 }]);
+    expect(block("sp1").style.marginBottom).toBe("40px");
+  });
+
+  it("view mode: the same HTML whether or not the page hands the add handlers over", () => {
+    const without = renderList([spec]);
+    const html = without.container.innerHTML;
+    without.unmount();
+    expect(renderList([spec], { addBlockHandlers: addHandlers() }).container.innerHTML).toBe(html);
+  });
+
+  it("edit mode: the frame says 📋 ตารางสเปก and has ▲ ▼ ⚙ ✕ like every block", async () => {
+    renderList([text, spec], { editing: true });
+    await editControlsLoaded();
+    const header = block("sp1").firstElementChild as HTMLElement;
+    expect(within(header).getByText("📋 ตารางสเปก")).toBeInTheDocument();
+    expect(Array.from(header.querySelectorAll("button")).map((b) => b.getAttribute("title"))).toEqual([
+      "เลื่อนบล็อกขึ้น",
+      "เลื่อนบล็อกลง",
+      "ตั้งค่าบล็อกนี้",
+      "ลบบล็อกนี้",
+    ]);
+    expect(block("sp1").className).toContain("border-dashed");
+  });
+
+  it("edit mode: the rows are inputs (two per row, a heading has one), and the table is not drawn", async () => {
+    renderList([spec], { editing: true });
+    await editControlsLoaded();
+    expect(within(block("sp1")).getByLabelText("หัวข้อกลุ่มแถวที่ 1")).toHaveValue("ข้อมูลทั่วไป");
+    expect(within(block("sp1")).getByLabelText("หัวข้อแถวที่ 2")).toHaveValue("พิกัดน้ำหนัก");
+    expect(within(block("sp1")).getByLabelText("ค่าแถวที่ 2")).toHaveValue("220 g");
+    expect(within(block("sp1")).getByLabelText("ค่าแถวที่ 3")).toHaveValue("0.001 g");
+    expect(block("sp1").querySelector("table")).toBeNull();
+  });
+
+  it("edit mode: typing in a row goes to onUpdateBlock under THIS block's id, as the whole list", async () => {
+    const { onUpdateBlock } = renderList([text, spec], { editing: true });
+    await editControlsLoaded();
+    fireEvent.change(within(block("sp1")).getByLabelText("ค่าแถวที่ 2"), { target: { value: "300 g" } });
+    expect(onUpdateBlock).toHaveBeenCalledTimes(1);
+    expect(onUpdateBlock).toHaveBeenCalledWith("sp1", {
+      specRows: [rows[0], { label: "พิกัดน้ำหนัก", value: "300 g" }, rows[2]],
+    });
+  });
+
+  it("edit mode: the row buttons and the block's own buttons are told apart", async () => {
+    const { onMoveBlock, onDeleteBlock, onUpdateBlock } = renderList([text, spec], { editing: true });
+    await editControlsLoaded();
+    fireEvent.click(within(block("sp1")).getByRole("button", { name: "เลื่อนแถวที่ 3 ขึ้น" }));
+    expect(onMoveBlock).not.toHaveBeenCalled();
+    expect(onUpdateBlock).toHaveBeenCalledWith("sp1", { specRows: [rows[0], rows[2], rows[1]] });
+    fireEvent.click(within(block("sp1")).getByRole("button", { name: "ลบแถวที่ 1" }));
+    expect(onDeleteBlock).not.toHaveBeenCalled();
+    fireEvent.click(within(block("sp1")).getByTitle("ลบบล็อกนี้"));
+    expect(onDeleteBlock).toHaveBeenCalledWith(spec);
+  });
+
+  it("edit mode: ⚙ holds the gap below only — no picture size, no picture side", async () => {
+    renderList([spec], { editing: true });
+    await editControlsLoaded();
+    const panel = await openSettings("sp1");
+    expect(within(panel).getByText("↕ ระยะห่างล่าง")).toBeInTheDocument();
+    expect(within(panel).queryByText("🔍 ขนาดรูป")).toBeNull();
+    expect(within(panel).queryByText("ตำแหน่งรูป")).toBeNull();
+    expect(within(panel).queryByRole("button", { name: /รูปอยู่/ })).toBeNull();
+  });
+
+  it("edit mode: a block with no rows at all shows one empty row and writes nothing", async () => {
+    const { onUpdateBlock } = renderList([{ id: "sp3", type: "spec-table" }], { editing: true });
+    await editControlsLoaded();
+    expect(within(block("sp3")).getByLabelText("หัวข้อแถวที่ 1")).toHaveValue("");
+    expect(within(block("sp3")).getByLabelText("ค่าแถวที่ 1")).toHaveValue("");
+    expect(onUpdateBlock).not.toHaveBeenCalled();
+  });
+
+  it("edit mode: its '+ เพิ่มตรงนี้' row offers the spec table, and chooses it with THIS block's id", async () => {
+    const add = addHandlers();
+    renderList([text, spec], { editing: true, addBlockHandlers: add });
+    await editControlsLoaded();
+    fireEvent.click(pills()[1]);
+    fireEvent.click(screen.getByRole("button", { name: "📋 เพิ่มตารางสเปก" }));
+    expect(add.onAddSpecTable).toHaveBeenCalledTimes(1);
+    expect(add.onAddSpecTable).toHaveBeenCalledWith("sp1");
+  });
+
+  it("the editors' preview (a second list with blockIdPrefix) draws the table too", () => {
+    const h = handlers();
+    render(
+      <>
+        <ContentBlockList blocks={[spec]} editing={false} imageAlt={ALT} uploadingBlockId={null} {...h} />
+        <ContentBlockList blocks={[spec]} editing={false} imageAlt={ALT} uploadingBlockId={null} blockIdPrefix="preview-block-" {...h} />
+      </>
+    );
+    expect(document.querySelectorAll("table")).toHaveLength(2);
+    expect(document.getElementById("preview-block-sp1")?.querySelector("table")).not.toBeNull();
   });
 });
 

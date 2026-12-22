@@ -1,6 +1,6 @@
 /**
  * AddBlockBar — the row of buttons that add a block to a content page: text, picture,
- * text with a picture, gallery, YouTube link. It adds nothing itself; each button
+ * text with a picture, gallery, YouTube link, spec table. It adds nothing itself; each button
  * calls its handler and the page does the adding.
  */
 import { render, screen, fireEvent, cleanup } from "@testing-library/react";
@@ -19,12 +19,13 @@ function bar(addingImage = false, beforeId?: string) {
     onAddTextImage: vi.fn(),
     onAddGallery: vi.fn(),
     onAddYoutube: vi.fn(),
+    onAddSpecTable: vi.fn(),
   };
   const view = render(<AddBlockBar addingImage={addingImage} beforeId={beforeId} {...handlers} />);
   return { ...handlers, ...view };
 }
 
-const HANDLERS = ["onAddText", "onAddImage", "onAddTextImage", "onAddGallery", "onAddYoutube"] as const;
+const HANDLERS = ["onAddText", "onAddImage", "onAddTextImage", "onAddGallery", "onAddYoutube", "onAddSpecTable"] as const;
 
 const LABELS = [
   "📝 เพิ่มบล็อกข้อความ",
@@ -32,10 +33,11 @@ const LABELS = [
   "📝🖼️ เพิ่มข้อความและรูปภาพ",
   "🖼️🖼️ เพิ่มแกลลอรี่ (Gallery)",
   "▶️ เพิ่มลิงก์ YouTube",
+  "📋 เพิ่มตารางสเปก",
 ];
 
 describe("AddBlockBar", () => {
-  it("is five buttons, in this order", () => {
+  it("is six buttons, in this order — the spec table last", () => {
     bar();
     const buttons = screen.getAllByRole("button");
     expect(buttons.map((b) => b.textContent)).toEqual(LABELS);
@@ -57,6 +59,7 @@ describe("AddBlockBar", () => {
     ["onAddTextImage", LABELS[2]],
     ["onAddGallery", LABELS[3]],
     ["onAddYoutube", LABELS[4]],
+    ["onAddSpecTable", LABELS[5]],
   ] as const)("%s is called once, with no place (undefined), by its own button only", (name, label) => {
     const h = bar();
     fireEvent.click(screen.getByRole("button", { name: label }));
@@ -75,6 +78,7 @@ describe("AddBlockBar", () => {
     ["onAddTextImage", LABELS[2]],
     ["onAddGallery", LABELS[3]],
     ["onAddYoutube", LABELS[4]],
+    ["onAddSpecTable", LABELS[5]],
   ] as const)("with beforeId, %s is called once with that id (a string, not an event), by its own button only", (name, label) => {
     const h = bar(false, "b2");
     fireEvent.click(screen.getByRole("button", { name: label }));
@@ -108,14 +112,14 @@ describe("AddBlockBar", () => {
     expect(busy.querySelector("svg.animate-spin")).not.toBeNull();
     fireEvent.click(busy);
     expect(h.onAddImage).not.toHaveBeenCalled();
-    // The other four still go to the place they were asked for.
+    // The others still go to the place they were asked for.
     fireEvent.click(screen.getByRole("button", { name: LABELS[0] }));
     expect(h.onAddText).toHaveBeenCalledWith("b2");
   });
 
-  it("the other four stay on while a picture is uploading", () => {
+  it("the other five stay on while a picture is uploading", () => {
     bar(true);
-    for (const label of [LABELS[0], LABELS[2], LABELS[3], LABELS[4]]) {
+    for (const label of [LABELS[0], LABELS[2], LABELS[3], LABELS[4], LABELS[5]]) {
       expect((screen.getByRole("button", { name: label }) as HTMLButtonElement).disabled).toBe(false);
     }
   });

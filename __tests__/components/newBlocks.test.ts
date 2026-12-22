@@ -13,6 +13,7 @@ import {
   newTextImageBlock,
   newGalleryBlock,
   newYoutubeBlock,
+  newSpecTableBlock,
   newImageBlock,
   insertBlockBefore,
 } from "@/app/components/contentBlocks/newBlocks";
@@ -64,6 +65,18 @@ describe("newBlocks — what each kind starts with", () => {
     });
   });
 
+  it("a spec table: three empty rows, none of them a heading", () => {
+    expect(newSpecTableBlock()).toEqual({
+      id: expect.stringMatching(UUID),
+      type: "spec-table",
+      specRows: [
+        { label: "", value: "" },
+        { label: "", value: "" },
+        { label: "", value: "" },
+      ],
+    });
+  });
+
   it("a picture block: the address of the picture that was just uploaded", () => {
     const url = "https://res.cloudinary.com/demo/image/upload/v1/mycom/new.jpg";
     expect(newImageBlock(url)).toEqual({
@@ -82,6 +95,7 @@ describe("newBlocks — ids and shared state", () => {
       newTextImageBlock().id,
       newGalleryBlock().id,
       newYoutubeBlock().id,
+      newSpecTableBlock().id,
       newImageBlock("/a.jpg").id,
     ];
     expect(new Set(ids).size).toBe(ids.length);
@@ -94,8 +108,23 @@ describe("newBlocks — ids and shared state", () => {
     expect(second.imageUrls).toEqual([]);
   });
 
+  it("two spec tables do not share one list of rows (nor one row object)", () => {
+    const first = newSpecTableBlock();
+    const second = newSpecTableBlock();
+    expect(first.specRows).not.toBe(second.specRows);
+    first.specRows![0].label = "x";
+    first.specRows!.push({ label: "y", value: "" });
+    expect(second.specRows).toEqual([
+      { label: "", value: "" },
+      { label: "", value: "" },
+      { label: "", value: "" },
+    ]);
+    // …and the three rows of one table are three objects, not one
+    expect(second.specRows![0]).not.toBe(second.specRows![1]);
+  });
+
   it("no block starts with 'Edit this text' (the editor's own Thai placeholder shows instead)", () => {
-    const all = [newTextBlock(), newTextImageBlock(), newGalleryBlock(), newYoutubeBlock(), newImageBlock("/a.jpg")];
+    const all = [newTextBlock(), newTextImageBlock(), newGalleryBlock(), newYoutubeBlock(), newSpecTableBlock(), newImageBlock("/a.jpg")];
     expect(JSON.stringify(all)).not.toContain("Edit this text");
     expect(newTextBlock().content).toBe("");
     expect(newTextImageBlock().content).toBe("");

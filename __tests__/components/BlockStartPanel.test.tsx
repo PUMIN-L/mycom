@@ -1,5 +1,5 @@
 /**
- * BlockStartPanel — what an editor shows while its page has no block yet: five large
+ * BlockStartPanel — what an editor shows while its page has no block yet: six large
  * buttons that say what each kind of block is for, in place of the old row of small
  * buttons over "ไม่มีบล็อกใดแล้ว". It adds nothing itself: each button calls the same
  * handler the AddBlockBar's does, and the picture button shows the same spinner.
@@ -21,6 +21,7 @@ function handlers() {
     onAddTextImage: vi.fn(),
     onAddGallery: vi.fn(),
     onAddYoutube: vi.fn(),
+    onAddSpecTable: vi.fn(),
   };
 }
 
@@ -37,6 +38,7 @@ const KINDS = [
   ["onAddTextImage", "เพิ่มข้อความและรูปภาพ", "ข้อความคู่กับรูป ไว้ซ้ายหรือขวา"],
   ["onAddGallery", "เพิ่มแกลลอรี่ (Gallery)", "หลายรูปในกรอบเดียว สูงสุด 10 รูป"],
   ["onAddYoutube", "เพิ่มลิงก์ YouTube", "วิดีโอจากลิงก์ YouTube"],
+  ["onAddSpecTable", "เพิ่มตารางสเปก", "หัวข้อกับค่า 2 ช่อง วางจาก Excel ได้"],
 ] as const;
 
 describe("BlockStartPanel — what it says", () => {
@@ -45,9 +47,9 @@ describe("BlockStartPanel — what it says", () => {
     expect(screen.getByRole("heading", { name: "เริ่มจากเลือกบล็อกแรก" })).toBeInTheDocument();
   });
 
-  it("is five buttons, in the order of the add bar", () => {
+  it("is six buttons, in the order of the add bar", () => {
     panel();
-    expect(screen.getAllByRole("button")).toHaveLength(5);
+    expect(screen.getAllByRole("button")).toHaveLength(6);
   });
 
   it.each(KINDS)("%s: its name and its one line", (_handler, name, line) => {
@@ -60,7 +62,7 @@ describe("BlockStartPanel — what it says", () => {
   it("every button has its icon", () => {
     panel();
     const icons = screen.getAllByRole("button").map((b) => b.querySelector("[aria-hidden='true']")?.textContent);
-    expect(icons).toEqual(["📝", "🖼️", "📝🖼️", "🖼️🖼️", "▶️"]);
+    expect(icons).toEqual(["📝", "🖼️", "📝🖼️", "🖼️🖼️", "▶️", "📋"]);
   });
 
   it("the names are the AddBlockBar's own: the same words, so the two cannot drift", () => {
@@ -123,7 +125,7 @@ describe("BlockStartPanel — while a picture uploads", () => {
     expect(h.onAddImage).not.toHaveBeenCalled();
   });
 
-  it("the other four stay on", () => {
+  it("the other five stay on", () => {
     panel(true);
     const buttons = screen.getAllByRole("button") as HTMLButtonElement[];
     expect(buttons.filter((b) => b.disabled)).toHaveLength(1);

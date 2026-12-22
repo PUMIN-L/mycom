@@ -27,6 +27,7 @@ import {
   insertBlockBefore,
   newGalleryBlock,
   newImageBlock,
+  newSpecTableBlock,
   newTextBlock,
   newTextImageBlock,
   newYoutubeBlock,
@@ -468,7 +469,7 @@ function CreateContentInner() {
   };
 
   // What the add bar (once there is a block), every block's "+ เพิ่มตรงนี้" row and the start panel
-  // (until then) call: the same five handlers, so a block is added the same way from any of them. The
+  // (until then) call: the same six handlers, so a block is added the same way from any of them. The
   // rows pass the id of the block they sit above; the bar and the panel pass nothing (= the end).
   const addBlockHandlers: AddBlockHandlers = {
     onAddText: (beforeId) => addBlock(newTextBlock(), beforeId),
@@ -480,6 +481,7 @@ function CreateContentInner() {
     onAddTextImage: (beforeId) => addBlock(newTextImageBlock(), beforeId),
     onAddGallery: (beforeId) => addBlock(newGalleryBlock(), beforeId),
     onAddYoutube: (beforeId) => addBlock(newYoutubeBlock(), beforeId),
+    onAddSpecTable: (beforeId) => addBlock(newSpecTableBlock(), beforeId),
   };
 
   // The alt text of the pictures: what the page is about, as the real page will give it.

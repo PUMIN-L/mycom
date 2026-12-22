@@ -9,7 +9,7 @@
 import { describe, it, expect } from "vitest";
 
 import { blockHasContent, deleteBlockQuestion } from "@/app/components/contentBlocks/deleteBlockQuestion";
-import type { ContentBlock } from "@/app/lib/types";
+import type { ContentBlock, SpecRow } from "@/app/lib/types";
 
 const PHOTO = "https://res.cloudinary.com/demo/image/upload/v1/mycom/photo.jpg";
 const block = (b: Partial<ContentBlock> & Pick<ContentBlock, "type">): ContentBlock => ({ id: "b1", ...b });
@@ -72,6 +72,24 @@ describe("blockHasContent — pictures and video", () => {
   });
 });
 
+describe("blockHasContent — a spec table", () => {
+  const spec = (specRows?: SpecRow[]) => block({ type: "spec-table", specRows });
+
+  it("has content from its first row with a word in it", () => {
+    expect(blockHasContent(spec([{ label: "รุ่น", value: "" }]))).toBe(true);
+    expect(blockHasContent(spec([{ label: "", value: "220 g" }]))).toBe(true);
+    expect(blockHasContent(spec([{ label: "", value: "" }, { label: "ข้อมูลทั่วไป", value: "", heading: true }]))).toBe(true);
+  });
+
+  it("is empty with no rows, with empty rows, with rows of spaces, or with a heading that has no text", () => {
+    expect(blockHasContent(spec())).toBe(false);
+    expect(blockHasContent(spec([]))).toBe(false);
+    expect(blockHasContent(spec([{ label: "", value: "" }, { label: "", value: "" }, { label: "", value: "" }]))).toBe(false);
+    expect(blockHasContent(spec([{ label: "  ", value: " " }]))).toBe(false);
+    expect(blockHasContent(spec([{ label: "", value: "", heading: true }]))).toBe(false);
+  });
+});
+
 describe("deleteBlockQuestion — the words, by kind of block", () => {
   const later = { savedLater: false };
 
@@ -103,6 +121,18 @@ describe("deleteBlockQuestion — the words, by kind of block", () => {
       "ต้องการลบวิดีโอ YouTube นี้ใช่ไหม?"
     );
   });
+
+  it("spec table: says how many rows go with it — the rows with something in them, not the empty ones", () => {
+    const rows: SpecRow[] = [
+      { label: "ข้อมูลทั่วไป", value: "", heading: true },
+      { label: "รุ่น", value: "PR224" },
+      { label: "", value: "" },
+      { label: "พิกัด", value: "220 g" },
+      { label: "  ", value: " " },
+    ];
+    expect(deleteBlockQuestion(block({ type: "spec-table", specRows: rows }), later)).toBe("ต้องการลบตารางสเปกนี้ (3 แถว) ใช่ไหม?");
+    expect(deleteBlockQuestion(block({ type: "spec-table", specRows: rows.slice(1, 2) }), later)).toBe("ต้องการลบตารางสเปกนี้ (1 แถว) ใช่ไหม?");
+  });
 });
 
 describe("deleteBlockQuestion — savedLater", () => {
@@ -114,6 +144,7 @@ describe("deleteBlockQuestion — savedLater", () => {
     [block({ type: "text-image", content: "x" }), "ต้องการลบบล็อกข้อความและรูปภาพนี้ใช่ไหม?"],
     [block({ type: "gallery", imageUrls: [PHOTO, PHOTO] }), "ต้องการลบแกลเลอรีนี้ (2 รูป) ใช่ไหม?"],
     [block({ type: "youtube", youtubeUrl: "https://youtu.be/x" }), "ต้องการลบวิดีโอ YouTube นี้ใช่ไหม?"],
+    [block({ type: "spec-table", specRows: [{ label: "a", value: "1" }, { label: "b", value: "2" }] }), "ต้องการลบตารางสเปกนี้ (2 แถว) ใช่ไหม?"],
   ])("adds the note that the delete takes effect on save (%#)", (b, question) => {
     expect(deleteBlockQuestion(b, { savedLater: true })).toBe(question + TAIL);
     expect(deleteBlockQuestion(b, { savedLater: false })).toBe(question);

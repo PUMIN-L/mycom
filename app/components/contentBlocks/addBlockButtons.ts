@@ -1,4 +1,4 @@
-// The five ways to add a block to a content page — ONE list, read by both the small row
+// The six ways to add a block to a content page — ONE list, read by both the small row
 // of buttons (AddBlockBar, once the page has a block) and the large start panel
 // (BlockStartPanel, while it has none), so the names cannot drift apart.
 
@@ -19,9 +19,11 @@ export interface AddBlockHandlers {
   onAddTextImage: (beforeId?: string) => void;
   onAddGallery: (beforeId?: string) => void;
   onAddYoutube: (beforeId?: string) => void;
+  /** The spec table (ตารางสเปก): the page adds a "spec-table" block with its three starting rows. */
+  onAddSpecTable: (beforeId?: string) => void;
 }
 
-/** The handlers the five buttons call, by name. */
+/** The handlers the six buttons call, by name. */
 export type AddBlockHandlerName = Exclude<keyof AddBlockHandlers, "addingImage">;
 
 export interface AddBlockButton {
@@ -42,6 +44,7 @@ export const ADD_BLOCK_BUTTONS: readonly AddBlockButton[] = [
   { handler: "onAddTextImage", icon: "📝🖼️", name: "เพิ่มข้อความและรูปภาพ", hint: "ข้อความคู่กับรูป ไว้ซ้ายหรือขวา" },
   { handler: "onAddGallery", icon: "🖼️🖼️", name: "เพิ่มแกลลอรี่ (Gallery)", hint: "หลายรูปในกรอบเดียว สูงสุด 10 รูป" },
   { handler: "onAddYoutube", icon: "▶️", name: "เพิ่มลิงก์ YouTube", hint: "วิดีโอจากลิงก์ YouTube" },
+  { handler: "onAddSpecTable", icon: "📋", name: "เพิ่มตารางสเปก", hint: "หัวข้อกับค่า 2 ช่อง วางจาก Excel ได้" },
 ];
 
 /** What a button says while a picture uploads (only the picture button). */
@@ -55,4 +58,5 @@ export const BLOCK_TYPE_LABELS: Record<ContentBlock["type"], { icon: string; nam
   "text-image": { icon: "📝🖼️", name: "ข้อความและรูปภาพ" },
   gallery: { icon: "🖼️🖼️", name: "แกลลอรี่" },
   youtube: { icon: "▶️", name: "วิดีโอ YouTube" },
+  "spec-table": { icon: "📋", name: "ตารางสเปก" },
 };

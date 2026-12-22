@@ -2,9 +2,9 @@
 import { ADD_BLOCK_BUTTONS, UPLOADING_LABEL, type AddBlockHandlers } from "./addBlockButtons";
 
 /**
- * What an editor shows while its page has no block yet: five large buttons that say what
+ * What an editor shows while its page has no block yet: six large buttons that say what
  * each kind of block is for — a first-time admin sees what the page can hold without
- * having to guess from five small buttons over "no blocks". With one block or more the
+ * having to guess from six small buttons over "no blocks". With one block or more the
  * page has the small row (AddBlockBar) instead.
  *
  * It adds nothing itself: each button calls the same handler the bar's does, and the

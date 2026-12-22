@@ -6,11 +6,11 @@ import type { AddBlockHandlers } from "./addBlockButtons";
 export interface BlockInserterProps {
   /** The block this row sits above: the id every add handler is called with, so the new block goes right before it. */
   beforeId: string;
-  /** Open = the five add buttons and ยกเลิก; closed = the thin "+ เพิ่มตรงนี้" row. The list decides, so only one is open. */
+  /** Open = the six add buttons and ยกเลิก; closed = the thin "+ เพิ่มตรงนี้" row. The list decides, so only one is open. */
   open: boolean;
   onOpen: () => void;
   onClose: () => void;
-  /** The page's own five handlers (the same ones the bar under the blocks and the start panel call). */
+  /** The page's own six handlers (the same ones the bar under the blocks and the start panel call). */
   handlers: AddBlockHandlers;
 }
 
@@ -18,7 +18,7 @@ const LINE = "flex-1 border-t border-dashed border-gray-300";
 
 /**
  * "+ เพิ่มตรงนี้" — add a block at a PLACE (edit mode only). A thin row above a block: a dashed line with
- * a small pill in the middle. Pressing the pill swaps it for the same five add buttons the bar under the
+ * a small pill in the middle. Pressing the pill swaps it for the same six add buttons the bar under the
  * blocks has (AddBlockBar, with `beforeId`) and a ยกเลิก; choosing a kind of block calls the page's handler
  * with the id of the block the row sits above — the page puts the new block right before it — and closes
  * the row. Escape and ยกเลิก close it without adding anything.
@@ -74,6 +74,7 @@ export default function BlockInserter({ beforeId, open, onOpen, onClose, handler
     onAddTextImage: choose(handlers.onAddTextImage),
     onAddGallery: choose(handlers.onAddGallery),
     onAddYoutube: choose(handlers.onAddYoutube),
+    onAddSpecTable: choose(handlers.onAddSpecTable),
   };
 
   return (

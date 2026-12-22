@@ -61,7 +61,7 @@ const PRECEDING = Node.DOCUMENT_POSITION_PRECEDING;
 
 const pills = () => screen.queryAllByRole("button", { name: "+ เพิ่มตรงนี้" });
 const pill = (n: number) => pills()[n];
-/** The row a pill opened: it holds its own five buttons, so a name is looked for in it, not on the page. */
+/** The row a pill opened: it holds its own six buttons, so a name is looked for in it, not on the page. */
 const inserter = () => screen.getByRole("group", { name: "เพิ่มบล็อกตรงนี้" });
 const endBar = () => screen.getByText(END_LABEL).parentElement as HTMLElement;
 const save = () => fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
@@ -82,7 +82,7 @@ afterEach(() => {
 });
 
 describe("edit mode — the bar that adds to the end is under the blocks", () => {
-  it("it comes after the last block, under the line เพิ่มบล็อกท้ายหน้า, with the five buttons", async () => {
+  it("it comes after the last block, under the line เพิ่มบล็อกท้ายหน้า, with the six buttons", async () => {
     renderShowcaseEditor({ blocks: THREE });
     await enterEditMode();
     const label = screen.getByText(END_LABEL);
@@ -92,7 +92,7 @@ describe("edit mode — the bar that adds to the end is under the blocks", () =>
     expect(block("t3").compareDocumentPosition(label) & FOLLOWING).toBeTruthy();
     const bar = within(endBar()).getByRole("button", { name: "📝 เพิ่มบล็อกข้อความ" });
     expect(label.compareDocumentPosition(bar) & FOLLOWING).toBeTruthy();
-    expect(within(endBar()).getAllByRole("button")).toHaveLength(5);
+    expect(within(endBar()).getAllByRole("button")).toHaveLength(6);
     // …and it is no longer above the first block, next to the orange note.
     expect(bar.compareDocumentPosition(block("t1")) & PRECEDING).toBeTruthy();
     expect(screen.getByText(/โหมดแก้ไข — แก้ไขข้อความในแต่ละบล็อกได้โดยตรง/)).toBeInTheDocument();

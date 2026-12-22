@@ -2,7 +2,7 @@
  * /showcase/[id] in edit mode — the start panel, the delete question, the starting
  * values of a new block and the shorter title box.
  *
- *  - A page with no block shows the start panel (five large buttons that say what each
+ *  - A page with no block shows the start panel (six large buttons that say what each
  *    kind of block is for) in place of the row of small buttons over "ไม่มีบล็อกใดแล้ว".
  *  - ✕ on a block with nothing in it removes it at once; a block with something asks,
  *    in words that say WHAT goes, and that the delete takes effect when the admin saves.
@@ -67,7 +67,7 @@ import {
   toastText,
   settle,
 } from "../helpers/showcaseEditorPage";
-import { newTextBlock, newTextImageBlock } from "@/app/components/contentBlocks/newBlocks";
+import { newSpecTableBlock, newTextBlock, newTextImageBlock } from "@/app/components/contentBlocks/newBlocks";
 import type { ContentBlock } from "@/app/lib/types";
 
 const START = "เริ่มจากเลือกบล็อกแรก";
@@ -101,12 +101,12 @@ describe("edit mode with no block — the start panel", () => {
     expect(startPanel()).toBeNull();
   });
 
-  it("the editor shows the panel (five buttons) and neither the add bar nor the old empty sentence; the banner stays", async () => {
+  it("the editor shows the panel (six buttons) and neither the add bar nor the old empty sentence; the banner stays", async () => {
     renderShowcaseEditor({ blocks: [] });
     await enterEmptyEditMode();
     const panel = startPanel()!;
     expect(panel).not.toBeNull();
-    expect(within(panel).getAllByRole("button")).toHaveLength(5);
+    expect(within(panel).getAllByRole("button")).toHaveLength(6);
     expect(bar()).toBeNull();
     expect(screen.queryByText("ไม่มีบล็อกใดแล้ว")).toBeNull();
     expect(screen.getByText(/โหมดแก้ไข — แก้ไขข้อความในแต่ละบล็อกได้โดยตรง/)).toBeInTheDocument();
@@ -172,6 +172,15 @@ describe("edit mode — the question before a delete", () => {
         { id: "ti1", type: "text-image", content: "<p>ข้อความ</p>", imageUrl: "", imagePosition: "right" },
         { id: "g1", type: "gallery", imageUrls: [PHOTO, PHOTO, PHOTO], selectedImageIndex: 0 },
         { id: "y1", type: "youtube", youtubeUrl: "https://youtu.be/dQw4w9WgXcQ" },
+        {
+          id: "sp1",
+          type: "spec-table",
+          specRows: [
+            { label: "รุ่น", value: "PR224" },
+            { label: "", value: "" },
+            { label: "พิกัด", value: "220 g" },
+          ],
+        },
       ] as ContentBlock[],
     });
     await enterEditMode();
@@ -181,8 +190,9 @@ describe("edit mode — the question before a delete", () => {
     expect(await askedAbout("ti1")).toBe("ต้องการลบบล็อกข้อความและรูปภาพนี้ใช่ไหม?" + TAIL);
     expect(await askedAbout("g1")).toBe("ต้องการลบแกลเลอรีนี้ (3 รูป) ใช่ไหม?" + TAIL);
     expect(await askedAbout("y1")).toBe("ต้องการลบวิดีโอ YouTube นี้ใช่ไหม?" + TAIL);
+    expect(await askedAbout("sp1")).toBe("ต้องการลบตารางสเปกนี้ (2 แถว) ใช่ไหม?" + TAIL);
     // ยกเลิก in every one of them deleted nothing.
-    expect(blockOrder()).toEqual(["t1", "i1", "ti1", "g1", "y1"]);
+    expect(blockOrder()).toEqual(["t1", "i1", "ti1", "g1", "y1", "sp1"]);
   });
 
   it("ลบ in the question still removes the block, and the toast says it is not saved yet", async () => {
@@ -208,17 +218,18 @@ describe("edit mode — the question before a delete", () => {
     expect(toastText()).toContain("ลบบล็อกแล้ว — กดบันทึกเพื่อยืนยัน");
   });
 
-  it("an editor holding only an empty paragraph, an empty gallery and an empty YouTube block go at once too", async () => {
+  it("an editor holding only an empty paragraph, an empty gallery, an empty YouTube block and an empty spec table go at once too", async () => {
     renderShowcaseEditor({
       blocks: [
         { id: "t1", type: "text", content: "<p><br></p>" },
         { id: "g1", type: "gallery", imageUrls: [], selectedImageIndex: 0 },
         { id: "y1", type: "youtube", youtubeUrl: "" },
         { id: "ti1", type: "text-image", content: "&nbsp;", imageUrl: "", imagePosition: "right" },
+        { id: "sp1", type: "spec-table", specRows: [{ label: "", value: "" }, { label: "", value: "" }, { label: "", value: "" }] },
       ] as ContentBlock[],
     });
     await enterEditMode();
-    for (let left = 4; left > 0; left -= 1) {
+    for (let left = 5; left > 0; left -= 1) {
       fireEvent.click(screen.getAllByTitle("ลบบล็อกนี้")[0]);
       expect(question()).toBeNull();
       expect(blockOrder()).toHaveLength(left - 1);
@@ -247,22 +258,24 @@ describe("edit mode — a new block starts from newBlocks", () => {
     expect(screen.queryByDisplayValue("Edit this text")).toBeNull();
   });
 
-  it("what is saved for a new text block, a text-and-picture block, a gallery and a YouTube block is what newBlocks makes", async () => {
+  it("what is saved for a new text block, a text-and-picture block, a gallery, a YouTube block and a spec table is what newBlocks makes", async () => {
     const page = renderShowcaseEditor({ blocks: [{ id: "i1", type: "image", imageUrl: PHOTO } as ContentBlock] });
     await enterEditMode();
     fireEvent.click(screen.getByRole("button", { name: "📝 เพิ่มบล็อกข้อความ" }));
     fireEvent.click(screen.getByRole("button", { name: "📝🖼️ เพิ่มข้อความและรูปภาพ" }));
     fireEvent.click(screen.getByRole("button", { name: "🖼️🖼️ เพิ่มแกลลอรี่ (Gallery)" }));
     fireEvent.click(screen.getByRole("button", { name: "▶️ เพิ่มลิงก์ YouTube" }));
-    await waitFor(() => expect(blockOrder()).toHaveLength(5));
+    fireEvent.click(screen.getByRole("button", { name: "📋 เพิ่มตารางสเปก" }));
+    await waitFor(() => expect(blockOrder()).toHaveLength(6));
 
     fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
     await waitFor(() => expect(page.calls.puts).toHaveLength(1));
-    const [, text, textImage, gallery, youtube] = page.calls.puts[0].blocks;
+    const [, text, textImage, gallery, youtube, specTable] = page.calls.puts[0].blocks;
     expect(text).toEqual({ ...newTextBlock(), id: expect.any(String) });
     expect(textImage).toEqual({ ...newTextImageBlock(), id: expect.any(String) });
     expect(gallery).toEqual({ id: expect.any(String), type: "gallery", imageUrls: [], selectedImageIndex: 0 });
     expect(youtube).toEqual({ id: expect.any(String), type: "youtube", youtubeUrl: "" });
+    expect(specTable).toEqual({ ...newSpecTableBlock(), id: expect.any(String) });
     await settle();
   });
 });

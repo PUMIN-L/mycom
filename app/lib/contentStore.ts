@@ -2,11 +2,13 @@ import { cache } from "react";
 import { unstable_cache } from "next/cache";
 import { query, withTransaction } from "./db";
 import { RowDataPacket, ResultSetHeader } from "mysql2";
-import type { ContentBlock, ContentData, ContentMeta } from "./types";
+import type { ContentBlock, ContentData, ContentMeta, SpecRow } from "./types";
 import { sanitizeRichText, sanitizePlainText } from "./sanitizeHtml";
 import { cleanRichText, TITLE_LIMIT } from "./richTextLimits";
 import { saveRevision } from "./revisionStore";
 import { htmlToText } from "./stripHtml";
+// The three limits of a spec table are written once, in the editor's own pure helper (no React in that file).
+import { SPEC_LABEL_LIMIT, SPEC_ROWS_LIMIT, SPEC_VALUE_LIMIT } from "../components/contentBlocks/specTable";
 
 // Re-exported so existing callers can keep importing these from "./contentStore".
 export type { ContentBlock, ContentData, ContentMeta } from "./types";
@@ -44,6 +46,27 @@ function cleanPictureDescription(value: unknown): string {
     : "";
 }
 
+// The rows of a spec table (editor step 4.1) are plain text too: `specRows` on a "spec-table" block is shown as TEXT
+// on the public page (a cell is never HTML) and read by the product search. An array is cut to 200 rows and each
+// row becomes { label, value } — both through sanitizePlainText, trimmed, a label cut to 200 characters and a value
+// to 500 (SPEC_*_LIMIT, from the editor's helper) — plus `heading: true` only when it is exactly `true` (a heading's
+// value is then ""). A row that is not an object becomes an empty row, a cell that is not text becomes "", so the
+// places stay lined up; anything that is not an array is not stored — the key is removed.
+function cleanSpecText(value: unknown, limit: number): string {
+  return typeof value === "string" ? sanitizePlainText(value).trim().substring(0, limit) : "";
+}
+
+function cleanSpecRow(row: unknown): SpecRow {
+  if (typeof row !== "object" || row === null || Array.isArray(row)) return { label: "", value: "" };
+  const { label, value, heading } = row as Record<string, unknown>;
+  const clean: SpecRow = {
+    label: cleanSpecText(label, SPEC_LABEL_LIMIT),
+    value: heading === true ? "" : cleanSpecText(value, SPEC_VALUE_LIMIT),
+  };
+  if (heading === true) clean.heading = true;
+  return clean;
+}
+
 function sanitizeBlocks(blocks: ContentBlock[]): ContentBlock[] {
   return blocks.map((b) => {
     let block = b;
@@ -70,6 +93,14 @@ function sanitizeBlocks(blocks: ContentBlock[]): ContentBlock[] {
       } else {
         block = { ...block };
         delete block.imageAlts;
+      }
+    }
+    if (block.specRows !== undefined) {
+      if (Array.isArray(block.specRows)) {
+        block = { ...block, specRows: block.specRows.slice(0, SPEC_ROWS_LIMIT).map(cleanSpecRow) };
+      } else {
+        block = { ...block };
+        delete block.specRows;
       }
     }
     return block;
@@ -288,6 +319,26 @@ export const getContentImageIndex = cache(
   )
 );
 
+/** The label and the value of every row of the spec tables JSON_EXTRACT(blocks, '$[*].specRows') found — one array
+ *  of rows per spec table block — each as non-empty trimmed text. Junk (not JSON, not arrays, rows that are not
+ *  objects, cells that are not text) is skipped, never thrown at. */
+function specTexts(raw: unknown): string[] {
+  const tables = jsonValue(raw);
+  if (!Array.isArray(tables)) return [];
+  const texts: string[] = [];
+  for (const table of tables) {
+    if (!Array.isArray(table)) continue;
+    for (const row of table) {
+      if (typeof row !== "object" || row === null || Array.isArray(row)) continue;
+      const { label, value } = row as Record<string, unknown>;
+      for (const cell of [label, value]) {
+        if (typeof cell === "string" && cell.trim() !== "") texts.push(cell.trim());
+      }
+    }
+  }
+  return texts;
+}
+
 /**
  * What each product's own pages say, for the search on /products
  * (app/api/catalog-search): by product id, the linked content's title and every
@@ -295,9 +346,10 @@ export const getContentImageIndex = cache(
  * contents gets both, in the order they were written. A content with no text has
  * no entry.
  *
- * JSON_EXTRACT hands back only the bodies — images, widths and the rest of each
- * block stay in the database — and only for contents linked to a product, the
- * only ones a visitor can reach from the catalog. It still reads every body, so
+ * JSON_EXTRACT hands back only the bodies and the spec tables' rows (editor step
+ * 4.1: the label and the value of every row, as written, after the bodies) — images,
+ * widths and the rest of each block stay in the database — and only for contents
+ * linked to a product, the only ones a visitor can reach from the catalog. It still reads every body, so
  * it is cached for as long as the other whole-table reads and under the same
  * "products" tag, for the same reason as getAllContentsMeta: every content write,
  * and the product hard-delete that cascades into contents, busts it.
@@ -314,7 +366,7 @@ export const getContentTextIndex = cache(
   unstable_cache(
     async function fetchContentTextIndex(): Promise<Record<string, string>> {
       const [rows] = await query<RowDataPacket[]>(
-        "SELECT productId, title, JSON_EXTRACT(blocks, '$[*].content') AS bodies FROM contents WHERE productId IS NOT NULL ORDER BY createdAt, id"
+        "SELECT productId, title, JSON_EXTRACT(blocks, '$[*].content') AS bodies, JSON_EXTRACT(blocks, '$[*].specRows') AS specs FROM contents WHERE productId IS NOT NULL ORDER BY createdAt, id"
       );
       const byProduct = new Map<string, string[]>();
       for (const row of rows) {
@@ -323,6 +375,7 @@ export const getContentTextIndex = cache(
         const parts = [
           typeof row.title === "string" ? htmlToText(row.title) : "",
           ...(Array.isArray(bodies) ? bodies : []).map((body) => (typeof body === "string" ? htmlToText(body) : "")),
+          ...specTexts(row.specs),
         ].filter((part) => part !== "");
         if (parts.length === 0) continue;
         const id = String(row.productId);

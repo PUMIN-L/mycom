@@ -6,6 +6,7 @@
 
 import { htmlToText } from "../../lib/stripHtml";
 import type { ContentBlock } from "../../lib/types";
+import { specRowsWithContent } from "./specTable";
 
 /** The text of a text block, as a reader sees it: tags and non-breaking spaces gone. An
  *  emptied Quill editor holds "<p><br></p>", which is no text. */
@@ -14,7 +15,7 @@ const hasText = (html: string | undefined): boolean => htmlToText(html ?? "") !=
 const hasValue = (value: string | undefined): boolean => (value ?? "").trim() !== "";
 
 /** Is there anything in this block the admin would miss: some text, a picture, a gallery
- *  picture, a YouTube link? */
+ *  picture, a YouTube link, a spec table row with something in it? */
 export function blockHasContent(block: ContentBlock): boolean {
   switch (block.type) {
     case "text":
@@ -27,6 +28,8 @@ export function blockHasContent(block: ContentBlock): boolean {
       return (block.imageUrls?.length ?? 0) > 0;
     case "youtube":
       return hasValue(block.youtubeUrl);
+    case "spec-table":
+      return specRowsWithContent(block.specRows) > 0;
   }
 }
 
@@ -55,5 +58,7 @@ function question(block: ContentBlock): string {
       return `ต้องการลบแกลเลอรีนี้ (${block.imageUrls?.length ?? 0} รูป) ใช่ไหม?`;
     case "youtube":
       return "ต้องการลบวิดีโอ YouTube นี้ใช่ไหม?";
+    case "spec-table":
+      return `ต้องการลบตารางสเปกนี้ (${specRowsWithContent(block.specRows)} แถว) ใช่ไหม?`;
   }
 }

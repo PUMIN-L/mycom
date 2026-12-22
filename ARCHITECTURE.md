@@ -110,7 +110,7 @@ app/
 ├── context/             Client React contexts: AuthContext, NavContext.
 ├── i18n/                LanguageContext + translations.ts (the string table).
 ├── components/          Shared client UI (see "Shared UI" below).
-│   └── contentBlocks/   The blocks of a content page: ContentBlockList, GalleryViewer, galleryEdits, PictureDescriptionField, pictureAlt, AddBlockBar, BlockInserter, BlockStartPanel, newBlocks, deleteBlockQuestion, ContentProductBadge, EditorPreviewBanner, previewLabels (§11, "The content editors save in one place").
+│   └── contentBlocks/   The blocks of a content page: ContentBlockList, GalleryViewer, galleryEdits, PictureDescriptionField, pictureAlt, AddBlockBar, BlockInserter, BlockStartPanel, newBlocks, deleteBlockQuestion, SpecTableBlock, specTable, ContentProductBadge, EditorPreviewBanner, previewLabels (§11, "The content editors save in one place").
 ├── about/ catalog/ contact/   Public pages.
 ├── create-product/ edit-product/ create-content/   Admin product/content pages.
 ├── document/            PDF document viewer/manager page.
@@ -6095,9 +6095,9 @@ rejects it with a 500).
   exist and are outside every `@layer`), `GlobalAdminBell` (the class).
 - **The block list and the add bar are shared components** (editor steps 3.1 and 3.2, 2026-12), in
   [`components/contentBlocks/`](./app/components/contentBlocks/): `ContentBlockList` (every
-  block type — text, image, text-image, gallery, YouTube — each block's wrapper and its
+  block type — text, image, text-image, gallery, YouTube, spec table — each block's wrapper and its
   ▲ ▼ ✕, the per-block gap control, the empty state), `GalleryViewer`, `AddBlockBar` (the
-  five "add block" buttons), `columnSizes.ts` (`COLUMN_PX` + `columnSizes()`) and
+  six "add block" buttons), `columnSizes.ts` (`COLUMN_PX` + `columnSizes()`) and
   `enlargeIcon.tsx`. They keep **no page state** (step 3.3 adds two UI bits: which block's ⚙ panel and which "+ เพิ่มตรงนี้" row is open): what the page decides (the blocks, edit or
   view, the picture's alt text, which block is uploading) comes in as props, and every
   change goes out through a callback (`onUpdateBlock`, `onBlockText`, `onMoveBlock`,
@@ -6120,18 +6120,18 @@ rejects it with a 500).
   `showcasePageTitle(title, selectedProduct)`, else "Profin Lab Scale" — what the real page will
   give its pictures (it used to be `alt="Content"`).
   - **`newBlocks.ts`**: the ONE set of starting values (`newTextBlock`, `newTextImageBlock`,
-    `newGalleryBlock`, `newYoutubeBlock`, `newImageBlock(url)`), each with a fresh
+    `newGalleryBlock`, `newYoutubeBlock`, `newSpecTableBlock`, `newImageBlock(url)`), each with a fresh
     `crypto.randomUUID()` id. A text block starts EMPTY (the editor's Thai placeholder shows);
     nothing starts with "Edit this text" any more, and the text colour is the page's `#111827`.
   - **`deleteBlockQuestion.ts`**: `blockHasContent(block)` (text with any visible text after
     `htmlToText` — `<p><br></p>` and `&nbsp;` are nothing —, a picture, a gallery picture, a
-    YouTube link) and `deleteBlockQuestion(block, { savedLater })`, the Thai question by kind
+    YouTube link, a spec table with a row to show) and `deleteBlockQuestion(block, { savedLater })`, the Thai question by kind
     ("ต้องการลบบล็อกข้อความนี้ใช่ไหม?", …, the gallery's with its number of pictures), with
     " การลบจะมีผลเมื่อกดบันทึก" added when `savedLater`. On BOTH pages ✕ on a block with nothing in
     it removes it at once; a block with something asks with `ConfirmDialog`. Showcase:
     `savedLater: true`, and its toast "ลบบล็อกแล้ว — กดบันทึกเพื่อยืนยัน" follows every delete (an
     empty block's too). `/create-content`: `savedLater: false` (nothing is saved yet), no toast.
-  - **`addBlockButtons.ts` + `BlockStartPanel.tsx`**: the five buttons' icon, name and one-line
+  - **`addBlockButtons.ts` + `BlockStartPanel.tsx`**: the six buttons' icon, name and one-line
     hint are ONE list (`ADD_BLOCK_BUTTONS`) that `AddBlockBar` (small row, "icon name") and
     `BlockStartPanel` (large buttons, 1 / 2 / 3 columns) both read, so their names cannot drift;
     both take the same handlers (`AddBlockHandlers`) and show the same spinner on the picture
@@ -6157,7 +6157,7 @@ rejects it with a 500).
   pins the wrapper's class, `relative group transition-all duration-300 py-2`).
   - **A header row in every block's frame**, in place of the ▲ ▼ ✕ that floated on its corners. Left: the
     block's type, from the ONE constant `BLOCK_TYPE_LABELS` (`addBlockButtons.ts`: "📝 ข้อความ", "🖼️ รูปภาพ",
-    "📝🖼️ ข้อความและรูปภาพ", "🖼️🖼️ แกลลอรี่", "▶️ วิดีโอ YouTube"); it is `min-w-0 truncate`, so on a 390 px phone the
+    "📝🖼️ ข้อความและรูปภาพ", "🖼️🖼️ แกลลอรี่", "▶️ วิดีโอ YouTube", "📋 ตารางสเปก"); it is `min-w-0 truncate`, so on a 390 px phone the
     label gives way and the buttons never wrap. Right, in this order: ▲ ▼ ⚙ ✕, each 32×32 and `shrink-0`, all
     `type="button"`, `aria-label` = `title`. The frame is `p-4 sm:p-6` (it was `p-6`) to leave a phone more room.
   - **⚙ ตั้งค่า** (the block's settings) is closed to start with. It opens a panel in the flow right under the
@@ -6175,7 +6175,7 @@ rejects it with a 500).
   - **"+ เพิ่มตรงนี้"** ([`BlockInserter.tsx`](./app/components/contentBlocks/BlockInserter.tsx)): a thin row above
     EVERY block (the first too) — a dashed line with a small pill — rendered only when the page passes
     `addBlockHandlers` to the list. It is a sibling of the `block-<id>` frame, not inside it. Pressing the pill swaps
-    it for the five add buttons (`AddBlockBar` with `beforeId`) and ยกเลิก; choosing a kind of block calls the
+    it for the six add buttons (`AddBlockBar` with `beforeId`) and ยกเลิก; choosing a kind of block calls the
     page's handler with the id of the block the row sits above and closes the row; ยกเลิก and Escape close it
     without adding; focus goes to the first button when it opens and back to the pill on cancel.
   - **`beforeId`**: every handler of `AddBlockHandlers` is `(beforeId?: string) => void`. `AddBlockBar` calls
@@ -6292,6 +6292,52 @@ rejects it with a 500).
   - Tests: `EditorSaveBar` (the button), `EditorPreviewBanner`, `ContentProductBadge` (the visitor's markup), `ContentBlockList`
     (`blockIdPrefix`), `ShowcaseEditorPreview` and `createContentPreview` (the pages: what the preview shows, the editors still mounted and
     hidden, nothing sent, the state unchanged, the checks, ยกเลิก, the picture viewer).
+- **Spec table — "📋 ตารางสเปก"** (editor step 4.1, 2026-12). A sixth kind of block: a product's specifications as a two-column table
+  (หัวข้อ and ค่า) with optional group-heading rows. **No schema change** (`contents.blocks` is JSON; `SCHEMA_VERSION` is not bumped).
+  - **The data** (`app/lib/types.ts`): `ContentBlock.type` gains `"spec-table"`; `specRows?: SpecRow[]` with
+    `SpecRow { label: string; value: string; heading?: boolean }` (the server keeps `heading` only when it is exactly `true`). A `heading` row is a group heading (its text is in `label`, its `value` is
+    ""); a normal row with an empty `label` and a `value` is a value-only row (drawn across both columns). A block starts with 3 empty rows
+    (`newSpecTableBlock()`), and an editor with no rows at all shows ONE empty row without writing anything.
+  - **[`specTable.ts`](./app/components/contentBlocks/specTable.ts)** — pure, no React, so the server may import it: the three limits
+    (`SPEC_LABEL_LIMIT` 200, `SPEC_VALUE_LIMIT` 500, `SPEC_ROWS_LIMIT` 200 — `contentStore.ts` reads them from here, the only import of
+    `components/` in `app/lib`), the row operations (`emptySpecRow`, `emptySpecHeading`, `updateSpecRow`, `moveSpecRow`, `removeSpecRow`,
+    `insertSpecRowAfter` — each returns a NEW array), `parseSpecPaste`, `pasteSpecRows`, and what a visitor sees: `shownSpecRows` (the rows with
+    text, junk tolerated) and `specRowsWithContent` (their count — what `blockHasContent` and the delete question use).
+  - **[`SpecTableBlock`](./app/components/contentBlocks/SpecTableBlock.tsx)** (props `block`, `editing`, `onUpdateBlock`; no data of its own — every
+    change goes out as `onUpdateBlock(id, { specRows })`). **View** (a visitor, the admin's view and the editors' preview — one markup): a
+    `<table>` in a rounded, `overflow-x-auto` box; `<th scope="row">` for the label, a heading row is `<th scope="colgroup" colSpan=2>` on orange-50,
+    the stripes (`bg-gray-50`) count from the top of each group, so they start again after a heading; the texts are React text (escaped, never HTML);
+    a table with nothing to show renders nothing. **Edit:** an input pair per row (stacked below `sm`, side by side from `sm`; a heading row is one wide
+    input; **on a phone each row is one unit:** the rows sit in their own list (`gap-3`, `sm:gap-2`) and every row's box has a thin
+    `border-gray-200` divider and `pb-3` below `sm` — none from `sm`, none under the last row — and the two inputs of a pair are closer (`gap-1.5`)
+    than the rows are; the column heads are hidden there, so **every empty box names itself**: the first row shows the examples
+    "เช่น พิกัดน้ำหนัก" / "เช่น 220 g" (a heading that is the first row "เช่น ข้อมูลทั่วไป"), every other row "หัวข้อ" / "ค่า", and a heading
+    "หัวข้อกลุ่ม"), `maxLength` 200 / 500, ▲ ▼ ✕ on every row (28 px, `aria-label` = `title`: "เลื่อนแถวที่ N ขึ้น/ลง", "ลบแถวที่ N"), "+ เพิ่มแถว" and
+    "+ เพิ่มหัวข้อกลุ่ม" (both disabled at 200 rows, title "ครบ 200 แถวแล้ว"), and a grey line saying a paste from Excel makes rows. **Enter** never submits:
+    in a label it moves to its value; in a value or a heading it adds an empty row after and puts the cursor in its label (not while an input method —
+    Thai, Chinese, Japanese — is confirming a word). **Paste:** a clipboard with several lines, or any tab (rows copied from Excel or a web table),
+    becomes rows (`parseSpecPaste` → `pasteSpecRows`: blank lines dropped; a line with a tab = its first cell is the label and the other non-empty
+    cells, joined with a space, the value; else a line with ":" = the text before the first ":" and the text after it; else the whole line is the label;
+    the row pasted into is replaced when it is empty, else the rows go after it; never more than 200 rows — existing rows are never cut); a paste that is
+    one line without a tab (a single cell, which Excel ends with a line break) is left to the browser. **Row keys:** rows have no ids, so the editor keeps its own local keys in state (made again, while
+    rendering, when the page hands over a different number of rows), so a row moved with ▲ ▼ takes its inputs with it; the cursor is put back on the
+    pressed arrow only when that button had it (Safari does not focus a clicked button), an arrow that cannot move any more hands it to the other one,
+    and ✕ puts it in the label of the row that took the place.
+  - **Wiring:** `ADD_BLOCK_BUTTONS` has a sixth entry (📋 "เพิ่มตารางสเปก", hint "หัวข้อกับค่า 2 ช่อง วางจาก Excel ได้"), `AddBlockHandlers` gains
+    `onAddSpecTable`, `BLOCK_TYPE_LABELS["spec-table"]` is "📋 ตารางสเปก", `BlockInserter` / `BlockStartPanel` / `AddBlockBar` read the one list so
+    they show it without code of their own (`BlockInserter` maps the new handler), `ContentBlockList` draws `SpecTableBlock` (before the YouTube `else`),
+    both pages add it through `insertBlockBefore` (`ShowcaseClient`: `addSpecTableBlock`; `/create-content`: `addBlock(newSpecTableBlock(), beforeId)`).
+    `blockHasContent` is true for a table with a row a visitor would see; the delete question is "ต้องการลบตารางสเปกนี้ (N แถว) ใช่ไหม?"; a table
+    with nothing in it is deleted at once.
+  - **The server** (`sanitizeBlocks`): `specRows` that is an array is cut to 200 rows and each row cleaned — `label` and `value` through
+    `sanitizePlainText` and trimmed (so `<5 g` and `&` stay as characters and no tag survives), cut to 200 / 500, anything that is not text becomes ""; `heading`
+    is kept only when it is exactly `true`, and a heading's `value` is ""; `specRows` that is not an array is removed. It feeds `canonicalBlocksJson` too, so
+    sending back a stored table with spaces round its texts is not a change (no revision, no new `lastmod`). Neither API route nor either page picks
+    block fields, so no other list needed the new name. **Search:** `getContentTextIndex` also reads `JSON_EXTRACT(blocks, '$[*].specRows')` (an array of
+    arrays, one per spec table) and adds every label and value to the content's texts, so searching "220 g" finds the product whose table says so.
+  - Tests: `specTable`, `SpecTableBlock`, `addBlockButtons`, `newBlocks`, `deleteBlockQuestion`, `AddBlockBar`, `BlockStartPanel`, `ContentBlockList` (the
+    spec-table block), `contentStore` (`spec tables`, `a spec table`, `spec table rows`), `ShowcaseEditorSpecTable` and `createContentSpecTable` (the pages:
+    add, add at a place, type, paste, save / publish body, the preview).
 - **/create-content needs a product**: a publish with none picked is refused before it
   takes its lock — no POST, a Thai toast, the picker's card scrolled into view.
   Tests: `ShowcaseEditorSave`, `ShowcaseEditorLeave`, `ShowcaseClientSaveBlocks`,
@@ -6585,7 +6631,7 @@ recommended products, and these pages carry every product:
   cookie or header read — the same answer for everybody, so the CDN keeps it) returns
   `catalogIndex()` (`lib/catalogIndex.ts`): `{ sections, contentIdByProduct, texts }`.
   `texts[productId]` is the content's title and every text body
-  (`getContentTextIndex()`: `JSON_EXTRACT(blocks, '$[*].content')`, `htmlToText`, cached
+  (`getContentTextIndex()`: `JSON_EXTRACT(blocks, '$[*].content')` — and the labels and values of the spec tables' `specRows` —, `htmlToText`, cached
   under the `products` tag, `revalidate: 300`) plus each full description the card cuts
   (`BLURB_LENGTH`), all through `searchableText`. Only PUBLIC products get one, so a
   hidden or pending-delete product is nowhere in it; a failed text read is logged and

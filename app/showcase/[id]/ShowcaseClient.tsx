@@ -39,6 +39,7 @@ import {
   insertBlockBefore,
   newGalleryBlock,
   newImageBlock,
+  newSpecTableBlock,
   newTextBlock,
   newTextImageBlock,
   newYoutubeBlock,
@@ -750,9 +751,16 @@ export default function ShowcaseClient({
     scrollToBlock(newBlock.id);
   }
 
+  // ── Add new spec table block (ตารางสเปก) ───────────────────────────────────
+  function addSpecTableBlock(beforeId?: string) {
+    const newBlock = newSpecTableBlock();
+    setEditBlocks((prev) => insertBlockBefore(prev, newBlock, beforeId));
+    scrollToBlock(newBlock.id);
+  }
+
   const displayBlocks = isEditing ? editBlocks : content.blocks;
 
-  // The five "add a block" buttons: the bar under the blocks once the page has a block (and every
+  // The six "add a block" buttons: the bar under the blocks once the page has a block (and every
   // block's "+ เพิ่มตรงนี้" row, which passes the id of the block it sits above), the start panel until then.
   const addBlockHandlers: AddBlockHandlers = {
     onAddText: addTextBlock,
@@ -764,6 +772,7 @@ export default function ShowcaseClient({
     onAddTextImage: addTextImageBlock,
     onAddGallery: addGalleryBlock,
     onAddYoutube: addYoutubeBlock,
+    onAddSpecTable: addSpecTableBlock,
   };
 
   // Alt text for this page's images: what the page is about — the content

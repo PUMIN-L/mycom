@@ -63,9 +63,19 @@ export interface ProductSpec {
 
 // ── Contents ────────────────────────────────────────────────────────────────
 
+/** One row of a "spec-table" block (the product's specifications). Plain text, never HTML. */
+export interface SpecRow {
+  /** The left cell (หัวข้อ), e.g. "พิกัดน้ำหนัก". For a group heading (`heading: true`) it is the heading's text. */
+  label: string;
+  /** The right cell (ค่า), e.g. "220 g". Ignored — and kept "" — on a group heading. */
+  value: string;
+  /** `true` = a group heading row: ONE wide cell holding `label`. Absent = a normal row. */
+  heading?: boolean;
+}
+
 export interface ContentBlock {
   id: string;
-  type: "text" | "image" | "text-image" | "gallery" | "youtube";
+  type: "text" | "image" | "text-image" | "gallery" | "youtube" | "spec-table";
   content?: string;
   imageUrl?: string;
   imageUrls?: string[];
@@ -88,6 +98,9 @@ export interface ContentBlock {
   /** The same for a gallery: one description per picture, parallel to `imageUrls` (index i describes
    *  picture i; shorter than `imageUrls` is fine = no description for the rest). At most 50. */
   imageAlts?: string[];
+  /** The rows of a "spec-table" block, in order (editor step 4.1). At most 200, a label at most 200 characters
+   *  and a value 500 (the server cuts them: contentStore.sanitizeBlocks). */
+  specRows?: SpecRow[];
 }
 
 export interface ContentData {

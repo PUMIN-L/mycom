@@ -173,7 +173,7 @@ describe("create-content — the blocks are drawn by the shared list", () => {
     expect(blockIds()).toEqual([first, second]);
   });
 
-  it("with a block on the page the add bar is the shared one: five buttons, the names the showcase page has", async () => {
+  it("with a block on the page the add bar is the shared one: six buttons, the names the showcase page has", async () => {
     render(<CreateContent />);
     await addText();
     for (const label of [
@@ -182,6 +182,7 @@ describe("create-content — the blocks are drawn by the shared list", () => {
       "📝🖼️ เพิ่มข้อความและรูปภาพ",
       "🖼️🖼️ เพิ่มแกลลอรี่ (Gallery)",
       "▶️ เพิ่มลิงก์ YouTube",
+      "📋 เพิ่มตารางสเปก",
     ]) {
       expect(screen.getByRole("button", { name: label })).toBeInTheDocument();
     }
@@ -221,11 +222,11 @@ describe("create-content — the alt text of the pictures is the page's, as on t
 // ─── the empty start ─────────────────────────────────────────────────────────
 
 describe("create-content — an empty page starts with the start panel", () => {
-  it("shows the panel (heading and five buttons) and no add bar, and not the old empty sentence", () => {
+  it("shows the panel (heading and six buttons) and no add bar, and not the old empty sentence", () => {
     render(<CreateContent />);
     const panel = startPanel()!;
     expect(panel).not.toBeNull();
-    expect(within(panel).getAllByRole("button")).toHaveLength(5);
+    expect(within(panel).getAllByRole("button")).toHaveLength(6);
     expect(barText()).toBeNull();
     expect(screen.queryByRole("button", { name: "🖼️ เพิ่มรูปภาพ" })).toBeNull();
     expect(screen.queryByText("ไม่มีบล็อกใดแล้ว")).toBeNull();
@@ -239,7 +240,7 @@ describe("create-content — an empty page starts with the start panel", () => {
     expect(barText()).not.toBeNull();
   });
 
-  it("each of the five panel buttons adds the right kind (the text-and-picture one shown here)", async () => {
+  it("each of the six panel buttons adds the right kind (the text-and-picture one shown here)", async () => {
     render(<CreateContent />);
     fireEvent.click(addButton(/เพิ่มข้อความและรูปภาพ/));
     expect(blockIds()).toHaveLength(1);
@@ -514,7 +515,7 @@ describe("create-content — the add bar is under the blocks, and each block has
   const FOLLOWING = Node.DOCUMENT_POSITION_FOLLOWING;
   const END_LABEL = "เพิ่มบล็อกท้ายหน้า";
   const pill = (n: number) => screen.getAllByRole("button", { name: "+ เพิ่มตรงนี้" })[n];
-  /** The row a pill opened: it holds its own five buttons, so a name is searched in it, not on the page. */
+  /** The row a pill opened: it holds its own six buttons, so a name is searched in it, not on the page. */
   const inserter = () => screen.getByRole("group", { name: "เพิ่มบล็อกตรงนี้" });
   const endBar = () => screen.getByText(END_LABEL).parentElement as HTMLElement;
   const contents = () => screen.getAllByTestId(BLOCK).map((editor) => (editor as HTMLInputElement).value);
@@ -540,7 +541,7 @@ describe("create-content — the add bar is under the blocks, and each block has
     expect(label.compareDocumentPosition(bar) & FOLLOWING).toBeTruthy();
     // and not above the first block any more
     expect(bar.compareDocumentPosition(block(ids[0])) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
-    expect(within(endBar()).getAllByRole("button")).toHaveLength(5);
+    expect(within(endBar()).getAllByRole("button")).toHaveLength(6);
   });
 
   it("a block added from the bar goes at the END", async () => {
