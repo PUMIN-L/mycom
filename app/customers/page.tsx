@@ -7,7 +7,9 @@ import Toast, { useToastMessage } from "../components/Toast";
 import EquipmentTab from "./EquipmentTab";
 import DeleteDialog from "./DeleteDialog";
 import { CompanyForm, CustomerForm, SalespersonForm } from "./EntityForms";
-import { CompanyWindow, SalespersonWindow } from "./ViewWindows";
+import { CompanyWindow, CustomerCompanyBox, SalespersonWindow } from "./ViewWindows";
+import MachineList from "./MachineList";
+import { CaretakerProvinceFilters } from "./ListFilterDropdowns";
 import { DefaultApproverPicker, DefaultApproverPill, SignaturePill } from "./DefaultApproverPicker";
 import { KIND_NOUN, caretakerNotice, type DeleteKind } from "./linkHelpers";
 import type { Company, Salesperson } from "./types";
@@ -31,18 +33,26 @@ import {
 import { bangkokDateString, thaiDateTimeParts } from "../lib/dateFormat";
 import {
   DEFAULT_CUSTOMER_SORT,
+  FILTER_ALL,
   anyRecentlyNoted,
+  caretakerFilterOptions,
+  caretakerIdsByCompany,
   caretakersByCompany,
+  companyCountsBySalesperson,
   companyDistrict,
+  companyMatchesFilters,
   companyProvince,
   companySalespersonName,
   countCustomersByCompany,
+  customerMatchesFilters,
   customerProvince,
   customerSalespersonName,
+  hasFilters,
   matchesCompanySearch,
   matchesCustomerSearch,
   matchesSalespersonSearch,
   nextSort,
+  provinceFilterOptions,
   provincesByCompany,
   searchWithTab,
   sortByName,
@@ -51,11 +61,13 @@ import {
   type CompanySortKey,
   type CustomerSortKey,
   type CustomersTab,
+  type ListFilters,
   type SortState,
+  validFilterValue,
 } from "./listHelpers";
 import { LOGIN_PATH } from "../lib/loginPath";
 import { useMinWidth } from "../lib/useMinWidth";
-import { CompanyCards, CustomerCards, SalespersonCards } from "./EntityCards";
+import { CompanyCards, CompanyCountButton, CustomerCards, SalespersonCards } from "./EntityCards";
 import { CardSortSelect } from "./ListCards";
 import { CardSkeleton, EmptyBox, EmptyCardBox, LoadErrorBox, LoadErrorCardBox } from "./ListBoxes";
 import { PRIMARY_BUTTON, ROW_FOCUS, SECONDARY_BUTTON } from "./listStyles";
@@ -196,14 +208,28 @@ function CustomersInner() {
   const { isLoggedIn, isLoading } = useAuth();
   const searchParams = useSearchParams();
   const [activeTab, setActiveTab] = useState<CustomersTab>("customers");
-  // A tab picked here is written to the URL (`?tab=`), so a refresh opens the
+  // What "ดูในแท็บอุปกรณ์ที่ขาย" (in a customer's or a company's window) asks the
+  // equipment tab to start with: a name for its search box, and a counter that
+  // is the tab's `key` — a second jump, even with the same name, is a fresh
+  // tab with the box filled in again. Null when the tab was opened by hand.
+  const [equipmentSearch, setEquipmentSearch] = useState<{ text: string; key: number } | null>(null);
+  const equipmentJumpsRef = useRef(0);
+  // A tab shown here is written to the URL (`?tab=`), so a refresh opens the
   // same tab — the page used to fall back to ลูกค้า every time. Replaced, not
   // pushed: Back still leaves the page rather than walking through tabs.
-  const selectTab = (tab: CustomersTab) => {
+  const showTab = (tab: CustomersTab) => {
     setActiveTab(tab);
     if (typeof window !== "undefined") {
       window.history.replaceState({}, "", window.location.pathname + searchWithTab(window.location.search, tab));
     }
+  };
+  /** A tab the admin picks (tab strip, arrow keys). Leaving the equipment tab
+   *  forgets the name a jump put in its search box: opened by hand later, it
+   *  starts empty, as it always did. Pressing the tab already open changes
+   *  nothing — it must not throw the loaded list away. */
+  const selectTab = (tab: CustomersTab) => {
+    if (tab !== "equipments") setEquipmentSearch(null);
+    showTab(tab);
   };
 
   // ── Deep linking ───────────────────────────────────────────────────────────
@@ -314,6 +340,14 @@ function CustomersInner() {
   const [searchCustomerName, setSearchCustomerName] = useState("");
   const [searchCompany, setSearchCompany] = useState("");
   const [searchSalespersonName, setSearchSalespersonName] = useState("");
+  // The two filters beside the search box — เซลล์ผู้ดูแล (a salesperson's id,
+  // or "all" / "none") and จังหวัด (an official province name, or "all" /
+  // "none") — one pair for the customers tab and its own pair for the companies
+  // tab. They narrow together with the search.
+  const [customerCaretakerFilter, setCustomerCaretakerFilter] = useState(FILTER_ALL);
+  const [customerProvinceFilter, setCustomerProvinceFilter] = useState(FILTER_ALL);
+  const [companyCaretakerFilter, setCompanyCaretakerFilter] = useState(FILTER_ALL);
+  const [companyProvinceFilter, setCompanyProvinceFilter] = useState(FILTER_ALL);
   // The note search (CustomerNoteSearchPanel), folded away until asked for:
   // open, it sat ABOVE the name search as a second, bigger search box.
   const [showNoteSearch, setShowNoteSearch] = useState(false);
@@ -518,16 +552,56 @@ function CustomersInner() {
   const customerCounts = useMemo(() => countCustomersByCompany(customers), [customers]);
   // เซลล์ผู้ดูแล by salesperson id — a column, a sort, and the search box.
   const salespersonNames = useMemo(() => new Map(salespeople.map((s) => [s.id, s.name])), [salespeople]);
+  // What the two dropdowns offer (the same on both tabs): every salesperson, and
+  // every province a listed company has. A choice that is no longer on offer — a
+  // salesperson deleted, the last company of a province moved — counts as "all",
+  // so the list never shows nothing under a dropdown that shows no choice.
+  const caretakerOptions = useMemo(() => caretakerFilterOptions(salespeople), [salespeople]);
+  const provinceChoices = useMemo(() => provinceFilterOptions(companies), [companies]);
+  const companyFilters = useMemo<ListFilters>(
+    () => ({
+      salespersonId: validFilterValue(companyCaretakerFilter, caretakerOptions),
+      province: validFilterValue(companyProvinceFilter, provinceChoices),
+    }),
+    [companyCaretakerFilter, companyProvinceFilter, caretakerOptions, provinceChoices]
+  );
+  const customerFilters = useMemo<ListFilters>(
+    () => ({
+      salespersonId: validFilterValue(customerCaretakerFilter, caretakerOptions),
+      province: validFilterValue(customerProvinceFilter, provinceChoices),
+    }),
+    [customerCaretakerFilter, customerProvinceFilter, caretakerOptions, provinceChoices]
+  );
   const filteredCompanies = useMemo(
     () =>
       sortCompanies(
-        companies.filter((c) => matchesCompanySearch(c, searchCompany, companySalespersonName(c, salespersonNames))),
+        companies.filter(
+          (c) =>
+            companyMatchesFilters(c, companyFilters, salespersonNames) &&
+            matchesCompanySearch(c, searchCompany, companySalespersonName(c, salespersonNames))
+        ),
         companySort,
         customerCounts,
         salespersonNames
       ),
-    [companies, searchCompany, companySort, customerCounts, salespersonNames]
+    [companies, searchCompany, companyFilters, companySort, customerCounts, salespersonNames]
   );
+  /** A filter changed: the list is a different one, so back to page 1. */
+  const changeCompanyCaretaker = (value: string) => {
+    setCompanyCaretakerFilter(value);
+    setCompanyPage(1);
+  };
+  const changeCompanyProvince = (value: string) => {
+    setCompanyProvinceFilter(value);
+    setCompanyPage(1);
+  };
+  /** ล้างคำค้น on the companies' empty message: the search AND both filters. */
+  const clearCompanySearch = () => {
+    setSearchCompany("");
+    setCompanyCaretakerFilter(FILTER_ALL);
+    setCompanyProvinceFilter(FILTER_ALL);
+    setCompanyPage(1);
+  };
   const sortCompaniesBy = (key: CompanySortKey) => {
     // A count starts with the most; names and places start ก→ฮ.
     setCompanySort((s) => nextSort(s, key, key === "customers" ? "desc" : "asc"));
@@ -546,7 +620,10 @@ function CustomersInner() {
     (safeCompanyPage - 1) * COMPANIES_PER_PAGE,
     safeCompanyPage * COMPANIES_PER_PAGE
   );
-  const companySearching = searchCompany.trim() !== "";
+  // A filter narrows the list as a search does: "พบ N จาก M", and an empty list
+  // says nothing matched (with a way back) instead of "there is no data".
+  const companyFiltering = hasFilters(companyFilters);
+  const companySearching = searchCompany.trim() !== "" || companyFiltering;
 
   // Sorted HERE rather than by GET /api/customers: that route feeds several
   // dropdowns elsewhere that keep its createdAt order. Deriving the order from
@@ -569,19 +646,40 @@ function CustomersInner() {
   // Their จังหวัด is their company's too (the owner, 2026-11-26), as stored —
   // shown by its official name, searched under any of its names.
   const provinces = useMemo(() => provincesByCompany(companies), [companies]);
+  // The id of that same caretaker, for the เซลล์ผู้ดูแล filter.
+  const caretakerIds = useMemo(() => caretakerIdsByCompany(companies, salespersonNames), [companies, salespersonNames]);
   const filteredCustomers = useMemo(
     () =>
       sortCustomers(
-        customers.filter((c) =>
-          matchesCustomerSearch(c, searchCustomerName, customerSalespersonName(c, caretakers), c.companyId ? provinces.get(c.companyId) : undefined)
+        customers.filter(
+          (c) =>
+            customerMatchesFilters(c, customerFilters, caretakerIds, provinces) &&
+            matchesCustomerSearch(c, searchCustomerName, customerSalespersonName(c, caretakers), c.companyId ? provinces.get(c.companyId) : undefined)
         ),
         customerSort,
         caretakers,
         provinces
       ),
-    [customers, searchCustomerName, customerSort, caretakers, provinces]
+    [customers, searchCustomerName, customerFilters, customerSort, caretakers, caretakerIds, provinces]
   );
-  const customerSearching = searchCustomerName.trim() !== "";
+  const customerFiltering = hasFilters(customerFilters);
+  const customerSearching = searchCustomerName.trim() !== "" || customerFiltering;
+  /** A filter changed: the list is a different one, so back to page 1. */
+  const changeCustomerCaretaker = (value: string) => {
+    setCustomerCaretakerFilter(value);
+    setCustomerPage(1);
+  };
+  const changeCustomerProvince = (value: string) => {
+    setCustomerProvinceFilter(value);
+    setCustomerPage(1);
+  };
+  /** ล้างคำค้น on the customers' empty message: the search AND both filters. */
+  const clearCustomerSearch = () => {
+    setSearchCustomerName("");
+    setCustomerCaretakerFilter(FILTER_ALL);
+    setCustomerProvinceFilter(FILTER_ALL);
+    setCustomerPage(1);
+  };
   const sortCustomersBy = (key: CustomerSortKey) => {
     // Dates start newest-first (the default order); names start ก→ฮ.
     setCustomerSort((s) => nextSort(s, key, key === "activity" ? "desc" : "asc"));
@@ -624,6 +722,31 @@ function CustomersInner() {
     salespersonSort
   );
   const salespersonSearching = searchSalespersonName.trim() !== "";
+  // How many companies each salesperson looks after — a column (a card's line)
+  // whose number leads to those companies. Known only once the companies have
+  // loaded: before that it is "-", never a false 0.
+  const companyCounts = useMemo(() => companyCountsBySalesperson(companies), [companies]);
+  const companiesLoaded = listStatus.companies === "ok";
+  /** The number was pressed: the companies tab, filtered to that person. The
+   *  search is cleared and so is a province left over from before — the list
+   *  must be as long as the number that led here. */
+  const showCompaniesOf = (salesperson: Salesperson) => {
+    setSearchCompany("");
+    setCompanyCaretakerFilter(salesperson.id);
+    setCompanyProvinceFilter(FILTER_ALL);
+    setCompanyPage(1);
+    selectTab("companies");
+  };
+
+  /** "ดูในแท็บอุปกรณ์ที่ขาย" in a window: closes it, opens that tab with its
+   *  search box already holding the name (a customer's, a company's). */
+  const showEquipmentsOf = (name: string) => {
+    setViewingCustomer(null);
+    setViewingCompany(null);
+    equipmentJumpsRef.current += 1;
+    setEquipmentSearch({ text: name, key: equipmentJumpsRef.current });
+    showTab("equipments");
+  };
 
   const copied = () => showToast("คัดลอกแล้ว", "success");
   const copyFailed = () => showToast("คัดลอกไม่สำเร็จ", "error");
@@ -693,18 +816,20 @@ function CustomersInner() {
 
   // What each list says when it has nothing to show: the table's rows and the
   // cards use the same words and the same buttons.
+  // ล้างคำค้น clears the search AND the two filters: with a filter on, "nothing
+  // matches the search" would be wrong — the words name the filters too.
   const companiesEmpty = {
     searching: companySearching,
     emptyText: "ยังไม่มีข้อมูลบริษัท",
-    noMatchText: "ไม่พบบริษัทที่ตรงกับคำค้น",
-    onClear: () => { setSearchCompany(""); setCompanyPage(1); },
+    noMatchText: companyFiltering ? "ไม่พบบริษัทที่ตรงกับคำค้นหรือตัวกรอง" : "ไม่พบบริษัทที่ตรงกับคำค้น",
+    onClear: clearCompanySearch,
     icon: COMPANY_EMPTY_ICON,
   };
   const customersEmpty = {
     searching: customerSearching,
     emptyText: "ยังไม่มีข้อมูลลูกค้า",
-    noMatchText: "ไม่พบลูกค้าที่ตรงกับคำค้น",
-    onClear: () => { setSearchCustomerName(""); setCustomerPage(1); },
+    noMatchText: customerFiltering ? "ไม่พบลูกค้าที่ตรงกับคำค้นหรือตัวกรอง" : "ไม่พบลูกค้าที่ตรงกับคำค้น",
+    onClear: clearCustomerSearch,
     icon: CUSTOMER_EMPTY_ICON,
   };
   const salespeopleEmpty = {
@@ -843,14 +968,27 @@ function CustomersInner() {
                 </div>
               </div>
 
-              {/* One box: name, address or phone — every word must match. */}
-              <SearchBox
-                className="mb-5 w-full md:max-w-xl"
-                label="ค้นหาบริษัท"
-                placeholder="ค้นหาชื่อบริษัท อำเภอ จังหวัด หรือเบอร์โทร..."
-                value={searchCompany}
-                onChange={(value) => { setSearchCompany(value); setCompanyPage(1); }}
-              />
+              {/* One box: name, address or phone — every word must match; and
+                  the two filters beside it. A wrapping row: the search box takes
+                  the room that is left (16 to 36 rem), the dropdowns keep their
+                  widths and drop to the next line before the page gets wider. */}
+              <div className="mb-5 flex flex-wrap items-center gap-3" data-testid="company-search-row">
+                <SearchBox
+                  className="w-full md:w-auto md:flex-1 md:min-w-[16rem] md:max-w-xl"
+                  label="ค้นหาบริษัท"
+                  placeholder="ค้นหาชื่อบริษัท อำเภอ จังหวัด หรือเบอร์โทร..."
+                  value={searchCompany}
+                  onChange={(value) => { setSearchCompany(value); setCompanyPage(1); }}
+                />
+                <CaretakerProvinceFilters
+                  caretakerOptions={caretakerOptions}
+                  provinceOptions={provinceChoices}
+                  salespersonId={companyFilters.salespersonId}
+                  province={companyFilters.province}
+                  onSalespersonChange={changeCompanyCaretaker}
+                  onProvinceChange={changeCompanyProvince}
+                />
+              </div>
 
               {!wide && (
                 <>
@@ -1009,12 +1147,15 @@ function CustomersInner() {
               </div>
 
               {/* The list's one search box — name, company, เซลล์ผู้ดูแล,
-                  department, e-mail or phone — and, beside it, the way into the
-                  note search. */}
-              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-3 w-full md:w-auto md:flex-1">
+                  department, e-mail or phone — with the two filters and the
+                  way into the note search beside it. A wrapping row: the
+                  search box takes the room that is left (16 to 36 rem), the
+                  dropdowns keep their widths and drop to the next line before
+                  the page gets wider. */}
+              <div className="mb-4">
+                <div className="flex flex-wrap items-center gap-3" data-testid="customer-search-row">
                   <SearchBox
-                    className="w-full md:max-w-xl md:flex-1"
+                    className="w-full md:w-auto md:flex-1 md:min-w-[16rem] md:max-w-xl"
                     label="ค้นหาลูกค้า"
                     placeholder="ค้นหาชื่อลูกค้า บริษัท จังหวัด แผนก เบอร์โทร หรืออีเมล..."
                     value={searchCustomerName}
@@ -1022,6 +1163,14 @@ function CustomersInner() {
                       setSearchCustomerName(value);
                       setCustomerPage(1);
                     }}
+                  />
+                  <CaretakerProvinceFilters
+                    caretakerOptions={caretakerOptions}
+                    provinceOptions={provinceChoices}
+                    salespersonId={customerFilters.salespersonId}
+                    province={customerFilters.province}
+                    onSalespersonChange={changeCustomerCaretaker}
+                    onProvinceChange={changeCustomerProvince}
                   />
                   <button
                     type="button"
@@ -1038,9 +1187,11 @@ function CustomersInner() {
                     {showNoteSearch ? "ปิดค้นหาในบันทึก" : "ค้นหาในบันทึก"}
                   </button>
                 </div>
-                {/* What a green row means — it was never said anywhere. */}
+                {/* What a green row means — it was never said anywhere. On a
+                    line of its own under the row: beside the search box it
+                    squeezed it at 768 px. */}
                 {listStatus.customers === "ok" && anyRecentlyNoted(filteredCustomers, (c) => isNoteRecentlyUpdated(c, now)) && (
-                  <p className="flex items-center gap-2 text-xs text-gray-500" data-testid="recent-note-legend">
+                  <p className="mt-3 flex items-center gap-2 text-xs text-gray-500" data-testid="recent-note-legend">
                     <span aria-hidden="true" className="inline-block w-3 h-3 rounded-sm bg-green-100 border border-green-200" />
                     {wide ? "แถวสีเขียว" : "การ์ดสีเขียว"} = บันทึกลูกค้าถูกแก้ภายใน 12 ชั่วโมงที่ผ่านมา
                   </p>
@@ -1259,6 +1410,9 @@ function CustomersInner() {
                     <SalespersonCards
                       salespeople={filteredSalespeople}
                       defaultApproverId={defaultApproverId}
+                      companyCounts={companyCounts}
+                      companiesLoaded={companiesLoaded}
+                      onShowCompanies={showCompaniesOf}
                       onOpen={setViewingSalesperson}
                       onEdit={setSalespersonForm}
                       onDelete={(s) => setDeleteTarget({ kind: "salesperson", id: s.id, name: s.name })}
@@ -1273,6 +1427,8 @@ function CustomersInner() {
                   <thead>
                     <tr className="bg-gray-50 text-gray-600 uppercase tracking-wider">
                       <SortableTh className={`${TH} rounded-l-xl`} dir={salespersonSort?.dir ?? null} onSort={() => setSalespersonSort((s) => nextSort(s, "name"))}>ชื่อพนักงานขาย</SortableTh>
+                      {/* How many companies they look after — the number opens those companies. */}
+                      <th className={TH}>บริษัทที่ดูแล</th>
                       <th className={TH}>เบอร์โทร</th>
                       <th className={TH}>อีเมล</th>
                       <th className={`${TH} text-right rounded-r-xl`}>จัดการ</th>
@@ -1280,11 +1436,12 @@ function CustomersInner() {
                   </thead>
                   <tbody className="divide-y divide-gray-50">
                     {listStatus.salespeople === "error" ? (
-                      <LoadErrorRow colSpan={4} message={LOAD_FAILED.salespeople} onRetry={retryLoad} />
+                      <LoadErrorRow colSpan={5} message={LOAD_FAILED.salespeople} onRetry={retryLoad} />
                     ) : firstLoad("salespeople") ? (
                       Array.from({ length: 5 }).map((_, i) => (
                         <tr key={i} className="animate-pulse">
                           <td className={TD}><div className="h-5 bg-gray-200 rounded w-28"></div></td>
+                          <td className={TD}><div className="h-5 bg-gray-200 rounded w-10"></div></td>
                           <td className={TD}><div className="h-5 bg-gray-200 rounded w-24"></div></td>
                           <td className={TD}><div className="h-5 bg-gray-200 rounded w-32"></div></td>
                           <td className={`${TD} text-right`}><div className="h-5 bg-gray-200 rounded w-12 ml-auto"></div></td>
@@ -1309,6 +1466,15 @@ function CustomersInner() {
                           )}
                         </td>
                         <td className={`${TD} text-gray-600 tabular-nums`}>
+                          <CompanyCountButton
+                            name={s.name}
+                            count={companyCounts.get(s.id) || 0}
+                            loaded={companiesLoaded}
+                            onClick={() => showCompaniesOf(s)}
+                            size="row"
+                          />
+                        </td>
+                        <td className={`${TD} text-gray-600 tabular-nums`}>
                           <CopyText value={formatThaiPhone(s.phone)} onCopied={copied} onFailed={copyFailed} />
                         </td>
                         <td className={`${TD} text-gray-600`}>
@@ -1324,7 +1490,7 @@ function CustomersInner() {
                       </tr>
                     ))}
                     {listStatus.salespeople === "ok" && filteredSalespeople.length === 0 && (
-                      <EmptyRows colSpan={4} {...salespeopleEmpty} />
+                      <EmptyRows colSpan={5} {...salespeopleEmpty} />
                     )}
                   </tbody>
                 </table>
@@ -1334,7 +1500,12 @@ function CustomersInner() {
           )}
 
           {activeTab === "equipments" && (
-            <EquipmentTab showToast={showToast} onCountChange={setEquipmentCountFromTab} />
+            <EquipmentTab
+              key={equipmentSearch?.key ?? 0}
+              showToast={showToast}
+              onCountChange={setEquipmentCountFromTab}
+              initialSearch={equipmentSearch?.text}
+            />
           )}
         </div>
       </div>
@@ -1364,6 +1535,8 @@ function CustomersInner() {
             setViewingCompany(null);
             setCustomerForm({ companyId });
           }}
+          onShowEquipments={() => showEquipmentsOf(viewingCompany.name)}
+          onUnauthorized={() => router.replace(LOGIN_PATH)}
           onCopied={copied}
           onCopyFailed={copyFailed}
         />
@@ -1395,6 +1568,24 @@ function CustomersInner() {
                   if (company) setViewingCompany(company);
                 }
               : undefined
+          }
+          // What only this page has to say about a customer: their company
+          // (from the companies list the page already holds) and their machines
+          // (asked for when the window opens). The /crm pages pass nothing.
+          extraSections={
+            <>
+              <CustomerCompanyBox
+                company={companies.find((c) => c.id === viewingCustomer.companyId)}
+                salespersonName={customerSalespersonName(viewingCustomer, caretakers)}
+                onCopied={copied}
+                onCopyFailed={copyFailed}
+              />
+              <MachineList
+                url={`/api/admin/equipments?customerId=${encodeURIComponent(viewingCustomer.id)}`}
+                onShowAll={() => showEquipmentsOf(viewingCustomer.name)}
+                onUnauthorized={() => router.replace(LOGIN_PATH)}
+              />
+            </>
           }
         />
       )}

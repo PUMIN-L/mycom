@@ -180,11 +180,16 @@ interface EquipmentTabProps {
    *  loaded, a machine was added, a machine was deleted) — the page shows it as
    *  the tab's count. Not called before the first successful load. */
   onCountChange?: (count: number) => void;
+  /** The search box's FIRST value — "ดูในแท็บอุปกรณ์ที่ขาย" in a customer's or a
+   *  company's window lands here with that name already typed. Only the first
+   *  value: mount the tab with a `key` that changes with it so a second jump
+   *  applies too (a later change of the prop alone is not read). */
+  initialSearch?: string;
 }
 
 // ── Component ────────────────────────────────────────────────────────────────
 
-export default function EquipmentTab({ showToast, onCountChange }: EquipmentTabProps) {
+export default function EquipmentTab({ showToast, onCountChange, initialSearch }: EquipmentTabProps) {
   // Data
   const [equipments, setEquipments] = useState<CustomerEquipment[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -235,7 +240,7 @@ export default function EquipmentTab({ showToast, onCountChange }: EquipmentTabP
   }, [deleteOtpCountdown]);
 
   // Search and Filter
-  const [searchText, setSearchText] = useState("");
+  const [searchText, setSearchText] = useState(initialSearch ?? "");
   const [filterType, setFilterType] = useState("all");
   // "ที่มาของเครื่อง" — ANDs with the search box and the warranty filter above,
   // it does not replace either (spec: equipment-ownership).

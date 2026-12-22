@@ -7,10 +7,59 @@ import type { Customer } from "../lib/types";
 import { companyAddressLines, companyAddressText } from "./companyAddress";
 import { DefaultApproverPill } from "./DefaultApproverPicker";
 import { thCompare } from "./listHelpers";
+import MachineList from "./MachineList";
 import type { Company, Salesperson } from "./types";
 import ViewModal from "./ViewModal";
 
 const SECTION_TITLE = "text-sm font-semibold text-gray-400 uppercase tracking-wider";
+
+// ── A customer's company, inside the customer window ─────────────────────────
+
+/**
+ * The "บริษัท" box of the customer window (CustomerDetailsModal's slot,
+ * filled on /customers only): where the customer works and who looks after
+ * that company. The company's NAME is not repeated — the window's title
+ * already holds it (a button that opens the company's own window). A customer
+ * with no company, or one that is no longer on the list, says so plainly.
+ */
+export function CustomerCompanyBox({
+  company,
+  salespersonName,
+  onCopied,
+  onCopyFailed,
+}: {
+  /** The customer's company, or undefined: none, or not on the list. */
+  company: Company | undefined;
+  /** Its เซลล์ผู้ดูแล's name, "" for nobody. */
+  salespersonName: string;
+  onCopied: () => void;
+  onCopyFailed: () => void;
+}) {
+  const address = company ? companyAddressLines(company) : [];
+  return (
+    <div className="bg-gray-50 rounded-2xl border border-gray-100 px-5 py-4 text-sm" data-testid="customer-company-box">
+      <h3 className={`${SECTION_TITLE} mb-2`}>บริษัท</h3>
+      {company ? (
+        <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2">
+          <dt className="text-gray-500">ที่อยู่</dt>
+          <dd className="text-gray-900 font-medium min-w-0 break-words">
+            {address.length > 0 ? address.map((line, i) => <span key={i} className="block">{line}</span>) : "-"}
+          </dd>
+          <dt className="text-gray-500">โทรบริษัท</dt>
+          <dd className="text-gray-900 font-medium tabular-nums min-w-0 break-words">
+            <CopyText value={formatThaiPhone(company.phone)} onCopied={onCopied} onFailed={onCopyFailed} />
+          </dd>
+          <dt className="text-gray-500">เซลล์ผู้ดูแล</dt>
+          <dd className="text-gray-900 font-medium min-w-0 break-words">
+            {salespersonName || <span className="text-gray-400 italic font-normal">ไม่ระบุ</span>}
+          </dd>
+        </dl>
+      ) : (
+        <p className="text-gray-400 italic">ไม่มีข้อมูลบริษัท</p>
+      )}
+    </div>
+  );
+}
 
 // ── Company ──────────────────────────────────────────────────────────────────
 
@@ -23,6 +72,8 @@ export function CompanyWindow({
   onEdit,
   onOpenCustomer,
   onAddCustomer,
+  onShowEquipments,
+  onUnauthorized,
   onCopied,
   onCopyFailed,
 }: {
@@ -37,6 +88,10 @@ export function CompanyWindow({
   onEdit: () => void;
   onOpenCustomer: (customer: Customer) => void;
   onAddCustomer: () => void;
+  /** "ดูในแท็บอุปกรณ์ที่ขาย" under its machines. */
+  onShowEquipments: () => void;
+  /** Its machines' request was refused for want of a login. */
+  onUnauthorized: () => void;
   onCopied: () => void;
   onCopyFailed: () => void;
 }) {
@@ -158,6 +213,13 @@ export function CompanyWindow({
             </ul>
           )}
         </div>
+
+        {/* The machines its customers have bought — asked for when the window opens. */}
+        <MachineList
+          url={`/api/admin/equipments?companyId=${encodeURIComponent(company.id)}`}
+          onShowAll={onShowEquipments}
+          onUnauthorized={onUnauthorized}
+        />
       </div>
     </ViewModal>
   );

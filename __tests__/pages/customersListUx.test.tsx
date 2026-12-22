@@ -83,7 +83,9 @@ const companyTable = () => screen.getByText("ชื่อบริษัท").cl
 /** First-column text of each body row, top to bottom. */
 const firstCells = (table: HTMLElement) =>
   within(table).getAllByRole("row").slice(1).map((r) => r.querySelector("td p.font-semibold")?.textContent ?? "");
-const header = (name: RegExp) => screen.getByRole("button", { name });
+// A column header's sort button — looked for in the TABLE only: the two filters
+// above it (step 4) are buttons too, "เซลล์ผู้ดูแล: ทั้งหมด" and "จังหวัด: ทั้งหมด".
+const header = (name: RegExp) => within(screen.getByRole("table")).getByRole("button", { name });
 
 async function loaded() {
   await screen.findByText("คุณสมชาย");

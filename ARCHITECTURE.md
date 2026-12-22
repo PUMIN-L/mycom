@@ -1242,6 +1242,65 @@ lists and which window is open; the windows live beside it.
   on cards, "แถวสีเขียว" on the table. Pager, search, Excel exports, windows,
   forms and the delete dialog are unchanged. Also: the table's
   `🔕 ปิดเตือนประกัน` chip no longer breaks onto two lines (`whitespace-nowrap`).
+- **Filters, machines and companies per salesperson** (2026-12-23;
+  [`customersFilters.test.tsx`](./__tests__/pages/customersFilters.test.tsx),
+  [`customersFilters.test.ts`](./__tests__/lib/customersFilters.test.ts)).
+  *Filters:* the customers tab and the companies tab each have two
+  `SearchableDropdown`s in the search row
+  ([`ListFilterDropdowns.tsx`](./app/customers/ListFilterDropdowns.tsx), one piece
+  for both tabs, each tab with its own state): เซลล์ผู้ดูแล ("เซลล์ผู้ดูแล:
+  ทั้งหมด", every salesperson in Thai order — a search box only from 9 of them —
+  then "ไม่มีผู้ดูแล") and จังหวัด ("จังหวัด: ทั้งหมด", the provinces the listed
+  companies have by official name — "กทม." and "กรุงเทพมหานคร" are one — then
+  "ไม่ระบุจังหวัด"; always searchable). A choice is one string: a salesperson's id,
+  a province's official name, or `FILTER_ALL` / `FILTER_NONE` (`listHelpers.ts`,
+  with `caretakerIdsByCompany`, `provinceOptions`, `customerMatchesFilters`,
+  `companyMatchesFilters`, `validFilterValue`). A customer's caretaker and province
+  are their COMPANY's, as the table's two columns show them; "ไม่มีผู้ดูแล" also
+  covers a company whose salesperson is no longer on the list. A choice that is
+  no longer on offer (a salesperson deleted) counts as "all" (`validFilterValue`),
+  never a list that shows nothing. Filters AND with the search and with each
+  other; a change goes back to page 1; the count reads "(พบ N จาก M)" as soon as
+  either is on (`customerSearching` / `companySearching`); the empty message's
+  ล้างคำค้น clears the search AND both filters (the search box's own ✕ only the
+  search); the Excel export is `filteredCustomers`, so it follows them. A filter
+  that is on rings its closed dropdown (`ring-2 ring-orange-300`) — the closed
+  button then shows only a name. The search row is `flex flex-wrap gap-3`: the
+  search box `md:flex-1 md:min-w-[16rem] md:max-w-xl`, the dropdowns `w-full
+  sm:w-52` / `sm:w-48` (they wrap before the page can get wider), and the green
+  legend is on a line of its own under the row. The page container keeps `pb-32`
+  (above the bell's 88–96 px).
+  *Companies per salesperson:* the salespeople tab has a "บริษัทที่ดูแล" column
+  after the name (and a line on the card): `companyCountsBySalesperson`, a button
+  (`CompanyCountButton`, `aria-label="ดูบริษัทที่ <name> ดูแล"`, "0" included)
+  that switches to the companies tab with that person chosen, the search cleared,
+  the province reset and page 1 — so the list is as long as the number. "-" and no
+  button while the companies have not loaded.
+  *Machines:* [`MachineList.tsx`](./app/customers/MachineList.tsx), one section for
+  two windows. It fetches its own list when shown — `GET
+  /api/admin/equipments?customerId=` (customer window) or `?companyId=`
+  (company window; `crmStore.listCompanyEquipments`, `WHERE c.companyId = ?`, the
+  same joined SELECT and newest-first order; both ids together, or `count=1` with
+  `companyId`, are a Thai 400) — and lists product, S/N, "ประกันถึง" date
+  (`formatThaiDate`), the state badge (`WARRANTY_STATE_LABEL`: green / red / gray)
+  and an amber "หมดวันนี้" / "เหลือ N วัน" for an active warranty of 30 days or
+  fewer. States: "กำลังโหลด…", "ยังไม่มีเครื่อง", failed with ลองใหม่ (no number in
+  the heading then), 401 → `onUnauthorized` (the page sends the admin to the
+  login page). The list scrolls (`max-h-56 overflow-y-auto`) rather than being
+  cut at five rows. "ดูในแท็บอุปกรณ์ที่ขาย" closes the window, shows the equipment
+  tab and fills its search box with the customer's / the company's name:
+  `EquipmentTab` takes an optional `initialSearch` (the box's FIRST value) and the
+  page mounts it with `key={jump counter}`, so a second jump applies too; leaving
+  the tab by hand forgets the name, and pressing the tab already open changes
+  nothing.
+  *The customer window:* `CustomerDetailsModal` has ONE new optional prop,
+  `extraSections` (a slot between the แผนก / เบอร์โทร / อีเมล box and บันทึกลูกค้า).
+  Only /customers passes it — a บริษัท box (`CustomerCompanyBox` in
+  `ViewWindows.tsx`: address lines, phone, เซลล์ผู้ดูแล; "ไม่มีข้อมูลบริษัท" for no
+  company or one not on the list; the name is not repeated, the title holds it)
+  and the customer's `MachineList`. `/crm/alerts` and `/crm/tasks` do not pass it
+  and show exactly what they did. The company window shows its `MachineList` after
+  "ลูกค้าในบริษัทนี้".
 
 ### 6. Security headers & CSRF
 - [`next.config.ts`](./next.config.ts) sets an **enforced**

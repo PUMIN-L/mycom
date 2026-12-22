@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { withRoute, requireAuth, jsonError } from "../../../lib/apiHelpers";
-import { listEquipments, countEquipments, addEquipment } from "../../../lib/crmStore";
+import { listEquipments, listCompanyEquipments, countEquipments, addEquipment } from "../../../lib/crmStore";
 import { isValidDateString } from "../../../lib/dateFormat";
 import { EQUIPMENT_OWNERSHIP_SOURCES } from "../../../lib/types";
 
@@ -51,7 +51,9 @@ function validateOwnershipFields(
   return null;
 }
 
-// GET /api/admin/equipments[?customerId=] — list sold equipment (+names joined).
+// GET /api/admin/equipments[?customerId=|?companyId=] — list sold equipment
+// (+names joined): one customer's machines, or every machine of one company's
+// customers (the company window on /customers). Not both at once.
 // GET /api/admin/equipments?count=1[&customerId=] — only { count } of those same
 // rows, for the badge on /customers' อุปกรณ์ที่ขาย tab (no rows are sent).
 export const GET = withRoute(
@@ -60,8 +62,20 @@ export const GET = withRoute(
     await requireAuth();
     const params = new URL(request.url).searchParams;
     const customerId = params.get("customerId") || undefined;
+    const companyId = params.get("companyId") || undefined;
+    if (customerId && companyId) {
+      return jsonError("ระบุได้อย่างใดอย่างหนึ่งเท่านั้น: customerId หรือ companyId", 400);
+    }
     if (params.get("count") === "1") {
+      // The count has no company form: answering it with the total of ALL
+      // machines would be a wrong number that looks right.
+      if (companyId) {
+        return jsonError("การนับจำนวนรองรับเฉพาะ customerId (ยังไม่รองรับ companyId)", 400);
+      }
       return NextResponse.json({ count: await countEquipments(customerId) });
+    }
+    if (companyId) {
+      return NextResponse.json(await listCompanyEquipments(companyId));
     }
     return NextResponse.json(await listEquipments(customerId));
   }

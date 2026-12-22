@@ -126,9 +126,62 @@ export function CompanyCards({
   );
 }
 
+/**
+ * How many companies a salesperson looks after, as a button that leads to
+ * those companies (the page switches to the companies tab, filtered to them).
+ * "0" is a real 0 and is a button too. Until the companies have loaded the
+ * number is not known — "-", never a false 0, and not a button. A click (or
+ * Enter / Space) here must not open the row or the card it sits in.
+ */
+export function CompanyCountButton({
+  name,
+  count,
+  loaded,
+  onClick,
+  size,
+}: {
+  /** The salesperson's name, for the button's label. */
+  name: string;
+  count: number;
+  loaded: boolean;
+  onClick: () => void;
+  size: "row" | "card";
+}) {
+  return (
+    <span data-testid="salesperson-company-count">
+      {loaded ? (
+        <button
+          type="button"
+          aria-label={`ดูบริษัทที่ ${name} ดูแล`}
+          title="ดูบริษัทที่ดูแล"
+          onClick={(e) => {
+            e.stopPropagation();
+            onClick();
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") e.stopPropagation();
+          }}
+          className={
+            size === "card"
+              ? "inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg border border-orange-200 bg-orange-50 px-2.5 font-semibold tabular-nums text-orange-700 transition-colors hover:bg-orange-100"
+              : "rounded-lg px-2 py-1 font-semibold tabular-nums text-orange-700 underline decoration-dotted underline-offset-2 transition-colors hover:bg-orange-50"
+          }
+        >
+          {count.toLocaleString("th-TH")}
+        </button>
+      ) : (
+        "-"
+      )}
+    </span>
+  );
+}
+
 export function SalespersonCards({
   salespeople,
   defaultApproverId,
+  companyCounts,
+  companiesLoaded,
+  onShowCompanies,
   onOpen,
   onEdit,
   onDelete,
@@ -136,6 +189,12 @@ export function SalespersonCards({
   salespeople: readonly Salesperson[];
   /** The salesperson a new quotation names as its ผู้อนุมัติ, if any. */
   defaultApproverId: string | null;
+  /** How many companies each looks after, by salesperson id (no entry: none). */
+  companyCounts: ReadonlyMap<string, number>;
+  /** Until the companies have loaded the count is not known: "-", never a false 0. */
+  companiesLoaded: boolean;
+  /** The number was pressed: show that person's companies. */
+  onShowCompanies: (salesperson: Salesperson) => void;
   onOpen: (salesperson: Salesperson) => void;
   onEdit: (salesperson: Salesperson) => void;
   onDelete: (salesperson: Salesperson) => void;
@@ -152,6 +211,16 @@ export function SalespersonCards({
                 {s.signatureUrl && <SignaturePill />}
               </div>
             )}
+            <p className="mt-1 flex items-center gap-2 text-sm text-gray-500">
+              บริษัทที่ดูแล
+              <CompanyCountButton
+                name={s.name}
+                count={companyCounts.get(s.id) || 0}
+                loaded={companiesLoaded}
+                onClick={() => onShowCompanies(s)}
+                size="card"
+              />
+            </p>
           </div>
           <CardFooter
             actions={<RowActions size="card" name={s.name} onEdit={() => onEdit(s)} onDelete={() => onDelete(s)} />}

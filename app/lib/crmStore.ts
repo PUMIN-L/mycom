@@ -107,6 +107,22 @@ export async function listEquipments(
 }
 
 /**
+ * Every machine of every customer of one company — for the company window on
+ * /customers. Same joined SELECT and the same newest-first order as
+ * `listEquipments`; the machine belongs to a customer, the customer to the
+ * company, so the company is reached through the customer join.
+ */
+export async function listCompanyEquipments(
+  companyId: string
+): Promise<CustomerEquipment[]> {
+  const [rows] = await query<RowDataPacket[]>(
+    `${EQUIPMENT_SELECT} WHERE c.companyId = ? ORDER BY e.createdAt DESC`,
+    [companyId]
+  );
+  return rows as CustomerEquipment[];
+}
+
+/**
  * How many machines `listEquipments` returns — for the count on /customers'
  * อุปกรณ์ที่ขาย tab, counted by the database instead of shipping every row to
  * the browser. The same rows: the list's joins are LEFT JOINs on primary keys,

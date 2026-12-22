@@ -684,8 +684,9 @@ describe("the list and the salesperson's window", () => {
     const wichai = rowOf("คุณวิชัย");
     expect(within(wichai).queryByText("ผู้อนุมัติค่าเริ่มต้น")).not.toBeInTheDocument();
     expect(within(wichai).queryByText("มีรูปลายเซ็น")).not.toBeInTheDocument();
-    // The pills sit under the name, in the name's own cell — no new column.
-    expect(screen.getAllByRole("columnheader")).toHaveLength(4);
+    // The pills sit under the name, in the name's own cell — no column of their
+    // own. (Five columns since /customers step 4: ชื่อ, บริษัทที่ดูแล, เบอร์โทร, อีเมล, จัดการ.)
+    expect(screen.getAllByRole("columnheader")).toHaveLength(5);
     expect(within(somsri).getByText("คุณสมศรี").closest("td")).toContainElement(within(somsri).getByText("ผู้อนุมัติค่าเริ่มต้น"));
   });
 

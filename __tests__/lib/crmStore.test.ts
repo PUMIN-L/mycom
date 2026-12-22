@@ -30,6 +30,8 @@ import {
   ScheduleCompletionRequiresLogError,
   declineWarrantyRenewal,
   countEquipments,
+  listEquipments,
+  listCompanyEquipments,
 } from '@/app/lib/crmStore';
 import { ALERT_LIST_DISPLAY_LIMIT } from '@/app/lib/alertThresholds';
 import { netTotalSql, owingSql } from '@/app/lib/accounting/netTotal';
@@ -1406,6 +1408,45 @@ describe('countEquipments', () => {
     const [sql, params] = topQuery.mock.calls[0];
     expect(String(sql).replace(/\s+/g, ' ').trim()).toBe('SELECT COUNT(*) AS cnt FROM customer_equipments WHERE customerId = ?');
     expect(params).toEqual(['c-1']);
+  });
+});
+
+describe('listCompanyEquipments', () => {
+  // The company window on /customers: every machine of every customer of one
+  // company, in the same joined shape and newest-first order the list uses.
+  const squash = (sql: unknown) => String(sql).replace(/\s+/g, ' ').trim();
+
+  it("reads the machines of the customers whose companyId is the company's, newest first", async () => {
+    const rows = [{ id: 'eq-2' }, { id: 'eq-1' }];
+    topQuery.mockResolvedValue([rows]);
+
+    expect(await listCompanyEquipments('co-1')).toEqual(rows);
+
+    expect(topQuery).toHaveBeenCalledTimes(1);
+    const [sql, params] = topQuery.mock.calls[0];
+    expect(params).toEqual(['co-1']);
+    expect(squash(sql)).toContain('WHERE c.companyId = ?');
+    expect(squash(sql)).toMatch(/ORDER BY e\.createdAt DESC$/);
+  });
+
+  it("uses the same joined SELECT as every other equipment read (customer, company and product names)", async () => {
+    topQuery.mockResolvedValue([[]]);
+    await listCompanyEquipments('co-1');
+    const company = squash(topQuery.mock.calls[0][0]);
+
+    topQuery.mockClear();
+    await listEquipments('c-1');
+    const customer = squash(topQuery.mock.calls[0][0]);
+
+    // The list by customer is the very same text with its own WHERE.
+    expect(company.replace('WHERE c.companyId = ?', 'WHERE e.customerId = ?')).toBe(customer);
+    expect(company).toContain('LEFT JOIN customers c ON e.customerId = c.id');
+    expect(company).toContain('co.name AS companyName');
+  });
+
+  it('answers an empty list for a company with no machines', async () => {
+    topQuery.mockResolvedValue([[]]);
+    expect(await listCompanyEquipments('co-none')).toEqual([]);
   });
 });
 

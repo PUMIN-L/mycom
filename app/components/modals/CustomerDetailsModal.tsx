@@ -40,13 +40,18 @@
  *                 for the row's pencil.
  *   onOpenCompany optional. Given when the host can show the customer's
  *                 company: the company name becomes a button that goes there.
+ *   extraSections optional. A slot between the แผนก / เบอร์โทร / อีเมล box and
+ *                 บันทึกลูกค้า, for what only one host has to say: /customers
+ *                 fills it with the customer's company and machines. The
+ *                 /crm pages do not pass it, and the window is then exactly
+ *                 what it was.
  *
  * A dialog proper: Esc closes it (first leaving the note edit, if one is
  * open — asking when there is typing to lose), the focus moves into it when it
  * opens and back to where it came from when it closes.
  */
 
-import { useState, useRef, useEffect, useCallback } from "react";
+import { useState, useRef, useEffect, useCallback, type ReactNode } from "react";
 import type { Customer, TaskTopic, CrmTask } from "../../lib/types";
 import CustomerCallScheduleSection from "./CustomerCallScheduleSection";
 import TaskFormModal, { type TaskLinkPayload } from "../TaskFormModal";
@@ -79,6 +84,9 @@ export interface CustomerDetailsModalProps {
   onTaskCreated?: (task: CrmTask) => void;
   onEdit?: () => void;
   onOpenCompany?: () => void;
+  // Shown between the details box and บันทึกลูกค้า (see the header comment).
+  // Only /customers passes it.
+  extraSections?: ReactNode;
 }
 
 export default function CustomerDetailsModal({
@@ -89,6 +97,7 @@ export default function CustomerDetailsModal({
   onTaskCreated,
   onEdit,
   onOpenCompany,
+  extraSections,
 }: CustomerDetailsModalProps) {
   // Inline "บันทึกลูกค้า" editing directly inside this modal — no need to
   // close it and reopen a separate edit-customer modal.
@@ -384,6 +393,8 @@ export default function CustomerDetailsModal({
                 <CopyText value={customer.email} onCopied={copied} onFailed={copyFailed} />
               </dd>
             </dl>
+
+            {extraSections}
 
             <div className="bg-orange-50 rounded-2xl p-5 border border-orange-100">
               <div className="flex justify-between items-center mb-2">

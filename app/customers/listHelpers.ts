@@ -4,6 +4,7 @@ import type { Customer } from "../lib/types";
 import { sortCustomersByNoteActivity, hasCustomerNote, customerNoteActivityAt } from "../lib/customerOrder";
 import { thCompare } from "../lib/thCompare";
 import { provinceName, provinceSearchText } from "../lib/thaiProvinces";
+import type { SearchableDropdownOption } from "../components/SearchableDropdown";
 
 export { thCompare };
 
@@ -198,6 +199,137 @@ export function customerProvince(c: { companyId?: string | null }, provinces: Re
  *  nobody, or no company. */
 export function customerSalespersonName(c: { companyId?: string | null }, caretakers: ReadonlyMap<string, string>): string {
   return (c.companyId && caretakers.get(c.companyId)) || "";
+}
+
+// ── The two filters: เซลล์ผู้ดูแล and จังหวัด ──────────────────────────────────
+//
+// Both tabs that list customers and companies carry the same two dropdowns,
+// each with its own state. A choice is one string: one of the two fixed words
+// below, or what the option stands for — a salesperson's id, a province's
+// official name. They cannot be mistaken for each other: ids are generated and
+// no province is called "all" or "none".
+
+/** "ทั้งหมด": no narrowing. */
+export const FILTER_ALL = "all";
+/** "ไม่มีผู้ดูแล" / "ไม่ระบุจังหวัด": the ones with nothing there. */
+export const FILTER_NONE = "none";
+
+export interface ListFilters {
+  /** A salesperson's id, FILTER_ALL or FILTER_NONE. */
+  salespersonId: string;
+  /** A province's official name, FILTER_ALL or FILTER_NONE. */
+  province: string;
+}
+export const NO_FILTERS: ListFilters = { salespersonId: FILTER_ALL, province: FILTER_ALL };
+
+/** Whether either dropdown narrows the list — what a search box's text is, for the "พบ N จาก M" count. */
+export function hasFilters(filters: ListFilters): boolean {
+  return filters.salespersonId !== FILTER_ALL || filters.province !== FILTER_ALL;
+}
+
+/**
+ * The id of whoever looks after each company, by company id. Left out: a
+ * company with nobody, and one whose salesperson is no longer on the list
+ * (`salespersonNames`, by id) — the เซลล์ผู้ดูแล column shows both as "-", and
+ * ไม่มีผู้ดูแล means what that column says.
+ */
+export function caretakerIdsByCompany(
+  companies: readonly CompanyLike[],
+  salespersonNames: ReadonlyMap<string, string>
+): Map<string, string> {
+  const ids = new Map<string, string>();
+  for (const c of companies) {
+    if (c.id && c.salespersonId && salespersonNames.has(c.salespersonId)) ids.set(c.id, c.salespersonId);
+  }
+  return ids;
+}
+
+/** The provinces the companies have, by official name, once each, in Thai
+ *  order ("กทม." and "กรุงเทพมหานคร" are one). A company with none adds none. */
+export function provinceOptions(companies: readonly CompanyLike[]): string[] {
+  const names = new Set<string>();
+  for (const c of companies) {
+    const name = companyProvince(c);
+    if (name) names.add(name);
+  }
+  return [...names].sort(thCompare);
+}
+
+/** The เซลล์ผู้ดูแล dropdown: ทั้งหมด, every salesperson by name in Thai order (the value is the id), ไม่มีผู้ดูแล. */
+export function caretakerFilterOptions(salespeople: readonly { id: string; name: string }[]): SearchableDropdownOption[] {
+  return [
+    { value: FILTER_ALL, label: "เซลล์ผู้ดูแล: ทั้งหมด" },
+    ...[...salespeople].sort((a, b) => thCompare(a.name, b.name)).map((s) => ({ value: s.id, label: s.name })),
+    { value: FILTER_NONE, label: "ไม่มีผู้ดูแล" },
+  ];
+}
+
+/** The จังหวัด dropdown: ทั้งหมด, the provinces in use (`provinceOptions`), ไม่ระบุจังหวัด. */
+export function provinceFilterOptions(companies: readonly CompanyLike[]): SearchableDropdownOption[] {
+  return [
+    { value: FILTER_ALL, label: "จังหวัด: ทั้งหมด" },
+    ...provinceOptions(companies).map((name) => ({ value: name, label: name })),
+    { value: FILTER_NONE, label: "ไม่ระบุจังหวัด" },
+  ];
+}
+
+/** A chosen value that is still on offer, else "all": a salesperson deleted, or a
+ *  province nobody has any more, must not leave a list that shows nothing under
+ *  a dropdown that shows no choice. */
+export function validFilterValue(value: string, options: readonly { value: string }[]): string {
+  return options.some((o) => o.value === value) ? value : FILTER_ALL;
+}
+
+/** Whether a caretaker id (undefined: nobody) passes a เซลล์ผู้ดูแล choice. */
+function passesCaretaker(caretakerId: string | undefined, choice: string): boolean {
+  if (choice === FILTER_ALL) return true;
+  if (choice === FILTER_NONE) return !caretakerId;
+  return caretakerId === choice;
+}
+
+/** Whether a province (official name, "" for none) passes a จังหวัด choice. */
+function passesProvince(province: string, choice: string): boolean {
+  if (choice === FILTER_ALL) return true;
+  if (choice === FILTER_NONE) return !province;
+  return province === choice;
+}
+
+/**
+ * Whether a customer passes both filters — by their COMPANY's caretaker
+ * (`caretakerIds`, by company id) and province (`provinces`, as stored, by
+ * company id), as the table's two columns show them. A customer with no
+ * company, or one the lists do not know, has neither.
+ */
+export function customerMatchesFilters(
+  c: { companyId?: string | null },
+  filters: ListFilters,
+  caretakerIds: ReadonlyMap<string, string>,
+  provinces: ReadonlyMap<string, string>
+): boolean {
+  return (
+    passesCaretaker(c.companyId ? caretakerIds.get(c.companyId) : undefined, filters.salespersonId) &&
+    passesProvince(customerProvince(c, provinces), filters.province)
+  );
+}
+
+/** Whether a company passes both filters — its own caretaker (counted only while
+ *  that person is in `salespersonNames`, by id) and its own province. */
+export function companyMatchesFilters(
+  c: CompanyLike,
+  filters: ListFilters,
+  salespersonNames: ReadonlyMap<string, string>
+): boolean {
+  const caretakerId = c.salespersonId && salespersonNames.has(c.salespersonId) ? c.salespersonId : undefined;
+  return passesCaretaker(caretakerId, filters.salespersonId) && passesProvince(companyProvince(c), filters.province);
+}
+
+/** How many companies each salesperson looks after, by salesperson id. A person with none has no entry (read it as 0). */
+export function companyCountsBySalesperson(companies: readonly CompanyLike[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const c of companies) {
+    if (c.salespersonId) counts.set(c.salespersonId, (counts.get(c.salespersonId) || 0) + 1);
+  }
+  return counts;
 }
 
 export interface CompanyLike {
