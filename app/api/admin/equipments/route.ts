@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { withRoute, requireAuth, jsonError } from "../../../lib/apiHelpers";
-import { listEquipments, addEquipment } from "../../../lib/crmStore";
+import { listEquipments, countEquipments, addEquipment } from "../../../lib/crmStore";
 import { isValidDateString } from "../../../lib/dateFormat";
 import { EQUIPMENT_OWNERSHIP_SOURCES } from "../../../lib/types";
 
@@ -52,12 +52,17 @@ function validateOwnershipFields(
 }
 
 // GET /api/admin/equipments[?customerId=] — list sold equipment (+names joined).
+// GET /api/admin/equipments?count=1[&customerId=] — only { count } of those same
+// rows, for the badge on /customers' อุปกรณ์ที่ขาย tab (no rows are sent).
 export const GET = withRoute(
   "โหลดรายการอุปกรณ์ไม่สำเร็จ",
   async (request: NextRequest) => {
     await requireAuth();
-    const customerId =
-      new URL(request.url).searchParams.get("customerId") || undefined;
+    const params = new URL(request.url).searchParams;
+    const customerId = params.get("customerId") || undefined;
+    if (params.get("count") === "1") {
+      return NextResponse.json({ count: await countEquipments(customerId) });
+    }
     return NextResponse.json(await listEquipments(customerId));
   }
 );

@@ -6,6 +6,7 @@ import { NextRequest } from 'next/server';
 
 vi.mock('@/app/lib/crmStore', () => ({
   listEquipments: vi.fn(),
+  countEquipments: vi.fn(),
   getEquipment: vi.fn(),
   addEquipment: vi.fn(),
   updateEquipment: vi.fn(),
@@ -16,6 +17,7 @@ vi.mock('@/app/lib/crmStore', () => ({
 }));
 import {
   listEquipments,
+  countEquipments,
   getEquipment,
   addEquipment,
   updateEquipment,
@@ -163,6 +165,70 @@ describe('Admin Equipments API', () => {
       new NextRequest('http://localhost:3000/api/admin/equipments?customerId=c-1')
     );
     expect(listEquipments).toHaveBeenCalledWith('c-1');
+  });
+
+  // ── GET ?count=1 — the badge on /customers' อุปกรณ์ที่ขาย tab ─────────────
+
+  it('GET ?count=1 answers { count } from the store and never loads the list', async () => {
+    vi.mocked(getSession).mockResolvedValue(admin);
+    vi.mocked(countEquipments).mockResolvedValue(42);
+
+    const res = await listGET(new NextRequest('http://localhost:3000/api/admin/equipments?count=1'));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ count: 42 });
+    expect(countEquipments).toHaveBeenCalledTimes(1);
+    expect(listEquipments).not.toHaveBeenCalled();
+  });
+
+  it('GET ?count=1 answers 0 for no machines (a number, not a missing field)', async () => {
+    vi.mocked(getSession).mockResolvedValue(admin);
+    vi.mocked(countEquipments).mockResolvedValue(0);
+
+    const res = await listGET(new NextRequest('http://localhost:3000/api/admin/equipments?count=1'));
+    expect(await res.json()).toEqual({ count: 0 });
+  });
+
+  it('GET ?count=1 returns 401 for anonymous, and asks the store nothing', async () => {
+    const res = await listGET(new NextRequest('http://localhost:3000/api/admin/equipments?count=1'));
+    expect(res.status).toBe(401);
+    expect(countEquipments).not.toHaveBeenCalled();
+  });
+
+  it('GET ?count=1 counts only the machines of the customer named by customerId', async () => {
+    vi.mocked(getSession).mockResolvedValue(admin);
+    vi.mocked(countEquipments).mockResolvedValue(2);
+
+    const res = await listGET(new NextRequest('http://localhost:3000/api/admin/equipments?count=1&customerId=c-1'));
+    expect(await res.json()).toEqual({ count: 2 });
+    expect(countEquipments).toHaveBeenCalledWith('c-1');
+  });
+
+  it('GET ?count=1 failing in the store is a Thai 500, not a stack trace', async () => {
+    vi.mocked(getSession).mockResolvedValue(admin);
+    vi.mocked(countEquipments).mockRejectedValue(new Error('db down'));
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const res = await listGET(new NextRequest('http://localhost:3000/api/admin/equipments?count=1'));
+    expect(res.status).toBe(500);
+    expect((await res.json()).error).toMatch(/[ก-๙]/);
+    errSpy.mockRestore();
+  });
+
+  it('GET without count still answers the plain list, exactly as before', async () => {
+    vi.mocked(getSession).mockResolvedValue(admin);
+    const eqs = [{ id: 'eq-1', serialNumber: 'ABC' }];
+    vi.mocked(listEquipments).mockResolvedValue(eqs as never);
+
+    for (const url of [
+      'http://localhost:3000/api/admin/equipments',
+      'http://localhost:3000/api/admin/equipments?count=0',
+      'http://localhost:3000/api/admin/equipments?count=',
+    ]) {
+      const res = await listGET(new NextRequest(url));
+      expect(await res.json()).toEqual(eqs);
+    }
+    expect(countEquipments).not.toHaveBeenCalled();
+    expect(listEquipments).toHaveBeenCalledTimes(3);
   });
 
   // ── POST ────────────────────────────────────────────────────────────────

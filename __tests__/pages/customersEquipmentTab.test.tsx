@@ -169,7 +169,9 @@ describe("/customers อุปกรณ์ที่ขาย", () => {
   it("one orange button; the rest plain white, as on the other tabs", async () => {
     await renderTab();
     const add = screen.getByRole("button", { name: /เพิ่มอุปกรณ์/ });
-    expect(add.className).toContain("bg-orange-500");
+    // Brand orange with navy words (white on it is too faint) — the one orange button.
+    expect(add.className).toContain("bg-[var(--brand-orange)]");
+    expect(add.className).toContain("text-[var(--brand-navy)]");
     expect(add.className).not.toContain("gradient");
     const exportButton = screen.getByRole("button", { name: "ส่งออก Excel" });
     expect(exportButton.className).toContain("bg-white");

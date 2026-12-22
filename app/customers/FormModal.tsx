@@ -183,7 +183,7 @@ export default function FormModal({
                 type="submit"
                 form={formId}
                 disabled={saving}
-                className="px-6 py-2.5 bg-orange-500 text-white font-semibold rounded-xl hover:bg-orange-600 transition-all shadow-sm hover:shadow-md disabled:opacity-60 disabled:cursor-not-allowed"
+                className="px-6 py-2.5 bg-[var(--brand-orange)] text-[var(--brand-navy)] font-semibold rounded-xl hover:bg-[var(--brand-orange-hover)] transition-all shadow-sm hover:shadow-md disabled:opacity-60 disabled:cursor-not-allowed"
               >
                 {saving ? "กำลังบันทึก..." : "บันทึกข้อมูล"}
               </button>

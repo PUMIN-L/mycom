@@ -8,7 +8,7 @@ import { render, screen, fireEvent, within, act, waitFor } from "@testing-librar
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import EquipmentTab from "@/app/customers/EquipmentTab";
 import { downloadExcel } from "@/app/lib/xlsxExport";
-import { formatDisplayDate, toLocalDateString } from "@/app/lib/dateFormat";
+import { formatDisplayDate, formatThaiDate, toLocalDateString } from "@/app/lib/dateFormat";
 
 vi.mock("@/app/components/modals/EquipmentDetailsModal", () => ({
   default: ({ equipment, onClose }: { equipment: { id: string }; onClose: () => void }) => (
@@ -85,8 +85,10 @@ describe("อุปกรณ์ที่ขาย — the warranty, said once an
     expect(within(today).getByTestId("warranty-left")).toHaveTextContent("หมดวันนี้");
     expect(within(today).getByTestId("warranty-status")).toHaveTextContent("อยู่ในประกัน");
 
+    // An expired machine says so once — in the status column; the small line
+    // under its date is left out (customersLooks.test.tsx guards that too).
     const past = rowOf("past");
-    expect(within(past).getByTestId("warranty-left")).toHaveTextContent("หมดแล้ว");
+    expect(within(past).queryByTestId("warranty-left")).not.toBeInTheDocument();
     expect(within(past).getByTestId("warranty-status")).toHaveTextContent("หมดประกัน");
 
     expect(within(rowOf("later")).getByTestId("warranty-left")).toHaveTextContent("เหลือ 90 วัน");
@@ -95,9 +97,10 @@ describe("อุปกรณ์ที่ขาย — the warranty, said once an
     expect(screen.queryByText("Expired")).not.toBeInTheDocument();
   });
 
-  it("shows the end date the way the rest of the site does", async () => {
+  it("shows the end date in Thai, with the Buddhist year", async () => {
     await renderTab();
-    expect(within(rowOf("later")).getByText(formatDisplayDate(day(90)))).toBeInTheDocument();
+    expect(within(rowOf("later")).getByText(formatThaiDate(day(90)))).toBeInTheDocument();
+    expect(within(rowOf("later")).queryByText(formatDisplayDate(day(90)))).not.toBeInTheDocument();
     expect(screen.queryByText(day(90))).not.toBeInTheDocument();
   });
 

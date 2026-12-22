@@ -1,5 +1,5 @@
 "use client";
-import { formatDisplayDate, toLocalDateString } from "../lib/dateFormat";
+import { formatThaiDate, toLocalDateString } from "../lib/dateFormat";
 import { downloadExcel } from "../lib/xlsxExport";
 import SearchBox from "../components/SearchBox";
 import SortableTh from "../components/SortableTh";
@@ -101,11 +101,15 @@ interface Product {
 
 interface EquipmentTabProps {
   showToast: (message: string, type: "success" | "error") => void;
+  /** Called with the length of this tab's list each time the list changes (it
+   *  loaded, a machine was added, a machine was deleted) — the page shows it as
+   *  the tab's count. Not called before the first successful load. */
+  onCountChange?: (count: number) => void;
 }
 
 // ── Component ────────────────────────────────────────────────────────────────
 
-export default function EquipmentTab({ showToast }: EquipmentTabProps) {
+export default function EquipmentTab({ showToast, onCountChange }: EquipmentTabProps) {
   // Data
   const [equipments, setEquipments] = useState<CustomerEquipment[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -319,6 +323,14 @@ export default function EquipmentTab({ showToast }: EquipmentTabProps) {
   useEffect(() => {
     fetchEquipments();
   }, [fetchEquipments]);
+
+  // Tell the page how many machines there are, so its tab can show the number.
+  // Add and delete both reload the list, so the new length arrives through here.
+  // (The page hands over a state setter, which never changes; a parent with a
+  // new function each render would only repeat the same number.)
+  useEffect(() => {
+    if (hasLoaded) onCountChange?.(equipments.length);
+  }, [equipments, hasLoaded, onCountChange]);
 
   useEffect(() => {
     if (typeof window !== "undefined" && equipments.length > 0 && !isModalOpen && !viewingEquipment) {
@@ -587,7 +599,7 @@ export default function EquipmentTab({ showToast }: EquipmentTabProps) {
           </Link>
           <button
             onClick={() => { setEditing({}); setSubmitAttempted(false); setIsModalOpen(true); }}
-            className="px-5 py-2.5 bg-orange-500 hover:bg-orange-600 text-white font-medium rounded-xl transition-all shadow-sm hover:shadow-md flex items-center gap-2 whitespace-nowrap"
+            className="px-5 py-2.5 bg-[var(--brand-orange)] hover:bg-[var(--brand-orange-hover)] text-[var(--brand-navy)] font-semibold rounded-xl transition-all shadow-sm hover:shadow-md flex items-center gap-2 whitespace-nowrap"
           >
             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 4v16m8-8H4"></path></svg>
             เพิ่มอุปกรณ์
@@ -644,7 +656,7 @@ export default function EquipmentTab({ showToast }: EquipmentTabProps) {
       <div className="relative overflow-x-auto">
         <table className="w-full text-left">
           <thead>
-            <tr className="bg-gray-50 text-gray-500 uppercase tracking-wider">
+            <tr className="bg-gray-50 text-gray-600 uppercase tracking-wider">
               <SortableTh className={`${TH} rounded-l-xl`} dir={dirOf("customer")} onSort={() => sortBy("customer")}>ลูกค้า / บริษัท</SortableTh>
               <SortableTh className={TH} dir={dirOf("product")} onSort={() => sortBy("product")}>สินค้า</SortableTh>
               <SortableTh className={TH} dir={dirOf("serial")} onSort={() => sortBy("serial")}>S/N</SortableTh>
@@ -666,7 +678,7 @@ export default function EquipmentTab({ showToast }: EquipmentTabProps) {
                       type="button"
                       onClick={() => fetchEquipments()}
                       disabled={isLoading}
-                      className="px-5 py-2.5 bg-orange-500 hover:bg-orange-600 text-white font-medium rounded-xl transition-all shadow-sm disabled:opacity-60"
+                      className="px-5 py-2.5 bg-[var(--brand-orange)] hover:bg-[var(--brand-orange-hover)] text-[var(--brand-navy)] font-semibold rounded-xl transition-all shadow-sm disabled:opacity-60"
                     >
                       {isLoading ? "กำลังโหลด..." : "ลองใหม่"}
                     </button>
@@ -706,7 +718,7 @@ export default function EquipmentTab({ showToast }: EquipmentTabProps) {
                         <p className="text-gray-400 text-lg">ยังไม่มีอุปกรณ์ที่บันทึกไว้</p>
                         <button
                           onClick={() => { setEditing({}); setSubmitAttempted(false); setIsModalOpen(true); }}
-                          className="mt-2 px-4 py-2 bg-orange-500 text-white rounded-xl hover:bg-orange-600 transition-all text-sm font-semibold"
+                          className="mt-2 px-4 py-2 bg-[var(--brand-orange)] text-[var(--brand-navy)] rounded-xl hover:bg-[var(--brand-orange-hover)] transition-all text-sm font-semibold"
                         >
                           + เพิ่มอุปกรณ์ตัวแรก
                         </button>
@@ -753,11 +765,13 @@ export default function EquipmentTab({ showToast }: EquipmentTabProps) {
                     <td className="px-4 py-3">
                       {eq.warrantyEndDate ? (
                         <div>
-                          <div className="text-sm text-gray-700 whitespace-nowrap tabular-nums">{formatDisplayDate(eq.warrantyEndDate)}</div>
-                          {left && (
+                          <div className="text-sm text-gray-700 whitespace-nowrap tabular-nums">{formatThaiDate(eq.warrantyEndDate)}</div>
+                          {/* "Expired" is said once, by the สถานะ badge: no second
+                              "หมดแล้ว" under the date. Today and days left stay. */}
+                          {left && left.tone !== "expired" && (
                             <div
                               data-testid="warranty-left"
-                              className={`text-xs mt-0.5 ${left.tone === "expired" ? "text-red-500 font-semibold" : left.tone === "soon" ? "text-amber-600 font-semibold" : "text-gray-400"}`}
+                              className={`text-xs mt-0.5 ${left.tone === "soon" ? "text-amber-600 font-semibold" : "text-gray-400"}`}
                             >
                               {left.text}
                             </div>

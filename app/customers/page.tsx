@@ -28,7 +28,7 @@ import {
   customerNoteActivityAt,
   isNoteRecentlyUpdated,
 } from "../lib/customerOrder";
-import { bangkokDateString, displayDateTimeParts } from "../lib/dateFormat";
+import { bangkokDateString, thaiDateTimeParts } from "../lib/dateFormat";
 import {
   DEFAULT_CUSTOMER_SORT,
   anyRecentlyNoted,
@@ -69,8 +69,10 @@ const TD = "px-3 py-3";
 const ROW_FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-orange-300";
 // whitespace-nowrap: on a phone a header button squeezed into a narrow row used
 // to break its words onto three lines; its group wraps to a second row instead.
+// A filled orange button is the brand orange with NAVY words — white on that
+// orange is too faint (the dashboard's main button is the model).
 const PRIMARY_BUTTON =
-  "bg-orange-500 hover:bg-orange-600 text-white px-5 py-2.5 rounded-xl font-medium transition-all shadow-sm hover:shadow-md flex items-center gap-2 whitespace-nowrap";
+  "bg-[var(--brand-orange)] hover:bg-[var(--brand-orange-hover)] text-[var(--brand-navy)] px-5 py-2.5 rounded-xl font-semibold transition-all shadow-sm hover:shadow-md flex items-center gap-2 whitespace-nowrap";
 const SECONDARY_BUTTON =
   "bg-white border border-gray-200 text-gray-700 hover:bg-gray-50 px-5 py-2.5 rounded-xl font-medium transition-all shadow-sm flex items-center gap-2 whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed";
 
@@ -110,21 +112,26 @@ function EmptyRows({
 }
 
 /**
- * "อัปเดตล่าสุด" cell. Laid out in parts so every row's date lines up: the day
- * is zero-padded and the digits are tabular (the cell sets `tabular-nums`;
- * Inter supports it), and the month — the one part whose LETTERS differ in
- * width, `Jul` vs `Sep` — sits in a fixed-width box, so the year starts at
- * the same x on every row. The time is a small gray second line under
+ * "อัปเดตล่าสุด" cell, in Thai ("22 ธ.ค. 2569" — the Buddhist year; screens
+ * only, the Excel files keep their own dates). Laid out in parts so every row's
+ * date lines up: the day is zero-padded and the digits are tabular (the cell
+ * sets `tabular-nums`; Inter supports it), and the month — the one part whose
+ * LETTERS differ in width, "ม.ค." vs "เม.ย." — sits in a fixed-width box, so the
+ * year starts at the same x on every row. The box is 2 em: measured in the
+ * cell's font (16 px), the widest Thai short month, "เม.ย.", is about 1.92 em
+ * (30.7 px) and the others 24.9 to 27.4 px, so 2 em (32 px) fits them all.
+ * (2.8 em left 14 to 20 px of empty space, and "22 ธ.ค.      2569" read as two
+ * separate values.) The time is a small gray second line under
  * the date: date and time on one line made this column wide, and at 1,024 px
  * the table was 24 px wider than its box. (The space before the block keeps
- * the cell's text reading "24 Sep 2026 14:30".)
+ * the cell's text reading "24 ก.ย. 2569 14:30".)
  */
 function NoteUpdatedAt({ value }: { value: string | null }) {
-  const p = displayDateTimeParts(value);
+  const p = thaiDateTimeParts(value);
   if (!p) return <>-</>;
   return (
     <>
-      {p.day} <span className="inline-block w-[2.2em]">{p.month}</span> {p.year} <span className="block text-xs text-gray-400">{p.time}</span>
+      {p.day} <span className="inline-block w-[2em]">{p.month}</span> {p.year} <span className="block text-xs text-gray-400">{p.time}</span>
     </>
   );
 }
@@ -430,6 +437,33 @@ function CustomersInner() {
     if (isLoggedIn) fetchData();
   }, [isLoggedIn, fetchData]);
 
+  // The อุปกรณ์ที่ขาย tab's count. Its list is loaded only by EquipmentTab, when
+  // that tab is open, so the page asks for the NUMBER alone (a cheap COUNT,
+  // once, as it loads the three lists). Once the tab has loaded its own list it
+  // reports that list's length, and that number wins — so adding or deleting a
+  // machine changes the badge at once. A failed count call is no error: the tab
+  // simply shows no badge, like a list that has not loaded yet.
+  const [equipmentCountFetched, setEquipmentCountFetched] = useState<number | null>(null);
+  const [equipmentCountFromTab, setEquipmentCountFromTab] = useState<number | null>(null);
+  const equipmentCount = equipmentCountFromTab ?? equipmentCountFetched;
+  useEffect(() => {
+    if (!isLoggedIn) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("/api/admin/equipments?count=1");
+        if (!res.ok) return;
+        const count = (await res.json())?.count;
+        if (!cancelled && Number.isInteger(count) && count >= 0) setEquipmentCountFetched(count);
+      } catch {
+        // No connection, or an answer that was not JSON: no badge.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isLoggedIn]);
+
   /** ลองใหม่ on a list that failed: it shows as loading again meanwhile. */
   const retryLoad = () => {
     setListStatus((s) => {
@@ -660,15 +694,15 @@ function CustomersInner() {
   return (
     // pb-32: the admin bell floats over the bottom-left corner, and it covered
     // the pager's "แสดง 1 ถึง 50 จาก …".
-    <div className="min-h-screen bg-[#F8FAFC] pt-12 pb-32 font-sans">
+    <div className="min-h-screen bg-[#F8FAFC] pt-6 sm:pt-10 pb-32 font-sans">
       {toast && <Toast message={toast.message} type={toast.type} onClose={closeToast} />}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         
-        {/* Header */}
-        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-10 gap-4">
+        {/* Header — short, so the list starts higher up the screen. */}
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-6 gap-4">
           <div>
-            <h1 className="text-4xl font-extrabold text-gray-900 tracking-tight">ลูกค้าและบริษัท</h1>
-            <p className="text-gray-500 mt-2 text-lg">จัดการรายชื่อลูกค้าและข้อมูลบริษัทคู่ค้าของคุณ</p>
+            <h1 className="text-2xl sm:text-3xl font-extrabold text-gray-900 tracking-tight">ลูกค้าและบริษัท</h1>
+            <p className="text-gray-500 mt-1 text-sm sm:text-base">จัดการรายชื่อลูกค้าและข้อมูลบริษัทคู่ค้าของคุณ</p>
           </div>
           <div className="flex gap-3 items-center flex-wrap">
             <AdminHomeButton />
@@ -717,7 +751,7 @@ function CustomersInner() {
             { tab: "customers", label: "ลูกค้า", count: listStatus.customers === "ok" ? customers.length : null },
             { tab: "companies", label: "บริษัท", count: listStatus.companies === "ok" ? companies.length : null },
             { tab: "salespeople", label: "พนักงานขาย", count: listStatus.salespeople === "ok" ? salespeople.length : null },
-            { tab: "equipments", label: "อุปกรณ์ที่ขาย", count: null },
+            { tab: "equipments", label: "อุปกรณ์ที่ขาย", count: equipmentCount },
           ] as const).map(({ tab, label, count }) => (
             <button
               key={tab}
@@ -729,7 +763,7 @@ function CustomersInner() {
               tabIndex={activeTab === tab ? 0 : -1}
               onClick={() => selectTab(tab)}
               className={`py-2.5 px-5 rounded-xl font-semibold text-sm transition-all duration-200 flex items-center gap-2 ${
-                activeTab === tab ? "bg-white text-orange-600 shadow-sm" : "text-gray-600 hover:text-gray-900 hover:bg-gray-200/50"
+                activeTab === tab ? "bg-white text-[var(--brand-orange-text)] shadow-sm" : "text-gray-600 hover:text-gray-900 hover:bg-gray-200/50"
               }`}
             >
               {label}
@@ -795,7 +829,7 @@ function CustomersInner() {
               <div className="overflow-x-auto">
                 <table className="w-full text-left whitespace-nowrap">
                   <thead>
-                    <tr className="bg-gray-50 text-gray-500 uppercase tracking-wider">
+                    <tr className="bg-gray-50 text-gray-600 uppercase tracking-wider">
                       <SortableTh className={`${TH} rounded-l-xl`} dir={companySort?.key === "name" ? companySort.dir : null} onSort={() => sortCompaniesBy("name")}>ชื่อบริษัท</SortableTh>
                       {/* The province and the district — each sorts on its own; the search box matches both. */}
                       <SortableTh className={TH} dir={companySort?.key === "province" ? companySort.dir : null} onSort={() => sortCompaniesBy("province")}>จังหวัด</SortableTh>
@@ -995,7 +1029,7 @@ function CustomersInner() {
               <div className="overflow-x-auto">
                 <table className="w-full text-left whitespace-nowrap">
                   <thead>
-                    <tr className="bg-gray-50 text-gray-500 uppercase tracking-wider">
+                    <tr className="bg-gray-50 text-gray-600 uppercase tracking-wider">
                       <SortableTh className={`${TH} rounded-l-xl`} dir={customerSort.key === "name" ? customerSort.dir : null} onSort={() => sortCustomersBy("name")}>ชื่อลูกค้า</SortableTh>
                       <SortableTh className={TH} dir={customerSort.key === "company" ? customerSort.dir : null} onSort={() => sortCustomersBy("company")}>บริษัท</SortableTh>
                       {/* Their company's จังหวัด — the companies tab's, not a copy. */}
@@ -1140,7 +1174,7 @@ function CustomersInner() {
               <div className="overflow-x-auto">
                 <table className="w-full text-left whitespace-nowrap">
                   <thead>
-                    <tr className="bg-gray-50 text-gray-500 uppercase tracking-wider">
+                    <tr className="bg-gray-50 text-gray-600 uppercase tracking-wider">
                       <SortableTh className={`${TH} rounded-l-xl`} dir={salespersonSort?.dir ?? null} onSort={() => setSalespersonSort((s) => nextSort(s, "name"))}>ชื่อพนักงานขาย</SortableTh>
                       <th className={TH}>เบอร์โทร</th>
                       <th className={TH}>อีเมล</th>
@@ -1209,7 +1243,7 @@ function CustomersInner() {
           )}
 
           {activeTab === "equipments" && (
-            <EquipmentTab showToast={showToast} />
+            <EquipmentTab showToast={showToast} onCountChange={setEquipmentCountFromTab} />
           )}
         </div>
       </div>

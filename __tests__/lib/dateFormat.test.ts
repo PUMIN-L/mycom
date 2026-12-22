@@ -13,6 +13,8 @@ import {
   formatSlashDate,
   formatDisplayDateTime,
   displayDateTimeParts,
+  formatThaiDate,
+  thaiDateTimeParts,
 } from '@/app/lib/dateFormat';
 
 describe('toLocalDateString', () => {
@@ -393,5 +395,121 @@ describe("formatSlashDate", () => {
   it("anything that is not a date comes back as it was, rather than an invalid date or an empty cell", () => {
     expect(formatSlashDate("soon")).toBe("soon");
     expect(formatSlashDate("2026-13-01")).toBe("2026-13-01");
+  });
+});
+
+// ── Thai dates (พ.ศ.) for the /customers lists — screens only ──────────────
+const THAI_SHORT_MONTHS = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
+
+describe("formatThaiDate", () => {
+  it("writes a stored day as day / Thai short month / Buddhist year", () => {
+    expect(formatThaiDate("2026-12-22")).toBe("22 ธ.ค. 2569");
+    expect(formatThaiDate("2026-06-12")).toBe("12 มิ.ย. 2569");
+  });
+
+  it("drops the leading zero on a single-digit day", () => {
+    expect(formatThaiDate("2026-01-05")).toBe("5 ม.ค. 2569");
+    expect(formatThaiDate("2026-12-01")).toBe("1 ธ.ค. 2569");
+  });
+
+  it("has the right name for each of the twelve months", () => {
+    THAI_SHORT_MONTHS.forEach((name, i) => {
+      const mm = String(i + 1).padStart(2, "0");
+      expect(formatThaiDate(`2026-${mm}-15`)).toBe(`15 ${name} 2569`);
+    });
+  });
+
+  it("adds 543 to the Christian year", () => {
+    expect(formatThaiDate("1999-12-31")).toBe("31 ธ.ค. 2542");
+    expect(formatThaiDate("2031-03-05")).toBe("5 มี.ค. 2574");
+    expect(formatThaiDate("2100-01-01")).toBe("1 ม.ค. 2643");
+  });
+
+  it("reads a stored instant on BANGKOK's calendar, not the UTC day", () => {
+    // 17:00 UTC is midnight in Bangkok: the next Thai day.
+    expect(formatThaiDate("2026-12-21T16:59:59.999Z")).toBe("21 ธ.ค. 2569");
+    expect(formatThaiDate("2026-12-21T17:00:00.000Z")).toBe("22 ธ.ค. 2569");
+    // An explicit offset is honoured too.
+    expect(formatThaiDate("2026-12-22T01:00:00+07:00")).toBe("22 ธ.ค. 2569");
+    // …and the new year starts in Bangkok first.
+    expect(formatThaiDate("2026-12-31T17:00:00.000Z")).toBe("1 ม.ค. 2570");
+  });
+
+  it("leaves a plain date, and a date-time naming no zone, on its own day", () => {
+    expect(formatThaiDate("2026-09-07")).toBe("7 ก.ย. 2569");
+    expect(formatThaiDate("2026-09-07T23:30:00")).toBe("7 ก.ย. 2569");
+  });
+
+  it("nothing in, nothing out", () => {
+    expect(formatThaiDate("")).toBe("");
+    expect(formatThaiDate(null)).toBe("");
+    expect(formatThaiDate(undefined)).toBe("");
+  });
+
+  it("anything that is not a date comes back as it was, not 'Invalid Date' or NaN", () => {
+    expect(formatThaiDate("ไม่ระบุ")).toBe("ไม่ระบุ");
+    expect(formatThaiDate("2026-13-01")).toBe("2026-13-01");
+    expect(formatThaiDate("2026-00-10")).toBe("2026-00-10");
+  });
+
+  it("leaves formatDisplayDate as it was: English month, Christian year (59 files, exports and a paper use it)", () => {
+    expect(formatDisplayDate("2026-12-22")).toBe("22 Dec 2026");
+    expect(formatDisplayDateTime("2026-12-22T00:30:00.000Z")).toBe("22 Dec 2026 07:30");
+    expect(displayDateTimeParts("2026-12-22T00:30:00.000Z")).toEqual({ day: "22", month: "Dec", year: "2026", time: "07:30" });
+  });
+});
+
+describe("thaiDateTimeParts", () => {
+  it("splits an instant into Bangkok parts with the Thai short month and the Buddhist year", () => {
+    // 00:30 UTC = 07:30 in Bangkok.
+    expect(thaiDateTimeParts("2026-12-22T00:30:00.000Z")).toEqual({
+      day: "22",
+      month: "ธ.ค.",
+      year: "2569",
+      time: "07:30",
+    });
+  });
+
+  it("zero-pads the day (as displayDateTimeParts does, so a column lines up) and the time", () => {
+    expect(thaiDateTimeParts("2026-01-04T05:05:00.000Z")).toEqual({
+      day: "04",
+      month: "ม.ค.",
+      year: "2569",
+      time: "12:05",
+    });
+  });
+
+  it("an instant in the last seven hours of a UTC day is already the next Thai day (Bangkok midnight)", () => {
+    // 17:00 UTC = 00:00 on the 22nd in Bangkok; one minute earlier is still the 21st.
+    expect(thaiDateTimeParts("2026-12-21T17:00:00.000Z")).toEqual({ day: "22", month: "ธ.ค.", year: "2569", time: "00:00" });
+    expect(thaiDateTimeParts("2026-12-21T16:59:00.000Z")).toEqual({ day: "21", month: "ธ.ค.", year: "2569", time: "23:59" });
+  });
+
+  it("rolls the Buddhist year over with the Bangkok new year", () => {
+    expect(thaiDateTimeParts("2026-12-31T17:30:00.000Z")).toEqual({ day: "01", month: "ม.ค.", year: "2570", time: "00:30" });
+  });
+
+  it("has the right name for each of the twelve months", () => {
+    THAI_SHORT_MONTHS.forEach((name, i) => {
+      const mm = String(i + 1).padStart(2, "0");
+      expect(thaiDateTimeParts(`2026-${mm}-15T05:00:00.000Z`)?.month).toBe(name);
+    });
+  });
+
+  it("shifts exactly like displayDateTimeParts: the same day and time, only the month and year in Thai", () => {
+    for (const v of ["2026-09-24T07:30:00.000Z", "2026-09-23T20:15:00.000Z", "2026-01-01T00:05:00.000Z", "2026-02-28T17:00:00.000Z"]) {
+      const thai = thaiDateTimeParts(v)!;
+      const en = displayDateTimeParts(v)!;
+      expect(thai.day).toBe(en.day);
+      expect(thai.time).toBe(en.time);
+      expect(Number(thai.year)).toBe(Number(en.year) + 543);
+    }
+  });
+
+  it("is null for a missing or unparseable value, like displayDateTimeParts", () => {
+    expect(thaiDateTimeParts(null)).toBeNull();
+    expect(thaiDateTimeParts(undefined)).toBeNull();
+    expect(thaiDateTimeParts("")).toBeNull();
+    expect(thaiDateTimeParts("not-a-date")).toBeNull();
   });
 });

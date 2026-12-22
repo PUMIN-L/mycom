@@ -106,6 +106,22 @@ export async function listEquipments(
   return rows as CustomerEquipment[];
 }
 
+/**
+ * How many machines `listEquipments` returns — for the count on /customers'
+ * อุปกรณ์ที่ขาย tab, counted by the database instead of shipping every row to
+ * the browser. The same rows: the list's joins are LEFT JOINs on primary keys,
+ * so they never add or drop one, and its only WHERE is the customer's.
+ */
+export async function countEquipments(customerId?: string): Promise<number> {
+  const [rows] = customerId
+    ? await query<RowDataPacket[]>(
+        `SELECT COUNT(*) AS cnt FROM customer_equipments WHERE customerId = ?`,
+        [customerId]
+      )
+    : await query<RowDataPacket[]>(`SELECT COUNT(*) AS cnt FROM customer_equipments`);
+  return Number(rows[0]?.cnt) || 0;
+}
+
 export async function getEquipment(
   id: string
 ): Promise<CustomerEquipment | null> {

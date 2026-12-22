@@ -1103,8 +1103,9 @@ lists and which window is open; the windows live beside it.
   and "อยู่ในประกัน" (it used to say "หมดแล้ว" beside "Active"); expired is
   past the end date or marked `Expired`; no end date is "ไม่ระบุวันหมด", not
   a claimed "Active". Status, filter labels ("ประกัน: …") and the export's
-  สถานะ column are Thai; end dates read like the rest of the site
-  (`formatDisplayDate`). Headers sort (customer, product, S/N, end date —
+  สถานะ column are Thai; end dates read in Thai with the Buddhist year
+  (`formatThaiDate`, "The looks" below — they were `formatDisplayDate`'s English
+  ones). Headers sort (customer, product, S/N, end date —
   blanks last). The list keeps its rows through a reload, only the latest
   load is applied, a list that never loaded says so with ลองใหม่, the pager
   takes the view back to the tab's top, and the delete dialog is `z-100`.
@@ -1147,6 +1148,48 @@ lists and which window is open; the windows live beside it.
   go onto a second row rather than breaking their words onto three lines.
   [`customersTablesFit.test.tsx`](./__tests__/pages/customersTablesFit.test.tsx)
   pins the markup (the pixel widths themselves are only measured in a browser).
+- **The looks** (2026-12-22, the step after "the tables fit";
+  [`customersLooks.test.tsx`](./__tests__/pages/customersLooks.test.tsx)).
+  *Buttons:* a filled orange button is `--brand-orange` with NAVY words
+  (`bg-[var(--brand-orange)] text-[var(--brand-navy)] font-semibold`, hover
+  `--brand-orange-hover`) — white on that orange was too faint; `PRIMARY_BUTTON`,
+  the equipment tab's เพิ่มอุปกรณ์ / "+ เพิ่มอุปกรณ์ตัวแรก" / ลองใหม่ and the forms'
+  บันทึกข้อมูล (`FormModal`) all use it, and the open tab's words are
+  `--brand-orange-text`. Red (delete) and white buttons are as they were; a test
+  scans `app/customers/*.tsx` so no orange-filled button gets white words back.
+  *Thai dates, on these screens only:* `formatThaiDate` ("2026-12-22" →
+  "22 ธ.ค. 2569"; day without a leading zero, Thai short month, year + 543) and
+  `thaiDateTimeParts` (the same Bangkok shift as `displayDateTimeParts`, so the
+  day stays zero-padded) in [`lib/dateFormat.ts`](./app/lib/dateFormat.ts) —
+  `NoteUpdatedAt` (its month box is `w-[2em]` = 32 px at 16 px: measured in the
+  cell's font, the widest Thai short month, "เม.ย.", is about 1.92 em and the
+  others 1.56 to 1.71 em, so every month fits and the years line up — a wider
+  box, 2.8 em, left 14 to 20 px of empty space before the year) and the
+  equipment tab's หมดประกัน cell.
+  `formatDisplayDate` / `displayDateTimeParts` are NOT changed: 59 files use them,
+  Excel files, e-mails, error messages and a printed paper among them, and those
+  keep writing English months and Christian years — so the Excel exports of this
+  page are unchanged (a test pins the stored values), and the windows
+  (`CustomerDetailsModal`, `EquipmentDetailsModal`, `CustomerCallScheduleSection`,
+  shared with the /crm pages) are still English until they get their own step.
+  *"Expired" is said once:* under the หมดประกัน date the small line is left out
+  when the warranty has ended (the สถานะ badge says "หมดประกัน"); "หมดวันนี้" and
+  "เหลือ N วัน" stay. `warrantyLeftText` itself is unchanged — the cell decides.
+  *A count on the อุปกรณ์ที่ขาย tab:* its list is loaded only by `EquipmentTab`,
+  when the tab is open, so the page asks `GET /api/admin/equipments?count=1`
+  (`{ count }` from `crmStore.countEquipments` — one `SELECT COUNT(*)` on
+  `customer_equipments`, the rows the list returns; `&customerId=` counts that
+  customer's machines like the list's own filter) once on load, in an effect of
+  its own beside `fetchData` — not a `ListKey`, so a failed call (HTTP error, no
+  network, an answer that is not `{ count: <whole number> }`) shows no badge and
+  no error. `EquipmentTab` takes an optional `onCountChange` and calls it with
+  its list's length each time the list changes (load, add, delete — those reload
+  it); the page shows that number in place of the fetched one
+  (`equipmentCountFromTab ?? equipmentCountFetched`), so a machine added or
+  deleted moves the badge at once. *The rest:* the table header rows are
+  `text-gray-600` (was 500; `SortableTh`, shared, is untouched) and the page
+  header is shorter (`pt-6 sm:pt-10`, `mb-6`, title `text-2xl sm:text-3xl`,
+  subtitle `mt-1 text-sm sm:text-base`).
 
 ### 6. Security headers & CSRF
 - [`next.config.ts`](./next.config.ts) sets an **enforced**

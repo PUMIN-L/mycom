@@ -29,6 +29,7 @@ import {
   updateSchedule,
   ScheduleCompletionRequiresLogError,
   declineWarrantyRenewal,
+  countEquipments,
 } from '@/app/lib/crmStore';
 import { ALERT_LIST_DISPLAY_LIMIT } from '@/app/lib/alertThresholds';
 import { netTotalSql, owingSql } from '@/app/lib/accounting/netTotal';
@@ -1373,6 +1374,38 @@ describe('findEquipmentsBySerial', () => {
 
     await expect(findEquipmentsBySerial(['SN-A'])).resolves.toEqual([]);
     errSpy.mockRestore();
+  });
+});
+
+describe('countEquipments', () => {
+  // The badge on /customers' อุปกรณ์ที่ขาย tab: the same rows listEquipments
+  // returns, counted by the database instead of shipped to the browser.
+  it('counts the rows of customer_equipments in one cheap query — no joins, no row data', async () => {
+    topQuery.mockResolvedValue([[{ cnt: 42 }]]);
+
+    expect(await countEquipments()).toBe(42);
+
+    expect(topQuery).toHaveBeenCalledTimes(1);
+    const [sql, params] = topQuery.mock.calls[0];
+    expect(String(sql).replace(/\s+/g, ' ').trim()).toBe('SELECT COUNT(*) AS cnt FROM customer_equipments');
+    expect(params ?? []).toEqual([]);
+  });
+
+  it('reads a BIGINT that arrives as a string, and an empty answer as zero', async () => {
+    topQuery.mockResolvedValueOnce([[{ cnt: '7' }]]);
+    expect(await countEquipments()).toBe(7);
+    topQuery.mockResolvedValueOnce([[]]);
+    expect(await countEquipments()).toBe(0);
+  });
+
+  it("counts one customer's machines with the same WHERE the list uses", async () => {
+    topQuery.mockResolvedValue([[{ cnt: 3 }]]);
+
+    expect(await countEquipments('c-1')).toBe(3);
+
+    const [sql, params] = topQuery.mock.calls[0];
+    expect(String(sql).replace(/\s+/g, ' ').trim()).toBe('SELECT COUNT(*) AS cnt FROM customer_equipments WHERE customerId = ?');
+    expect(params).toEqual(['c-1']);
   });
 });
 
