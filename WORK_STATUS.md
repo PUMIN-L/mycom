@@ -7,7 +7,7 @@ It exists so an AI that picks up the work later is not confused about what was l
 
 The owner is not technical and works in Thai. Report to them in Thai, plainly.
 
-Last updated: 2026-12-22 (Bangkok), `main` = `f3276e2`, live since 2026-12-22 00:09: the search, item 6 below. No code waits for a push. Before that, on 2026-12-21, in two pushes: the test fix under "Known test quirk", all 4 steps of the code audit's fix plan, the whole home page plan (steps 1 to 5), the new addresses `/lol` and `/loginlol`, then the gold of the other public pages to orange (fd8b668).
+Last updated: 2026-12-22 (Bangkok), `main` = `f3276e2`, live since 2026-12-22 00:09: the search, item 6 below. **Waiting for a push:** the Next.js 16.5.3 upgrade (item 7). **In progress:** the content editor job (item 8). Before that, on 2026-12-21, in two pushes: the test fix under "Known test quirk", all 4 steps of the code audit's fix plan, the whole home page plan (steps 1 to 5), the new addresses `/lol` and `/loginlol`, then the gold of the other public pages to orange (fd8b668).
 
 ---
 
@@ -167,6 +167,18 @@ The owner asked for these two plans on 2026-12-18 and said "เก็บแผ�
      - After a push, check the deployment and not only the push: `https://api.github.com/repos/PUMIN-L/mycom/commits/{sha}/status` says whether it passed, without a login; `/api/catalog-search` is 404 on the old version.
    - Checked on the live site after the push, 1440 and 390 wide: ohaus 14, ASTM 15, usb 22, กระดาษ 2; the search file is 33 KB and is asked for only when the box is used; the home page is still under the maintenance cover.
    - Not a bug: "ยา" finds nothing in the texts (a Thai word needs three letters there, or half the catalogue would match).
+7. **Next.js 16.4.1 → 16.5.3. DONE 2026-12-22, NOT pushed** (the owner: "เริ่มอัปเดต Next.js เป็น 16.5.3ได้เลย"). Only `package.json`, `package-lock.json` (`next`, `@next/env`, `eslint-config-next` pinned to the same version, the `@next/swc-*` binaries, sharp 0.35.6) and the new test `__tests__/lib/nextVersion.test.ts` (installed next ≥ 16.5.2, the lockfile matches, the three stay on one version). React is unchanged.
+   - Why: 16.4.1 has 15 published advisories. Seven moderate ones from November are fixed in 16.4.5. Eight from 2026-12-15 (5 high, 3 moderate) are fixed only from **16.5.2**, the Active LTS line; 16.4.6 does not have them. Checked against this code, 14 of the 15 need something the site does not use (Server Actions, `use cache`, a self-hosted server, a custom `distDir`, edge runtime, proxy query matchers, wide `remotePatterns`). The one that applies is moderate: `next/font/google` fetching fonts at build time.
+   - Checks: full suite 560 files / 14,078 tests; `tsc` only the 4 old `.next/types/validator.ts` errors; ESLint on the whole project 834 errors / 76 warnings, the same as before the upgrade. Built in a clean copy on Node 24 with a stand-in database: 152/152 pages. Served there: every public page 200, admin pages redirect to `/loginlol`, a cross-origin POST 403, a foreign image refused, the search file 75 products, the ISR refresh STALE → HIT after 60 s. The home-page list and the `/products` search tried in a real browser at 1440 and 390: the same as before. No TEST DB.
+   - From 16.5, `next dev` rewrites the managed block at the top of `AGENTS.md` at every start; commit that change with the work.
+   - `npm audit` still lists items outside Next (dompurify, quill, semver under sharp). Not part of this upgrade.
+   - After the push: check the deployment (see item 6), then ask the owner to log in, open a quotation and save one.
+8. **The content editor and the content page** (`/create-content` and the edit mode of `/showcase/[id]`). Asked 2026-12-22, a plan first, then "ทำตาม คำแนะนำแบ่งเป็นขั้น ทั้งหมด" (all four steps). **In progress.**
+   - Step 1, nothing lost by mistake: in the edit mode, moving, deleting, adding or replacing a picture no longer saves the page on its own (each used to PUT the whole page, half-typed text included); everything waits for บันทึก; ยกเลิก asks when there are changes; a warning before leaving; a bar fixed at the bottom of the screen with the state and the buttons; `/create-content` asks for the product first.
+   - Step 2, what visitors see: headings that look like headings, less empty space under the product name, runs of empty lines shown as one, heading and link buttons in the editor, empty lines cleaned on paste.
+   - Step 3, easier to use: one shared editor in Thai for both pages, "+" between blocks, a settings menu per block, a preview, the gallery (buttons always visible, order, first picture), a description for each picture, a shorter title box, a better empty start.
+   - Step 4, larger: a spec-table block, a ready-made product page to start from, content in several languages (ask the owner how before building it).
+9. **The `/dashboard`: a plan only** (asked 2026-12-22, "ทำให้สวยและดูง่ายขึ้น ใช้ง่ายขึ้นได้ยังไงบ้าง"). Answered in the chat; nothing built. An earlier 12-item round was done in November (`project-dashboard-ux-backlog` in the memory, `ARCHITECTURE.md` §8f). The permanent note under the charts must stay visible.
 
 ## Fixes from the code audit of 2026-12-20: all 4 steps DONE and pushed 2026-12-21
 
