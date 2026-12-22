@@ -94,10 +94,12 @@ describe("a visitor sees the table", () => {
     expect(block("sp1").querySelector("input")).toBeNull();
   });
 
-  it("a table with nothing filled in shows no table", async () => {
+  it("a table with nothing filled in is not drawn at all: no table, and no empty block in its place", async () => {
     renderShowcaseEditor({ blocks: [{ id: "sp1", type: "spec-table", specRows: [{ label: "", value: "" }] } as ContentBlock] });
     await screen.findByRole("button", { name: /แก้ไข$/ });
-    expect(block("sp1").querySelector("table")).toBeNull();
+    expect(block("sp1")).toBeNull();
+    expect(document.querySelector("table")).toBeNull();
+    expect(blockOrder()).toEqual([]);
   });
 });
 
@@ -297,7 +299,7 @@ describe("adding a spec table", () => {
     renderShowcaseEditor({ blocks: [] });
     fireEvent.click(await screen.findByRole("button", { name: /แก้ไข$/ }));
     await screen.findByRole("status");
-    const panel = screen.getByRole("heading", { name: "เริ่มจากเลือกบล็อกแรก" }).parentElement as HTMLElement;
+    const panel = screen.getByRole("heading", { name: "เริ่มสร้างหน้านี้" }).parentElement as HTMLElement;
     fireEvent.click(within(panel).getByRole("button", { name: /เพิ่มตารางสเปก/ }));
     expect(blockOrder()).toHaveLength(1);
     expect(within(block(blockOrder()[0])).getAllByRole("textbox")).toHaveLength(6);
@@ -365,15 +367,17 @@ describe("ดูตัวอย่าง shows the table", () => {
     expect(page.calls.puts).toHaveLength(0);
   });
 
-  it("a table added and not yet filled in shows nothing in the preview", async () => {
+  it("a table added and not yet filled in is not in the preview at all (no table, no empty block)", async () => {
     renderShowcaseEditor({ blocks: PAGE() });
     await enterEditMode();
     fireEvent.click(within(endBar()).getByRole("button", { name: "📋 เพิ่มตารางสเปก" }));
     await waitFor(() => expect(blockOrder()).toHaveLength(4));
     fireEvent.click(screen.getByRole("button", { name: "ดูตัวอย่าง" }));
     const previews = Array.from(document.querySelectorAll('[id^="preview-block-"]'));
-    expect(previews).toHaveLength(4);
-    expect(previews[3].querySelector("table")).toBeNull();
-    expect(previews[3].textContent).toBe("");
+    // The three blocks of the page; the new table has nothing a visitor would see, so it is not drawn.
+    expect(previews).toHaveLength(3);
+    expect(previews.map((el) => el.id)).toEqual(blockOrder().slice(0, 3).map((id) => `preview-block-${id}`));
+    // (the only table in the preview is the page's own, sp1)
+    expect(document.querySelectorAll('[data-testid="editor-preview"] table')).toHaveLength(1);
   });
 });

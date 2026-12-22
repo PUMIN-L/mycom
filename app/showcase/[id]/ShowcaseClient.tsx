@@ -43,6 +43,7 @@ import {
   newTextBlock,
   newTextImageBlock,
   newYoutubeBlock,
+  productPageTemplate,
 } from "../../components/contentBlocks/newBlocks";
 
 // The full-screen viewer is loaded only when a picture's "ขยายภาพ" is pressed,
@@ -758,6 +759,16 @@ export default function ShowcaseClient({
     scrollToBlock(newBlock.id);
   }
 
+  // ── Start from the product-page template ───────────────────────────────────
+  // "เริ่มจากแม่แบบหน้าสินค้า" on the start panel (so only with no block): the template's five blocks become the edit's
+  // blocks — ONE change, the page is unsaved — and the page scrolls to the first. (With no block the edit's blocks ARE the
+  // template; blocks that were somehow there would stay, never be dropped.)
+  function startFromTemplate() {
+    const template = productPageTemplate();
+    setEditBlocks((prev) => [...prev, ...template]);
+    scrollToBlock(template[0].id);
+  }
+
   const displayBlocks = isEditing ? editBlocks : content.blocks;
 
   // The six "add a block" buttons: the bar under the blocks once the page has a block (and every
@@ -1041,7 +1052,7 @@ export default function ShowcaseClient({
               galleryInputRef.current?.click();
             }}
             onOpenPicture={(url) => setViewerPicture(url)}
-            emptyEditing={<BlockStartPanel {...addBlockHandlers} />}
+            emptyEditing={<BlockStartPanel {...addBlockHandlers} onUseTemplate={startFromTemplate} />}
             addBlockHandlers={addBlockHandlers}
           />
 

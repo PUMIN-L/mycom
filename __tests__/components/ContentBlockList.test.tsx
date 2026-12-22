@@ -219,10 +219,12 @@ describe("ContentBlockList — view mode", () => {
     expect((block("ti1").firstElementChild as HTMLElement).className).not.toContain("md:flex-row-reverse");
   });
 
-  it("a text-image block with no picture yet says so", () => {
+  it("a text-image block with no picture yet is its text alone: no empty box (a visitor never sees one)", () => {
     renderList([{ ...textImage, imageUrl: "" }]);
-    expect(within(block("ti1")).getByText("ยังไม่มีรูปภาพ")).toBeInTheDocument();
+    expect(within(block("ti1")).queryByText("ยังไม่มีรูปภาพ")).toBeNull();
     expect(within(block("ti1")).queryByText("+ เพิ่มรูปภาพ")).toBeNull();
+    expect(block("ti1").querySelector("img")).toBeNull();
+    expect(block("ti1").querySelector(".content-body")!.innerHTML).toBe(richTextBlockHtml(textImage.content));
   });
 
   it("a gallery: the chosen picture big, a thumbnail for each", () => {
@@ -236,12 +238,14 @@ describe("ContentBlockList — view mode", () => {
     expect(big[0].getAttribute("alt")).toBe(`${ALT} – รูปที่ 1`);
   });
 
-  it("a YouTube block: the embed for its link, nothing when the link is empty", () => {
+  it("a YouTube block: the embed for its link, and no block at all when the link is empty", () => {
     renderList([youtube, { id: "y2", type: "youtube", youtubeUrl: "" }]);
     expect(within(block("y1")).getByTestId("youtube").getAttribute("data-url")).toBe(YOUTUBE);
-    expect(within(block("y2")).queryByTestId("youtube")).toBeNull();
-    expect(block("y2").querySelector("input")).toBeNull();
-    expect(block("y2").textContent).toBe("");
+    // Not drawn: no wrapper, no id (it used to leave an empty wrapper and its gap).
+    expect(document.getElementById("block-y2")).toBeNull();
+    expect(blockIds()).toEqual(["y1"]);
+    expect(screen.getAllByTestId("youtube")).toHaveLength(1);
+    expect(document.querySelector("input")).toBeNull();
   });
 
   it("has none of the edit controls", () => {
@@ -1472,10 +1476,11 @@ describe("ContentBlockList — a spec table block (ตารางสเปก)"
     expect(screen.queryByTitle("ลบบล็อกนี้")).toBeNull();
   });
 
-  it("view mode: a table with nothing filled in draws no table at all, only its wrapper", () => {
+  it("view mode: a table with nothing filled in is not drawn at all — no table, no wrapper (it used to leave an empty wrapper)", () => {
     renderList([{ id: "sp2", type: "spec-table", specRows: [{ label: "", value: "" }] }]);
-    expect(block("sp2").querySelector("table")).toBeNull();
-    expect(block("sp2").textContent).toBe("");
+    expect(document.getElementById("block-sp2")).toBeNull();
+    expect(document.querySelector("table")).toBeNull();
+    expect(blockIds()).toEqual([]);
   });
 
   it("view mode: the spacing below still applies", () => {

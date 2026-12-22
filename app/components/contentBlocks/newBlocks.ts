@@ -53,6 +53,28 @@ export function newImageBlock(imageUrl: string): ContentBlock {
 }
 
 /**
+ * The template for a product's page (editor step 4.2), five NEW blocks in this order: the heading
+ * "จุดเด่นของสินค้า" (and an empty paragraph under it), the product's pictures (an empty gallery),
+ * the heading "ข้อมูลทางเทคนิค", the spec table and the video. Every call makes five new blocks with new ids and
+ * shares nothing with an earlier call.
+ *
+ * The headings are `<h2>`, what the content editors' heading picker writes (the page has its own h1, its title).
+ * Quill drops the empty paragraph after the first heading when it opens the block, and reports that once as its
+ * own doing (source "api"), then rests — RichTextEditorTemplateRealQuill.test.tsx pins it.
+ * A block with nothing in it is not drawn on the visitor's page (blockShownToVisitor.ts), so whatever the admin
+ * leaves empty simply is not there.
+ */
+export function productPageTemplate(): ContentBlock[] {
+  return [
+    { ...newTextBlock(), content: "<h2>จุดเด่นของสินค้า</h2><p><br></p>" },
+    newGalleryBlock(),
+    { ...newTextBlock(), content: "<h2>ข้อมูลทางเทคนิค</h2>" },
+    newSpecTableBlock(),
+    newYoutubeBlock(),
+  ];
+}
+
+/**
  * The page's blocks with `block` put right BEFORE the block whose id is `beforeId`. At the end when
  * there is no `beforeId`, and also when no block has it (it was deleted while a picture uploaded).
  * A NEW array — the one it was given is never changed (a state updater must not mutate its `prev`).

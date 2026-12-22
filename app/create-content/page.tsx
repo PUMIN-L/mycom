@@ -31,6 +31,7 @@ import {
   newTextBlock,
   newTextImageBlock,
   newYoutubeBlock,
+  productPageTemplate,
 } from "../components/contentBlocks/newBlocks";
 import type { ContentBlock } from "../lib/types";
 import { showcasePageTitle } from "../lib/showcaseSeo";
@@ -228,6 +229,15 @@ function CreateContentInner() {
   const addBlock = (newBlock: ContentBlock, beforeId?: string) => {
     setBlocks((prev) => insertBlockBefore(prev, newBlock, beforeId));
     scrollToBlock(newBlock.id);
+  };
+
+  /** "เริ่มจากแม่แบบหน้าสินค้า" on the start panel (so only with no block): the template's five blocks become the page's
+   *  blocks — ONE change, the page is unsaved — and the page scrolls to the first, as it does for a block that was added.
+   *  (With no block the page's blocks are the template; blocks that were somehow there would stay, never be dropped.) */
+  const startFromTemplate = () => {
+    const template = productPageTemplate();
+    setBlocks((prev) => [...prev, ...template]);
+    scrollToBlock(template[0].id);
   };
 
   /** The amber warning for the pictures just uploaded (one entry per file), if any is small. */
@@ -607,7 +617,7 @@ function CreateContentInner() {
             }}
             // Never called while editing: a picture only opens full screen on the visitor's page.
             onOpenPicture={() => undefined}
-            emptyEditing={<BlockStartPanel {...addBlockHandlers} />}
+            emptyEditing={<BlockStartPanel {...addBlockHandlers} onUseTemplate={startFromTemplate} />}
             addBlockHandlers={addBlockHandlers}
           />
 

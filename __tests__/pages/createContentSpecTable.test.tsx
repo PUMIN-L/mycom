@@ -66,7 +66,7 @@ const labelOf = (id: string, n: number) => within(block(id)).getByLabelText(`ห
 const valueOf = (id: string, n: number) => within(block(id)).getByLabelText(`ค่าแถวที่ ${n}`) as HTMLInputElement;
 const barState = () => screen.getByRole("status").textContent;
 const endBar = () => screen.getByText("เพิ่มบล็อกท้ายหน้า").parentElement as HTMLElement;
-const startPanel = () => screen.getByRole("heading", { name: "เริ่มจากเลือกบล็อกแรก" }).parentElement as HTMLElement;
+const startPanel = () => screen.getByRole("heading", { name: "เริ่มสร้างหน้านี้" }).parentElement as HTMLElement;
 const pills = () => screen.getAllByRole("button", { name: "+ เพิ่มตรงนี้" });
 const inserter = () => screen.getByRole("group", { name: "เพิ่มบล็อกตรงนี้" });
 const publishButton = () => screen.getByRole("button", { name: "เผยแพร่เนื้อหา" });
@@ -124,7 +124,7 @@ describe("create-content — adding a spec table", () => {
     const [id] = blockIds();
     expect(within(block(id)).getByText("📋 ตารางสเปก")).toBeInTheDocument();
     expect(within(block(id)).getAllByRole("textbox")).toHaveLength(6);
-    expect(screen.queryByRole("heading", { name: "เริ่มจากเลือกบล็อกแรก" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "เริ่มสร้างหน้านี้" })).toBeNull();
     expect(screen.getByRole("button", { name: "📋 เพิ่มตารางสเปก" })).toBeInTheDocument();
     expect(barState()).toBe(DIRTY);
   });
@@ -264,7 +264,7 @@ describe("create-content — deleting a spec table", () => {
     fireEvent.click(within(block(id)).getByTitle("ลบบล็อกนี้"));
     expect(screen.queryByText(/^ต้องการลบ/)).toBeNull();
     expect(blockIds()).toEqual([]);
-    expect(screen.getByRole("heading", { name: "เริ่มจากเลือกบล็อกแรก" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "เริ่มสร้างหน้านี้" })).toBeInTheDocument();
   });
 });
 
@@ -289,11 +289,11 @@ describe("create-content — ดูตัวอย่าง shows the table", ()
     expect(posts).toHaveLength(0);
   });
 
-  it("a table with nothing typed in it draws no table in the preview", () => {
+  it("a table with nothing typed in it is not drawn in the preview at all (no table, no empty wrapper)", () => {
     const id = pageWithTable();
     fireEvent.click(screen.getByRole("button", { name: "ดูตัวอย่าง" }));
-    const preview = document.getElementById(`preview-block-${id}`) as HTMLElement;
-    expect(preview.querySelector("table")).toBeNull();
+    expect(document.getElementById(`preview-block-${id}`)).toBeNull();
+    expect(screen.getByTestId("editor-preview").querySelector("table")).toBeNull();
   });
 });
 

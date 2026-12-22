@@ -110,7 +110,7 @@ app/
 ├── context/             Client React contexts: AuthContext, NavContext.
 ├── i18n/                LanguageContext + translations.ts (the string table).
 ├── components/          Shared client UI (see "Shared UI" below).
-│   └── contentBlocks/   The blocks of a content page: ContentBlockList, GalleryViewer, galleryEdits, PictureDescriptionField, pictureAlt, AddBlockBar, BlockInserter, BlockStartPanel, newBlocks, deleteBlockQuestion, SpecTableBlock, specTable, ContentProductBadge, EditorPreviewBanner, previewLabels (§11, "The content editors save in one place").
+│   └── contentBlocks/   The blocks of a content page: ContentBlockList, GalleryViewer, galleryEdits, PictureDescriptionField, pictureAlt, AddBlockBar, BlockInserter, BlockStartPanel, newBlocks, deleteBlockQuestion, blockShownToVisitor, SpecTableBlock, specTable, ContentProductBadge, EditorPreviewBanner, previewLabels (§11, "The content editors save in one place").
 ├── about/ catalog/ contact/   Public pages.
 ├── create-product/ edit-product/ create-content/   Admin product/content pages.
 ├── document/            PDF document viewer/manager page.
@@ -6137,7 +6137,8 @@ rejects it with a 500).
     both take the same handlers (`AddBlockHandlers`) and show the same spinner on the picture
     button. **While EDITING with no block**, the panel is shown in place of the list's empty state
     (`ContentBlockList`'s `emptyEditing` prop) and the `AddBlockBar` row is not rendered; with one
-    block or more it is the row, as before. The visitor's "ไม่มีบล็อกใดแล้ว" is unchanged.
+    block or more it is the row, as before. The visitor's "ไม่มีบล็อกใดแล้ว" is unchanged. Editor step 4.2 puts a
+    template card above the six buttons (its paragraph, below).
   - **`RichTextEditor compact`**: the editing area's minimum height is 56px instead of 150px.
     Used by the TITLE editor of both pages only; without it the class string is exactly what it
     was (the class is chosen between two literal strings, so Tailwind sees both).
@@ -6307,7 +6308,7 @@ rejects it with a 500).
     change goes out as `onUpdateBlock(id, { specRows })`). **View** (a visitor, the admin's view and the editors' preview — one markup): a
     `<table>` in a rounded, `overflow-x-auto` box; `<th scope="row">` for the label, a heading row is `<th scope="colgroup" colSpan=2>` on orange-50,
     the stripes (`bg-gray-50`) count from the top of each group, so they start again after a heading; the texts are React text (escaped, never HTML);
-    a table with nothing to show renders nothing. **Edit:** an input pair per row (stacked below `sm`, side by side from `sm`; a heading row is one wide
+    a table with nothing to show renders nothing (and since editor step 4.2 `ContentBlockList` does not draw its block at all — see the next paragraph). **Edit:** an input pair per row (stacked below `sm`, side by side from `sm`; a heading row is one wide
     input; **on a phone each row is one unit:** the rows sit in their own list (`gap-3`, `sm:gap-2`) and every row's box has a thin
     `border-gray-200` divider and `pb-3` below `sm` — none from `sm`, none under the last row — and the two inputs of a pair are closer (`gap-1.5`)
     than the rows are; the column heads are hidden there, so **every empty box names itself**: the first row shows the examples
@@ -6338,6 +6339,41 @@ rejects it with a 500).
   - Tests: `specTable`, `SpecTableBlock`, `addBlockButtons`, `newBlocks`, `deleteBlockQuestion`, `AddBlockBar`, `BlockStartPanel`, `ContentBlockList` (the
     spec-table block), `contentStore` (`spec tables`, `a spec table`, `spec table rows`), `ShowcaseEditorSpecTable` and `createContentSpecTable` (the pages:
     add, add at a place, type, paste, save / publish body, the preview).
+- **Template and empty blocks** (editor step 4.2, 2026-12). Two things, no schema change: a template an admin starts a product's page from,
+  and a rule that a visitor never sees an empty picture box.
+  - **The product-page template.** `productPageTemplate()` (`newBlocks.ts`) returns five NEW blocks (new ids every call, nothing shared
+    between two calls), in this order: a text block `<h2>จุดเด่นของสินค้า</h2><p><br></p>`, an empty gallery (the product's pictures), a text
+    block `<h2>ข้อมูลทางเทคนิค</h2>`, a spec table (its three empty rows) and a YouTube block. `<h2>` is what the editors' heading picker
+    writes (`header: [false, 2, 3]` in `RichTextEditor`; the page has its own h1, its title). **What the real Quill does with them**
+    (`RichTextEditorTemplateRealQuill`): the second block loads as it is and nothing is reported; the first loses its empty paragraph —
+    Quill reports `<h2>จุดเด่นของสินค้า</h2>` ONCE, with the source "api" (not "user"), and then rests. Nothing keeps re-normalising, and
+    the template is an ordinary unsaved change: `onBlockText` patches the saved baseline only for block ids the baseline has, and none of
+    the new blocks is in it.
+  - **The start panel.** `BlockStartPanel` takes an optional `onUseTemplate`. Without it the panel is exactly as it was (heading
+    "เริ่มจากเลือกบล็อกแรก", the six buttons; a test pins its HTML). With it: the heading is "เริ่มสร้างหน้านี้", the FIRST button is a wide
+    orange card (✨, "เริ่มจากแม่แบบหน้าสินค้า" and one line saying what is in it), then a grey "หรือเลือกบล็อกแรกเอง" and the six buttons
+    in their own grid; while a picture uploads (`addingImage`) the card is `disabled` too. Both pages pass it as `startFromTemplate`
+    (`/create-content`, and `ShowcaseClient` through `setEditBlocks`): it adds `productPageTemplate()` to the blocks (with no block the
+    page's blocks ARE the template) and scrolls to the first block. It is ONE change: the page is unsaved, ยกเลิก and the leave guard
+    ask, บันทึก / เผยแพร่เนื้อหา send the five blocks.
+  - **A visitor never sees an empty box.** In VIEW mode (`ContentBlockList` with `editing` off: a visitor, the admin's view mode and the
+    editors' preview) a block with nothing a visitor would see is NOT drawn — no wrapper, no id, no gap below. The one rule is
+    `blockShownToVisitor(block)` in [`blockShownToVisitor.ts`](./app/components/contentBlocks/blockShownToVisitor.ts) (pure; with
+    `hasBlockText` / `hasBlockPicture`; it reads the same `hasText` / `hasValue` / `specRowsWithContent` as `blockHasContent`, so what ✕
+    calls "something in it" and what a visitor is shown cannot disagree): a text block is ALWAYS drawn (an empty one as it ever was); a
+    picture block needs a picture; text + picture, some text or a picture; a gallery, a picture; a spec table, a row to show; YouTube
+    (and any kind this code does not know, which the list draws as YouTube), a link. A text + picture block with text and no picture is its
+    text alone — the same `visitorText(block)` markup a text block and the text side use, full width, no picture column and no
+    "ยังไม่มีรูปภาพ" box (the box is gone from the list in view mode; `GalleryViewer` still has it for edit mode). **"The first
+    block" now means the first block DRAWN:** the list maps over `drawn` (= `blocks` in edit mode, the filtered list in view mode), so the
+    eager picture (`blockIndex === 0`) and the gallery's `isFirstBlock` belong to the first block a visitor SEES. Edit mode draws every
+    block, as before: the empty boxes there are the "+ เพิ่มรูปภาพ" targets. The empty state "ไม่มีบล็อกใดแล้ว" still depends only on
+    `blocks.length === 0`, so a page whose blocks are all empty shows a visitor nothing at all.
+  - Tests: `newBlocks` (`productPageTemplate`), `BlockStartPanel` (the card; the HTML without it pinned), `blockShownToVisitor`,
+    `ContentBlockListEmptyBlocks` (the HTML of a list of full blocks pinned byte for byte in `__tests__/components/fixtures/contentBlockListView.html`,
+    made with the list as it was before this step; the skipped blocks, text alone, "first", edit mode), `RichTextEditorTemplateRealQuill`,
+    `ShowcaseEditorTemplate` and `createContentTemplate` (the pages: the card, the five blocks, unsaved, ยกเลิก / leave, the save / publish
+    body, the preview).
 - **/create-content needs a product**: a publish with none picked is refused before it
   takes its lock — no POST, a Thai toast, the picker's card scrolled into view.
   Tests: `ShowcaseEditorSave`, `ShowcaseEditorLeave`, `ShowcaseClientSaveBlocks`,

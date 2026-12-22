@@ -65,7 +65,7 @@ import { newTextBlock } from "@/app/components/contentBlocks/newBlocks";
 
 const TITLE = "rich:พิมพ์หัวข้อ...";
 const BLOCK = "rich:พิมพ์ข้อความของคุณที่นี่...";
-const START = "เริ่มจากเลือกบล็อกแรก";
+const START = "เริ่มสร้างหน้านี้";
 const PICTURE = "https://res.cloudinary.com/demo/image/upload/v1/mycom/new.jpg";
 const COLUMN = "max-w-4xl lg:max-w-5xl xl:max-w-6xl 2xl:max-w-7xl";
 
@@ -222,11 +222,11 @@ describe("create-content — the alt text of the pictures is the page's, as on t
 // ─── the empty start ─────────────────────────────────────────────────────────
 
 describe("create-content — an empty page starts with the start panel", () => {
-  it("shows the panel (heading and six buttons) and no add bar, and not the old empty sentence", () => {
+  it("shows the panel (heading, the template card and six buttons) and no add bar, and not the old empty sentence", () => {
     render(<CreateContent />);
     const panel = startPanel()!;
     expect(panel).not.toBeNull();
-    expect(within(panel).getAllByRole("button")).toHaveLength(6);
+    expect(within(panel).getAllByRole("button")).toHaveLength(7);
     expect(barText()).toBeNull();
     expect(screen.queryByRole("button", { name: "🖼️ เพิ่มรูปภาพ" })).toBeNull();
     expect(screen.queryByText("ไม่มีบล็อกใดแล้ว")).toBeNull();

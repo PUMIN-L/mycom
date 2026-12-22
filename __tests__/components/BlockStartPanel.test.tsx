@@ -9,6 +9,7 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 
 import BlockStartPanel from "@/app/components/contentBlocks/BlockStartPanel";
 import AddBlockBar from "@/app/components/contentBlocks/AddBlockBar";
+import { ADD_BLOCK_BUTTONS } from "@/app/components/contentBlocks/addBlockButtons";
 
 afterEach(() => {
   cleanup();
@@ -135,5 +136,140 @@ describe("BlockStartPanel — while a picture uploads", () => {
     const { container } = panel(false);
     for (const b of screen.getAllByRole("button") as HTMLButtonElement[]) expect(b.disabled).toBe(false);
     expect(container.querySelector(".animate-spin")).toBeNull();
+  });
+});
+
+// ─── the template card (editor step 4.2) ─────────────────────────────────────
+
+const TEMPLATE_NAME = "เริ่มจากแม่แบบหน้าสินค้า";
+const TEMPLATE_LINE = "จุดเด่น · รูปสินค้า · ข้อมูลทางเทคนิค (ตารางสเปก) · วิดีโอ — แก้หรือลบส่วนที่ไม่ใช้ได้ทีหลัง";
+
+/** The panel as the two editors draw it: with the template card. */
+function panelWithTemplate(addingImage = false) {
+  const h = handlers();
+  const onUseTemplate = vi.fn();
+  const view = render(<BlockStartPanel addingImage={addingImage} {...h} onUseTemplate={onUseTemplate} />);
+  return { ...h, onUseTemplate, ...view };
+}
+
+const templateCard = () => screen.getByRole("button", { name: new RegExp(TEMPLATE_NAME) }) as HTMLButtonElement;
+
+describe("BlockStartPanel — without a template the panel is exactly what it was", () => {
+  it("is the same HTML as before: the old heading, the grid of six buttons, nothing else", () => {
+    const { container } = panel();
+    const card =
+      "flex flex-col items-center gap-2 rounded-xl border-2 border-dashed border-gray-300 bg-white px-4 py-6 text-center transition hover:border-orange-400 hover:bg-orange-50 disabled:cursor-not-allowed disabled:opacity-60";
+    const button = (b: (typeof ADD_BLOCK_BUTTONS)[number]) =>
+      `<button type="button" class="${card}"><span aria-hidden="true" class="text-4xl leading-none">${b.icon}</span><span class="text-base font-bold text-gray-900">${b.name}</span><span class="text-sm font-normal text-gray-500">${b.hint}</span></button>`;
+    expect(container.innerHTML).toBe(
+      '<div class="bg-white rounded-xl shadow-sm p-6 sm:p-8 border border-dashed border-gray-300">' +
+        '<h2 class="mb-5 text-center text-lg font-bold text-gray-900">เริ่มจากเลือกบล็อกแรก</h2>' +
+        '<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">' +
+        ADD_BLOCK_BUTTONS.map(button).join("") +
+        "</div></div>"
+    );
+    expect(ADD_BLOCK_BUTTONS).toHaveLength(6);
+  });
+
+  it("has no template card and no sub-heading, and the old heading", () => {
+    panel();
+    expect(screen.queryByText(TEMPLATE_NAME)).toBeNull();
+    expect(screen.queryByText("หรือเลือกบล็อกแรกเอง")).toBeNull();
+    expect(screen.queryByText("✨")).toBeNull();
+    expect(screen.getByRole("heading", { name: "เริ่มจากเลือกบล็อกแรก" })).toBeInTheDocument();
+  });
+});
+
+describe("BlockStartPanel — with a template (onUseTemplate)", () => {
+  it("the heading becomes เริ่มสร้างหน้านี้, and it is still a direct child of the panel", () => {
+    const { container } = panelWithTemplate();
+    const heading = screen.getByRole("heading", { name: "เริ่มสร้างหน้านี้" });
+    expect(screen.queryByRole("heading", { name: "เริ่มจากเลือกบล็อกแรก" })).toBeNull();
+    expect(heading.parentElement).toBe(container.firstElementChild);
+  });
+
+  it("the card is the first button: its icon ✨, its name and its one line", () => {
+    panelWithTemplate();
+    const card = templateCard();
+    expect(screen.getAllByRole("button")[0]).toBe(card);
+    expect(card.querySelector("[aria-hidden='true']")?.textContent).toBe("✨");
+    expect(within(card).getByText(TEMPLATE_NAME)).toBeInTheDocument();
+    expect(within(card).getByText(TEMPLATE_LINE)).toBeInTheDocument();
+  });
+
+  it("the card is a button that submits nothing, as wide as the grid, and orange-tinted", () => {
+    panelWithTemplate();
+    const card = templateCard();
+    expect(card.getAttribute("type")).toBe("button");
+    for (const name of ["w-full", "border-2", "border-orange-300", "bg-orange-50", "hover:bg-orange-100"]) {
+      expect(card.className.split(/\s+/)).toContain(name);
+    }
+  });
+
+  it("pressing the card calls onUseTemplate once, with nothing (not the click event), and no block handler", () => {
+    const h = panelWithTemplate();
+    fireEvent.click(templateCard());
+    expect(h.onUseTemplate).toHaveBeenCalledTimes(1);
+    expect(h.onUseTemplate.mock.calls[0]).toHaveLength(0);
+    for (const [handler] of KINDS) expect(h[handler]).not.toHaveBeenCalled();
+  });
+
+  it("then a small grey heading, หรือเลือกบล็อกแรกเอง, and the six buttons after it", () => {
+    panelWithTemplate();
+    const sub = screen.getByText("หรือเลือกบล็อกแรกเอง");
+    expect(sub.className).toContain("text-sm");
+    expect(sub.className).toContain("text-gray-500");
+    expect(templateCard().compareDocumentPosition(sub) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const buttons = screen.getAllByRole("button");
+    expect(buttons).toHaveLength(7);
+    expect(sub.compareDocumentPosition(buttons[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("the six buttons are still there, in the same order, and still call their handlers (once, with nothing)", () => {
+    const h = panelWithTemplate();
+    const buttons = screen.getAllByRole("button").slice(1);
+    expect(buttons.map((b) => b.querySelector("[aria-hidden='true']")?.textContent)).toEqual(ADD_BLOCK_BUTTONS.map((b) => b.icon));
+    for (const [handler, name] of KINDS) {
+      fireEvent.click(screen.getByRole("button", { name: new RegExp(name.replace(/[()]/g, "\\$&")) }));
+      expect(h[handler]).toHaveBeenCalledTimes(1);
+      expect(h[handler]).toHaveBeenCalledWith();
+    }
+    expect(h.onUseTemplate).not.toHaveBeenCalled();
+  });
+
+  it("the six stay in their own grid: one column on a phone, two from sm, three from lg", () => {
+    panelWithTemplate();
+    const grid = screen.getAllByRole("button")[1].parentElement as HTMLElement;
+    expect(grid.children).toHaveLength(6);
+    expect(grid.className).toMatch(/(?:^|\s)grid-cols-1(?:\s|$)/);
+    expect(grid.className).toMatch(/(?:^|\s)sm:grid-cols-2(?:\s|$)/);
+    expect(grid.className).toMatch(/(?:^|\s)lg:grid-cols-3(?:\s|$)/);
+  });
+
+  it("every button is a button that submits nothing", () => {
+    panelWithTemplate();
+    for (const b of screen.getAllByRole("button")) expect(b.getAttribute("type")).toBe("button");
+  });
+});
+
+describe("BlockStartPanel — a template while a picture uploads", () => {
+  it("the card is off (a picture block is on its way), and pressing it does nothing", () => {
+    const h = panelWithTemplate(true);
+    const card = templateCard();
+    expect(card.disabled).toBe(true);
+    fireEvent.click(card);
+    expect(h.onUseTemplate).not.toHaveBeenCalled();
+  });
+
+  it("the picture button spins and is off as before, so two buttons are off, the other five stay on", () => {
+    panelWithTemplate(true);
+    const buttons = screen.getAllByRole("button") as HTMLButtonElement[];
+    expect(buttons.filter((b) => b.disabled)).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "กำลังอัปโหลด..." })).toBeDisabled();
+  });
+
+  it("the card is on when nothing uploads", () => {
+    panelWithTemplate(false);
+    expect(templateCard().disabled).toBe(false);
   });
 });

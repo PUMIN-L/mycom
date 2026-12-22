@@ -225,7 +225,7 @@ describe("create-content — the preview shows what is typed, as a visitor will 
     fireEvent.click(previewButton());
     const view = within(screen.getByTestId("editor-preview"));
     expect(view.getByText("ไม่มีบล็อกใดแล้ว")).toBeInTheDocument();
-    expect(view.queryByRole("heading", { name: "เริ่มจากเลือกบล็อกแรก" })).toBeNull();
+    expect(view.queryByRole("heading", { name: "เริ่มสร้างหน้านี้" })).toBeNull();
     expect(pIds()).toEqual([]);
   });
 

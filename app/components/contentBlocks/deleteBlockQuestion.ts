@@ -10,9 +10,9 @@ import { specRowsWithContent } from "./specTable";
 
 /** The text of a text block, as a reader sees it: tags and non-breaking spaces gone. An
  *  emptied Quill editor holds "<p><br></p>", which is no text. */
-const hasText = (html: string | undefined): boolean => htmlToText(html ?? "") !== "";
+export const hasText = (html: string | undefined): boolean => htmlToText(html ?? "") !== "";
 
-const hasValue = (value: string | undefined): boolean => (value ?? "").trim() !== "";
+export const hasValue = (value: string | undefined): boolean => (value ?? "").trim() !== "";
 
 /** Is there anything in this block the admin would miss: some text, a picture, a gallery
  *  picture, a YouTube link, a spec table row with something in it? */

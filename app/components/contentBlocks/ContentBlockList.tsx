@@ -10,6 +10,7 @@ import type { ContentBlock } from "../../lib/types";
 import type { RichTextChangeSource } from "../RichTextEditor";
 import { BLOCK_TYPE_LABELS, type AddBlockHandlers } from "./addBlockButtons";
 import BlockInserter from "./BlockInserter";
+import { blockShownToVisitor, hasBlockPicture } from "./blockShownToVisitor";
 import { columnSizes } from "./columnSizes";
 import { ENLARGE_ICON } from "./enlargeIcon";
 import GalleryViewer from "./GalleryViewer";
@@ -37,6 +38,24 @@ const POSITION_OFF_CLASS = "bg-white border-gray-300 text-gray-700 hover:bg-oran
 
 /** The id of a block's ⚙ panel (`aria-controls` of its ⚙ button). Never "block-…": scripts and tests look for `[id^="block-"]`. */
 const settingsPanelId = (block: ContentBlock) => `settings-${block.id}`;
+
+/** The text a visitor reads (view mode), in the block's own style. ONE markup for a text block, for the text side of a
+ *  text-and-picture block and for a text-and-picture block that has no picture, so the three cannot drift apart. */
+function visitorText(block: ContentBlock) {
+  return (
+    <div
+      className="rich-text content-body w-full"
+      style={{
+        fontSize: `${block.fontSize}px`,
+        fontWeight: block.fontWeight as React.CSSProperties["fontWeight"],
+        textAlign: block.textAlign as React.CSSProperties["textAlign"],
+        color: block.textColor,
+        lineHeight: "1.6",
+      }}
+      dangerouslySetInnerHTML={{ __html: richTextBlockHtml(block.content) }}
+    />
+  );
+}
 
 /** What the label in a block's header says: "icon name". A block of a kind this code does not know is drawn as a
  *  YouTube block (the last branch of the list), so it is labelled as one. */
@@ -136,9 +155,16 @@ export default function ContentBlockList({
     if (block.imageUrl) onOpenPicture(block.imageUrl);
   };
 
+  // What is drawn. EDIT mode draws every block (an empty picture box is the "+ เพิ่มรูปภาพ" target). VIEW mode — a
+  // visitor, the admin's view and the editors' preview — draws only the blocks with something a visitor would see
+  // (blockShownToVisitor.ts): the rest have no wrapper, no id and no gap. So "the first block" — the one whose
+  // picture loads eagerly and whose gallery is the page's priority image — is the first block drawn, the first
+  // one a visitor SEES, not whatever happens to come first in the data. The empty state below still counts `blocks`.
+  const drawn = editing ? blocks : blocks.filter(blockShownToVisitor);
+
   return (
     <div>
-      {blocks.flatMap((block, blockIndex) => [
+      {drawn.flatMap((block, blockIndex) => [
         // The row that adds a block right before this one — a sibling of the frame below, not inside it.
         editing && addBlockHandlers && (
           <BlockInserter
@@ -297,17 +323,7 @@ export default function ContentBlockList({
                 />
               </div>
             ) : (
-              <div
-                className="rich-text content-body w-full"
-                style={{
-                  fontSize: `${block.fontSize}px`,
-                  fontWeight: block.fontWeight as any,
-                  textAlign: block.textAlign as any,
-                  color: block.textColor,
-                  lineHeight: "1.6",
-                }}
-                dangerouslySetInnerHTML={{ __html: richTextBlockHtml(block.content) }}
-              />
+              visitorText(block)
             )
           ) : block.type === "image" ? (
             <div className="flex flex-col items-center gap-3">
@@ -378,6 +394,10 @@ export default function ContentBlockList({
                 />
               )}
             </div>
+          ) : block.type === "text-image" && !editing && !hasBlockPicture(block) ? (
+            // A visitor's block with text and no picture (one with neither is not drawn): the text alone, full width,
+            // as the text side is — no picture column and no empty box.
+            visitorText(block)
           ) : block.type === "text-image" ? (
             <div className={`flex flex-col-reverse md:flex-row gap-8 items-center ${block.imagePosition === 'left' ? 'md:flex-row-reverse' : ''}`}>
               <div className="flex-1 w-full min-w-0">
@@ -391,17 +411,7 @@ export default function ContentBlockList({
                     />
                   </div>
                 ) : (
-                  <div
-                    className="rich-text content-body w-full"
-                    style={{
-                      fontSize: `${block.fontSize}px`,
-                      fontWeight: block.fontWeight as any,
-                      textAlign: block.textAlign as any,
-                      color: block.textColor,
-                      lineHeight: "1.6",
-                    }}
-                    dangerouslySetInnerHTML={{ __html: richTextBlockHtml(block.content) }}
-                  />
+                  visitorText(block)
                 )}
               </div>
               <div className="flex-1 w-full min-w-0 flex flex-col items-center">
@@ -455,11 +465,7 @@ export default function ContentBlockList({
                     >
                       <span className="text-sm font-semibold">+ เพิ่มรูปภาพ</span>
                     </button>
-                  ) : (
-                    <div className="flex items-center justify-center w-full h-64 bg-gray-50 border-2 border-dashed border-gray-300">
-                      <span className="text-sm text-gray-400">ยังไม่มีรูปภาพ</span>
-                    </div>
-                  )}
+                  ) : null}
                 </div>
                 {editing && block.imageUrl && (
                   <div className="mt-4 flex flex-wrap gap-2 w-full justify-center items-center">

@@ -123,7 +123,7 @@ describe("edit mode — the bar that adds to the end is under the blocks", () =>
     fireEvent.click(await screen.findByRole("button", { name: /แก้ไข$/ }));
     await screen.findByRole("status");
     expect(screen.queryByText(END_LABEL)).toBeNull();
-    expect(screen.queryByRole("heading", { name: "เริ่มจากเลือกบล็อกแรก" })).not.toBeNull();
+    expect(screen.queryByRole("heading", { name: "เริ่มสร้างหน้านี้" })).not.toBeNull();
     expect(pills()).toHaveLength(0);
   });
 });

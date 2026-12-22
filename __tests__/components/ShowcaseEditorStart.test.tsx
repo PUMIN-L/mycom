@@ -70,7 +70,7 @@ import {
 import { newSpecTableBlock, newTextBlock, newTextImageBlock } from "@/app/components/contentBlocks/newBlocks";
 import type { ContentBlock } from "@/app/lib/types";
 
-const START = "เริ่มจากเลือกบล็อกแรก";
+const START = "เริ่มสร้างหน้านี้";
 const TAIL = " การลบจะมีผลเมื่อกดบันทึก";
 const PHOTO = "https://res.cloudinary.com/demo/image/upload/v1/mycom/a.jpg";
 
@@ -101,12 +101,12 @@ describe("edit mode with no block — the start panel", () => {
     expect(startPanel()).toBeNull();
   });
 
-  it("the editor shows the panel (six buttons) and neither the add bar nor the old empty sentence; the banner stays", async () => {
+  it("the editor shows the panel (the template card and the six buttons) and neither the add bar nor the old empty sentence; the banner stays", async () => {
     renderShowcaseEditor({ blocks: [] });
     await enterEmptyEditMode();
     const panel = startPanel()!;
     expect(panel).not.toBeNull();
-    expect(within(panel).getAllByRole("button")).toHaveLength(6);
+    expect(within(panel).getAllByRole("button")).toHaveLength(7);
     expect(bar()).toBeNull();
     expect(screen.queryByText("ไม่มีบล็อกใดแล้ว")).toBeNull();
     expect(screen.getByText(/โหมดแก้ไข — แก้ไขข้อความในแต่ละบล็อกได้โดยตรง/)).toBeInTheDocument();

@@ -16,6 +16,7 @@ import {
   newSpecTableBlock,
   newImageBlock,
   insertBlockBefore,
+  productPageTemplate,
 } from "@/app/components/contentBlocks/newBlocks";
 import type { ContentBlock } from "@/app/lib/types";
 
@@ -185,5 +186,79 @@ describe("insertBlockBefore — a new block goes before the block it was added a
     expect(out[0]).toBe(a);
     expect(out[1]).toBe(added);
     expect(out[2]).toBe(b);
+  });
+});
+
+// ─── the product-page template (editor step 4.2) ─────────────────────────────
+
+describe("productPageTemplate — five new blocks for a product's page", () => {
+  it("is five blocks, in this order: จุดเด่น, the pictures, ข้อมูลทางเทคนิค, the spec table, the video", () => {
+    const blocks = productPageTemplate();
+    expect(blocks.map((b) => b.type)).toEqual(["text", "gallery", "text", "spec-table", "youtube"]);
+  });
+
+  it("the first block is the heading จุดเด่นของสินค้า and an empty paragraph under it, in the page's text style", () => {
+    expect(productPageTemplate()[0]).toEqual({
+      ...newTextBlock(),
+      id: expect.stringMatching(UUID),
+      content: "<h2>จุดเด่นของสินค้า</h2><p><br></p>",
+    });
+  });
+
+  it("the second is an empty gallery, the product's pictures", () => {
+    expect(productPageTemplate()[1]).toEqual({ ...newGalleryBlock(), id: expect.stringMatching(UUID) });
+  });
+
+  it("the third is the heading ข้อมูลทางเทคนิค alone, in the page's text style", () => {
+    expect(productPageTemplate()[2]).toEqual({
+      ...newTextBlock(),
+      id: expect.stringMatching(UUID),
+      content: "<h2>ข้อมูลทางเทคนิค</h2>",
+    });
+  });
+
+  it("the fourth is a spec table with its three empty rows, the fifth a YouTube block with no link", () => {
+    const blocks = productPageTemplate();
+    expect(blocks[3]).toEqual({ ...newSpecTableBlock(), id: expect.stringMatching(UUID) });
+    expect(blocks[4]).toEqual({ ...newYoutubeBlock(), id: expect.stringMatching(UUID) });
+  });
+
+  it("the headings are <h2>, what the editor's heading picker writes (the page has its own h1)", () => {
+    const [first, , third] = productPageTemplate();
+    expect(first.content).toMatch(/^<h2>[^<]+<\/h2>/);
+    expect(third.content).toMatch(/^<h2>[^<]+<\/h2>$/);
+    expect(JSON.stringify(productPageTemplate())).not.toContain("<h1");
+  });
+
+  it("every block has an id of its own, and every call makes five new ones", () => {
+    const first = productPageTemplate();
+    const second = productPageTemplate();
+    const ids = [...first, ...second].map((b) => b.id);
+    expect(ids.every((id) => UUID.test(id))).toBe(true);
+    expect(new Set(ids).size).toBe(10);
+  });
+
+  it("two calls share nothing: not a block, not a list of pictures, not a spec row", () => {
+    const first = productPageTemplate();
+    const second = productPageTemplate();
+    first.forEach((block, i) => expect(block).not.toBe(second[i]));
+    expect(first[1].imageUrls).not.toBe(second[1].imageUrls);
+    expect(first[3].specRows).not.toBe(second[3].specRows);
+    first[1].imageUrls!.push("/a.jpg");
+    first[3].specRows![0].label = "x";
+    first[3].specRows!.push({ label: "y", value: "" });
+    first[0].content = "changed";
+    expect(second[1].imageUrls).toEqual([]);
+    expect(second[3].specRows).toEqual([
+      { label: "", value: "" },
+      { label: "", value: "" },
+      { label: "", value: "" },
+    ]);
+    expect(second[0].content).toBe("<h2>จุดเด่นของสินค้า</h2><p><br></p>");
+  });
+
+  it("the page's start-of-text defaults are not changed by a call (a later text block still starts empty)", () => {
+    productPageTemplate();
+    expect(newTextBlock().content).toBe("");
   });
 });
