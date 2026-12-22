@@ -441,6 +441,65 @@ describe('salesDashboardStore', () => {
       expect(range).toMatchObject({ curStart: '2026-03-01', curEnd: '2026-04-01', prevStart: '2026-02-01' });
     });
 
+    // Round 2, step 3 — the trend's six months and the same period last year.
+    describe('the trend and last-year ranges', () => {
+      const at = (iso: string, fn: () => void) => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        try {
+          vi.setSystemTime(new Date(iso));
+          fn();
+        } finally {
+          vi.useRealTimers();
+        }
+      };
+
+      it('a month: six months ending at it, and the same month a year earlier', () => {
+        at('2026-12-10T05:00:00Z', () => {
+          expect(getPeriodDateRange('month', '2026-11')).toMatchObject({
+            trendStart: '2026-06-01', trendEnd: '2026-12-01', lastYearStart: '2025-11-01', lastYearEnd: '2025-12-01',
+          });
+        });
+      });
+
+      it('a quarter: six months ending at its last month, and the same quarter a year earlier', () => {
+        at('2026-12-10T05:00:00Z', () => {
+          expect(getPeriodDateRange('quarter', '2026-Q3')).toMatchObject({
+            trendStart: '2026-04-01', trendEnd: '2026-10-01', lastYearStart: '2025-07-01', lastYearEnd: '2025-10-01',
+          });
+        });
+      });
+
+      it('a year: six months ending in December — and no last-year range (its previous period already is last year)', () => {
+        at('2026-12-10T05:00:00Z', () => {
+          expect(getPeriodDateRange('year', '2025')).toMatchObject({
+            trendStart: '2025-07-01', trendEnd: '2026-01-01', lastYearStart: null, lastYearEnd: null,
+          });
+        });
+      });
+
+      it('this year\'s trend ends at the current month — never in empty future months', () => {
+        at('2026-12-10T05:00:00Z', () => {
+          expect(getPeriodDateRange('year', '2026')).toMatchObject({ trendStart: '2026-07-01', trendEnd: '2027-01-01' });
+        });
+        at('2026-08-10T05:00:00Z', () => {
+          expect(getPeriodDateRange('year', '2026')).toMatchObject({ trendStart: '2026-03-01', trendEnd: '2026-09-01' });
+          expect(getPeriodDateRange('quarter', '2026-Q3')).toMatchObject({ trendStart: '2026-03-01', trendEnd: '2026-09-01' });
+        });
+      });
+
+      it('reads "now" in Bangkok, like the rest of the range: 31 Jan 20:00 UTC is already February there', () => {
+        at('2026-01-31T20:00:00Z', () => {
+          expect(getPeriodDateRange('month')).toMatchObject({ curStart: '2026-02-01', trendStart: '2025-09-01', trendEnd: '2026-03-01' });
+        });
+      });
+
+      it('crosses the year: January 2026 → 2025-08 … 2026-01', () => {
+        at('2026-12-10T05:00:00Z', () => {
+          expect(getPeriodDateRange('month', '2026-01')).toMatchObject({ trendStart: '2025-08-01', trendEnd: '2026-02-01', lastYearStart: '2025-01-01', lastYearEnd: '2025-02-01' });
+        });
+      });
+    });
+
     it('names the period in พ.ศ., like every other date in the system', () => {
       expect(getPeriodDateRange('year', '2026').periodLabel).toBe('ปี 2569');
       expect(getPeriodDateRange('quarter', '2026-Q4').periodLabel).toBe('ไตรมาส 4 ปี 2569');
@@ -479,19 +538,23 @@ describe('salesDashboardStore', () => {
   });
 
   describe('getDashboardOverview', () => {
-    // 9 sequential queries: curRows, curExpRows, prevRows, prevExpRows,
-    // curCust, prevCust, curQuot, prevQuot, expWarranty.
-    const mockAllQueries = (overrides: Partial<Record<string, any>> = {}) => {
+    // The figures of ONE period come from one helper (periodFigures), which asks
+    // for its four numbers together: sales, expenses, new customers, quotations.
+    // So the queries go: the current period's four, the previous period's four,
+    // [the same period last year's four, when asked for], then the warranty count.
+    type Figures = { revenue?: number; deals?: number; cost?: number; exp?: number; cust?: number; quot?: number };
+    const mockPeriod = (f: Figures = {}) => {
       vi.mocked(query)
-        .mockResolvedValueOnce([[{ revenue: overrides.curRevenue ?? 0, deals: overrides.curDeals ?? 0, cost: overrides.curCost ?? 0 }]] as any)
-        .mockResolvedValueOnce([[{ expenses: overrides.curExp ?? 0 }]] as any)
-        .mockResolvedValueOnce([[{ revenue: overrides.prevRevenue ?? 0, deals: overrides.prevDeals ?? 0, cost: overrides.prevCost ?? 0 }]] as any)
-        .mockResolvedValueOnce([[{ expenses: overrides.prevExp ?? 0 }]] as any)
-        .mockResolvedValueOnce([[{ cnt: overrides.curCust ?? 0 }]] as any)
-        .mockResolvedValueOnce([[{ cnt: overrides.prevCust ?? 0 }]] as any)
-        .mockResolvedValueOnce([[{ cnt: overrides.curQuot ?? 0 }]] as any)
-        .mockResolvedValueOnce([[{ cnt: overrides.prevQuot ?? 0 }]] as any)
-        .mockResolvedValueOnce([[{ cnt: overrides.expiring ?? 0 }]] as any);
+        .mockResolvedValueOnce([[{ revenue: f.revenue ?? 0, deals: f.deals ?? 0, cost: f.cost ?? 0 }]] as any)
+        .mockResolvedValueOnce([[{ expenses: f.exp ?? 0 }]] as any)
+        .mockResolvedValueOnce([[{ cnt: f.cust ?? 0 }]] as any)
+        .mockResolvedValueOnce([[{ cnt: f.quot ?? 0 }]] as any);
+    };
+    const mockAllQueries = (overrides: Partial<Record<string, any>> = {}) => {
+      mockPeriod({ revenue: overrides.curRevenue, deals: overrides.curDeals, cost: overrides.curCost, exp: overrides.curExp, cust: overrides.curCust, quot: overrides.curQuot });
+      mockPeriod({ revenue: overrides.prevRevenue, deals: overrides.prevDeals, cost: overrides.prevCost, exp: overrides.prevExp, cust: overrides.prevCust, quot: overrides.prevQuot });
+      if (overrides.lastYear) mockPeriod(overrides.lastYear);
+      vi.mocked(query).mockResolvedValueOnce([[{ cnt: overrides.expiring ?? 0 }]] as any);
     };
 
     it('computes revenue/cost/profit and new-customer counts for both periods', async () => {
@@ -583,6 +646,84 @@ describe('salesDashboardStore', () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+
+    // Round 2, step 3 — the same period one year earlier, for the second change line.
+    describe('the same period last year (sameLastYear)', () => {
+      const LAST_YEAR = { start: '2025-08-01', end: '2025-09-01' };
+
+      it('is null when no last-year range is asked for (a year\'s own previous period already IS last year), and the existing answers are unchanged', async () => {
+        mockAllQueries({ curRevenue: 100000, curCost: 20000, curExp: 5000, curDeals: 10, curCust: 3, curQuot: 8, prevRevenue: 80000, prevCost: 10000, prevExp: 2000, prevDeals: 6, prevCust: 1, prevQuot: 4, expiring: 2 });
+
+        const result = await getDashboardOverview('2026-08-01', '2026-09-01', '2026-07-01', '2026-08-01');
+
+        expect(result.sameLastYear).toBeNull();
+        expect(result.currentPeriod).toEqual({ revenue: 100000, deals: 10, newCustomers: 3, quotations: 8, cost: 25000, profit: 75000 });
+        expect(result.previousPeriod).toEqual({ revenue: 80000, deals: 6, newCustomers: 1, quotations: 4, cost: 12000, profit: 68000 });
+        expect(result.expiringWarranties).toBe(2);
+        // Nothing extra is asked of the database: the 9 queries it always was.
+        expect(vi.mocked(query)).toHaveBeenCalledTimes(9);
+      });
+
+      it('is null for an explicit null range too', async () => {
+        mockAllQueries();
+        const result = await getDashboardOverview('2026-08-01', '2026-09-01', '2026-07-01', '2026-08-01', null);
+        expect(result.sameLastYear).toBeNull();
+        expect(vi.mocked(query)).toHaveBeenCalledTimes(9);
+      });
+
+      it('holds the SAME six figures as currentPeriod, worked out the same way, over the range asked for', async () => {
+        mockAllQueries({
+          curRevenue: 100000, curCost: 20000, curExp: 5000, curDeals: 10, curCust: 3, curQuot: 8, expiring: 2,
+          lastYear: { revenue: 90000, deals: 7, cost: 30000, exp: 6000, cust: 4, quot: 9 },
+        });
+
+        const result = await getDashboardOverview('2026-08-01', '2026-09-01', '2026-07-01', '2026-08-01', LAST_YEAR);
+
+        // cost = costAmount + expenses, profit = revenue - cost: exactly as currentPeriod's.
+        expect(result.sameLastYear).toEqual({ revenue: 90000, deals: 7, newCustomers: 4, quotations: 9, cost: 36000, profit: 54000 });
+        expect(Object.keys(result.sameLastYear!).sort()).toEqual(Object.keys(result.currentPeriod).sort());
+        expect(result.currentPeriod).toEqual({ revenue: 100000, deals: 10, newCustomers: 3, quotations: 8, cost: 25000, profit: 75000 });
+      });
+
+      it('reads the range as the other two periods are read: plain dates for sales and expenses, Bangkok midnight (UTC) for customers and quotations', async () => {
+        mockAllQueries({ lastYear: {} });
+
+        await getDashboardOverview('2026-08-01', '2026-09-01', '2026-07-01', '2026-08-01', LAST_YEAR);
+
+        const calls = vi.mocked(query).mock.calls;
+        const paramsOf = (needle: string) => calls.filter(([sql]) => String(sql).includes(needle)).map(([, params]) => params);
+        expect(paramsOf('FROM sales_records')).toEqual([
+          ['2026-08-01', '2026-09-01'],
+          ['2026-07-01', '2026-08-01'],
+          ['2025-08-01', '2025-09-01'],
+        ]);
+        expect(paramsOf('FROM expenses')).toEqual([
+          ['2026-08-01', '2026-09-01'],
+          ['2026-07-01', '2026-08-01'],
+          ['2025-08-01', '2025-09-01'],
+        ]);
+        expect(paramsOf('FROM customers')[2]).toEqual(['2025-07-31T17:00:00.000Z', '2025-08-31T17:00:00.000Z']);
+        expect(paramsOf('used_docnos')[2]).toEqual(['2025-07-31T17:00:00.000Z', '2025-08-31T17:00:00.000Z']);
+        // …and counts deals and quotations by the same rules as the other two.
+        const dealCalls = calls.filter(([sql]) => String(sql).includes(' AS deals'));
+        expect(dealCalls).toHaveLength(3);
+        for (const [sql] of dealCalls) expect(sql).toContain('COUNT(DISTINCT CASE WHEN totalAmount >= 0 THEN COALESCE(dealId, id) END) AS deals');
+        for (const [sql] of calls.filter(([s]) => String(s).includes('used_docnos'))) expect(sql).toContain("docNo LIKE 'QT%'");
+      });
+
+      it('asks the warranty question ONCE, with or without a last-year range', async () => {
+        mockAllQueries({ lastYear: {} });
+        await getDashboardOverview('2026-08-01', '2026-09-01', '2026-07-01', '2026-08-01', LAST_YEAR);
+        const warrantyCalls = (): number => vi.mocked(query).mock.calls.filter(([sql]) => String(sql).includes('customer_equipments')).length;
+        expect(warrantyCalls()).toBe(1);
+        expect(vi.mocked(query)).toHaveBeenCalledTimes(13);
+
+        vi.mocked(query).mockReset();
+        mockAllQueries();
+        await getDashboardOverview('2026-08-01', '2026-09-01', '2026-07-01', '2026-08-01');
+        expect(warrantyCalls()).toBe(1);
+      });
     });
   });
 
@@ -793,6 +934,26 @@ describe('salesDashboardStore', () => {
       // so the dashboard chart's "รายจ่าย" series reads as total company
       // outflow, matching the overview card and the Expenses page total.
       expect(months[0]).toEqual({ period: '2026-01', revenue: 50000, received: 0, deals: 5, cost: 10000, expense: 15000, profit: 35000, margin: 70 });
+    });
+
+    // Round 2, step 3 — the 6-month trend line of the big cards: the SAME
+    // getRevenueByMonth over six months, which fills an empty month with a zero row.
+    it('getRevenueByMonth over the trend range gives exactly six months, the empty ones as zero rows', async () => {
+      vi.mocked(query)
+        .mockResolvedValueOnce([[
+          { period: '2026-06', revenue: 10000, cost: 4000, deals: 2 },
+          { period: '2026-11', revenue: 30000, cost: 5000, deals: 3 },
+        ]] as any)
+        .mockResolvedValueOnce([[{ period: '2026-11', expenses: 1000 }]] as any)
+        .mockResolvedValueOnce([[]] as never); // no payments
+
+      // 2026-11's trend range, as getPeriodDateRange gives it (pinned in its own tests above)
+      const rows = await getRevenueByMonth('2026-06-01', '2026-12-01');
+
+      expect(rows.map((r) => r.period)).toEqual(['2026-06', '2026-07', '2026-08', '2026-09', '2026-10', '2026-11']);
+      expect(rows[0]).toMatchObject({ revenue: 10000, profit: 6000 });
+      expect(rows[1]).toEqual({ period: '2026-07', revenue: 0, received: 0, deals: 0, cost: 0, expense: 0, profit: 0, margin: 0 });
+      expect(rows[5]).toMatchObject({ revenue: 30000, profit: 24000 });
     });
 
     it('getRevenueByMonth queries with a %Y-%m period format', async () => {

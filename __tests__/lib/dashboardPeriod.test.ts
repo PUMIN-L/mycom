@@ -9,11 +9,17 @@ import {
   comparePeriods,
   currentPeriodName,
   currentPeriodValue,
+  earliestPeriodValue,
   parsePeriod,
   periodDateRange,
   periodLabel,
+  PERIOD_YEARS_BACK,
   previousPeriodPhrase,
+  sameLastYearDateRange,
+  sameLastYearPhrase,
   shiftPeriod,
+  TREND_MONTHS,
+  trendMonthsRange,
 } from "@/app/lib/dashboardPeriod";
 
 /** 19 Oct 2026 (Bangkok): month index 9, Q4. */
@@ -115,5 +121,89 @@ describe("periodDateRange", () => {
     expect(periodDateRange("quarter", "2026-Q9", NOW)).toEqual({ start: "2026-10-01", end: "2027-01-01" });
     expect(periodDateRange("month", "2026-13", NOW)).toEqual({ start: "2026-10-01", end: "2026-11-01" });
     expect(periodDateRange("year", undefined, NOW)).toEqual({ start: "2026-01-01", end: "2027-01-01" });
+  });
+});
+
+describe("trendMonthsRange — the six months a card's trend line covers", () => {
+  /** December 2026: every month of 2026 is behind us, so a period ends where it ends. */
+  const DECEMBER = { year: 2026, month: 11 };
+
+  it("is six months", () => {
+    expect(TREND_MONTHS).toBe(6);
+  });
+
+  it("ends at the month itself: month 2026-11 → 2026-06 … 2026-11 (the end is the first day AFTER)", () => {
+    expect(trendMonthsRange("month", "2026-11", DECEMBER)).toEqual({ start: "2026-06-01", end: "2026-12-01" });
+  });
+
+  it("ends at the quarter's last month: 2026-Q3 → 2026-04 … 2026-09", () => {
+    expect(trendMonthsRange("quarter", "2026-Q3", DECEMBER)).toEqual({ start: "2026-04-01", end: "2026-10-01" });
+  });
+
+  it("ends at December for a past year: 2025 → 2025-07 … 2025-12", () => {
+    expect(trendMonthsRange("year", "2025", DECEMBER)).toEqual({ start: "2025-07-01", end: "2026-01-01" });
+  });
+
+  it("ends at the current month for this year, never in the empty future months", () => {
+    // now is December: the whole second half of the year
+    expect(trendMonthsRange("year", "2026", { year: 2026, month: 11 })).toEqual({ start: "2026-07-01", end: "2027-01-01" });
+    // now is August: 2026-03 … 2026-08
+    expect(trendMonthsRange("year", "2026", { year: 2026, month: 7 })).toEqual({ start: "2026-03-01", end: "2026-09-01" });
+  });
+
+  it("ends at the current month for the current quarter too (2026-Q4 while it is October)", () => {
+    expect(trendMonthsRange("quarter", "2026-Q4", NOW)).toEqual({ start: "2026-05-01", end: "2026-11-01" });
+  });
+
+  it("crosses the year when the six months do: January 2026 → 2025-08 … 2026-01", () => {
+    expect(trendMonthsRange("month", "2026-01", DECEMBER)).toEqual({ start: "2025-08-01", end: "2026-02-01" });
+    expect(trendMonthsRange("quarter", "2026-Q1", { year: 2026, month: 2 })).toEqual({ start: "2025-10-01", end: "2026-04-01" });
+    expect(trendMonthsRange("year", "2026", { year: 2026, month: 0 })).toEqual({ start: "2025-08-01", end: "2026-02-01" });
+  });
+
+  it("always spans exactly six calendar months", () => {
+    const months = (r: { start: string; end: string }) => {
+      const [sy, sm] = r.start.split("-").map(Number);
+      const [ey, em] = r.end.split("-").map(Number);
+      return ey * 12 + em - (sy * 12 + sm);
+    };
+    for (const [type, value] of [["month", "2026-01"], ["month", "2026-12"], ["quarter", "2025-Q2"], ["year", "2024"], ["year", "2026"]] as const) {
+      expect(months(trendMonthsRange(type, value, { year: 2026, month: 9 })), `${type} ${value}`).toBe(6);
+    }
+  });
+
+  it("reads a malformed value as now's, like the other period helpers", () => {
+    expect(trendMonthsRange("month", "2026-13", NOW)).toEqual({ start: "2026-05-01", end: "2026-11-01" });
+    expect(trendMonthsRange("year", undefined, NOW)).toEqual({ start: "2026-05-01", end: "2026-11-01" });
+  });
+});
+
+describe("sameLastYearPhrase / sameLastYearDateRange — the same period one year earlier", () => {
+  it("says what the second change line is measured against; a year has none (its previous period already is last year)", () => {
+    expect(sameLastYearPhrase("month")).toBe("จากเดือนเดียวกันปีก่อน");
+    expect(sameLastYearPhrase("quarter")).toBe("จากไตรมาสเดียวกันปีก่อน");
+    expect(sameLastYearPhrase("year")).toBe("");
+  });
+
+  it("is twelve months back for a month, four quarters back for a quarter, and nothing for a year", () => {
+    expect(sameLastYearDateRange("month", "2026-11", NOW)).toEqual({ start: "2025-11-01", end: "2025-12-01" });
+    expect(sameLastYearDateRange("month", "2026-01", NOW)).toEqual({ start: "2025-01-01", end: "2025-02-01" });
+    expect(sameLastYearDateRange("quarter", "2026-Q3", NOW)).toEqual({ start: "2025-07-01", end: "2025-10-01" });
+    expect(sameLastYearDateRange("quarter", "2026-Q1", NOW)).toEqual({ start: "2025-01-01", end: "2025-04-01" });
+    expect(sameLastYearDateRange("year", "2026", NOW)).toBeNull();
+  });
+
+  it("is the same days, a year apart (shiftPeriod by -12 months / -4 quarters)", () => {
+    expect(shiftPeriod("month", "2026-11", -12, NOW)).toBe("2025-11");
+    expect(shiftPeriod("quarter", "2026-Q3", -4, NOW)).toBe("2025-Q3");
+  });
+});
+
+describe("how far back the pickers reach", () => {
+  it("is four years, and the oldest period of each type starts in January of that year", () => {
+    expect(PERIOD_YEARS_BACK).toBe(4);
+    expect(earliestPeriodValue("year", NOW)).toBe("2022");
+    expect(earliestPeriodValue("quarter", NOW)).toBe("2022-Q1");
+    expect(earliestPeriodValue("month", NOW)).toBe("2022-01");
   });
 });

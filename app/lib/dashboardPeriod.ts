@@ -112,6 +112,40 @@ export function periodDateRange(type: PeriodType, value: string | undefined, now
   return { start: firstOfMonth(year, month), end: firstOfMonth(year, month + span) };
 }
 
+/** How many months the trend line of the big cards covers. */
+export const TREND_MONTHS = 6;
+
+/**
+ * The months the trend line of the big cards covers: `TREND_MONTHS` of them, ending
+ * at the period's last month — or at the current month when that is earlier, so this
+ * year's trend never ends in empty future months. `start` is the first day of the
+ * first month, `end` the first day of the month AFTER the last (exclusive), like
+ * `periodDateRange`: month 2026-11 → 2026-06 … 2026-11; quarter 2026-Q3 → 2026-04 …
+ * 2026-09; year 2025 → 2025-07 … 2025-12; year 2026 in August → 2026-03 … 2026-08.
+ */
+export function trendMonthsRange(type: PeriodType, value: string | undefined, now: PeriodNow): { start: string; end: string } {
+  const { year, month } = parsePeriod(type, value, now);
+  const span = type === "year" ? 12 : type === "quarter" ? 3 : 1;
+  const lastOfPeriod = year * 12 + month + span - 1;
+  const last = Math.min(lastOfPeriod, now.year * 12 + now.month);
+  const first = last - (TREND_MONTHS - 1);
+  const firstDayOf = (monthNo: number) => {
+    const y = Math.floor(monthNo / 12);
+    return firstOfMonth(y, monthNo - y * 12);
+  };
+  return { start: firstDayOf(first), end: firstDayOf(last + 1) };
+}
+
+/**
+ * The same days one year earlier — the second change line of a month's or a
+ * quarter's big cards compares with it. Null for a year: its previous period
+ * already IS last year.
+ */
+export function sameLastYearDateRange(type: PeriodType, value: string | undefined, now: PeriodNow): { start: string; end: string } | null {
+  if (type === "year") return null;
+  return periodDateRange(type, shiftPeriod(type, value, type === "month" ? -12 : -4, now), now);
+}
+
 /** The period `delta` steps after (or, negative, before) `value`. */
 export function shiftPeriod(type: PeriodType, value: string | undefined, delta: number, now: PeriodNow): string {
   return formatPeriodValue(type, fromOrdinal(type, ordinal(type, parsePeriod(type, value, now)) + delta));
@@ -120,6 +154,14 @@ export function shiftPeriod(type: PeriodType, value: string | undefined, delta: 
 /** The period of `type` that `now` falls in. */
 export function currentPeriodValue(type: PeriodType, now: PeriodNow): string {
   return formatPeriodValue(type, parsePeriod(type, undefined, now));
+}
+
+/** How many years back the period pickers (and the ◀ step, and the address) reach. */
+export const PERIOD_YEARS_BACK = 4;
+
+/** The oldest period of `type` the pickers offer: the first one of the year `PERIOD_YEARS_BACK` years back. */
+export function earliestPeriodValue(type: PeriodType, now: PeriodNow): string {
+  return currentPeriodValue(type, { year: now.year - PERIOD_YEARS_BACK, month: 0 });
 }
 
 /** Negative, zero or positive as `a` is before, the same as, or after `b`. */
@@ -132,6 +174,17 @@ export function previousPeriodPhrase(type: PeriodType): string {
   if (type === "year") return "จากปีก่อน";
   if (type === "quarter") return "จากไตรมาสก่อน";
   return "จากเดือนก่อน";
+}
+
+/**
+ * What a month or a quarter is compared against on the second change line of the
+ * big cards: the same period one year earlier. A year has none ("" — its previous
+ * period already IS last year), so its card keeps its one line.
+ */
+export function sameLastYearPhrase(type: PeriodType): string {
+  if (type === "quarter") return "จากไตรมาสเดียวกันปีก่อน";
+  if (type === "month") return "จากเดือนเดียวกันปีก่อน";
+  return "";
 }
 
 /** "this month" etc., for the jump-to-now button and the chart's marker. */

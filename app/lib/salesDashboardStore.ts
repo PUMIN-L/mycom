@@ -5,7 +5,14 @@ import type { RowDataPacket, ResultSetHeader } from "mysql2";
 import { sanitizePlainText } from "./sanitizeHtml";
 import { bangkokDateAtHour, bangkokDateString, bangkokParts, isValidDateString } from "./dateFormat";
 import { MAX_MONEY_AMOUNT, toSatang } from "./moneyAmount";
-import { periodDateRange, periodLabel as periodLabelOf, shiftPeriod, type PeriodType } from "./dashboardPeriod";
+import {
+  periodDateRange,
+  periodLabel as periodLabelOf,
+  sameLastYearDateRange,
+  shiftPeriod,
+  trendMonthsRange,
+  type PeriodType,
+} from "./dashboardPeriod";
 import { paymentExVatSatang } from "./accounting/receivedRules";
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -54,9 +61,24 @@ export const COST_TYPE_LABELS: Record<string, string> = {
   other: "อื่นๆ",
 };
 
+/** The six figures of one period — what the overview cards are made from. */
+export interface PeriodFigures {
+  revenue: number;
+  deals: number;
+  newCustomers: number;
+  quotations: number;
+  cost: number;
+  profit: number;
+}
+
 export interface DashboardOverview {
-  currentPeriod: { revenue: number; deals: number; newCustomers: number; quotations: number; cost: number; profit: number };
-  previousPeriod: { revenue: number; deals: number; newCustomers: number; quotations: number; cost: number; profit: number };
+  currentPeriod: PeriodFigures;
+  previousPeriod: PeriodFigures;
+  /**
+   * The same six figures over the same period one year earlier — for a month
+   * and a quarter. Null for a year: its previous period already IS last year.
+   */
+  sameLastYear: PeriodFigures | null;
   expiringWarranties: number;
   periodLabel: string;
 }
@@ -1129,12 +1151,75 @@ export function getPeriodDateRange(periodType?: string, periodValue?: string) {
   const now = bangkokParts(new Date());
   const cur = periodDateRange(type, periodValue, now);
   const prev = periodDateRange(type, shiftPeriod(type, periodValue, -1, now), now);
+  // The six months of the big cards' trend line, and (month / quarter only) the
+  // same period a year earlier — both from dashboardPeriod.ts, like the rest.
+  const trend = trendMonthsRange(type, periodValue, now);
+  const lastYear = sameLastYearDateRange(type, periodValue, now);
   return {
     curStart: cur.start,
     curEnd: cur.end,
     prevStart: prev.start,
     prevEnd: cur.start,
+    trendStart: trend.start,
+    trendEnd: trend.end,
+    lastYearStart: lastYear ? lastYear.start : null,
+    lastYearEnd: lastYear ? lastYear.end : null,
     periodLabel: periodLabelOf(type, periodValue, now),
+  };
+}
+
+/**
+ * The six figures of ONE period `[start, end)`: the sales (revenue, deals, cost
+ * of goods), the company's expenses, the customers added and the quotations
+ * issued. One helper for the current period, the one before it and — for a
+ * month or a quarter — the same one a year earlier, so the three can never be
+ * worked out differently. Its four queries are asked together.
+ */
+async function periodFigures(start: string, end: string): Promise<PeriodFigures> {
+  // customers.createdAt and used_docnos.createdAt are UTC ISO strings, while the
+  // period bounds are plain Bangkok dates. Compared as they are, "2026-08-01"
+  // sorts as 07:00 Thai time on the 1st, so something made between 00:00 and
+  // 07:00 there counted in the month before. These two queries therefore get
+  // each bound as the UTC instant of Bangkok midnight; the sales and expenses
+  // columns are DATEs and keep the plain dates.
+  const atMidnight = (day: string) => bangkokDateAtHour(day, 0).toISOString();
+  const [from, to] = [atMidnight(start), atMidnight(end)];
+  const [[salesRows], [expenseRows], [customerRows], [quotationRows]] = await Promise.all([
+    query<RowDataPacket[]>(
+      `SELECT COALESCE(SUM(totalAmount), 0) AS revenue, COUNT(DISTINCT CASE WHEN totalAmount >= 0 THEN COALESCE(dealId, id) END) AS deals,
+              COALESCE(SUM(costAmount), 0) AS cost
+       FROM sales_records WHERE saleDate >= ? AND saleDate < ?`,
+      [start, end]
+    ),
+    query<RowDataPacket[]>(
+      `SELECT COALESCE(SUM(amount), 0) AS expenses
+       FROM expenses WHERE expenseDate >= ? AND expenseDate < ?`,
+      [start, end]
+    ),
+    // New customers this period
+    query<RowDataPacket[]>(
+      `SELECT COUNT(*) AS cnt FROM customers WHERE createdAt >= ? AND createdAt < ?`,
+      [from, to]
+    ),
+    // Quotations — used_docnos is a SHARED ledger for both quotations (docNo
+    // prefix "QT") and billing documents (prefixes "INV"/"BN"/"RC"), so this
+    // must filter to quotations only or it silently counts every issued
+    // document type as a "quotation" (permanently deflating Conversion Rate
+    // for any business that also issues billing documents).
+    query<RowDataPacket[]>(
+      `SELECT COUNT(*) AS cnt FROM used_docnos WHERE docNo LIKE 'QT%' AND createdAt >= ? AND createdAt < ?`,
+      [from, to]
+    ),
+  ]);
+  const revenue = Number(salesRows[0]?.revenue || 0);
+  const cost = Number(salesRows[0]?.cost || 0) + Number(expenseRows[0]?.expenses || 0);
+  return {
+    revenue,
+    deals: Number(salesRows[0]?.deals || 0),
+    newCustomers: Number(customerRows[0]?.cnt || 0),
+    quotations: Number(quotationRows[0]?.cnt || 0),
+    cost,
+    profit: revenue - cost,
   };
 }
 
@@ -1148,69 +1233,18 @@ export function getPeriodDateRange(periodType?: string, periodValue?: string) {
  * it lowers, dated in its own month: it takes revenue off there, but it is no
  * purchase — never counted as a deal (`totalAmount >= 0` only), so a return
  * in November is not a November deal.
+ *
+ * `lastYear` is the same period one year earlier (a month or a quarter; null /
+ * left out for a year): its figures come back as `sameLastYear`, worked out by
+ * the very same `periodFigures`. The warranty count is asked once whatever.
  */
 export async function getDashboardOverview(
   curStart: string,
   curEnd: string,
   prevStart: string,
-  prevEnd: string
+  prevEnd: string,
+  lastYear: { start: string; end: string } | null = null
 ): Promise<Omit<DashboardOverview, 'periodLabel'>> {
-
-  // Current month
-  const [curRows] = await query<RowDataPacket[]>(
-    `SELECT COALESCE(SUM(totalAmount), 0) AS revenue, COUNT(DISTINCT CASE WHEN totalAmount >= 0 THEN COALESCE(dealId, id) END) AS deals,
-            COALESCE(SUM(costAmount), 0) AS cost
-     FROM sales_records WHERE saleDate >= ? AND saleDate < ?`,
-    [curStart, curEnd]
-  );
-  const [curExpRows] = await query<RowDataPacket[]>(
-    `SELECT COALESCE(SUM(amount), 0) AS expenses
-     FROM expenses WHERE expenseDate >= ? AND expenseDate < ?`,
-    [curStart, curEnd]
-  );
-
-  // Previous period
-  const [prevRows] = await query<RowDataPacket[]>(
-    `SELECT COALESCE(SUM(totalAmount), 0) AS revenue, COUNT(DISTINCT CASE WHEN totalAmount >= 0 THEN COALESCE(dealId, id) END) AS deals,
-            COALESCE(SUM(costAmount), 0) AS cost
-     FROM sales_records WHERE saleDate >= ? AND saleDate < ?`,
-    [prevStart, prevEnd]
-  );
-  const [prevExpRows] = await query<RowDataPacket[]>(
-    `SELECT COALESCE(SUM(amount), 0) AS expenses
-     FROM expenses WHERE expenseDate >= ? AND expenseDate < ?`,
-    [prevStart, prevEnd]
-  );
-  // customers.createdAt and used_docnos.createdAt are UTC ISO strings, while the
-  // period bounds are plain Bangkok dates. Compared as they are, "2026-08-01"
-  // sorts as 07:00 Thai time on the 1st, so something made between 00:00 and
-  // 07:00 there counted in the month before. These four queries therefore get
-  // each bound as the UTC instant of Bangkok midnight; the sales, expenses and
-  // warranty columns are DATEs and keep the plain dates.
-  const atMidnight = (day: string) => bangkokDateAtHour(day, 0).toISOString();
-  const [curFrom, curTo, prevFrom, prevTo] = [curStart, curEnd, prevStart, prevEnd].map(atMidnight);
-  // New customers this period
-  const [curCust] = await query<RowDataPacket[]>(
-    `SELECT COUNT(*) AS cnt FROM customers WHERE createdAt >= ? AND createdAt < ?`,
-    [curFrom, curTo]
-  );
-  const [prevCust] = await query<RowDataPacket[]>(
-    `SELECT COUNT(*) AS cnt FROM customers WHERE createdAt >= ? AND createdAt < ?`,
-    [prevFrom, prevTo]
-  );
-  // Quotations — used_docnos is a SHARED ledger for both quotations (docNo
-  // prefix "QT") and billing documents (prefixes "INV"/"BN"/"RC"), so this
-  // must filter to quotations only or it silently counts every issued
-  // document type as a "quotation" (permanently deflating Conversion Rate
-  // for any business that also issues billing documents).
-  const [curQuot] = await query<RowDataPacket[]>(
-    `SELECT COUNT(*) AS cnt FROM used_docnos WHERE docNo LIKE 'QT%' AND createdAt >= ? AND createdAt < ?`,
-    [curFrom, curTo]
-  );
-  const [prevQuot] = await query<RowDataPacket[]>(
-    `SELECT COUNT(*) AS cnt FROM used_docnos WHERE docNo LIKE 'QT%' AND createdAt >= ? AND createdAt < ?`,
-    [prevFrom, prevTo]
-  );
   // Expiring warranties (≤30 days) — Bangkok calendar date, not the server's
   // own (UTC on Vercel), or this window is off by up to a day for 7 hours
   // every day.
@@ -1219,40 +1253,23 @@ export async function getDashboardOverview(
     new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000)
   );
   const today = bangkokDateString(now);
-  const [expWarranty] = await query<RowDataPacket[]>(
-    `SELECT COUNT(*) AS cnt FROM customer_equipments
-     WHERE warrantyEndDate IS NOT NULL AND warrantyEndDate >= ? AND warrantyEndDate <= ?
-       AND status = 'Active'`,
-    [today, thirtyDaysLater]
-  );
 
-  const curRevenue = Number(curRows[0]?.revenue || 0);
-  const curCost = Number(curRows[0]?.cost || 0);
-  const curExp = Number(curExpRows[0]?.expenses || 0);
-  const totalCurCost = curCost + curExp;
-
-  const prevRevenue = Number(prevRows[0]?.revenue || 0);
-  const prevCostVal = Number(prevRows[0]?.cost || 0);
-  const prevExp = Number(prevExpRows[0]?.expenses || 0);
-  const totalPrevCost = prevCostVal + prevExp;
+  const [currentPeriod, previousPeriod, sameLastYear, [expWarranty]] = await Promise.all([
+    periodFigures(curStart, curEnd),
+    periodFigures(prevStart, prevEnd),
+    lastYear ? periodFigures(lastYear.start, lastYear.end) : Promise.resolve(null),
+    query<RowDataPacket[]>(
+      `SELECT COUNT(*) AS cnt FROM customer_equipments
+       WHERE warrantyEndDate IS NOT NULL AND warrantyEndDate >= ? AND warrantyEndDate <= ?
+         AND status = 'Active'`,
+      [today, thirtyDaysLater]
+    ),
+  ]);
 
   return {
-    currentPeriod: {
-      revenue: curRevenue,
-      deals: Number(curRows[0]?.deals || 0),
-      newCustomers: Number(curCust[0]?.cnt || 0),
-      quotations: Number(curQuot[0]?.cnt || 0),
-      cost: totalCurCost,
-      profit: curRevenue - totalCurCost,
-    },
-    previousPeriod: {
-      revenue: prevRevenue,
-      deals: Number(prevRows[0]?.deals || 0),
-      newCustomers: Number(prevCust[0]?.cnt || 0),
-      quotations: Number(prevQuot[0]?.cnt || 0),
-      cost: totalPrevCost,
-      profit: prevRevenue - totalPrevCost,
-    },
+    currentPeriod,
+    previousPeriod,
+    sameLastYear,
     expiringWarranties: Number(expWarranty[0]?.cnt || 0),
   };
 }

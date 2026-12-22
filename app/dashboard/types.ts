@@ -9,8 +9,17 @@ export interface OverviewData {
 }
 
 export interface DashboardData {
-  overview: { currentPeriod: OverviewData; previousPeriod: OverviewData; expiringWarranties: number; periodLabel: string };
+  overview: {
+    currentPeriod: OverviewData;
+    previousPeriod: OverviewData;
+    /** The same figures one year earlier — a month and a quarter; null for a year (its previous period already is last year). */
+    sameLastYear: OverviewData | null;
+    expiringWarranties: number;
+    periodLabel: string;
+  };
   revenueMonthly: ChartPeriod[];
+  /** Six months, oldest first, ending at the period's last month (or the current one, if earlier) — what the big cards draw their trend lines from. */
+  trend: ChartPeriod[];
   revenueQuarterly: ChartPeriod[];
   revenueByCategory: TopItem[];
   topProducts: TopItem[];

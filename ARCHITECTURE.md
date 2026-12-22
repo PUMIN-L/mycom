@@ -3100,6 +3100,110 @@ the product forms that link suppliers said ผู้ผลิต.
     on a phone: 190 + 102 + 40 + 2 × 8 = 348 px in the 358 px row at 390 px (measured
     in a browser; `AdminHomeButton`, shared by every admin page, is not touched).
 
+- **Round 2, step 3 — ใช้สะดวกขึ้น** (the address, a sorting table, a trend line,
+  last year, the table on a phone). No figure is computed differently: every new
+  number is the SAME store function over another date range. Tests:
+  [`dashboardRound2Step3.test.tsx`](./__tests__/pages/dashboardRound2Step3.test.tsx)
+  (through the page), [`dashboardAddress.test.ts`](./__tests__/lib/dashboardAddress.test.ts),
+  [`dashboardSalesSort.test.ts`](./__tests__/lib/dashboardSalesSort.test.ts),
+  [`Sparkline.test.tsx`](./__tests__/components/Sparkline.test.tsx) and the period / store / route tests.
+  - **The address keeps the period and the tab**
+    ([`dashboardAddress.ts`](./app/dashboard/dashboardAddress.ts), pure):
+    `?period=<month|quarter|year>&value=<value>` and, when the tab is not ภาพรวม,
+    `&tab=<ranking|records>`. It is read **once, on arrival**: the page asks
+    `useSyncExternalStore(subscribeToNothing, () => window.location.search, () => null)`
+    — the server (prerender, and the first render of a hydration) has no address, so
+    it renders the default view and the real address is applied right after, **while
+    rendering** (React re-renders before anything is committed). That is deliberately
+    NOT `useSearchParams` in `DashboardPage` (the hook would need a Suspense boundary
+    round the whole page to be prerendered — `AutoEditHandler` keeps the only one,
+    for `?edit=`) and NOT a `useState` initializer (the first client render would
+    differ from the server's HTML); the apply is not an effect either, so it adds no
+    `set-state-in-effect` lint error. `addressRead` holds the dashboard fetch back
+    until then, so the FIRST request is already for the address's period (one
+    request, never the default one first; the customer-POs chart `OrdersChartSection`
+    waits for `addressRead` too, for the same reason — the sales list does not depend
+    on the period and is not held). **The snapshot is `null` unless the path is
+    `/dashboard`** (`browserSearch`): after a CLIENT navigation (a `next/link` from
+    another page, e.g. an invoice linking to `/dashboard?edit=…`) the new page's first
+    render runs BEFORE Next writes the new URL — the router calls `pushState` /
+    `replaceState` in an insertion effect, i.e. during commit — so `window.location`
+    is still the OLD page's address then. While the snapshot is `null` the page waits
+    (`addressRead` stays false, no request); the check React adds after mounting a
+    store runs after the insertion effects, sees the new address and re-renders at
+    once, so the first request is still the right one. (A page rendered anywhere but
+    `/dashboard` — only a test can — never reads and never fetches; every test that
+    renders it sets `/dashboard` in its `beforeEach`.) **Validation is strict and silent**:
+    `readDashboardAddress(search, now)` takes `period` only if it is month / quarter /
+    year, and the `value` only if it reads back as itself
+    (`formatPeriodValue(parsePeriod(value)) === value`: "2026-5", "2026-13", "2026-11-05"
+    fail), is not in the future and not older than the pickers reach
+    (`earliestPeriodValue`: January of `PERIOD_YEARS_BACK` = 4 years ago, the same rule
+    as ◀ and the year list — both now live in `dashboardPeriod.ts`); a `value` with no
+    valid `period` is ignored; a valid `period` with no valid `value` opens that type's
+    current period; a `tab` that is not ranking / records is ignored (`overview` = none).
+    Nothing is shown for a bad address and it is **left as it is** until the user
+    changes something. **Writing**: one effect on period type, period value and tab
+    calls `window.history.replaceState(null, "", pathname + dashboardSearch(search, view) + hash)`
+    — replaced, never pushed, like /customers' tabs, so Back still leaves the page.
+    `dashboardSearch` starts from the address as it is (`new URLSearchParams(search)`)
+    and sets / deletes only `period`, `value` and `tab` (`tab` is removed for ภาพรวม), so
+    `?edit=` and any other parameter stay. The view on first look is only
+    remembered (`shownViewRef`): a bare `/dashboard` stays bare, and a good address is
+    not rewritten. `__tests__/setup.ts` puts the jsdom address back to `/` after every
+    test — jsdom keeps one address for a whole test file, and a page that writes its
+    state into it would otherwise hand that state to the next test.
+  - **The sales table sorts by its headers**
+    ([`salesSort.ts`](./app/dashboard/salesSort.ts), pure; the shared
+    `SortableTh`, §11): **วันที่, ยอดรวม, กำไร, อัตรากำไร** are buttons inside their
+    `<th>`; `aria-sort` says ascending / descending on the sorted one (the others say
+    "none"), with the shared ↑ ↓ arrow and a faint ↕. It starts as วันที่ ↓ — the order
+    the list always had (`GET /api/admin/sales` is `ORDER BY saleDate DESC`) — through a
+    **stable sort on a copy**, so equal figures stay in the order they came and the list
+    that comes in is left alone. The first click on a column sorts it descending (biggest
+    / newest first), a second flips it, another column starts descending; any click goes
+    back to page 1, and it sorts the whole filtered list, not the page shown. The profit
+    and the margin are `saleProfit` / `saleMarginPercent`, the very functions the row's
+    cells call, so the order cannot disagree with the figures; a row that shows the
+    "ยังไม่กรอกต้นทุน" badge (no cost typed yet, so no margin number) counts as the lowest
+    margin. The sort lives in the table, not in the address, and **the Excel export is
+    not changed**: the page builds it from the list it hands the table, in the list's own
+    order.
+  - **A six-month trend line in the big cards** ยอดขาย, เงินเข้าจริง and กำไร (not ยอดรอส่งของ).
+    The API adds `trend`: exactly six monthly rows from the SAME `getRevenueByMonth`
+    (which fills an empty month with a zero row) over `trendMonthsRange(type, value, now)`
+    (`dashboardPeriod.ts`, via `getPeriodDateRange`'s `trendStart` / `trendEnd`): the six
+    months END at the period's last month, or at the current month when that is earlier,
+    so this year's trend never ends in empty future months (month 2026-11 → 2026-06 …
+    2026-11; quarter 2026-Q3 → 2026-04 … 2026-09; year 2025 → 2025-07 … 2025-12; this year
+    in August → 2026-03 … 2026-08). [`Sparkline.tsx`](./app/dashboard/Sparkline.tsx) draws
+    `revenue`, `received` and `profit` of those rows as a plain inline SVG: 100% wide ×
+    32 px, a 2 px round line in `MONEY_IN_COLOR`, a dot on the newest month, a thin gray
+    baseline at zero when a figure is negative (profit can be), and the caption
+    "6 เดือนล่าสุด". The line and the dot are `vector-effect: non-scaling-stroke` and the dot
+    is a 6 px round-capped point rather than a `<circle>`, so stretching the drawing to the
+    card cannot squash it into an oval. All-zero figures, or fewer than two points, give a
+    flat line — never NaN. The whole box is `aria-hidden` (the card is a button whose name
+    must not grow) and carries `data-sparkline="revenue|received|profit"`. None while the
+    figures load or when they fail (the cards are not drawn then).
+  - **The same period last year** (month and quarter only). `overview.sameLastYear` holds
+    the SAME six figures as `currentPeriod` over the same days one year earlier
+    (`sameLastYearDateRange`: month −12, quarter −4 periods); it is `null` for a year,
+    whose previous period already IS last year. `getDashboardOverview` now builds each
+    period's figures with ONE helper, `periodFigures(start, end)` (its four queries asked
+    together), for the current, the previous and the last-year period — and the warranty
+    count is still asked once; `getDashboardOverview(..., lastYear = null)` keeps its answer
+    for every other caller. On the page ยอดขาย and กำไร show a SECOND change line under the
+    first (`data-change="last-year"`): `↑12% จากเดือนเดียวกันปีก่อน` /
+    `จากไตรมาสเดียวกันปีก่อน` (`sameLastYearPhrase`), the same `pctChange` and colours; a
+    change of "—" (nothing a year ago) is not shown, as for the first line. A year keeps its
+    one line; the small cards and เงินเข้าจริง are unchanged.
+  - **The table on a phone**: the main table has `min-w-[56rem]` inside its
+    `overflow-x-auto` box, so below that width it scrolls sideways instead of squeezing a
+    salesperson's name letter by letter ("ฟ / อร์ด") and a customer onto four lines; the
+    วันที่ and เซลล์ cells are `whitespace-nowrap`. 56 rem (896 px) still fits a 1,024 px
+    screen with room, so a computer looks as before.
+
 ### 8g. Accounting module (`/accounting`, schema v50–54) — sales side
 The in-house accounting module that replaced the old `/billing` for issuing
 documents (phase 1: 10 steps, all below; the old module was then removed —

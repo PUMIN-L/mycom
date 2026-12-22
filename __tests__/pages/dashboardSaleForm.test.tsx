@@ -75,6 +75,8 @@ const json = (body: unknown, status = 200) => ({ ok: status < 400, status, json:
 let override: ((path: string, init?: RequestInit) => unknown) | null = null;
 
 beforeEach(() => {
+  // The page only ever renders at /dashboard, and reads its address only there.
+  window.history.replaceState(null, "", "/dashboard");
   Element.prototype.scrollIntoView = vi.fn();
   override = null;
   // The new-sale FORM is what the live site uses until the accounting module

@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom'
-import { vi } from 'vitest'
+import { afterEach, vi } from 'vitest'
 
 process.env.SESSION_SECRET = 'test-secret-key-12345678901234567890';
 
@@ -38,3 +38,10 @@ vi.mock('next/headers', () => ({
 
 // Mock server-only
 vi.mock('server-only', () => ({}))
+
+// jsdom keeps ONE address for a whole test file. Some pages write their state
+// into it (/dashboard: ?period=&value=&tab=, round 2 step 3), and the next test
+// would then open on that state — so every test starts from a bare address.
+afterEach(() => {
+  if (typeof window !== 'undefined') window.history.replaceState(null, '', '/')
+})

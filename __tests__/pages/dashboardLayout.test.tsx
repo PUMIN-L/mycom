@@ -109,6 +109,8 @@ let rectSpy: { mockRestore: () => void };
 const scrollTo = vi.fn();
 
 beforeEach(() => {
+  // The page only ever renders at /dashboard, and reads its address only there.
+  window.history.replaceState(null, "", "/dashboard");
   Element.prototype.scrollIntoView = vi.fn();
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-10-19T05:00:00Z"));

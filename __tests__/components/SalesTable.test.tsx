@@ -472,7 +472,8 @@ describe('SalesTable — reading and using it', () => {
 describe('SalesTable — the brand colours and Thai words', () => {
   it('heads the margin column อัตรากำไร, and no column in English', () => {
     renderTable();
-    const headers = screen.getAllByRole('columnheader').map((th) => th.textContent);
+    // The sortable headers carry an aria-hidden arrow (↑ ↓ ↕) beside their words.
+    const headers = screen.getAllByRole('columnheader').map((th) => (th.textContent ?? '').replace(/[\u2191\u2193\u2195]/g, ''));
     expect(headers).toContain('อัตรากำไร');
     expect(headers).not.toContain('Margin');
     expect(headers.some((h) => /[A-Za-z]{3,}/.test(h ?? ''))).toBe(false);

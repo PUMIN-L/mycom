@@ -84,6 +84,8 @@ let dashboardCalls: Array<[string, string]> = [];
 let gate: ((type: string, value: string) => Promise<void>) | null = null;
 
 beforeEach(() => {
+  // The page only ever renders at /dashboard, and reads its address only there.
+  window.history.replaceState(null, "", "/dashboard");
   // jsdom has no scrollIntoView; the page scrolls to the sales table.
   Element.prototype.scrollIntoView = vi.fn();
   window.scrollTo = vi.fn() as unknown as typeof window.scrollTo;

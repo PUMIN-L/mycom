@@ -71,6 +71,8 @@ const DASHBOARD = {
 const json = (body: unknown) => ({ ok: true, status: 200, json: async () => body });
 
 beforeEach(() => {
+  // The page only ever renders at /dashboard, and reads its address only there.
+  window.history.replaceState(null, "", "/dashboard");
   Element.prototype.scrollIntoView = vi.fn();
   window.scrollTo = vi.fn() as unknown as typeof window.scrollTo;
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -106,7 +108,7 @@ const recordsCount = () => {
   fireEvent.keyDown(document, { key: "Escape" });
   return count;
 };
-/** The bills in the table, by the date column. */
+/** The bills in the table, by the date column. Since round 2, step 3 the table is sorted by date, newest first, whatever order the list came in (the API sends it newest first already; this fixture does not). */
 const listedDates = () =>
   Array.from(document.querySelectorAll("#sales-records-section tbody tr"))
     .map((row) => row.querySelectorAll("td")[1]?.textContent)
@@ -120,7 +122,7 @@ async function renderLoaded() {
 describe("dashboard sales table — the period", () => {
   it("lists the sales of the period on screen, not every sale", async () => {
     await renderLoaded();
-    expect(listedDates()).toEqual(["5 ต.ค. 2569", "15 ต.ค. 2569", "10 ก.ย. 2569"]);
+    expect(listedDates()).toEqual(["15 ต.ค. 2569", "5 ต.ค. 2569", "10 ก.ย. 2569"]);
     // The header's รายการขาย button counts the same sales, not every year's 4.
     expect(recordsCount()).toBe("3");
   });
@@ -148,7 +150,7 @@ describe("dashboard sales table — a Top 10 row", () => {
     showRankings();
     fireEvent.click(screen.getByRole("button", { name: /Scale B/ }));
     await waitFor(() => expect(heading()).toBe("รายการขาย ปี 2569 (2)"));
-    expect(listedDates()).toEqual(["5 ต.ค. 2569", "15 ต.ค. 2569"]);
+    expect(listedDates()).toEqual(["15 ต.ค. 2569", "5 ต.ค. 2569"]);
     expect(document.querySelector("[data-sales-focus]")!.textContent).toContain("เฉพาะสินค้า «Scale B»");
     // Why the first bill is listed: its other product is named under it.
     expect(document.querySelector("[data-other-products]")!.textContent).toBe("+ Scale B");
@@ -314,7 +316,7 @@ describe("dashboard sales table — a leaderboard row", () => {
     showRankings(); // the click above took the page to the table
     fireEvent.click(screen.getByRole("row", { name: "ดูประวัติการขายของ สมชาย" }));
     // สมชาย's own three — not the sale to a customer called สมชาย.
-    await waitFor(() => expect(listedDates()).toEqual(["5 ต.ค. 2569", "15 ต.ค. 2569", "10 ก.ย. 2569"]));
+    await waitFor(() => expect(listedDates()).toEqual(["15 ต.ค. 2569", "5 ต.ค. 2569", "10 ก.ย. 2569"]));
   });
 });
 

@@ -1,5 +1,5 @@
 "use client";
-import React, { useState, useEffect, useCallback, useMemo, useRef, Suspense } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef, useSyncExternalStore, Suspense } from "react";
 import AdminHomeButton from "../components/AdminHomeButton";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -15,6 +15,8 @@ import {
 } from "recharts";
 import CategoryShareChart from "./CategoryShareChart";
 import DashboardMoreMenu from "./DashboardMoreMenu";
+import Sparkline from "./Sparkline";
+import { dashboardSearch, readDashboardAddress, type DashTab } from "./dashboardAddress";
 import { MONEY_IN_COLOR, COST_COLOR, EXPENSE_COLOR, CURRENT_MARK_COLOR } from "./chartColours";
 import { SeriesSwatch, TooltipRow, legendLabel } from "./chartLegend";
 import SearchableDropdown from "../components/SearchableDropdown";
@@ -67,9 +69,12 @@ import {
   comparePeriods,
   currentPeriodName,
   currentPeriodValue,
+  earliestPeriodValue,
+  PERIOD_YEARS_BACK,
   periodDateRange,
   periodLabel,
   previousPeriodPhrase,
+  sameLastYearPhrase,
   shiftPeriod,
   type PeriodType,
 } from "../lib/dashboardPeriod";
@@ -87,14 +92,33 @@ const SERIAL_CHECK_TIMEOUT_MS = 8000;
 // different things (§8b of ARCHITECTURE.md, and the note under the charts). The
 // words of a chart are never painted in those colours — see ./chartLegend.
 
-/** How many years back the period pickers (and the ◀ step) reach. */
-const PERIOD_YEARS_BACK = 4;
-
 /** Today's calendar year and month — Bangkok's, as the server reads "now". */
 const bangkokNow = () => bangkokParts(new Date());
 
+/**
+ * The browser's address, as the page reads it ONCE on arrival (round 2, step 3).
+ * Nothing subscribes — the address is not read again, the page only WRITES it —
+ * and the server (which prerenders the page, and the first render of a hydration)
+ * has none: null, so what it renders is the page's default and the real address is
+ * applied right after. That is why this is not a `useState` initializer: its first
+ * client render would differ from the server's HTML.
+ *
+ * It is null on any other path too. After a client navigation (a next/link from
+ * another page) the page's FIRST render runs before Next has written the new URL —
+ * the router calls pushState/replaceState in an insertion effect, i.e. during
+ * commit — so `window.location` is still the OLD page's address then, and reading
+ * it would lock the page onto the wrong one. While it is null the page waits; the
+ * check React adds after mounting a store (it runs after the insertion effects) sees
+ * the new address and re-renders at once, and the first request is still the right one.
+ */
+const subscribeToNothing = () => () => {};
+const browserSearch = (): string | null => {
+  const { pathname, search } = window.location;
+  return pathname === "/dashboard" || pathname.startsWith("/dashboard/") ? search : null;
+};
+const noAddressOnServer = (): string | null => null;
+
 /** The three parts of the page, in the order of its tabs. */
-type DashTab = "overview" | "ranking" | "records";
 const DASH_TABS: ReadonlyArray<{ key: DashTab; label: string }> = [
   { key: "overview", label: "ภาพรวม" },
   { key: "ranking", label: "อันดับ" },
@@ -129,36 +153,55 @@ function OverviewCard({ label, value, change, versus, hint }: { label: string; v
  * One big overview card: the whole card is a button that leads to where the
  * figure lives, and a short gray line at its foot says where. `value` and `sub`
  * are nodes so the backlog card can show a skeleton or a failure in their place.
+ * `lastYear` is a second change line, against the same period one year earlier
+ * (month and quarter only), and `trend` the six-month line above the foot. The
+ * figure and the change lines stay at the top; the trend and the foot are ONE block
+ * pushed to the bottom (`mt-auto`) rather than the card's spare height being spread
+ * between every child (`justify-between`) — that would put a card's line higher
+ * just because it has fewer change lines, so the lines of a row of cards line up.
  */
-function BigCard({ id, label, value, sub, change, versus, foot, onClick }: {
+function BigCard({ id, label, value, sub, change, versus, lastYear, trend, foot, onClick }: {
   id: string;
   label: string;
   value: React.ReactNode;
   sub?: React.ReactNode;
   change?: Change;
   versus?: string;
+  lastYear?: { change: Change; versus: string };
+  trend?: React.ReactNode;
   foot: string;
   onClick: () => void;
 }) {
+  const showChange = !!change && change.label !== "—";
+  const showLastYear = !!lastYear && lastYear.change.label !== "—";
   return (
     <button
       type="button"
       data-big-card={id}
       onClick={onClick}
-      className="group w-full min-w-0 text-left rounded-2xl p-4 sm:p-5 shadow-sm border border-gray-100 bg-white flex flex-col justify-between transition-colors hover:border-orange-200 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400"
+      className="group w-full min-w-0 text-left rounded-2xl p-4 sm:p-5 shadow-sm border border-gray-100 bg-white flex flex-col transition-colors hover:border-orange-200 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400"
     >
       <span className="block">
         <span className="block text-[13px] font-semibold text-gray-500 mb-1">{label}</span>
         <span className="block text-xl sm:text-3xl font-black tracking-tight text-gray-900 tabular-nums">{value}</span>
         {sub && <span className="block text-xs text-gray-500 mt-1">{sub}</span>}
       </span>
-      {change && change.label !== "—" && (
-        <span className="block text-xs mt-2">
+      {showChange && (
+        <span data-change="previous" className="block text-xs mt-2">
           <span className={`font-bold ${change.color}`}>{change.label}</span>{" "}
           <span className="text-gray-400">{versus}</span>
         </span>
       )}
-      <span className="block mt-3 text-xs text-gray-400 group-hover:text-[var(--brand-orange-text)]">{foot}</span>
+      {showLastYear && (
+        <span data-change="last-year" className={`block text-xs ${showChange ? "mt-1" : "mt-2"}`}>
+          <span className={`font-bold ${lastYear.change.color}`}>{lastYear.change.label}</span>{" "}
+          <span className="text-gray-400">{lastYear.versus}</span>
+        </span>
+      )}
+      <span className="block mt-auto pt-3">
+        {trend && <span className="block mb-3">{trend}</span>}
+        <span className="block text-xs text-gray-400 group-hover:text-[var(--brand-orange-text)]">{foot}</span>
+      </span>
     </button>
   );
 }
@@ -237,6 +280,25 @@ export default function DashboardPage() {
   // `hidden`), so the sales table keeps its search, page and open rows, and the
   // charts measure themselves again when shown.
   const [activeTab, setActiveTab] = useState<DashTab>("overview");
+  // The address (round 2, step 3): `?period=&value=&tab=` name the period and the
+  // tab the page opens on, so a reload (or a link sent to someone) comes back to the
+  // same view. It is read ONCE, the first time the browser's address is there
+  // (null while prerendering / hydrating, and while it is still another page's —
+  // see browserSearch) and applied while rendering — React re-renders at once,
+  // before anything is on screen — so the first request is already for the
+  // address's period: `addressRead` holds the fetch back until then.
+  // Anything wrong in it is ignored (readDashboardAddress): the default stays.
+  const addressSearch = useSyncExternalStore(subscribeToNothing, browserSearch, noAddressOnServer);
+  const [addressRead, setAddressRead] = useState(false);
+  if (!addressRead && addressSearch !== null) {
+    setAddressRead(true);
+    const address = readDashboardAddress(addressSearch, bangkokNow());
+    if (address.periodType && address.periodValue) {
+      setPeriodType(address.periodType);
+      setPeriodValue(address.periodValue);
+    }
+    if (address.tab) setActiveTab(address.tab);
+  }
   // The backlog is read here, once, for the big card AND the section below it.
   const accountingOn = isAccountingEnabled();
   const backlog = useBacklog(accountingOn);
@@ -502,8 +564,26 @@ export default function DashboardPage() {
     }
   }, []);
 
-  useEffect(() => { fetchDashboard(); }, [fetchDashboard]);
+  // Not before the address has been read: the first request is the address's period.
+  useEffect(() => { if (addressRead) fetchDashboard(); }, [addressRead, fetchDashboard]);
   useEffect(() => { fetchLookups(); fetchRecords(); }, [fetchLookups, fetchRecords]);
+
+  // Write the view into the address on every change of period type, period value or
+  // tab — replaced, not pushed (Back still leaves the page, as on /customers) — and
+  // nothing else of the address is touched (`?edit=` stays). The view on first look
+  // is only remembered: a bare /dashboard stays bare, and an address that is right
+  // (or wrong) is left as it is until the user changes something.
+  const shownViewRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!addressRead) return;
+    const view = `${periodType} ${periodValue} ${activeTab}`;
+    if (shownViewRef.current === view) return;
+    const firstLook = shownViewRef.current === null;
+    shownViewRef.current = view;
+    if (firstLook) return;
+    const { pathname, search, hash } = window.location;
+    window.history.replaceState(null, "", pathname + dashboardSearch(search, { periodType, periodValue, tab: activeTab }) + hash);
+  }, [addressRead, periodType, periodValue, activeTab]);
 
   // ── Opening and closing the form ──────────────────────────────────────────
   // What the form held as it opened, so closing it can tell whether anything
@@ -585,7 +665,7 @@ export default function DashboardPage() {
   // oldest year the pickers offer.
   const nowParts = bangkokNow();
   const latestPeriod = currentPeriodValue(periodType, nowParts);
-  const earliestPeriod = currentPeriodValue(periodType, { year: nowParts.year - PERIOD_YEARS_BACK, month: 0 });
+  const earliestPeriod = earliestPeriodValue(periodType, nowParts);
   const canStepBack = comparePeriods(periodType, periodValue, earliestPeriod, nowParts) > 0;
   const canStepForward = comparePeriods(periodType, periodValue, latestPeriod, nowParts) < 0;
   const isCurrentPeriod = comparePeriods(periodType, periodValue, latestPeriod, nowParts) === 0;
@@ -1617,6 +1697,14 @@ export default function DashboardPage() {
               </div>
             ) : ov && curM && prevM && (() => {
               const versus = previousPeriodPhrase(periodType);
+              // The same period a year earlier (month and quarter): a second change
+              // line on ยอดขาย and กำไร, worked out and coloured like the first.
+              const lastYear = ov.sameLastYear ?? null;
+              const lastYearVersus = sameLastYearPhrase(periodType);
+              const lastYearLine = (now: number, then: number | undefined) =>
+                lastYear && lastYearVersus && then !== undefined ? { change: pctChange(now, then), versus: lastYearVersus } : undefined;
+              // Six months, oldest first — the big cards' trend lines.
+              const trendRows = data?.trend ?? [];
               const marginOf = (p: typeof curM) => (p.revenue > 0 ? Math.round((p.profit / p.revenue) * 100) : null);
               const conversionOf = (p: typeof curM) => (p.quotations > 0 ? Math.round((p.deals / p.quotations) * 100) : null);
               const curMargin = marginOf(curM);
@@ -1641,6 +1729,8 @@ export default function DashboardPage() {
                       value={`฿${fmt(curM.revenue)}`}
                       change={pctChange(curM.revenue, prevM.revenue)}
                       versus={versus}
+                      lastYear={lastYearLine(curM.revenue, lastYear?.revenue)}
+                      trend={<Sparkline id="revenue" values={trendRows.map((r) => r.revenue)} />}
                       foot="ดูรายการขาย ›"
                       onClick={showPeriodRecords}
                     />
@@ -1649,6 +1739,7 @@ export default function DashboardPage() {
                       label="เงินเข้าจริง"
                       value={`฿${fmt(receivedTotal)}`}
                       sub="เงินที่เก็บได้จริง ก่อน VAT"
+                      trend={<Sparkline id="received" values={trendRows.map((r) => r.received)} />}
                       foot="ดูกราฟรายรับ ›"
                       onClick={showCashChart}
                     />
@@ -1658,6 +1749,8 @@ export default function DashboardPage() {
                       value={`฿${fmt(curM.profit)}`}
                       change={pctChange(curM.profit, prevM.profit)}
                       versus={versus}
+                      lastYear={lastYearLine(curM.profit, lastYear?.profit)}
+                      trend={<Sparkline id="profit" values={trendRows.map((r) => r.profit)} />}
                       foot="ดูรายการขาย ›"
                       onClick={showPeriodRecords}
                     />
@@ -1819,7 +1912,8 @@ export default function DashboardPage() {
             {/* ── Customer POs received in the period (the owner, 2026-11-20) ───
                 Counted the day a PO is received, by its PO date, before delivery or
                 payment — and never in the sales figures, which count when invoiced. */}
-            {accountingOn && <OrdersChartSection periodType={periodType} range={periodRange} label={shownPeriodLabel} />}
+            {/* (not before the address is read: it asks for its own period on arrival) */}
+            {accountingOn && addressRead && <OrdersChartSection periodType={periodType} range={periodRange} label={shownPeriodLabel} />}
 
             {/* ── Backlog: customer POs not delivered yet (§8g, step 5) ─────────
                 As of today, whatever the period above, and never in its figures —

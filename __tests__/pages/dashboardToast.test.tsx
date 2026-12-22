@@ -58,6 +58,8 @@ const DASHBOARD = {
 const json = (body: unknown) => ({ ok: true, status: 200, json: async () => body });
 
 beforeEach(() => {
+  // The page only ever renders at /dashboard, and reads its address only there.
+  window.history.replaceState(null, "", "/dashboard");
   Element.prototype.scrollIntoView = vi.fn();
   vi.mocked(downloadExcel).mockReset();
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {

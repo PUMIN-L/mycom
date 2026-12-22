@@ -1,14 +1,24 @@
 "use client";
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useMemo } from "react";
 import Link from "next/link";
 import type { SalesRecord } from "../lib/types";
 import { accountingDocHref, accountingDocLabel, isCreditNoteSale } from "../lib/saleAccountingLock";
 import SearchableDropdown from "../components/SearchableDropdown";
 import Spinner from "../components/Spinner";
 import SearchBox from "../components/SearchBox";
+import SortableTh from "../components/SortableTh";
 import { fmtDec, fmtThaiDate, safeImageUrl } from "./types";
 import { displayText } from "../lib/stripHtml";
 import type { SalesFocus } from "./salesFilters";
+import {
+  DEFAULT_SALES_SORT,
+  nextSalesSort,
+  saleMarginPercent,
+  saleProfit,
+  sortSalesRecords,
+  type SalesSort,
+  type SalesSortKey,
+} from "./salesSort";
 
 /** Which sales the table lists: the period picked at the top of the page, or every sale. */
 export type RecordScope = "period" | "all";
@@ -318,7 +328,13 @@ export default function SalesTable({
   onEdit,
   onDelete,
 }: SalesTableProps) {
-  const filtered = records;
+  // The columns วันที่, ยอดรวม, กำไร and อัตรากำไร sort when their header is clicked.
+  // It starts newest first — what the list has always been (the API sends it that
+  // way) — and sorts the WHOLE list, not the page shown. It is kept here, not in
+  // the address, and the Excel export (which the page builds from `records`) is
+  // not touched by it.
+  const [sort, setSort] = useState<SalesSort>(DEFAULT_SALES_SORT);
+  const filtered = useMemo(() => sortSalesRecords(records, sort), [records, sort]);
   const scopeText = scope === "period" ? periodLabel : "ทุกช่วงเวลา";
   const focusText = focus ? `${focus.kind === "product" ? "สินค้า" : focus.kind === "company" ? "บริษัท" : "เซลล์"} «${displayText(focus.name)}»` : "";
 
@@ -341,6 +357,13 @@ export default function SalesTable({
   useEffect(() => {
     setCurrentPage(1);
   }, [records]);
+
+  /** A click on a sortable header: a new column starts biggest / newest first, the same one flips; back to page 1. */
+  const sortBy = (key: SalesSortKey) => {
+    setSort((current) => nextSalesSort(current, key));
+    setCurrentPage(1);
+  };
+  const dirOf = (key: SalesSortKey) => (sort.key === key ? sort.dir : null);
 
   const paginatedRecords = filtered.slice(
     (currentPage - 1) * itemsPerPage,
@@ -500,18 +523,20 @@ export default function SalesTable({
       ) : filtered.length > 0 ? (
         <>
           <div className="overflow-x-auto max-h-[600px] overflow-y-auto">
-          <table className="w-full">
+          {/* A minimum width: on a phone the table scrolls sideways in the box
+              around it, instead of squeezing a salesperson's name letter by letter. */}
+          <table className="w-full min-w-[56rem]">
             <thead>
               <tr className="text-left text-xs font-medium text-gray-400 uppercase tracking-wider sticky top-0 bg-white shadow-xs">
                 <th className="pb-3 pr-1 w-8"><span className="sr-only">ดูรายละเอียดบิล</span></th>
-                <th className="pb-3 pr-3">วันที่</th>
+                <SortableTh className="pb-3 pr-3" dir={dirOf("date")} onSort={() => sortBy("date")}>วันที่</SortableTh>
                 <th className="pb-3 pr-3">สินค้า</th>
                 <th className="pb-3 pr-3">ลูกค้า/บริษัท</th>
                 <th className="pb-3 pr-3">เซลล์</th>
                 <th className="pb-3 pr-3 text-right">จำนวน</th>
-                <th className="pb-3 pr-3 text-right">ยอดรวม</th>
-                <th className="pb-3 pr-3 text-right">กำไร</th>
-                <th className="pb-3 pr-3 text-right">อัตรากำไร</th>
+                <SortableTh className="pb-3 pr-3 text-right" dir={dirOf("total")} onSort={() => sortBy("total")}>ยอดรวม</SortableTh>
+                <SortableTh className="pb-3 pr-3 text-right" dir={dirOf("profit")} onSort={() => sortBy("profit")}>กำไร</SortableTh>
+                <SortableTh className="pb-3 pr-3 text-right" dir={dirOf("margin")} onSort={() => sortBy("margin")}>อัตรากำไร</SortableTh>
                 <th className="pb-3 text-right pr-2">การจัดการ</th>
               </tr>
             </thead>
@@ -565,7 +590,7 @@ export default function SalesTable({
                     <div className="text-sm text-gray-800">{r.customerName || "—"}</div>
                     <div className="text-xs text-gray-400">{r.companyName || ""}</div>
                   </td>
-                  <td className="py-3 pr-3 text-sm text-gray-600">
+                  <td className="py-3 pr-3 text-sm text-gray-600 whitespace-nowrap">
                     {r.salespersonName ? (
                       <span className="font-medium text-gray-700">{r.salespersonName}</span>
                     ) : (
@@ -576,22 +601,21 @@ export default function SalesTable({
                   <td className="py-3 pr-3 text-sm text-right font-semibold text-gray-800">฿{fmtDec(r.totalAmount)}</td>
                   <td className="py-3 pr-3 text-sm text-right">
                     {/* A loss reads as one — it used to be as green as a profit. */}
-                    <span className={`font-semibold ${r.totalAmount - (r.costAmount || 0) < 0 ? "text-red-600" : "text-emerald-700"}`}>฿{fmtDec(r.totalAmount - (r.costAmount || 0))}</span>
+                    <span className={`font-semibold ${saleProfit(r) < 0 ? "text-red-600" : "text-emerald-700"}`}>฿{fmtDec(saleProfit(r))}</span>
                   </td>
                   <td className="py-3 pr-3 text-right">
                     {(() => {
-                      const cost = Number(r.costAmount) || 0;
-                      const total = Number(r.totalAmount) || 0;
+                      const margin = saleMarginPercent(r);
                       // No cost typed yet — a sale an invoice created (§8g) starts
-                      // that way. "100%" there read as a real margin.
-                      if (cost === 0 && total > 0) {
+                      // that way. "100%" there read as a real margin. (null: the
+                      // sort counts such a sale as the lowest margin.)
+                      if (margin === null) {
                         return (
                           <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-amber-50 text-amber-700 whitespace-nowrap" data-testid="no-cost-badge">
                             ยังไม่กรอกต้นทุน
                           </span>
                         );
                       }
-                      const margin = total > 0 ? Math.round(((total - cost) / total) * 100) : 0;
                       // Sold at a loss stands apart from a thin margin (0–9%).
                       const color =
                         margin < 0 ? "bg-red-600 text-white" : margin >= 20 ? "bg-emerald-100 text-emerald-700" : margin >= 10 ? "bg-amber-100 text-amber-700" : "bg-red-100 text-red-700";
