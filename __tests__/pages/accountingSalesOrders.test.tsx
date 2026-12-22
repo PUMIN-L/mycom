@@ -35,6 +35,13 @@ import RecordExternalInvoicePage from "@/app/accounting/invoices/record-external
 import ReceiptDocumentPage from "@/app/accounting/receipts/[id]/page";
 import InvoicePaper from "@/app/accounting/invoices/InvoicePaper";
 import BacklogSection from "@/app/dashboard/BacklogSection";
+import { useBacklog } from "@/app/dashboard/useBacklog";
+
+/** The section as the dashboard mounts it: the page reads the backlog once (useBacklog) and hands it down. */
+function LiveBacklogSection() {
+  const { state, retry } = useBacklog(true);
+  return <BacklogSection state={state} onRetry={retry} />;
+}
 
 const SELLER = { name: "บริษัท โปรฟิน แล็บ จำกัด", address: "93 นนทบุรี", taxId: "0107537000114", branchCode: "00000", phone: "", email: "" };
 const SETTINGS = { seller: SELLER, sellerVersionId: "v1", vatRate: 7, creditDays: 30, bankAccounts: [] };
@@ -986,7 +993,7 @@ describe("the dashboard's ยอดรอส่งของ", () => {
       path === "/api/accounting/sales-orders/backlog"
         ? json({ ...BACKLOG, rows: [{ ...ROWS[0], depositLeftSatang: 46729 }], totals: { ...BACKLOG.totals, depositLeftSatang: 46729 } })
         : undefined;
-    render(<BacklogSection />);
+    render(<LiveBacklogSection />);
     expect(await within(await screen.findByTestId("backlog-totals")).findByText("฿467.29")).toBeInTheDocument();
     expect(within(screen.getByTestId("backlog-table")).getByText("467.29")).toBeInTheDocument();
   });
@@ -1000,7 +1007,7 @@ describe("the dashboard's ยอดรอส่งของ", () => {
       path === "/api/accounting/sales-orders/backlog"
         ? json({ today: "2026-11-19", rows: [row(1, true), ...Array.from({ length: 8 }, (_, i) => row(i + 2))], totals: { backlogSatang: 90000, count: 9, lateSatang: 10000, lateCount: 1 } })
         : undefined;
-    render(<BacklogSection />);
+    render(<LiveBacklogSection />);
     const table = within(await screen.findByTestId("backlog-table"));
     expect(within(screen.getByTestId("backlog-totals")).getByText("฿900.00")).toBeInTheDocument();
     expect(table.getAllByRole("row")).toHaveLength(9); // the header + 8
@@ -1011,7 +1018,7 @@ describe("the dashboard's ยอดรอส่งของ", () => {
 
   it("is not there at all while the module is switched off", async () => {
     override = (path) => (path === "/api/accounting/sales-orders/backlog" ? json({ error: "ไม่พบหน้านี้" }, 404) : undefined);
-    const { container } = render(<BacklogSection />);
+    const { container } = render(<LiveBacklogSection />);
     await waitFor(() => expect(calls("/api/accounting/sales-orders/backlog")).toHaveLength(1));
     await waitFor(() => expect(container).toBeEmptyDOMElement());
   });
@@ -1019,7 +1026,7 @@ describe("the dashboard's ยอดรอส่งของ", () => {
   it("says it could not load on a bad answer — never taking the dashboard down — and tries again", async () => {
     let answer: unknown = { rows: "x" };
     override = (path) => (path === "/api/accounting/sales-orders/backlog" ? json(answer) : undefined);
-    render(<BacklogSection />);
+    render(<LiveBacklogSection />);
     expect(await screen.findByRole("alert")).toHaveTextContent("โหลดยอดรอส่งของไม่สำเร็จ");
     answer = BACKLOG;
     fireEvent.click(screen.getByRole("button", { name: "ลองใหม่" }));

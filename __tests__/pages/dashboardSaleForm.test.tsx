@@ -197,6 +197,7 @@ describe("dashboard sale form — closing", () => {
 describe("dashboard sale form — editing a sale", () => {
   async function openEdit() {
     await renderPage();
+    fireEvent.click(screen.getByRole("tab", { name: /^รายการขาย/ })); // the table is in its own tab
     fireEvent.click(screen.getByRole("button", { name: "แก้ไข" }));
     return screen.findByRole("dialog", { name: "แก้ไขรายการ" });
   }
@@ -243,6 +244,7 @@ describe("dashboard sale form — a sale an accounting document made", () => {
   }
   async function openEdit() {
     await renderPage();
+    fireEvent.click(screen.getByRole("tab", { name: /^รายการขาย/ })); // the table is in its own tab
     fireEvent.click(screen.getByRole("button", { name: "แก้ไข" }));
     return screen.findByRole("dialog", { name: "แก้ไขรายการ" });
   }

@@ -6,6 +6,10 @@
  *  • a Top 10 row narrows it to that row's bills within the period — a product
  *    by ANY line of a bill, as the API counts it — or opens the one bill;
  *  • Export writes exactly the sales the table shows, money as numbers.
+ *
+ * Round 2, step 2: the Top 10 lists are in the อันดับ tab and the table in the
+ * รายการขาย tab (the other panels are `hidden`, so a role query skips them): a
+ * test picks the tab it needs, and a click on a Top 10 row picks รายการขาย itself.
  */
 import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -68,6 +72,7 @@ const json = (body: unknown) => ({ ok: true, status: 200, json: async () => body
 
 beforeEach(() => {
   Element.prototype.scrollIntoView = vi.fn();
+  window.scrollTo = vi.fn() as unknown as typeof window.scrollTo;
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-10-19T05:00:00Z"));
   vi.mocked(downloadExcel).mockClear();
@@ -87,7 +92,13 @@ afterEach(() => {
 });
 
 const table = () => within(document.getElementById("sales-records-section") as HTMLElement);
-const heading = () => table().getByRole("heading", { level: 2 }).textContent;
+const heading = () => table().getByRole("heading", { level: 2, hidden: true }).textContent;
+/** The page's tabs: the Top 10 lists are in อันดับ, the table in รายการขาย. */
+const showRankings = () => fireEvent.click(screen.getByRole("tab", { name: "อันดับ" }));
+const showTable = () => fireEvent.click(screen.getByRole("tab", { name: /^รายการขาย/ }));
+/** ◀ ▶ of the full controls (the phone's compact line has a second pair with the same names). */
+const stepButton = (name: "ช่วงก่อนหน้า" | "ช่วงถัดไป") =>
+  screen.getAllByRole("button", { name }).find((b) => !b.hasAttribute("data-compact-step")) as HTMLElement;
 /** The count beside รายการขาย — it lives in the หน้าอื่น menu now: open it, read it, close it. */
 const recordsCount = () => {
   fireEvent.click(screen.getByRole("button", { name: "หน้าอื่น" }));
@@ -116,7 +127,7 @@ describe("dashboard sales table — the period", () => {
 
   it("follows ◀ to the year before", async () => {
     await renderLoaded();
-    fireEvent.click(screen.getByRole("button", { name: "ช่วงก่อนหน้า" }));
+    fireEvent.click(stepButton("ช่วงก่อนหน้า"));
     await waitFor(() => expect(heading()).toBe("รายการขาย ปี 2568 (1)"));
     expect(listedDates()).toEqual(["20 ธ.ค. 2568"]);
     expect(recordsCount()).toBe("1");
@@ -124,6 +135,7 @@ describe("dashboard sales table — the period", () => {
 
   it("shows every sale on request", async () => {
     await renderLoaded();
+    showTable();
     fireEvent.click(table().getByRole("button", { name: "ตามช่วงด้านบน" }));
     fireEvent.click(screen.getByRole("button", { name: "ทุกช่วงเวลา" }));
     expect(heading()).toBe("รายการขาย ทุกช่วงเวลา (4)");
@@ -133,6 +145,7 @@ describe("dashboard sales table — the period", () => {
 describe("dashboard sales table — a Top 10 row", () => {
   it("narrows the table to a product's bills — a bill holding it on its second line too", async () => {
     await renderLoaded();
+    showRankings();
     fireEvent.click(screen.getByRole("button", { name: /Scale B/ }));
     await waitFor(() => expect(heading()).toBe("รายการขาย ปี 2569 (2)"));
     expect(listedDates()).toEqual(["5 ต.ค. 2569", "15 ต.ค. 2569"]);
@@ -146,6 +159,7 @@ describe("dashboard sales table — a Top 10 row", () => {
 
   it("narrows the table to a company's bills in the period", async () => {
     await renderLoaded();
+    showRankings();
     fireEvent.click(screen.getByRole("button", { name: /บริษัท เอ/ }));
     await waitFor(() => expect(heading()).toBe("รายการขาย ปี 2569 (2)"));
     expect(document.querySelector("[data-sales-focus]")!.textContent).toContain("เฉพาะบริษัท «บริษัท เอ»");
@@ -153,6 +167,7 @@ describe("dashboard sales table — a Top 10 row", () => {
 
   it("opens the bill when the period has only one — counting the period's bills, not every year's", async () => {
     await renderLoaded();
+    showRankings();
     fireEvent.click(screen.getByRole("button", { name: /Scale C/ }));
     expect(await screen.findByText("รายละเอียดยอดขาย")).toBeTruthy();
     expect(vi.mocked(fetch).mock.calls.some(([u]) => String(u) === "/api/admin/sales/rec-sep")).toBe(true);
@@ -160,16 +175,20 @@ describe("dashboard sales table — a Top 10 row", () => {
 
   it("brings the table back to the period when it was showing every sale", async () => {
     await renderLoaded();
+    showTable();
     fireEvent.click(table().getByRole("button", { name: "ตามช่วงด้านบน" }));
     fireEvent.click(screen.getByRole("button", { name: "ทุกช่วงเวลา" }));
+    showRankings();
     fireEvent.click(screen.getByRole("button", { name: /Scale B/ }));
     await waitFor(() => expect(heading()).toBe("รายการขาย ปี 2569 (2)"));
   });
 
   it("a salesperson row lets go of a product the table was narrowed to", async () => {
     await renderLoaded();
+    showRankings();
     fireEvent.click(screen.getByRole("button", { name: /Scale B/ }));
     await waitFor(() => expect(document.querySelector("[data-sales-focus]")).toBeTruthy());
+    showRankings(); // the click above took the page to the table; the leaderboard is in the other tab
     fireEvent.click(screen.getByRole("row", { name: "ดูประวัติการขายของ สมชาย" }));
     // Narrowed to the salesperson instead — by id, not by typing the name into the search.
     await waitFor(() => expect(document.querySelector("[data-sales-focus]")!.textContent).toContain("เซลล์ «สมชาย»"));
@@ -201,6 +220,7 @@ describe("dashboard sales table — Export", () => {
 
   it("writes only the bills a Top 10 row narrowed the table to", async () => {
     await renderLoaded();
+    showRankings();
     fireEvent.click(screen.getByRole("button", { name: /บริษัท เอ/ }));
     await waitFor(() => expect(heading()).toBe("รายการขาย ปี 2569 (2)"));
     fireEvent.click(exportButton());
@@ -211,6 +231,7 @@ describe("dashboard sales table — Export", () => {
 
   it("names the file all when the table shows every sale", async () => {
     await renderLoaded();
+    showTable();
     fireEvent.click(table().getByRole("button", { name: "ตามช่วงด้านบน" }));
     fireEvent.click(screen.getByRole("button", { name: "ทุกช่วงเวลา" }));
     fireEvent.click(exportButton());
@@ -254,6 +275,7 @@ describe("dashboard — opening a sale", () => {
 
   it("says it is loading the sale to edit, and holds every แก้ไข until the form opens", async () => {
     await renderLoaded();
+    showTable();
     const release = gateSale("rec-oct");
     const row = table().getByText("Scale A").closest("tr")!;
     fireEvent.click(within(row).getByRole("button", { name: "แก้ไข" }));
@@ -285,9 +307,11 @@ describe("dashboard sales table — a leaderboard row", () => {
     render(<DashboardPage />);
     await waitFor(() => expect(heading()).toBe("รายการขาย ปี 2569 (5)"));
 
+    showRankings();
     fireEvent.click(screen.getByRole("row", { name: "ดูประวัติการขายของ ไม่ระบุเซลล์" }));
     await waitFor(() => expect(listedDates()).toEqual(["20 ต.ค. 2569"]));
 
+    showRankings(); // the click above took the page to the table
     fireEvent.click(screen.getByRole("row", { name: "ดูประวัติการขายของ สมชาย" }));
     // สมชาย's own three — not the sale to a customer called สมชาย.
     await waitFor(() => expect(listedDates()).toEqual(["5 ต.ค. 2569", "15 ต.ค. 2569", "10 ก.ย. 2569"]));
@@ -315,7 +339,7 @@ describe("dashboard sales table — a list cut at its limit", () => {
   it("says it for every period, and for an earlier year that reaches back past the oldest sale it holds", async () => {
     cutAt(1500);
     await renderLoaded();
-    fireEvent.click(screen.getByRole("button", { name: "ช่วงก่อนหน้า" }));
+    fireEvent.click(stepButton("ช่วงก่อนหน้า"));
     const note = await screen.findByTestId("sales-cut-off");
     expect(note.getAttribute("role")).toBe("note");
     expect(note.textContent).toContain("เฉพาะ 4 รายการล่าสุดจากทั้งหมด 1,500 รายการ");
@@ -325,6 +349,7 @@ describe("dashboard sales table — a list cut at its limit", () => {
   it("says it for ทุกช่วงเวลา, and the Excel it writes says it is not whole", async () => {
     cutAt(1500);
     await renderLoaded();
+    showTable();
     fireEvent.click(table().getByRole("button", { name: "ตามช่วงด้านบน" }));
     fireEvent.click(screen.getByRole("button", { name: "ทุกช่วงเวลา" }));
     expect(await screen.findByTestId("sales-cut-off")).toBeTruthy();
@@ -335,7 +360,7 @@ describe("dashboard sales table — a list cut at its limit", () => {
   it("says nothing when the list is whole — or when the server did not say how many there are", async () => {
     cutAt(4);
     await renderLoaded();
-    fireEvent.click(screen.getByRole("button", { name: "ช่วงก่อนหน้า" }));
+    fireEvent.click(stepButton("ช่วงก่อนหน้า"));
     await waitFor(() => expect(listedDates()).toEqual(["20 ธ.ค. 2568"]));
     expect(screen.queryByTestId("sales-cut-off")).toBeNull();
   });
@@ -360,6 +385,7 @@ describe("dashboard sales table — sales an accounting document made", () => {
     }));
     render(<DashboardPage />);
     await waitFor(() => expect(heading()).toBe("รายการขาย ปี 2569 (3)"));
+    showTable();
 
     const inv = rowOf(/Scale INV/);
     expect(inv.queryByTitle("ลบรายการ")).toBeNull();

@@ -10,7 +10,7 @@
  *  • the three small chart pieces (swatch, tooltip line, legend label) say the
  *    same thing wherever a chart uses them.
  */
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { cloneElement, createElement, isValidElement, type ReactElement, type ReactNode } from "react";
 
@@ -36,7 +36,14 @@ vi.mock("recharts", async (importOriginal) => {
 
 import OrdersChartSection from "@/app/dashboard/OrdersChartSection";
 import BacklogSection from "@/app/dashboard/BacklogSection";
+import { useBacklog } from "@/app/dashboard/useBacklog";
 import { SeriesSwatch, TooltipRow, legendLabel } from "@/app/dashboard/chartLegend";
+
+/** The section as the dashboard mounts it: the page reads the backlog once (useBacklog) and hands it down. */
+function LiveBacklogSection() {
+  const { state, retry } = useBacklog(true);
+  return <BacklogSection state={state} onRetry={retry} />;
+}
 
 // Written out on purpose (see dashboardColours.test.ts for the colour file's own values).
 const MONEY_IN = "#e85a00";
@@ -125,7 +132,7 @@ describe("ยอดรอส่งของ — in the site's colours", () => {
 
   it("makes ส่งของ ▸ the brand's filled button — orange, navy words, never white on orange", async () => {
     stub(200, BACKLOG);
-    render(<BacklogSection />);
+    render(<LiveBacklogSection />);
     const links = await screen.findAllByRole("link", { name: "ส่งของ ▸" });
     expect(links.length).toBeGreaterThan(0); // the desktop table's and the phone list's
     for (const link of links) {
@@ -138,7 +145,7 @@ describe("ยอดรอส่งของ — in the site's colours", () => {
 
   it("has orange links, frame and boxes — no sky, no green button, no hex code", async () => {
     stub(200, BACKLOG);
-    render(<BacklogSection />);
+    render(<LiveBacklogSection />);
     await screen.findByTestId("backlog-totals");
     const section = screen.getByTestId("backlog-section");
     expect(section.innerHTML).not.toMatch(DECORATIVE);
@@ -152,9 +159,43 @@ describe("ยอดรอส่งของ — in the site's colours", () => {
 
   it("keeps red for late and for a failed load", async () => {
     stub(200, { rows: [{ ...ROW, late: true }], totals: { backlogSatang: 207000, count: 1, lateSatang: 207000, lateCount: 1 } });
-    render(<BacklogSection />);
+    render(<LiveBacklogSection />);
     await waitFor(() => expect(screen.getByTestId("backlog-totals")).toBeTruthy());
     expect(screen.getByText("เกินกำหนดส่ง").closest("div")!.className).toContain("bg-red-50");
+  });
+});
+
+describe("ยอดรอส่งของ — it reads what the page hands it, and asks for nothing itself", () => {
+  const ROW = {
+    id: "so1", customerPoNo: "PO-6611", buyerName: "บริษัท เอ จำกัด", projectName: "", expectedDeliveryDate: "2026-11-15",
+    backlogSatang: 207000, late: false,
+  };
+  const DATA = { rows: [ROW], totals: { backlogSatang: 207000, count: 1, lateSatang: 0, lateCount: 0 } };
+
+  it("draws the section with its anchor id from an ok state, and never fetches", () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+    render(<BacklogSection state={{ status: "ok", data: DATA }} onRetry={() => {}} />);
+    expect(screen.getByTestId("backlog-section").id).toBe("backlog-section");
+    expect(screen.getByTestId("backlog-totals")).toBeTruthy();
+    expect(screen.getByTestId("backlog-table")).toBeTruthy();
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("shows a skeleton while loading and nothing at all when hidden", () => {
+    const first = render(<BacklogSection state={{ status: "loading" }} onRetry={() => {}} />);
+    expect(screen.getByLabelText("กำลังโหลดยอดรอส่งของ")).toBeTruthy();
+    first.unmount();
+    const second = render(<BacklogSection state={{ status: "hidden" }} onRetry={() => {}} />);
+    expect(second.container).toBeEmptyDOMElement();
+  });
+
+  it("says the error it was given and hands ลองใหม่ to the page", () => {
+    const onRetry = vi.fn();
+    render(<BacklogSection state={{ status: "error", message: "ฐานข้อมูลไม่ตอบสนอง" }} onRetry={onRetry} />);
+    expect(screen.getByRole("alert").textContent).toContain("ฐานข้อมูลไม่ตอบสนอง");
+    fireEvent.click(screen.getByRole("button", { name: "ลองใหม่" }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
   });
 });
 

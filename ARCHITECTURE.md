@@ -2914,11 +2914,12 @@ the product forms that link suppliers said ผู้ผลิต.
     names go through `displayText`, a catalog title may carry HTML).
     It POSTs exactly the ids it listed; success → toast (+ "ข้าม n" when some were
     skipped), the page's figures and records list refresh, the bar reads again.
-- **ยอดขาย and รายรับ are different figures** (the two bar charts, one
-  `RevenueByPeriod` row each): `revenue` = ยอดขาย = the invoices issued, by issue
+- **ยอดขาย and รายรับ are different figures** (the two views of the money chart,
+  one `RevenueByPeriod` row each): `revenue` = ยอดขาย = the invoices issued, by issue
   date (`sales_records.totalAmount` by `saleDate`, unchanged — the overview cards,
-  profit and chart 1 read it); `received` = รายรับ = money actually collected,
-  before VAT, by the day it was paid (chart 2's green bars and tooltip). Each
+  profit and the ยอดขาย & ต้นทุน view read it); `received` = รายรับ = money actually
+  collected, before VAT, by the day it was paid (the รายรับ & รายจ่าย view's orange
+  bars and tooltip, and the เงินเข้าจริง card — its sum over the period). Each
   `getRevenueByMonth/Day/Quarter` makes a third read: live `acc_payments`
   (`voidedAt IS NULL`) with `paidDate` in `[from, to)`, joined to their document
   (+ their receipt, LEFT), each valued by the pure
@@ -2932,7 +2933,7 @@ the product forms that link suppliers said ผู้ผลิต.
   text (no Date, no timezone) and summed in satang, divided by 100 once per
   bucket. A deposit (on the PO) plus the invoice made against it (which deducts the
   deposit before VAT) are the whole sale, nothing counted twice. Commission is
-  untouched. A permanent note under the charts says all of this in Thai.
+  untouched. A permanent note under the chart says all of this in Thai.
 - **No "smart insights" are worked out** (item 12): `GET /api/admin/dashboard`
   stopped calling `getSmartInsights` — the page has not shown them since
   2073ab9, and they cost about six queries on every load and every ◀ ▶. The
@@ -2961,7 +2962,7 @@ the product forms that link suppliers said ผู้ผลิต.
   keeps its error (`loadError`, the route's own message — a 401 reads as the
   session) in a `role="alert"` box with ลองใหม่ until a retry lands; every
   list says "โหลดไม่สำเร็จ" instead of "ยังไม่มีข้อมูล", and the permanent cost
-  note under the charts stays. The sales list has its own load state
+  note under the chart stays. The sales list has its own load state
   (loading / ok / error in `SalesTable`, ลองใหม่), and Export refuses to write
   a file while the list is not loaded.
 - **Bars by month or by quarter is a choice for a year only** (`chartView`):
@@ -2979,7 +2980,9 @@ the product forms that link suppliers said ผู้ผลิต.
   — the Excel keeps ISO dates); the search is the shared `SearchBox` (it
   wraps on a phone) and finds every document number on a sale — PO, delivery
   note, invoice, receipt — and the date as shown; a sale at a loss has its own
-  badge and a red profit; the table can no longer be hidden. The view window
+  badge and a red profit; the table can no longer be hidden (since round 2,
+  step 2 it is in the รายการขาย tab, whose panel stays mounted — see "Layout"
+  below). The view window
   (`ViewRecordModal`) is a real dialog over the admin bell (`z-[100]`) that
   Esc closes.
 - **A list cut at its limit says so**: `GET /api/admin/sales` answers at most
@@ -2995,8 +2998,8 @@ the product forms that link suppliers said ผู้ผลิต.
   `app/dashboard/*.ts(x)` and fails on an indigo / sky / violet / purple /
   blue / yellow class or on any gold). The chart colours live in ONE file,
   [`chartColours.ts`](./app/dashboard/chartColours.ts): money coming in is
-  the brand orange in BOTH charts (`MONEY_IN_COLOR`: ยอดขาย on top, รายรับ
-  below, the leaderboard's share bar, the category bars); ต้นทุนสินค้า is a
+  the brand orange in BOTH views of the money chart (`MONEY_IN_COLOR`: ยอดขาย
+  in one, รายรับ in the other, the leaderboard's share bar, the category bars); ต้นทุนสินค้า is a
   light violet and รายจ่าย a deep violet — deliberately different colours,
   because they are different numbers (§8b: รายจ่าย = ต้นทุนสินค้า + the
   company's own expenses); `CURRENT_MARK_COLOR` is the "now" marker. Meaning
@@ -3017,9 +3020,86 @@ the product forms that link suppliers said ผู้ผลิต.
   Home / End, closes on Esc (focus back to the button), Tab, a click outside
   or a choice. The category chart is a list of bars (no Recharts; same
   grouping in `categorySlices.ts`, at most `MAX_NAMED_CATEGORIES` named, the
-  rest folded into "อื่นๆ"). The note under the charts is a short
+  rest folded into "อื่นๆ"). The note under the chart is a short
   "หมายเหตุ" heading and five lines — always on screen, outside the loading
   and error branches, never a tooltip or a collapsed box.
+- **Layout (round 2, step 2)** — one page, three tabs, one pinned bar. No
+  figure is computed differently; the tests are
+  [`dashboardLayout.test.tsx`](./__tests__/pages/dashboardLayout.test.tsx) and
+  [`dashboardUseBacklog.test.tsx`](./__tests__/pages/dashboardUseBacklog.test.tsx).
+  - **Tabs ภาพรวม / อันดับ / รายการขาย** (`role="tablist"`, `aria-label="ส่วนของหน้า"`;
+    roving `tabIndex`, ArrowLeft / ArrowRight wrapping, Home / End select as well
+    as move the focus; the รายการขาย tab carries the table's count as
+    `data-tab-count`). The three `role="tabpanel"`s are all MOUNTED — an inactive
+    one only has the `hidden` attribute — so the sales table keeps its search, page
+    and open rows, and a chart measures itself again when shown. ภาพรวม holds the
+    cards, the money chart beside the category bars, `OrdersChartSection` and
+    `BacklogSection` (`id="backlog-section"`); อันดับ the two Top 10 lists and the
+    team's leaderboard; รายการขาย `ManualSalesCleanup` and `SalesTable`. The
+    load-error box stays ABOVE the panels (it concerns both ภาพรวม and อันดับ).
+    A role query skips a hidden panel: a test picks the tab it needs first.
+  - **Every way to the table picks รายการขาย first, then scrolls to it**
+    (`goToRecords`): the หน้าอื่น menu's item, a Top 10 row or a leaderboard row
+    that narrows the table (`showFocusedRecords`), and the ยอดขาย / กำไร cards
+    (`showPeriodRecords`: scope back to the period, focus and search cleared — the
+    card says "ดูรายการขาย", so the list is the period's whole one). A Top 10 row
+    with ONE bill still opens that bill's window and changes no tab.
+  - **ONE scroll helper**, `scrollUnderBar(el, behavior)`: the element's top lands
+    just under the pinned bar (`BAR_GAP`), the bar's height read at the moment of
+    scrolling (`pinnedBarHeight`: the whole bar from `sm` up; on a phone, where
+    the bar is `display: contents` and has no box, its strip). A click only sets
+    `scrollJob`; an effect runs the scroll AFTER the render that un-hides the
+    panel, so what is measured is where the page now is (no `setTimeout`). Picking a
+    tab scrolls (`instant`) only when the page is scrolled past the top of the
+    panels (`data-dash-panels`); the card and table jumps scroll `smooth`.
+  - **Four big cards, five small ones** (`data-testid="big-cards"` /
+    `"small-cards"`). The big ones are `<button>`s with a gray foot line saying
+    where they go: ยอดขาย and กำไร → the table; **เงินเข้าจริง** → the chart's
+    รายรับ & รายจ่าย view (+ scroll to `#money-chart`) — it is the SUM of the
+    period's `received` over `revenueMonthly` (added in whole satang), the very
+    bars the chart plots, with no change line (the API has no previous-period
+    figure for it and gets none); **ยอดรอส่งของ** (accounting on and the backlog
+    not 404) → `#backlog-section`: `totals.backlogSatang / 100` in WHOLE baht, with
+    the same `fmt` as the other cards (the section below keeps its exact satang, via
+    `formatSatang`), "ณ วันนี้ · n PO"
+    and a red "ส่งช้า n" when some are late; a skeleton while loading, a red
+    "โหลดไม่สำเร็จ" on error (still clickable). With no backlog the row is three
+    cards (`grid-cols-1 sm:grid-cols-3`, else `grid-cols-2 lg:grid-cols-4`), in the
+    loading skeleton too. The small ones (ต้นทุนและรายจ่ายรวม, อัตรากำไร, จำนวนดีล,
+    ลูกค้าใหม่, อัตราปิดการขาย) are the old cards, smaller, not clickable.
+  - **The backlog is read ONCE**: [`useBacklog(enabled)`](./app/dashboard/useBacklog.ts)
+    returns `{ state, retry }` (loading / hidden — module off or 404 / error / ok);
+    the page calls it, hands `state` and `onRetry` to `BacklogSection` (which no
+    longer fetches) and reads the card's numbers from the same `state`.
+  - **ONE money chart** (`id="money-chart"`) with a two-button switch
+    (`role="group"`, `aria-label="มุมมองกราฟ"`, `aria-pressed`): "ยอดขาย & ต้นทุน"
+    (default: bars `cost` + `revenue`, `SalesTooltip`) and "รายรับ & รายจ่าย" (bars
+    `expense` + `received`, `CashTooltip`). Its heading follows the view; the
+    year-only แยกตามเดือน / แยกตามไตรมาส toggle sits beside the switch; the view
+    survives a ◀ ▶ step. The permanent note keeps its five lines (always on
+    screen, in both views, outside the loading and error branches), each now
+    pointing at the VIEW it belongs to ("(มุมมอง ยอดขาย & ต้นทุน)" …) and the last
+    saying "ตัวเลขสองมุมมองจึงไม่เท่ากันเป็นปกติ".
+  - **The period bar** (`data-period-toolbar`) holds the period controls AND the
+    tabs, one copy of each. From `sm` up it is `sticky top-0 z-30` as a full-width
+    strip (the page container is split: header / bar / content). Below `sm` the bar
+    and its inner wrapper are `display: contents` — the purchase order's toolbar
+    trick: the controls are a white two-row card that scrolls away (row 1: the type
+    picker + jump-to-now, `grid-cols-[minmax(0,1fr)_auto]`; row 2: the value
+    picker(s) across both columns, `col-span-2`, by `order`), and only the strip
+    (`data-period-strip`, `max-sm:sticky`: a compact "◀ period ▶" line whose buttons
+    are `data-compact-step` and call the same `stepPeriod`, over the three equal
+    tabs) is pinned, about 90 px tall. The card has NO ◀ ▶ of its own on a phone
+    (`max-sm:hidden`; from `sm` up they are the only pair and the compact line is
+    `sm:hidden`): the strip's pair is the phone's only one, so the period is not
+    shown and stepped three times, one under the other. Both wrappers must be
+    `contents` or the strip would only stick inside them.
+  - **Excel is an icon below `sm`** (its word is `sr-only sm:not-sr-only`, so its
+    accessible name stays "Excel" / "กำลังส่งออก…") in a 40 px square (`max-sm:w-10
+    max-sm:px-0 max-sm:justify-center`), and the header's button row is `gap-2` below
+    `sm` (`sm:gap-3` from there up), so the hub button, หน้าอื่น and Excel share a row
+    on a phone: 190 + 102 + 40 + 2 × 8 = 348 px in the 358 px row at 390 px (measured
+    in a browser; `AdminHomeButton`, shared by every admin page, is not touched).
 
 ### 8g. Accounting module (`/accounting`, schema v50–54) — sales side
 The in-house accounting module that replaced the old `/billing` for issuing

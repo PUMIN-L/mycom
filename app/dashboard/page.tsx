@@ -44,13 +44,14 @@ import SalesTable from "./SalesTable";
 import SaleFormShell from "./SaleFormShell";
 import { isAccountingEnabled } from "../lib/accounting/flags";
 import BacklogSection from "./BacklogSection";
+import { useBacklog } from "./useBacklog";
 import ManualSalesCleanup from "./ManualSalesCleanup";
 import OrdersChartSection from "./OrdersChartSection";
 import { saleFormProblems, saleFormSnapshot, storedQty } from "./saleFormHelpers";
 import { filterSalesRecords, salesExportFileName, type SalesFocus } from "./salesFilters";
 import type { RecordScope } from "./SalesTable";
 import {
-  type DashboardData, type TopItem, type SalespersonStat,
+  type DashboardData, type TopItem, type SalespersonStat, type ChartPeriod,
   type CostItemLocal, type Product, type Customer, type Company, type Salesperson,
   type LoadedEquipment, type SalesFormData,
   isMixedModelBill,
@@ -92,14 +93,27 @@ const PERIOD_YEARS_BACK = 4;
 /** Today's calendar year and month — Bangkok's, as the server reads "now". */
 const bangkokNow = () => bangkokParts(new Date());
 
-/** One overview card: what it is (and, when it is a ratio, what it is worked out from), its figure, and how that moved. */
+/** The three parts of the page, in the order of its tabs. */
+type DashTab = "overview" | "ranking" | "records";
+const DASH_TABS: ReadonlyArray<{ key: DashTab; label: string }> = [
+  { key: "overview", label: "ภาพรวม" },
+  { key: "ranking", label: "อันดับ" },
+  { key: "records", label: "รายการขาย" },
+];
+const tabIdOf = (tab: DashTab) => `dash-tab-${tab}`;
+const panelIdOf = (tab: DashTab) => `dash-panel-${tab}`;
+
+/** The space left between the pinned period bar and whatever is scrolled up to it (px). */
+const BAR_GAP = 8;
+
+/** One small overview card: what it is (and, when it is a ratio, what it is worked out from), its figure, and how that moved. Not clickable. */
 function OverviewCard({ label, value, change, versus, hint }: { label: string; value: string; change: Change; versus: string; hint?: string }) {
   return (
-    <div className="rounded-2xl p-5 shadow-sm border border-gray-100 bg-white flex flex-col justify-between">
+    <div className="rounded-2xl p-4 shadow-sm border border-gray-100 bg-white flex flex-col justify-between">
       <div>
         <div className="text-[13px] font-semibold text-gray-500 mb-1">{label}</div>
         {hint && <div className="text-xs text-gray-500 mb-1">{hint}</div>}
-        <div className="text-2xl sm:text-3xl font-black tracking-tight text-gray-900 tabular-nums">{value}</div>
+        <div className="text-xl font-black tracking-tight text-gray-900 tabular-nums">{value}</div>
       </div>
       {change.label !== "—" && (
         <div className="text-xs mt-2">
@@ -107,6 +121,77 @@ function OverviewCard({ label, value, change, versus, hint }: { label: string; v
           <span className="text-gray-400">{versus}</span>
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * One big overview card: the whole card is a button that leads to where the
+ * figure lives, and a short gray line at its foot says where. `value` and `sub`
+ * are nodes so the backlog card can show a skeleton or a failure in their place.
+ */
+function BigCard({ id, label, value, sub, change, versus, foot, onClick }: {
+  id: string;
+  label: string;
+  value: React.ReactNode;
+  sub?: React.ReactNode;
+  change?: Change;
+  versus?: string;
+  foot: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      data-big-card={id}
+      onClick={onClick}
+      className="group w-full min-w-0 text-left rounded-2xl p-4 sm:p-5 shadow-sm border border-gray-100 bg-white flex flex-col justify-between transition-colors hover:border-orange-200 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400"
+    >
+      <span className="block">
+        <span className="block text-[13px] font-semibold text-gray-500 mb-1">{label}</span>
+        <span className="block text-xl sm:text-3xl font-black tracking-tight text-gray-900 tabular-nums">{value}</span>
+        {sub && <span className="block text-xs text-gray-500 mt-1">{sub}</span>}
+      </span>
+      {change && change.label !== "—" && (
+        <span className="block text-xs mt-2">
+          <span className={`font-bold ${change.color}`}>{change.label}</span>{" "}
+          <span className="text-gray-400">{versus}</span>
+        </span>
+      )}
+      <span className="block mt-3 text-xs text-gray-400 group-hover:text-[var(--brand-orange-text)]">{foot}</span>
+    </button>
+  );
+}
+
+/** What the money chart's tooltips are handed; `payload[0].payload` is the period's row. */
+interface MoneyTooltipProps {
+  active?: boolean;
+  payload?: ReadonlyArray<{ payload?: Partial<ChartPeriod> }>;
+  label?: string | number;
+}
+
+/** The tooltip of the ยอดขาย & ต้นทุน view. */
+function SalesTooltip({ active, payload, label }: MoneyTooltipProps) {
+  if (!active || !payload?.length) return null;
+  const d = payload[0]?.payload;
+  return (
+    <div className="bg-white rounded-[16px] border border-gray-100 p-4 shadow-[0_4px_20px_-4px_rgba(0,0,0,0.1)] text-sm">
+      <div className="font-semibold text-gray-900 mb-2">{label}</div>
+      <TooltipRow color={MONEY_IN_COLOR}>ยอดขาย: ฿{fmtDec(d?.revenue || 0)}</TooltipRow>
+      <TooltipRow color={COST_COLOR}>ต้นทุนสินค้า: ฿{fmtDec(d?.cost || 0)}</TooltipRow>
+    </div>
+  );
+}
+
+/** The tooltip of the รายรับ & รายจ่าย view. */
+function CashTooltip({ active, payload, label }: MoneyTooltipProps) {
+  if (!active || !payload?.length) return null;
+  const d = payload[0]?.payload;
+  return (
+    <div className="bg-white rounded-[16px] border border-gray-100 p-4 shadow-[0_4px_20px_-4px_rgba(0,0,0,0.1)] text-sm">
+      <div className="font-semibold text-gray-900 mb-2">{label}</div>
+      <TooltipRow color={MONEY_IN_COLOR}>รายรับ: ฿{fmtDec(d?.received || 0)}</TooltipRow>
+      <TooltipRow color={EXPENSE_COLOR}>รายจ่าย: ฿{fmtDec(d?.expense || 0)}</TooltipRow>
     </div>
   );
 }
@@ -144,6 +229,27 @@ export default function DashboardPage() {
   const [periodType, setPeriodType] = useState<PeriodType>("year");
   const [periodValue, setPeriodValue] = useState<string>(() => currentPeriodValue("year", bangkokNow()));
   const [chartMode, setChartMode] = useState<"monthly" | "quarterly">("monthly");
+  // The money chart shows one of two views at a time: ยอดขาย & ต้นทุน (the
+  // invoices issued, and what they cost) or รายรับ & รายจ่าย (the money that came
+  // in, and what went out). The permanent note under it explains both.
+  const [moneyView, setMoneyView] = useState<"sales" | "cash">("sales");
+  // The page's three tabs. All three panels stay mounted (the inactive ones are
+  // `hidden`), so the sales table keeps its search, page and open rows, and the
+  // charts measure themselves again when shown.
+  const [activeTab, setActiveTab] = useState<DashTab>("overview");
+  // The backlog is read here, once, for the big card AND the section below it.
+  const accountingOn = isAccountingEnabled();
+  const backlog = useBacklog(accountingOn);
+  const showBacklogCard = accountingOn && backlog.state.status !== "hidden";
+  // What is pinned under the top of the screen while the page scrolls: from sm up
+  // the whole period bar; on a phone only its strip (the bar has no box there).
+  const barRef = useRef<HTMLDivElement>(null);
+  const stripRef = useRef<HTMLDivElement>(null);
+  const panelsRef = useRef<HTMLDivElement>(null);
+  // A scroll asked for by a click, done once the render that follows it is on
+  // screen — the panel it leads to is un-hidden by then, so what is measured is
+  // where the page now is. A fresh object each time, so asking twice scrolls twice.
+  const [scrollJob, setScrollJob] = useState<{ target: string } | null>(null);
 
   // Sales record form
   const [showForm, setShowForm] = useState(false);
@@ -265,10 +371,64 @@ export default function DashboardPage() {
     setSerialConfirm(null);
   }, []);
 
-  const handleScrollToRecords = () => {
-    setTimeout(() => {
-      document.getElementById("sales-records-section")?.scrollIntoView({ behavior: "smooth", block: "start" });
-    }, 50);
+  /** How tall the pinned part of the period bar is right now. */
+  const pinnedBarHeight = useCallback(() => {
+    const bar = barRef.current;
+    if (!bar) return 0;
+    // On a phone the bar is `display: contents` (no box): only its strip is pinned.
+    const pinned = window.getComputedStyle(bar).display === "contents" ? stripRef.current : bar;
+    return pinned ? pinned.getBoundingClientRect().height : 0;
+  }, []);
+  /** The one way the page scrolls to something: its top lands just under the pinned bar. */
+  const scrollUnderBar = useCallback((el: Element, behavior: ScrollBehavior) => {
+    const top = window.scrollY + el.getBoundingClientRect().top - pinnedBarHeight() - BAR_GAP;
+    window.scrollTo({ top: Math.max(0, top), behavior });
+  }, [pinnedBarHeight]);
+  useEffect(() => {
+    if (!scrollJob) return;
+    if (scrollJob.target === "panels") {
+      // A tab was picked: only when the page is scrolled past the top of the panels
+      // (or under the bar), bring their top back just under it.
+      const panels = panelsRef.current;
+      if (panels && panels.getBoundingClientRect().top < pinnedBarHeight() + BAR_GAP) scrollUnderBar(panels, "instant");
+      return;
+    }
+    const el = document.getElementById(scrollJob.target);
+    if (el) scrollUnderBar(el, "smooth");
+  }, [scrollJob, pinnedBarHeight, scrollUnderBar]);
+
+  const selectTab = (tab: DashTab) => {
+    setActiveTab(tab);
+    setScrollJob({ target: "panels" });
+  };
+  /** Every way to the sales table picks รายการขาย first, then scrolls to the table. */
+  const goToRecords = () => {
+    setActiveTab("records");
+    setScrollJob({ target: "sales-records-section" });
+  };
+  /** The เงินเข้าจริง card: the chart, on the view that plots it. */
+  const showCashChart = () => {
+    setMoneyView("cash");
+    setScrollJob({ target: "money-chart" });
+  };
+  /** A card says "ดูรายการขาย": the table, back to the period's whole list. */
+  const showPeriodRecords = () => {
+    setRecordScope("period");
+    setRecordFocus(null);
+    setRecordSearch("");
+    goToRecords();
+  };
+  const onTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, tab: DashTab) => {
+    const at = DASH_TABS.findIndex((t) => t.key === tab);
+    let next = -1;
+    if (e.key === "ArrowRight") next = (at + 1) % DASH_TABS.length;
+    else if (e.key === "ArrowLeft") next = (at - 1 + DASH_TABS.length) % DASH_TABS.length;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = DASH_TABS.length - 1;
+    if (next < 0) return;
+    e.preventDefault();
+    selectTab(DASH_TABS[next].key);
+    document.getElementById(tabIdOf(DASH_TABS[next].key))?.focus({ preventScroll: true });
   };
 
   // Fetch dashboard data. Only the LATEST request may land: stepping through
@@ -1053,9 +1213,7 @@ export default function DashboardPage() {
     setRecordScope("period");
     setRecordFocus(focus);
     setRecordSearch(search);
-    setTimeout(() => {
-      document.getElementById("sales-records-section")?.scrollIntoView({ behavior: "smooth" });
-    }, 50);
+    goToRecords();
   };
 
   // Quick click-to-edit from rankings
@@ -1139,6 +1297,10 @@ export default function DashboardPage() {
   const curM = ov?.currentPeriod;
   const prevM = ov?.previousPeriod;
 
+  // The big cards are four (the backlog is the fourth) or three; the small ones five.
+  const bigGridClass = `grid gap-3 sm:gap-4 ${showBacklogCard ? "grid-cols-2 lg:grid-cols-4" : "grid-cols-1 sm:grid-cols-3"}`;
+  const smallGridClass = "grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4";
+
   // ── Render ─────────────────────────────────────────────────────────────────
 
   return (
@@ -1148,8 +1310,8 @@ export default function DashboardPage() {
       </Suspense>
 
       {/* Header */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8">
-        <div className="flex flex-col xl:flex-row justify-between items-start xl:items-end gap-6 mb-6">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-8 pb-4">
+        <div className="flex flex-col xl:flex-row justify-between items-start xl:items-end gap-6">
           <div className="shrink-0 flex flex-col justify-center">
             <div className="flex items-center gap-3 mb-2">
               <img 
@@ -1175,21 +1337,24 @@ export default function DashboardPage() {
               never a sideways scroll. The pages that used to be pills here
               (อุปกรณ์ที่ขาย, บันทึกรายจ่าย) and the jump down to the list are in
               the หน้าอื่น menu: fewer buttons, the same ways to go. */}
-          <div className="flex flex-wrap items-center gap-3 w-full lg:w-auto">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3 w-full lg:w-auto">
             {/* ปุ่มกลับไประบบจัดการ — มุมขวาบน สไตล์เดียวกับหน้า admin อื่นๆ */}
             <AdminHomeButton />
             {/* The table's own count rides in the menu — every year's sales here
                 said 120 beside a table that listed this year's 35. */}
-            <DashboardMoreMenu recordsCount={visibleRecords.length} onScrollToRecords={handleScrollToRecords} />
+            <DashboardMoreMenu recordsCount={visibleRecords.length} onScrollToRecords={goToRecords} />
             <button
               type="button"
               onClick={handleExport}
               disabled={isExporting}
               title="ส่งออกรายการขายที่ตารางแสดงเป็นไฟล์ Excel"
-              className="h-[40px] px-4 rounded-full border border-gray-200 bg-white text-sm font-semibold text-gray-700 hover:bg-gray-50 transition-all flex items-center gap-2 whitespace-nowrap shrink-0 disabled:opacity-60"
+              className="h-[40px] px-4 max-sm:w-10 max-sm:px-0 max-sm:justify-center rounded-full border border-gray-200 bg-white text-sm font-semibold text-gray-700 hover:bg-gray-50 transition-all flex items-center gap-2 whitespace-nowrap shrink-0 disabled:opacity-60"
             >
               <svg aria-hidden="true" className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
-              {isExporting ? "กำลังส่งออก…" : "Excel"}
+              {/* An icon alone below sm, in a 40 px square (a phone: the hub button,
+                  หน้าอื่น and Excel then fit one row, with the row's smaller gap);
+                  the word stays for a screen reader. */}
+              <span className="sr-only sm:not-sr-only">{isExporting ? "กำลังส่งออก…" : "Excel"}</span>
             </button>
 
             {/* Action Button. With the accounting module on, a sale starts as an
@@ -1213,14 +1378,26 @@ export default function DashboardPage() {
             )}
           </div>
         </div>
+      </div>
 
-        {/* ── Period ─────────────────────────────────────────────────────────
-            Its own row above the figures it drives. Beside the header's
-            buttons it no longer fitted once ◀ ▶ and the jump-to-now button
-            joined it: at 1280px the row ran off the page, taking บันทึกยอดขาย
-            with it. */}
-        <div className="mb-6" data-period-toolbar>
-          <div className="inline-flex items-center flex-wrap gap-y-1 bg-white rounded-full border border-gray-200 shadow-sm px-2 py-1 relative z-30">
+      {/* ── The period bar ───────────────────────────────────────────────────
+          ONE bar, right under the header, holds the period controls AND the page's
+          tabs — one copy of each. From sm up it is pinned to the top of the screen
+          as a full-width strip (the tabs on the same row when there is room).
+          Below sm (a phone) all of it would take too much of the screen, so the bar
+          is `display: contents` there — the purchase order's toolbar trick: the
+          controls are a white card that scrolls away with the page (its pickers,
+          without the ◀ ▶ — the strip's are the phone's), and only the strip under
+          it (a compact ◀ label ▶ line and the tabs) is pinned
+          (`max-sm:sticky`, against the page container the bar sits in). Both wrappers
+          are `contents` on a phone, or the strip would stick inside them and no further. */}
+      <div
+        ref={barRef}
+        data-period-toolbar
+        className="sm:sticky sm:top-0 sm:z-30 sm:bg-gray-50/95 sm:backdrop-blur sm:border-b sm:border-gray-200 max-sm:contents"
+      >
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 sm:py-3 sm:flex sm:flex-wrap sm:items-center sm:gap-x-4 sm:gap-y-2 max-sm:contents">
+          <div className="bg-white border border-gray-200 shadow-sm max-sm:mx-4 max-sm:mb-3 max-sm:grid max-sm:grid-cols-[minmax(0,1fr)_auto] max-sm:items-center max-sm:gap-2 max-sm:rounded-2xl max-sm:p-3 sm:inline-flex sm:flex-wrap sm:items-center sm:gap-y-1 sm:rounded-full sm:px-2 sm:py-1">
             <SearchableDropdown
               options={[
                 { value: "month", label: "รายเดือน" },
@@ -1235,18 +1412,18 @@ export default function DashboardPage() {
                 setPeriodType(type);
                 setPeriodValue(currentPeriodValue(type, bangkokNow()));
               }}
-              className="w-28 shrink-0 bg-transparent"
+              className="w-28 shrink-0 bg-transparent max-sm:order-1 max-sm:w-full max-sm:rounded-full max-sm:bg-gray-50"
               buttonClassName="h-8 border-none bg-transparent hover:bg-gray-100 rounded-full shadow-none font-medium text-sm text-gray-700 transition-all"
               searchable={false}
             />
-            <div className="h-4 w-px bg-gray-300 mx-1 shrink-0"></div>
+            <div className="h-4 w-px bg-gray-300 mx-1 shrink-0 max-sm:hidden"></div>
             <button
               type="button"
               onClick={() => stepPeriod(-1)}
               disabled={!canStepBack}
               aria-label="ช่วงก่อนหน้า"
               title="ช่วงก่อนหน้า"
-              className="h-8 w-8 shrink-0 rounded-full text-gray-500 hover:bg-gray-100 hover:text-gray-900 transition-all disabled:opacity-30 disabled:hover:bg-transparent"
+              className="h-8 w-8 shrink-0 rounded-full text-gray-500 hover:bg-gray-100 hover:text-gray-900 transition-all disabled:opacity-30 disabled:hover:bg-transparent max-sm:hidden"
             >
               <svg aria-hidden="true" className="mx-auto h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 19l-7-7 7-7" /></svg>
             </button>
@@ -1254,12 +1431,12 @@ export default function DashboardPage() {
                 browser's own month input showed the year in ค.ศ. and let a
                 future month be picked. */}
             {periodType === "month" && (
-              <div className="flex gap-1 shrink-0">
+              <div className="flex gap-1 shrink-0 max-sm:order-4 max-sm:col-span-2 max-sm:min-w-0">
                 <SearchableDropdown
                   options={MONTHS_TH.map((m, i) => ({ value: String(i + 1).padStart(2, "0"), label: m }))}
                   value={periodValue.split("-")[1] || "01"}
                   onChange={(v) => setPeriodValue(`${periodValue.split("-")[0]}-${v}`)}
-                  className="w-24 bg-transparent"
+                  className="w-24 bg-transparent max-sm:w-auto max-sm:min-w-0 max-sm:flex-1"
                   buttonClassName="h-8 border-none bg-transparent hover:bg-gray-100 rounded-full shadow-none font-medium text-sm text-gray-700 transition-all"
                   searchable={false}
                 />
@@ -1267,14 +1444,14 @@ export default function DashboardPage() {
                   options={yearOptions}
                   value={periodValue.split("-")[0]}
                   onChange={(v) => setPeriodValue(`${v}-${periodValue.split("-")[1] || "01"}`)}
-                  className="w-28 bg-transparent"
+                  className="w-28 bg-transparent max-sm:w-auto max-sm:min-w-0 max-sm:flex-1"
                   buttonClassName="h-8 border-none bg-transparent hover:bg-gray-100 rounded-full shadow-none font-medium text-sm text-gray-700 transition-all"
                   searchable={false}
                 />
               </div>
             )}
             {periodType === "quarter" && (
-              <div className="flex gap-1 shrink-0">
+              <div className="flex gap-1 shrink-0 max-sm:order-4 max-sm:col-span-2 max-sm:min-w-0">
                 <SearchableDropdown
                   options={[
                     { value: "Q1", label: "Q1 (ม.ค. - มี.ค.)" },
@@ -1284,7 +1461,7 @@ export default function DashboardPage() {
                   ]}
                   value={periodValue.split('-')[1] || "Q1"}
                   onChange={(v) => setPeriodValue(`${periodValue.split('-')[0]}-${v}`)}
-                  className="w-32 bg-transparent"
+                  className="w-32 bg-transparent max-sm:w-auto max-sm:min-w-0 max-sm:flex-1"
                   buttonClassName="h-8 border-none bg-transparent hover:bg-gray-100 rounded-full shadow-none font-medium text-sm text-gray-700 transition-all"
                   searchable={false}
                 />
@@ -1292,21 +1469,23 @@ export default function DashboardPage() {
                   options={yearOptions}
                   value={periodValue.split('-')[0]}
                   onChange={(v) => setPeriodValue(`${v}-${periodValue.split('-')[1] || "Q1"}`)}
-                  className="w-28 bg-transparent"
+                  className="w-28 bg-transparent max-sm:w-auto max-sm:min-w-0 max-sm:flex-1"
                   buttonClassName="h-8 border-none bg-transparent hover:bg-gray-100 rounded-full shadow-none font-medium text-sm text-gray-700 transition-all"
                   searchable={false}
                 />
               </div>
             )}
             {periodType === "year" && (
-              <SearchableDropdown
-                options={yearOptions}
-                value={periodValue}
-                onChange={setPeriodValue}
-                className="w-28 shrink-0 bg-transparent"
-                buttonClassName="h-8 border-none bg-transparent hover:bg-gray-100 rounded-full shadow-none font-medium text-sm text-gray-700 transition-all"
-                searchable={false}
-              />
+              <div className="flex gap-1 shrink-0 max-sm:order-4 max-sm:col-span-2 max-sm:min-w-0">
+                <SearchableDropdown
+                  options={yearOptions}
+                  value={periodValue}
+                  onChange={setPeriodValue}
+                  className="w-28 shrink-0 bg-transparent max-sm:w-auto max-sm:min-w-0 max-sm:flex-1"
+                  buttonClassName="h-8 border-none bg-transparent hover:bg-gray-100 rounded-full shadow-none font-medium text-sm text-gray-700 transition-all"
+                  searchable={false}
+                />
+              </div>
             )}
             <button
               type="button"
@@ -1314,7 +1493,7 @@ export default function DashboardPage() {
               disabled={!canStepForward}
               aria-label="ช่วงถัดไป"
               title="ช่วงถัดไป"
-              className="h-8 w-8 shrink-0 rounded-full text-gray-500 hover:bg-gray-100 hover:text-gray-900 transition-all disabled:opacity-30 disabled:hover:bg-transparent"
+              className="h-8 w-8 shrink-0 rounded-full text-gray-500 hover:bg-gray-100 hover:text-gray-900 transition-all disabled:opacity-30 disabled:hover:bg-transparent max-sm:hidden"
             >
               <svg aria-hidden="true" className="mx-auto h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5l7 7-7 7" /></svg>
             </button>
@@ -1322,13 +1501,81 @@ export default function DashboardPage() {
               type="button"
               onClick={() => setPeriodValue(currentPeriodValue(periodType, bangkokNow()))}
               disabled={isCurrentPeriod}
-              className="ml-1 h-8 px-3 shrink-0 rounded-full text-xs font-semibold text-[var(--brand-orange-text)] border border-orange-200 hover:bg-orange-50 transition-all disabled:opacity-40 disabled:hover:bg-transparent whitespace-nowrap"
+              className="ml-1 h-8 px-3 shrink-0 max-sm:order-2 max-sm:ml-0 rounded-full text-xs font-semibold text-[var(--brand-orange-text)] border border-orange-200 hover:bg-orange-50 transition-all disabled:opacity-40 disabled:hover:bg-transparent whitespace-nowrap"
             >
               {currentPeriodName(periodType)}
             </button>
           </div>
-        </div>
 
+          <div
+            ref={stripRef}
+            data-period-strip
+            className="sm:ml-auto max-sm:sticky max-sm:top-0 max-sm:z-30 max-sm:bg-gray-50/95 max-sm:backdrop-blur max-sm:border-b max-sm:border-gray-200 max-sm:px-4 max-sm:py-1.5"
+          >
+            {/* A phone's compact period line. Its ◀ ▶ are the phone's only pair: the
+                white card above hides its own below sm, so the period is not stepped
+                from two places one under the other. */}
+            <div className="sm:hidden mb-1.5 flex items-center justify-between gap-2">
+              <button
+                type="button"
+                data-compact-step
+                onClick={() => stepPeriod(-1)}
+                disabled={!canStepBack}
+                aria-label="ช่วงก่อนหน้า"
+                title="ช่วงก่อนหน้า"
+                className="h-8 w-8 shrink-0 rounded-full border border-gray-200 bg-white text-gray-500 hover:bg-gray-100 hover:text-gray-900 transition-all disabled:opacity-30 disabled:hover:bg-white"
+              >
+                <svg aria-hidden="true" className="mx-auto h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 19l-7-7 7-7" /></svg>
+              </button>
+              <span className="min-w-0 truncate text-sm font-semibold text-gray-800">{shownPeriodLabel}</span>
+              <button
+                type="button"
+                data-compact-step
+                onClick={() => stepPeriod(1)}
+                disabled={!canStepForward}
+                aria-label="ช่วงถัดไป"
+                title="ช่วงถัดไป"
+                className="h-8 w-8 shrink-0 rounded-full border border-gray-200 bg-white text-gray-500 hover:bg-gray-100 hover:text-gray-900 transition-all disabled:opacity-30 disabled:hover:bg-white"
+              >
+                <svg aria-hidden="true" className="mx-auto h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5l7 7-7 7" /></svg>
+              </button>
+            </div>
+            <div role="tablist" aria-label="ส่วนของหน้า" className="grid grid-cols-3 gap-1 rounded-xl bg-gray-100 p-1 sm:inline-flex sm:w-auto">
+              {DASH_TABS.map(({ key, label }) => {
+                const selected = activeTab === key;
+                return (
+                  <button
+                    key={key}
+                    id={tabIdOf(key)}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    aria-controls={panelIdOf(key)}
+                    tabIndex={selected ? 0 : -1}
+                    onClick={() => selectTab(key)}
+                    onKeyDown={(e) => onTabKeyDown(e, key)}
+                    className={`min-w-0 inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border-b-2 px-2 sm:px-3 py-1.5 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 ${
+                      selected
+                        ? "bg-white text-[var(--brand-navy)] shadow-sm border-[var(--brand-orange)]"
+                        : "border-transparent text-gray-500 hover:bg-white/60 hover:text-gray-800"
+                    }`}
+                  >
+                    {label}
+                    {/* The table's own count, like the หน้าอื่น menu's. */}
+                    {key === "records" && visibleRecords.length > 0 && (
+                      <span data-tab-count className="rounded-full bg-gray-100 px-2 py-0.5 text-xs font-bold text-gray-600 max-[359px]:hidden">
+                        {visibleRecords.length}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 pb-8">
         {/* A failed load says so — and offers to try again — instead of an empty period. */}
         {!loading && loadError && (
           <div role="alert" data-testid="dashboard-load-error" className="mb-8 bg-white rounded-2xl border border-red-100 p-6 text-center space-y-3">
@@ -1340,382 +1587,431 @@ export default function DashboardPage() {
           </div>
         )}
 
-        {/* ── Overview Cards ──────────────────────────────────────────────── */}
-        {loading ? (
-          <div className="space-y-4 mb-8">
-            {[4, 3].map((count, row) => (
-              <div key={row} className={`grid gap-4 ${count === 4 ? "grid-cols-2 md:grid-cols-4" : "grid-cols-1 sm:grid-cols-3"}`}>
-                {Array.from({ length: count }).map((_, i) => (
-                  <div key={i} className="bg-white rounded-2xl p-5 shadow-sm animate-pulse border border-gray-100">
-                    <div className="h-3 w-20 bg-gray-200 rounded mb-2" />
-                    <div className="h-6 w-24 bg-gray-200 rounded mb-2" />
-                    <div className="h-2 w-12 bg-gray-200 rounded" />
+        <div ref={panelsRef} data-dash-panels>
+          <div role="tabpanel" id={panelIdOf("overview")} aria-labelledby={tabIdOf("overview")} hidden={activeTab !== "overview"}>
+            {/* ── Overview cards ────────────────────────────────────────────────
+                Four big cards (each a button that leads to where its figure
+                lives) over five small ones. Figures in one ink; colour is kept for
+                the direction of the change, and the change says what it is measured
+                against. */}
+            {loading ? (
+              <div className="space-y-3 sm:space-y-4 mb-8">
+                <div className={bigGridClass}>
+                  {Array.from({ length: showBacklogCard ? 4 : 3 }).map((_, i) => (
+                    <div key={i} data-skeleton-card="big" className="bg-white rounded-2xl p-4 sm:p-5 shadow-sm animate-pulse border border-gray-100">
+                      <div className="h-3 w-20 bg-gray-200 rounded mb-2" />
+                      <div className="h-6 w-24 bg-gray-200 rounded mb-2" />
+                      <div className="h-2 w-12 bg-gray-200 rounded" />
+                    </div>
+                  ))}
+                </div>
+                <div className={smallGridClass}>
+                  {Array.from({ length: 5 }).map((_, i) => (
+                    <div key={i} data-skeleton-card="small" className="bg-white rounded-2xl p-4 shadow-sm animate-pulse border border-gray-100">
+                      <div className="h-3 w-20 bg-gray-200 rounded mb-2" />
+                      <div className="h-5 w-16 bg-gray-200 rounded mb-2" />
+                      <div className="h-2 w-12 bg-gray-200 rounded" />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : ov && curM && prevM && (() => {
+              const versus = previousPeriodPhrase(periodType);
+              const marginOf = (p: typeof curM) => (p.revenue > 0 ? Math.round((p.profit / p.revenue) * 100) : null);
+              const conversionOf = (p: typeof curM) => (p.quotations > 0 ? Math.round((p.deals / p.quotations) * 100) : null);
+              const curMargin = marginOf(curM);
+              const curConversion = conversionOf(curM);
+              // เงินเข้าจริง is no new figure: it is the รายรับ the bars below plot,
+              // added up over the period — in whole satang, so cents leave no float dust.
+              const receivedTotal = (data?.revenueMonthly ?? []).reduce((sum, r) => sum + Math.round((r.received || 0) * 100), 0) / 100;
+              const small = [
+                { label: "ต้นทุนและรายจ่ายรวม", value: `฿${fmt(curM.cost)}`, change: pctChange(curM.cost, prevM.cost, { higherIsBetter: false }) },
+                { label: "อัตรากำไร", value: curMargin === null ? "—" : `${curMargin}%`, change: pointChange(curMargin, marginOf(prevM)) },
+                { label: "จำนวนดีล", value: String(curM.deals), change: pctChange(curM.deals, prevM.deals) },
+                { label: "ลูกค้าใหม่", value: String(curM.newCustomers), change: pctChange(curM.newCustomers, prevM.newCustomers) },
+                { label: "อัตราปิดการขาย", hint: "ดีล ÷ ใบเสนอราคา", value: curConversion === null ? "—" : `${curConversion}%`, change: pointChange(curConversion, conversionOf(prevM)) },
+              ];
+              const owed = backlog.state;
+              return (
+                <div className="space-y-3 sm:space-y-4 mb-8" data-overview-cards>
+                  <div className={bigGridClass} data-testid="big-cards">
+                    <BigCard
+                      id="sales"
+                      label={`ยอดขาย ${ov.periodLabel}`}
+                      value={`฿${fmt(curM.revenue)}`}
+                      change={pctChange(curM.revenue, prevM.revenue)}
+                      versus={versus}
+                      foot="ดูรายการขาย ›"
+                      onClick={showPeriodRecords}
+                    />
+                    <BigCard
+                      id="received"
+                      label="เงินเข้าจริง"
+                      value={`฿${fmt(receivedTotal)}`}
+                      sub="เงินที่เก็บได้จริง ก่อน VAT"
+                      foot="ดูกราฟรายรับ ›"
+                      onClick={showCashChart}
+                    />
+                    <BigCard
+                      id="profit"
+                      label={`กำไร ${ov.periodLabel}`}
+                      value={`฿${fmt(curM.profit)}`}
+                      change={pctChange(curM.profit, prevM.profit)}
+                      versus={versus}
+                      foot="ดูรายการขาย ›"
+                      onClick={showPeriodRecords}
+                    />
+                    {showBacklogCard && (
+                      <BigCard
+                        id="backlog"
+                        label="ยอดรอส่งของ"
+                        value={
+                          owed.status === "ok" ? (
+                            `฿${fmt(owed.data.totals.backlogSatang / 100)}`
+                          ) : owed.status === "error" ? (
+                            <span className="text-sm font-semibold text-red-600">โหลดไม่สำเร็จ</span>
+                          ) : (
+                            <span data-backlog-loading aria-label="กำลังโหลดยอดรอส่งของ" className="block h-7 sm:h-9 w-24 rounded bg-gray-200 animate-pulse" />
+                          )
+                        }
+                        sub={
+                          owed.status === "ok" ? (
+                            <>
+                              {`ณ วันนี้ · ${owed.data.totals.count} PO`}
+                              {owed.data.totals.lateCount > 0 && <span className="font-semibold text-red-600">{` · ส่งช้า ${owed.data.totals.lateCount}`}</span>}
+                            </>
+                          ) : undefined
+                        }
+                        foot="ดูรายละเอียด ›"
+                        onClick={() => setScrollJob({ target: "backlog-section" })}
+                      />
+                    )}
                   </div>
-                ))}
+                  <div className={smallGridClass} data-testid="small-cards">
+                    {small.map((card) => <OverviewCard key={card.label} {...card} versus={versus} />)}
+                  </div>
+                </div>
+              );
+            })()}
+
+            {/* ── Charts Row ─────────────────────────────────────────────────── */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
+              {/* The money chart: ONE chart, two views (the switch). The
+                  note under it explains both. */}
+              <div id="money-chart" className="lg:col-span-2 bg-white rounded-2xl p-6 shadow-sm border border-gray-100">
+                <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 mb-4">
+                  {/* The period picked, not the one last loaded: this heading stays
+                      up while the next period loads. */}
+                  <h2 className="text-lg font-bold text-gray-800">{`${moneyView === "sales" ? "ยอดขายและต้นทุน" : "รายรับและรายจ่าย"} ${shownPeriodLabel}`}</h2>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {/* Only for a year — and not named like the period picker's รายเดือน / รายไตรมาส. */}
+                    {periodType === "year" && (
+                      <div role="group" aria-label="แบ่งแท่งกราฟ" className="flex bg-gray-100 rounded-lg p-1">
+                        <button type="button" aria-pressed={chartMode === "monthly"} onClick={() => setChartMode("monthly")} className={`px-3 py-1 text-xs font-medium rounded-md transition-all ${chartMode === "monthly" ? "bg-white shadow-sm text-[var(--brand-orange-text)]" : "text-gray-500"}`}>
+                          แยกตามเดือน
+                        </button>
+                        <button type="button" aria-pressed={chartMode === "quarterly"} onClick={() => setChartMode("quarterly")} className={`px-3 py-1 text-xs font-medium rounded-md transition-all ${chartMode === "quarterly" ? "bg-white shadow-sm text-[var(--brand-orange-text)]" : "text-gray-500"}`}>
+                          แยกตามไตรมาส
+                        </button>
+                      </div>
+                    )}
+                    <div role="group" aria-label="มุมมองกราฟ" className="flex bg-gray-100 rounded-lg p-1">
+                      {([["sales", "ยอดขาย & ต้นทุน"], ["cash", "รายรับ & รายจ่าย"]] as const).map(([view, label]) => (
+                        <button key={view} type="button" aria-pressed={moneyView === view} onClick={() => setMoneyView(view)} className={`px-3 py-1 text-xs font-medium rounded-md transition-all ${moneyView === view ? "bg-white shadow-sm text-[var(--brand-orange-text)]" : "text-gray-500"}`}>
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+                {loading ? (
+                  <div className="h-64 bg-gray-100 rounded-xl animate-pulse" />
+                ) : loadError ? (
+                  <LoadFailed tall />
+                ) : moneyView === "sales" ? (
+                  /* ยอดขาย & ต้นทุน (task 17.1). "ต้นทุนสินค้า" is RevenueByPeriod.cost =
+                     SUM(sales_records.costAmount), i.e. every cost typed into the sale itself
+                     (per-line product cost plus ค่ารถ/ค่าขนส่ง/ค่าคอมมิชชั่น), and it excludes
+                     company expenses — those only show up in the other view. The profit series
+                     used to live here; it is still computed in the store (revenue − cost −
+                     rawExpense) and still drives the overview cards, it is simply no longer
+                     plotted (task 17.5). */
+                  <div key="sales" className="h-[280px] pb-4">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={chartData} margin={{ bottom: 20 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" vertical={false} />
+                        <XAxis dataKey="name" tick={<PeriodTick current={currentTick} />} height={currentTick ? 40 : 30} axisLine={false} tickLine={false} />
+                        <YAxis tickFormatter={(v: number) => fmt(v)} tick={{ fontSize: 11, fill: "#6b7280" }} axisLine={false} tickLine={false} />
+                        <Tooltip content={SalesTooltip} />
+                        <Legend formatter={(value: string) => legendLabel(value === "revenue" ? "ยอดขาย" : "ต้นทุนสินค้า")} wrapperStyle={{ paddingTop: "10px" }} />
+                        <ReferenceLine y={0} stroke="#cbd5e1" />
+                        {/* light violet, deliberately NOT the deep violet of รายจ่าย (task 17.2) */}
+                        <Bar dataKey="cost" fill={COST_COLOR} radius={[4, 4, 0, 0]} name="cost" maxBarSize={40} />
+                        <Bar dataKey="revenue" fill={MONEY_IN_COLOR} radius={[4, 4, 0, 0]} name="revenue" maxBarSize={40} />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                ) : (
+                  /* รายรับ & รายจ่าย: "รายรับ" is `received` — what was actually collected,
+                     before VAT (withholding counted, deposits in, refunds out), by the day
+                     it was paid — NOT `revenue`, the invoices the other view plots as ยอดขาย. */
+                  <div key="cash" className="h-[280px] pb-4">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={chartData} margin={{ bottom: 20 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" vertical={false} />
+                        <XAxis dataKey="name" tick={<PeriodTick current={currentTick} />} height={currentTick ? 40 : 30} axisLine={false} tickLine={false} />
+                        <YAxis tickFormatter={(v: number) => fmt(v)} tick={{ fontSize: 11, fill: "#6b7280" }} axisLine={false} tickLine={false} />
+                        <Tooltip content={CashTooltip} />
+                        <Legend formatter={(value: string) => legendLabel(value === "expense" ? "รายจ่าย" : "รายรับ")} wrapperStyle={{ paddingTop: "10px" }} />
+                        <Bar dataKey="expense" fill={EXPENSE_COLOR} radius={[4, 4, 0, 0]} name="expense" maxBarSize={40} />
+                        <ReferenceLine y={0} stroke="#cbd5e1" />
+                        <Bar dataKey="received" name="received" maxBarSize={40} radius={[4, 4, 0, 0]} fill={MONEY_IN_COLOR} />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                )}
+
+                {/* Task 17.4 — permanent note on what the two views count: ยอดขาย
+                    (invoices issued, by issue date) vs รายรับ (money collected, by the
+                    day it was paid), and the two different meanings of "ต้นทุน".
+                    Lives outside the loading branch so it is always on screen, in BOTH
+                    views: no tooltip, no popover, no accordion, no `hidden`/`sm:block`, no
+                    truncate. Five short lines (round 2): a swatch of the series colour
+                    starts each line that names a series, so the words can stay ink; each
+                    says which view it belongs to. */}
+                <section data-testid="chart-note" aria-labelledby="chart-note-title" className="mt-6 pt-4 border-t border-gray-100">
+                  <h3 id="chart-note-title" className="text-xs font-semibold text-gray-600">หมายเหตุ</h3>
+                  <ul className="mt-2 space-y-1.5 text-xs leading-relaxed text-gray-500">
+                    <li className="flex items-start gap-2">
+                      <span className="mt-1"><SeriesSwatch color={MONEY_IN_COLOR} /></span>
+                      <span>“ยอดขาย” (มุมมอง ยอดขาย & ต้นทุน) — ใบแจ้งหนี้ที่ออกแล้ว นับตามวันที่ออกใบ</span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <span className="mt-1"><SeriesSwatch color={MONEY_IN_COLOR} /></span>
+                      <span>“รายรับ” (มุมมอง รายรับ & รายจ่าย) — เงินที่เก็บได้จริง นับตามวันที่รับเงิน ก่อน VAT นับรวมส่วนที่ลูกค้าหัก ณ ที่จ่าย รวมเงินมัดจำ และหักเงินที่คืนลูกค้า ใบที่ยังไม่ได้เก็บเงินจึงยังไม่นับ</span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <span className="mt-1"><SeriesSwatch color={COST_COLOR} /></span>
+                      <span>“ต้นทุนสินค้า” (มุมมอง ยอดขาย & ต้นทุน) — ต้นทุนทั้งหมดที่กรอกไว้ในยอดขาย (ราคาทุนสินค้า ค่ารถ ค่าขนส่ง ค่าคอมมิชชั่น ฯลฯ)</span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <span className="mt-1"><SeriesSwatch color={EXPENSE_COLOR} /></span>
+                      <span>“รายจ่าย” (มุมมอง รายรับ & รายจ่าย) — ต้นทุนสินค้า รวมกับรายจ่ายบริษัท (ค่าเช่า เงินเดือน ค่าน้ำ-ค่าไฟ)</span>
+                    </li>
+                    <li>ตัวเลขสองมุมมองจึงไม่เท่ากันเป็นปกติ</li>
+                  </ul>
+                </section>
               </div>
-            ))}
-          </div>
-        ) : ov && curM && prevM && (() => {
-          // Two full rows — the money, then the selling — where seven cards in
-          // a four-column grid used to leave a hole. Figures in one ink; colour
-          // is kept for the direction of the change, and the change says what
-          // it is measured against. The cards do not lift on hover: they are
-          // not clickable.
-          const versus = previousPeriodPhrase(periodType);
-          const marginOf = (p: typeof curM) => (p.revenue > 0 ? Math.round((p.profit / p.revenue) * 100) : null);
-          const conversionOf = (p: typeof curM) => (p.quotations > 0 ? Math.round((p.deals / p.quotations) * 100) : null);
-          const curMargin = marginOf(curM);
-          const curConversion = conversionOf(curM);
-          const money = [
-            { label: `ยอดขาย ${ov.periodLabel}`, value: `฿${fmt(curM.revenue)}`, change: pctChange(curM.revenue, prevM.revenue) },
-            { label: "ต้นทุนและรายจ่ายรวม", value: `฿${fmt(curM.cost)}`, change: pctChange(curM.cost, prevM.cost, { higherIsBetter: false }) },
-            { label: `กำไร ${ov.periodLabel}`, value: `฿${fmt(curM.profit)}`, change: pctChange(curM.profit, prevM.profit) },
-            { label: "อัตรากำไร", value: curMargin === null ? "—" : `${curMargin}%`, change: pointChange(curMargin, marginOf(prevM)) },
-          ];
-          const selling = [
-            { label: "จำนวนดีล", value: String(curM.deals), change: pctChange(curM.deals, prevM.deals) },
-            { label: "ลูกค้าใหม่", value: String(curM.newCustomers), change: pctChange(curM.newCustomers, prevM.newCustomers) },
-            { label: "อัตราปิดการขาย", hint: "ดีล ÷ ใบเสนอราคา", value: curConversion === null ? "—" : `${curConversion}%`, change: pointChange(curConversion, conversionOf(prevM)) },
-          ];
-          return (
-            <div className="space-y-4 mb-8" data-overview-cards>
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                {money.map((card) => <OverviewCard key={card.label} {...card} versus={versus} />)}
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                {selling.map((card) => <OverviewCard key={card.label} {...card} versus={versus} />)}
+
+              {/* Category Pie Chart */}
+              <div className="bg-white rounded-2xl p-6 shadow-sm border border-gray-100">
+                <h2 className="text-lg font-bold text-gray-800 mb-4">สัดส่วนตามหมวดหมู่</h2>
+                {loading ? (
+                  <div className="h-64 bg-gray-100 rounded-xl animate-pulse" />
+                ) : loadError ? (
+                  <LoadFailed tall />
+                ) : (
+                  <CategoryShareChart items={data?.revenueByCategory ?? []} />
+                )}
               </div>
             </div>
-          );
-        })()}
 
-        {/* ── Customer POs received in the period (the owner, 2026-11-20) ───
-            Counted the day a PO is received, by its PO date, before delivery or
-            payment — and never in the sales figures, which count when invoiced. */}
-        {isAccountingEnabled() && <OrdersChartSection periodType={periodType} range={periodRange} label={shownPeriodLabel} />}
+            {/* ── Customer POs received in the period (the owner, 2026-11-20) ───
+                Counted the day a PO is received, by its PO date, before delivery or
+                payment — and never in the sales figures, which count when invoiced. */}
+            {accountingOn && <OrdersChartSection periodType={periodType} range={periodRange} label={shownPeriodLabel} />}
 
-        {/* ── Backlog: customer POs not delivered yet (§8g, step 5) ─────────
-            As of today, whatever the period above, and never in its figures —
-            a PO becomes sales delivery by delivery, when each is invoiced. */}
-        {isAccountingEnabled() && <BacklogSection />}
+            {/* ── Backlog: customer POs not delivered yet (§8g, step 5) ─────────
+                As of today, whatever the period above, and never in its figures —
+                a PO becomes sales delivery by delivery, when each is invoiced. Read
+                once by the page (useBacklog), shared with the big card above. */}
+            {accountingOn && <BacklogSection state={backlog.state} onRetry={backlog.retry} />}
+          </div>
 
-        {/* ── Charts Row ─────────────────────────────────────────────────── */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
-          {/* Revenue Bar Chart */}
-          <div className="lg:col-span-2 bg-white rounded-2xl p-6 shadow-sm border border-gray-100">
-            <div className="flex justify-between items-center mb-4">
-              {/* The period picked, not the one last loaded: this heading stays
-                  up while the next period loads. */}
-              <h2 className="text-lg font-bold text-gray-800">ยอดขาย {shownPeriodLabel}</h2>
-              {/* Only for a year — and not named like the period picker's รายเดือน / รายไตรมาส. */}
-              {periodType === "year" && (
-                <div role="group" aria-label="แบ่งแท่งกราฟ" className="flex bg-gray-100 rounded-lg p-1">
-                  <button type="button" aria-pressed={chartMode === "monthly"} onClick={() => setChartMode("monthly")} className={`px-3 py-1 text-xs font-medium rounded-md transition-all ${chartMode === "monthly" ? "bg-white shadow-sm text-[var(--brand-orange-text)]" : "text-gray-500"}`}>
-                    แยกตามเดือน
-                  </button>
-                  <button type="button" aria-pressed={chartMode === "quarterly"} onClick={() => setChartMode("quarterly")} className={`px-3 py-1 text-xs font-medium rounded-md transition-all ${chartMode === "quarterly" ? "bg-white shadow-sm text-[var(--brand-orange-text)]" : "text-gray-500"}`}>
-                    แยกตามไตรมาส
-                  </button>
+          <div role="tabpanel" id={panelIdOf("ranking")} aria-labelledby={tabIdOf("ranking")} hidden={activeTab !== "ranking"}>
+            {/* ── Top Products + Top Customers ────────────────────────────────── */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
+              {/* Top Products */}
+              <div className="bg-white rounded-2xl p-6 shadow-sm border border-gray-100">
+                <h2 className="text-lg font-bold text-gray-800 mb-4">สินค้าขายดี 10 อันดับแรก</h2>
+                {loading ? (
+                  <div className="space-y-3">{Array.from({ length: 5 }).map((_, i) => (
+                    <div key={i} className="flex gap-3 animate-pulse">
+                      <div className="h-5 w-8 bg-gray-200 rounded" />
+                      <div className="h-5 flex-1 bg-gray-200 rounded" />
+                      <div className="h-5 w-24 bg-gray-200 rounded" />
+                    </div>
+                  ))}</div>
+                ) : data && data.topProducts.length > 0 ? (
+                  <div className="space-y-2">
+                    {/* A row is a button — hover shows it can be opened, and the
+                        keyboard can reach it — in place of a "(คลิกเพื่อดู/แก้ไข)"
+                        note in the heading. */}
+                    {data.topProducts.map((p, i) => (
+                      <button key={p.id} type="button" onClick={() => handleProductClick(p)} className="group w-full text-left flex items-center gap-3 p-2 rounded-xl hover:bg-orange-50/60 focus-visible:bg-orange-50/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-200 cursor-pointer transition-colors">
+                        <span className="w-7 h-7 rounded-full bg-[var(--brand-peach)] text-[var(--brand-orange-text)] flex items-center justify-center text-xs font-bold shrink-0">{i + 1}</span>
+                        <span className="block flex-1 min-w-0">
+                          <span className="block text-sm font-medium text-gray-800 truncate">{displayText(p.name)}</span>
+                          <span className="block text-xs text-gray-400">{p.qty} เครื่อง · {p.deals} ดีล</span>
+                        </span>
+                        <span className="block text-right shrink-0">
+                          <span className="block text-sm font-semibold text-gray-800">฿{fmt(p.revenue)}</span>
+                          <span className="block text-xs text-gray-400">{p.percentage}%</span>
+                        </span>
+                        <span aria-hidden="true" className="shrink-0 text-gray-300 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity">›</span>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  loadError ? <LoadFailed /> : <div className="text-center text-gray-400 py-8 text-sm">ยังไม่มีข้อมูล</div>
+                )}
+              </div>
+
+              {/* Top Customers */}
+              <div className="bg-white rounded-2xl p-6 shadow-sm border border-gray-100">
+                <h2 className="text-lg font-bold text-gray-800 mb-4">ลูกค้ายอดซื้อสูงสุด 10 อันดับแรก</h2>
+                {loading ? (
+                  <div className="space-y-3">{Array.from({ length: 5 }).map((_, i) => (
+                    <div key={i} className="flex gap-3 animate-pulse">
+                      <div className="h-5 w-8 bg-gray-200 rounded" />
+                      <div className="h-5 flex-1 bg-gray-200 rounded" />
+                      <div className="h-5 w-24 bg-gray-200 rounded" />
+                    </div>
+                  ))}</div>
+                ) : data && data.topCustomers.length > 0 ? (
+                  <div className="space-y-2">
+                    {data.topCustomers.map((c, i) => (
+                      <button key={c.id} type="button" onClick={() => handleCustomerClick(c)} className="group w-full text-left flex items-center gap-3 p-2 rounded-xl hover:bg-orange-50/60 focus-visible:bg-orange-50/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-200 cursor-pointer transition-colors">
+                        <span className="w-7 h-7 rounded-full bg-[var(--brand-peach)] text-[var(--brand-orange-text)] flex items-center justify-center text-xs font-bold shrink-0">{i + 1}</span>
+                        <span className="block flex-1 min-w-0">
+                          <span className="block text-sm font-medium text-gray-800 truncate">{c.name}</span>
+                          <span className="block text-xs text-gray-400">{c.deals} ดีล</span>
+                        </span>
+                        <span className="block text-right shrink-0">
+                          <span className="block text-sm font-semibold text-gray-800">฿{fmt(c.revenue)}</span>
+                          <span className="block text-xs text-gray-400">{c.percentage}%</span>
+                        </span>
+                        <span aria-hidden="true" className="shrink-0 text-gray-300 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity">›</span>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  loadError ? <LoadFailed /> : <div className="text-center text-gray-400 py-8 text-sm">ยังไม่มีข้อมูล</div>
+                )}
+              </div>
+            </div>
+
+            {/* ── Salesperson Leaderboard ──────────────────────────────────────── */}
+            <div className="bg-white rounded-2xl p-6 shadow-sm border border-gray-100 mb-8">
+              <div className="flex justify-between items-center mb-4">
+                <h2 className="text-lg font-bold text-gray-800">ผลงานทีมขาย</h2>
+              </div>
+              {loading ? (
+                <div className="space-y-4">{Array.from({ length: 3 }).map((_, i) => (
+                  <div key={i} className="flex gap-4 animate-pulse">
+                    <div className="h-6 w-40 bg-gray-200 rounded" />
+                    <div className="h-6 flex-1 bg-gray-200 rounded" />
+                    <div className="h-6 w-24 bg-gray-200 rounded" />
+                  </div>
+                ))}</div>
+              ) : data && data.salespersonLeaderboard.length > 0 ? (
+                <div className="overflow-x-auto">
+                  <table className="w-full">
+                    <thead>
+                      <tr className="text-left text-xs font-medium text-gray-400 uppercase tracking-wider">
+                        <th className="pb-3 pr-4">#</th>
+                        <th className="pb-3 pr-4">เซลล์</th>
+                        <th className="pb-3 pr-4 text-right">ยอดขาย</th>
+                        <th className="pb-3 pr-4 text-right">ดีล</th>
+                        <th className="pb-3 pr-4 text-right">สัดส่วน</th>
+                        <th className="pb-3 text-right">เฉลี่ย/ดีล</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {data.salespersonLeaderboard.map((s, i) => (
+                        <tr
+                          key={s.id}
+                          onClick={() => handleSalespersonClick(s)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              handleSalespersonClick(s);
+                            }
+                          }}
+                          tabIndex={0}
+                          aria-label={`ดูประวัติการขายของ ${s.name}`}
+                          className="group border-t border-gray-50 hover:bg-orange-50/60 focus-visible:bg-orange-50/60 focus-visible:outline-none cursor-pointer transition-colors"
+                        >
+                          <td className="py-3 pr-4">
+                            <div className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold ${i < 3 ? "bg-[var(--brand-peach)] text-[var(--brand-orange-text)]" : "bg-gray-100 text-gray-500"}`}>{i + 1}</div>
+                          </td>
+                          <td className="py-3 pr-4 font-medium text-gray-800 flex items-center gap-2">
+                            {s.name}
+                        
+                          </td>
+                          <td className="py-3 pr-4 text-right font-semibold text-gray-800">฿{fmt(s.revenue)}</td>
+                          <td className="py-3 pr-4 text-right text-gray-600">{s.deals}</td>
+                          <td className="py-3 pr-4 text-right">
+                            <div className="flex items-center justify-end gap-2">
+                              <div className="w-16 h-2 bg-gray-100 rounded-full overflow-hidden">
+                                <div className="h-full rounded-full" style={{ width: `${Math.min(s.percentage, 100)}%`, backgroundColor: MONEY_IN_COLOR }} />
+                              </div>
+                              <span className="text-sm text-gray-600">{s.percentage}%</span>
+                            </div>
+                          </td>
+                          <td className="py-3 text-right text-sm text-gray-500 whitespace-nowrap">
+                            ฿{fmt(s.avgDealSize)}
+                            <span aria-hidden="true" className="ml-2 text-gray-300 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity">›</span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
+              ) : (
+                loadError ? <LoadFailed /> : <div className="text-center text-gray-400 py-8 text-sm">ยังไม่มีข้อมูล</div>
               )}
             </div>
-            {loading ? (
-              <div className="h-64 bg-gray-100 rounded-xl animate-pulse" />
-            ) : loadError ? (
-              <LoadFailed tall />
-            ) : (
-              <div className="flex flex-col gap-8">
-                {/* Chart 1: Revenue vs Cost of goods sold (task 17.1).
-                    "ต้นทุนสินค้า" is RevenueByPeriod.cost = SUM(sales_records.costAmount),
-                    i.e. every cost typed into the sale itself (per-line product cost plus
-                    ค่ารถ/ค่าขนส่ง/ค่าคอมมิชชั่น), and it excludes company expenses — those
-                    only show up in Chart 2 below. The profit series used to live here; it is
-                    still computed in the store (revenue − cost − rawExpense) and still drives
-                    the overview cards, it is simply no longer plotted (task 17.5). */}
-                <div className="h-[280px] pb-4">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={chartData} margin={{ bottom: 20 }}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" vertical={false} />
-                      <XAxis dataKey="name" tick={<PeriodTick current={currentTick} />} height={currentTick ? 40 : 30} axisLine={false} tickLine={false} />
-                      <YAxis tickFormatter={(v: number) => fmt(v)} tick={{ fontSize: 11, fill: "#6b7280" }} axisLine={false} tickLine={false} />
-                      <Tooltip
-                        content={({ active, payload, label }: any) => {
-                          if (!active || !payload?.length) return null;
-                          const d = payload[0]?.payload;
-                          return (
-                            <div className="bg-white rounded-[16px] border border-gray-100 p-4 shadow-[0_4px_20px_-4px_rgba(0,0,0,0.1)] text-sm">
-                              <div className="font-semibold text-gray-900 mb-2">{label}</div>
-                              <TooltipRow color={MONEY_IN_COLOR}>ยอดขาย: ฿{fmtDec(d?.revenue || 0)}</TooltipRow>
-                              <TooltipRow color={COST_COLOR}>ต้นทุนสินค้า: ฿{fmtDec(d?.cost || 0)}</TooltipRow>
-                            </div>
-                          );
-                        }}
-                      />
-                      <Legend formatter={(value: string) => legendLabel(value === "revenue" ? "ยอดขาย" : "ต้นทุนสินค้า")} wrapperStyle={{ paddingTop: "10px" }} />
-                      <ReferenceLine y={0} stroke="#cbd5e1" />
-                      {/* light violet, deliberately NOT the deep violet of Chart 2's รายจ่าย (task 17.2) */}
-                      <Bar dataKey="cost" fill={COST_COLOR} radius={[4, 4, 0, 0]} name="cost" maxBarSize={40} />
-                      <Bar dataKey="revenue" fill={MONEY_IN_COLOR} radius={[4, 4, 0, 0]} name="revenue" maxBarSize={40} />
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
-                
-                {/* Chart 2: money received vs expense. "รายรับ" is `received` — what was
-                    actually collected, before VAT (withholding counted, deposits in,
-                    refunds out), by the day it was paid — NOT `revenue`, the invoices
-                    Chart 1 plots as ยอดขาย. */}
-                <div className="h-[280px] border-t border-gray-100 pt-6 pb-4">
-                  <h3 className="text-sm font-bold text-gray-800 mb-4 text-center">รายรับ & รายจ่ายบริษัท</h3>
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={chartData} margin={{ bottom: 20 }}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" vertical={false} />
-                      <XAxis dataKey="name" tick={<PeriodTick current={currentTick} />} height={currentTick ? 40 : 30} axisLine={false} tickLine={false} />
-                      <YAxis tickFormatter={(v: number) => fmt(v)} tick={{ fontSize: 11, fill: "#6b7280" }} axisLine={false} tickLine={false} />
-                      <Tooltip
-                        content={({ active, payload, label }: any) => {
-                          if (!active || !payload?.length) return null;
-                          const d = payload[0]?.payload;
-                          return (
-                            <div className="bg-white rounded-[16px] border border-gray-100 p-4 shadow-[0_4px_20px_-4px_rgba(0,0,0,0.1)] text-sm">
-                              <div className="font-semibold text-gray-900 mb-2">{label}</div>
-                              <TooltipRow color={MONEY_IN_COLOR}>รายรับ: ฿{fmtDec(d?.received || 0)}</TooltipRow>
-                              <TooltipRow color={EXPENSE_COLOR}>รายจ่าย: ฿{fmtDec(d?.expense || 0)}</TooltipRow>
-                            </div>
-                          );
-                        }}
-                      />
-                      <Legend formatter={(value: string) => legendLabel(value === "expense" ? "รายจ่าย" : "รายรับ")} wrapperStyle={{ paddingTop: "10px" }} />
-                      <Bar dataKey="expense" fill={EXPENSE_COLOR} radius={[4, 4, 0, 0]} name="expense" maxBarSize={40} />
-                      <ReferenceLine y={0} stroke="#cbd5e1" />
-                      <Bar dataKey="received" name="received" maxBarSize={40} radius={[4, 4, 0, 0]} fill={MONEY_IN_COLOR} />
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
-              </div>
-            )}
 
-            {/* Task 17.4 — permanent note on what the two charts count: ยอดขาย
-                (invoices issued, by issue date) vs รายรับ (money collected, by the
-                day it was paid), and the two different meanings of "ต้นทุน".
-                Lives outside the loading branch so it is always on screen: no tooltip,
-                no popover, no accordion, no `hidden`/`sm:block`, no truncate. Five
-                short lines (round 2): a swatch of the series colour starts each line
-                that names a series, so the words can stay ink. */}
-            <section data-testid="chart-note" aria-labelledby="chart-note-title" className="mt-6 pt-4 border-t border-gray-100">
-              <h3 id="chart-note-title" className="text-xs font-semibold text-gray-600">หมายเหตุ</h3>
-              <ul className="mt-2 space-y-1.5 text-xs leading-relaxed text-gray-500">
-                <li className="flex items-start gap-2">
-                  <span className="mt-1"><SeriesSwatch color={MONEY_IN_COLOR} /></span>
-                  <span>“ยอดขาย” (กราฟบน) — ใบแจ้งหนี้ที่ออกแล้ว นับตามวันที่ออกใบ</span>
-                </li>
-                <li className="flex items-start gap-2">
-                  <span className="mt-1"><SeriesSwatch color={MONEY_IN_COLOR} /></span>
-                  <span>“รายรับ” (กราฟล่าง) — เงินที่เก็บได้จริง นับตามวันที่รับเงิน ก่อน VAT นับรวมส่วนที่ลูกค้าหัก ณ ที่จ่าย รวมเงินมัดจำ และหักเงินที่คืนลูกค้า ใบที่ยังไม่ได้เก็บเงินจึงยังไม่นับ</span>
-                </li>
-                <li className="flex items-start gap-2">
-                  <span className="mt-1"><SeriesSwatch color={COST_COLOR} /></span>
-                  <span>“ต้นทุนสินค้า” (กราฟบน) — ต้นทุนทั้งหมดที่กรอกไว้ในยอดขาย (ราคาทุนสินค้า ค่ารถ ค่าขนส่ง ค่าคอมมิชชั่น ฯลฯ)</span>
-                </li>
-                <li className="flex items-start gap-2">
-                  <span className="mt-1"><SeriesSwatch color={EXPENSE_COLOR} /></span>
-                  <span>“รายจ่าย” (กราฟล่าง) — ต้นทุนสินค้า รวมกับรายจ่ายบริษัท (ค่าเช่า เงินเดือน ค่าน้ำ-ค่าไฟ)</span>
-                </li>
-                <li>ตัวเลขสองกราฟจึงไม่เท่ากันเป็นปกติ</li>
-              </ul>
-            </section>
           </div>
 
-          {/* Category Pie Chart */}
-          <div className="bg-white rounded-2xl p-6 shadow-sm border border-gray-100">
-            <h2 className="text-lg font-bold text-gray-800 mb-4">สัดส่วนตามหมวดหมู่</h2>
-            {loading ? (
-              <div className="h-64 bg-gray-100 rounded-xl animate-pulse" />
-            ) : loadError ? (
-              <LoadFailed tall />
-            ) : (
-              <CategoryShareChart items={data?.revenueByCategory ?? []} />
+          <div role="tabpanel" id={panelIdOf("records")} aria-labelledby={tabIdOf("records")} hidden={activeTab !== "records"}>
+            {/* ── The old hand-typed sales: the owner's one-time clean-up (§8f) ──
+                Drawn only while there are some (and the server lets this admin see
+                them — 2FA on); its delete refreshes the figures and the list below. */}
+            {isAccountingEnabled() && (
+              <ManualSalesCleanup
+                showToast={showToast}
+                onPurged={() => {
+                  void fetchDashboard();
+                  void fetchRecords();
+                }}
+              />
             )}
+
+            {/* ── Sales Records Table ──────────────────────────────────────────── */}
+            <SalesTable
+                cutOff={cutOff}
+                openingId={opening?.id ?? null}
+                load={recordsLoad}
+                onRetry={() => {
+                  setRecordsLoad({ status: "loading" });
+                  void fetchRecords();
+                }}
+                records={visibleRecords}
+                periodLabel={shownPeriodLabel}
+                scope={recordScope}
+                onScopeChange={setRecordScope}
+                focus={recordFocus}
+                onClearFocus={() => setRecordFocus(null)}
+                recordSearch={recordSearch}
+                setRecordSearch={setRecordSearch}
+                onView={handleView}
+                onEdit={handleEdit}
+                onDelete={handleDelete}
+            />
           </div>
         </div>
-
-        {/* ── Top Products + Top Customers ────────────────────────────────── */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
-          {/* Top Products */}
-          <div className="bg-white rounded-2xl p-6 shadow-sm border border-gray-100">
-            <h2 className="text-lg font-bold text-gray-800 mb-4">สินค้าขายดี 10 อันดับแรก</h2>
-            {loading ? (
-              <div className="space-y-3">{Array.from({ length: 5 }).map((_, i) => (
-                <div key={i} className="flex gap-3 animate-pulse">
-                  <div className="h-5 w-8 bg-gray-200 rounded" />
-                  <div className="h-5 flex-1 bg-gray-200 rounded" />
-                  <div className="h-5 w-24 bg-gray-200 rounded" />
-                </div>
-              ))}</div>
-            ) : data && data.topProducts.length > 0 ? (
-              <div className="space-y-2">
-                {/* A row is a button — hover shows it can be opened, and the
-                    keyboard can reach it — in place of a "(คลิกเพื่อดู/แก้ไข)"
-                    note in the heading. */}
-                {data.topProducts.map((p, i) => (
-                  <button key={p.id} type="button" onClick={() => handleProductClick(p)} className="group w-full text-left flex items-center gap-3 p-2 rounded-xl hover:bg-orange-50/60 focus-visible:bg-orange-50/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-200 cursor-pointer transition-colors">
-                    <span className="w-7 h-7 rounded-full bg-[var(--brand-peach)] text-[var(--brand-orange-text)] flex items-center justify-center text-xs font-bold shrink-0">{i + 1}</span>
-                    <span className="block flex-1 min-w-0">
-                      <span className="block text-sm font-medium text-gray-800 truncate">{displayText(p.name)}</span>
-                      <span className="block text-xs text-gray-400">{p.qty} เครื่อง · {p.deals} ดีล</span>
-                    </span>
-                    <span className="block text-right shrink-0">
-                      <span className="block text-sm font-semibold text-gray-800">฿{fmt(p.revenue)}</span>
-                      <span className="block text-xs text-gray-400">{p.percentage}%</span>
-                    </span>
-                    <span aria-hidden="true" className="shrink-0 text-gray-300 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity">›</span>
-                  </button>
-                ))}
-              </div>
-            ) : (
-              loadError ? <LoadFailed /> : <div className="text-center text-gray-400 py-8 text-sm">ยังไม่มีข้อมูล</div>
-            )}
-          </div>
-
-          {/* Top Customers */}
-          <div className="bg-white rounded-2xl p-6 shadow-sm border border-gray-100">
-            <h2 className="text-lg font-bold text-gray-800 mb-4">ลูกค้ายอดซื้อสูงสุด 10 อันดับแรก</h2>
-            {loading ? (
-              <div className="space-y-3">{Array.from({ length: 5 }).map((_, i) => (
-                <div key={i} className="flex gap-3 animate-pulse">
-                  <div className="h-5 w-8 bg-gray-200 rounded" />
-                  <div className="h-5 flex-1 bg-gray-200 rounded" />
-                  <div className="h-5 w-24 bg-gray-200 rounded" />
-                </div>
-              ))}</div>
-            ) : data && data.topCustomers.length > 0 ? (
-              <div className="space-y-2">
-                {data.topCustomers.map((c, i) => (
-                  <button key={c.id} type="button" onClick={() => handleCustomerClick(c)} className="group w-full text-left flex items-center gap-3 p-2 rounded-xl hover:bg-orange-50/60 focus-visible:bg-orange-50/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-200 cursor-pointer transition-colors">
-                    <span className="w-7 h-7 rounded-full bg-[var(--brand-peach)] text-[var(--brand-orange-text)] flex items-center justify-center text-xs font-bold shrink-0">{i + 1}</span>
-                    <span className="block flex-1 min-w-0">
-                      <span className="block text-sm font-medium text-gray-800 truncate">{c.name}</span>
-                      <span className="block text-xs text-gray-400">{c.deals} ดีล</span>
-                    </span>
-                    <span className="block text-right shrink-0">
-                      <span className="block text-sm font-semibold text-gray-800">฿{fmt(c.revenue)}</span>
-                      <span className="block text-xs text-gray-400">{c.percentage}%</span>
-                    </span>
-                    <span aria-hidden="true" className="shrink-0 text-gray-300 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity">›</span>
-                  </button>
-                ))}
-              </div>
-            ) : (
-              loadError ? <LoadFailed /> : <div className="text-center text-gray-400 py-8 text-sm">ยังไม่มีข้อมูล</div>
-            )}
-          </div>
-        </div>
-
-        {/* ── Salesperson Leaderboard ──────────────────────────────────────── */}
-        <div className="bg-white rounded-2xl p-6 shadow-sm border border-gray-100 mb-8">
-          <div className="flex justify-between items-center mb-4">
-            <h2 className="text-lg font-bold text-gray-800">ผลงานทีมขาย</h2>
-          </div>
-          {loading ? (
-            <div className="space-y-4">{Array.from({ length: 3 }).map((_, i) => (
-              <div key={i} className="flex gap-4 animate-pulse">
-                <div className="h-6 w-40 bg-gray-200 rounded" />
-                <div className="h-6 flex-1 bg-gray-200 rounded" />
-                <div className="h-6 w-24 bg-gray-200 rounded" />
-              </div>
-            ))}</div>
-          ) : data && data.salespersonLeaderboard.length > 0 ? (
-            <div className="overflow-x-auto">
-              <table className="w-full">
-                <thead>
-                  <tr className="text-left text-xs font-medium text-gray-400 uppercase tracking-wider">
-                    <th className="pb-3 pr-4">#</th>
-                    <th className="pb-3 pr-4">เซลล์</th>
-                    <th className="pb-3 pr-4 text-right">ยอดขาย</th>
-                    <th className="pb-3 pr-4 text-right">ดีล</th>
-                    <th className="pb-3 pr-4 text-right">สัดส่วน</th>
-                    <th className="pb-3 text-right">เฉลี่ย/ดีล</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.salespersonLeaderboard.map((s, i) => (
-                    <tr
-                      key={s.id}
-                      onClick={() => handleSalespersonClick(s)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault();
-                          handleSalespersonClick(s);
-                        }
-                      }}
-                      tabIndex={0}
-                      aria-label={`ดูประวัติการขายของ ${s.name}`}
-                      className="group border-t border-gray-50 hover:bg-orange-50/60 focus-visible:bg-orange-50/60 focus-visible:outline-none cursor-pointer transition-colors"
-                    >
-                      <td className="py-3 pr-4">
-                        <div className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold ${i < 3 ? "bg-[var(--brand-peach)] text-[var(--brand-orange-text)]" : "bg-gray-100 text-gray-500"}`}>{i + 1}</div>
-                      </td>
-                      <td className="py-3 pr-4 font-medium text-gray-800 flex items-center gap-2">
-                        {s.name}
-                        
-                      </td>
-                      <td className="py-3 pr-4 text-right font-semibold text-gray-800">฿{fmt(s.revenue)}</td>
-                      <td className="py-3 pr-4 text-right text-gray-600">{s.deals}</td>
-                      <td className="py-3 pr-4 text-right">
-                        <div className="flex items-center justify-end gap-2">
-                          <div className="w-16 h-2 bg-gray-100 rounded-full overflow-hidden">
-                            <div className="h-full rounded-full" style={{ width: `${Math.min(s.percentage, 100)}%`, backgroundColor: MONEY_IN_COLOR }} />
-                          </div>
-                          <span className="text-sm text-gray-600">{s.percentage}%</span>
-                        </div>
-                      </td>
-                      <td className="py-3 text-right text-sm text-gray-500 whitespace-nowrap">
-                        ฿{fmt(s.avgDealSize)}
-                        <span aria-hidden="true" className="ml-2 text-gray-300 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity">›</span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            loadError ? <LoadFailed /> : <div className="text-center text-gray-400 py-8 text-sm">ยังไม่มีข้อมูล</div>
-          )}
-        </div>
-
-        {/* ── The old hand-typed sales: the owner's one-time clean-up (§8f) ──
-            Drawn only while there are some (and the server lets this admin see
-            them — 2FA on); its delete refreshes the figures and the list below. */}
-        {isAccountingEnabled() && (
-          <ManualSalesCleanup
-            showToast={showToast}
-            onPurged={() => {
-              void fetchDashboard();
-              void fetchRecords();
-            }}
-          />
-        )}
-
-        {/* ── Sales Records Table ──────────────────────────────────────────── */}
-        <SalesTable
-            cutOff={cutOff}
-            openingId={opening?.id ?? null}
-            load={recordsLoad}
-            onRetry={() => {
-              setRecordsLoad({ status: "loading" });
-              void fetchRecords();
-            }}
-            records={visibleRecords}
-            periodLabel={shownPeriodLabel}
-            scope={recordScope}
-            onScopeChange={setRecordScope}
-            focus={recordFocus}
-            onClearFocus={() => setRecordFocus(null)}
-            recordSearch={recordSearch}
-            setRecordSearch={setRecordSearch}
-            onView={handleView}
-            onEdit={handleEdit}
-            onDelete={handleDelete}
-        />
       </div>
 
       {/* A sale being fetched to view or edit — said where the eye is, over everything. */}

@@ -12,7 +12,11 @@
  *  • round 2, step 1: the site's own colours (money in orange, cost and expense
  *    in two violets, the words of a chart in ink, never in a series colour),
  *    Thai names in place of English ones, and the note under the charts as a
- *    short list that is always on screen.
+ *    short list that is always on screen;
+ *  • round 2, step 2: the page is three tabs (the lists are in อันดับ, the table
+ *    in รายการขาย), the money chart is ONE chart with a two-view switch, and the
+ *    cards are four big and five small. The layout itself is pinned in
+ *    dashboardLayout.test.tsx.
  */
 import { render, screen, fireEvent, waitFor, within, act } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -50,6 +54,7 @@ vi.mock("recharts", async (importOriginal) => {
 import DashboardPage from "@/app/dashboard/page";
 
 const NOW = { year: 2026, month: 9 }; // 19 Oct 2026, Bangkok
+const BACKLOG = { rows: [], totals: { backlogSatang: 207000, count: 2, lateSatang: 0, lateCount: 0 } };
 
 const overviewOf = (revenue: number) => ({
   currentPeriod: { revenue, cost: 60000, profit: 30000, deals: 3, newCustomers: 2, quotations: 6 },
@@ -81,6 +86,7 @@ let gate: ((type: string, value: string) => Promise<void>) | null = null;
 beforeEach(() => {
   // jsdom has no scrollIntoView; the page scrolls to the sales table.
   Element.prototype.scrollIntoView = vi.fn();
+  window.scrollTo = vi.fn() as unknown as typeof window.scrollTo;
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-10-19T05:00:00Z"));
   dashboardCalls = [];
@@ -95,6 +101,7 @@ beforeEach(() => {
       const revenue = value === "2025" ? 120000 : 150000;
       return { ok: true, status: 200, json: async () => dashboardBody(type, value, revenue) };
     }
+    if (url.pathname === "/api/accounting/sales-orders/backlog") return { ok: true, status: 200, json: async () => BACKLOG };
     return { ok: true, status: 200, json: async () => [] };
   }));
 });
@@ -107,7 +114,12 @@ afterEach(() => {
 const badge = () => screen.getByText(/^ภาพรวม(ปี|เดือน|ไตรมาส)/);
 const lastCall = () => dashboardCalls[dashboardCalls.length - 1];
 const overview = () => within(document.querySelector("[data-overview-cards]") as HTMLElement);
-const card = (label: string) => overview().getByText(label).closest("div.rounded-2xl") as HTMLElement;
+const card = (label: string) => overview().getByText(label).closest("button, div.rounded-2xl") as HTMLElement;
+/** ◀ ▶ of the full controls (the phone's compact line has a second pair with the same names). */
+const stepButton = (name: "ช่วงก่อนหน้า" | "ช่วงถัดไป") =>
+  screen.getAllByRole("button", { name }).find((b) => !b.hasAttribute("data-compact-step")) as HTMLElement;
+/** The page's tabs: the lists are in อันดับ, the table in รายการขาย — the other panels are hidden. */
+const openTab = (name: string | RegExp) => fireEvent.click(screen.getByRole("tab", { name }));
 
 // The chart colours, written out here on purpose: a test that imports the app's
 // own constants could not notice one of them drifting.
@@ -131,14 +143,14 @@ describe("dashboard — the period", () => {
   it("names the period on screen, in พ.ศ., in the badge and the year picker", async () => {
     await renderLoaded();
     expect(badge().textContent).toBe("ภาพรวมปี 2569");
-    expect(screen.getByRole("button", { name: /ปี 2569/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "ปี 2569" })).toBeTruthy();
     expect(screen.queryByText("ภาพรวมธุรกิจประจำปี")).toBeNull();
   });
 
   it("steps back a year with ◀, forward with ▶, and jumps back with ปีนี้ — never past now", async () => {
     await renderLoaded();
-    const back = screen.getByRole("button", { name: "ช่วงก่อนหน้า" });
-    const forward = screen.getByRole("button", { name: "ช่วงถัดไป" });
+    const back = stepButton("ช่วงก่อนหน้า");
+    const forward = stepButton("ช่วงถัดไป");
     const now = screen.getByRole("button", { name: "ปีนี้" });
     expect(forward).toBeDisabled();
     expect(now).toBeDisabled();
@@ -158,16 +170,16 @@ describe("dashboard — the period", () => {
     vi.setSystemTime(new Date("2026-12-31T16:58:00Z")); // 23:58 on 31 Dec in Bangkok
     await renderLoaded();
     vi.setSystemTime(new Date("2026-12-31T17:05:00Z")); // 00:05 on 1 Jan 2027
-    fireEvent.click(screen.getByRole("button", { name: "ช่วงก่อนหน้า" })); // any re-render
+    fireEvent.click(stepButton("ช่วงก่อนหน้า")); // any re-render
     await waitFor(() => expect(lastCall()).toEqual(["year", "2025"]));
     fireEvent.click(screen.getByRole("button", { name: "ปีนี้" }));
     await waitFor(() => expect(lastCall()).toEqual(["year", "2027"]));
-    expect(screen.getByRole("button", { name: /ปี 2570/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "ปี 2570" })).toBeTruthy();
   });
 
   it("keeps the period on screen when the type already shown is picked again", async () => {
     await renderLoaded();
-    fireEvent.click(screen.getByRole("button", { name: "ช่วงก่อนหน้า" }));
+    fireEvent.click(stepButton("ช่วงก่อนหน้า"));
     await waitFor(() => expect(lastCall()).toEqual(["year", "2025"]));
     const calls = dashboardCalls.length;
     fireEvent.click(screen.getByRole("button", { name: "รายปี" }));
@@ -179,7 +191,7 @@ describe("dashboard — the period", () => {
 
   it("does not step back past the oldest year the pickers offer", async () => {
     await renderLoaded();
-    const back = screen.getByRole("button", { name: "ช่วงก่อนหน้า" });
+    const back = stepButton("ช่วงก่อนหน้า");
     for (let i = 0; i < 4; i++) fireEvent.click(back);
     await waitFor(() => expect(lastCall()).toEqual(["year", "2022"]));
     expect(back).toBeDisabled();
@@ -193,7 +205,7 @@ describe("dashboard — the period", () => {
     fireEvent.click(options[options.length - 1]);
     await waitFor(() => expect(lastCall()).toEqual(["month", "2026-10"]));
     expect(badge().textContent).toBe("ภาพรวมเดือน ต.ค. 2569");
-    fireEvent.click(screen.getByRole("button", { name: "ช่วงก่อนหน้า" }));
+    fireEvent.click(stepButton("ช่วงก่อนหน้า"));
     await waitFor(() => expect(lastCall()).toEqual(["month", "2026-09"]));
     expect(badge().textContent).toBe("ภาพรวมเดือน ก.ย. 2569");
     await waitFor(() => expect(screen.getAllByText("จากเดือนก่อน").length).toBeGreaterThan(0));
@@ -207,7 +219,7 @@ describe("dashboard — the period", () => {
     render(<DashboardPage />);
     await waitFor(() => expect(dashboardCalls).toEqual([["year", "2026"]]));
 
-    fireEvent.click(screen.getByRole("button", { name: "ช่วงก่อนหน้า" }));
+    fireEvent.click(stepButton("ช่วงก่อนหน้า"));
     await waitFor(() => expect(overview().getByText("ยอดขาย ปี 2568")).toBeTruthy());
 
     await act(async () => { releaseFirst(); });
@@ -222,14 +234,14 @@ describe("dashboard — while loading and on failure", () => {
   it("titles the chart with the period picked, even while it loads", async () => {
     await renderLoaded();
     gate = () => new Promise<void>(() => {}); // the next period never answers
-    fireEvent.click(screen.getByRole("button", { name: "ช่วงก่อนหน้า" }));
-    expect(await screen.findByRole("heading", { name: "ยอดขาย ปี 2568" })).toBeTruthy();
+    fireEvent.click(stepButton("ช่วงก่อนหน้า"));
+    expect(await screen.findByRole("heading", { name: "ยอดขายและต้นทุน ปี 2568" })).toBeTruthy();
   });
 
   it("shows no figures — not the previous period's — when a period fails to load", async () => {
     await renderLoaded();
     vi.mocked(fetch).mockImplementation(async () => ({ ok: false, status: 500, json: async () => ({}) }) as Response);
-    fireEvent.click(screen.getByRole("button", { name: "ช่วงก่อนหน้า" }));
+    fireEvent.click(stepButton("ช่วงก่อนหน้า"));
     expect(within(await screen.findByTestId("dashboard-load-error")).getByText("โหลดข้อมูล Dashboard ไม่สำเร็จ")).toBeTruthy();
     expect(document.querySelector("[data-overview-cards]")).toBeNull();
     expect(screen.queryByText("฿150,000")).toBeNull();
@@ -252,7 +264,7 @@ describe("dashboard — while loading and on failure", () => {
     expect(screen.getAllByText("โหลดไม่สำเร็จ").length).toBeGreaterThanOrEqual(5);
     expect(screen.queryByText("ยังไม่มีข้อมูล")).toBeNull();
     // The permanent note under the charts stays.
-    expect(screen.getByText(/ตัวเลขสองกราฟจึงไม่เท่ากันเป็นปกติ/)).toBeTruthy();
+    expect(screen.getByText(/ตัวเลขสองมุมมองจึงไม่เท่ากันเป็นปกติ/)).toBeTruthy();
 
     vi.mocked(fetch).mockImplementation(working);
     fireEvent.click(within(box).getByRole("button", { name: "ลองใหม่" }));
@@ -276,6 +288,7 @@ describe("dashboard — while loading and on failure", () => {
         : working(input, init)
     );
     await renderLoaded();
+    openTab(/^รายการขาย/); // the table is in its own tab
     const box = await screen.findByTestId("sales-load-error");
     expect(within(box).getByText("โหลดรายการขายไม่สำเร็จ")).toBeTruthy();
     expect(screen.queryByText(/ยังไม่มีรายการขาย/)).toBeNull();
@@ -290,10 +303,12 @@ describe("dashboard — while loading and on failure", () => {
 });
 
 describe("dashboard — the overview cards", () => {
-  it("sits in two full rows: four money cards, three selling cards", async () => {
+  it("sits in two rows: four big cards (the backlog is the fourth), five small ones", async () => {
     await renderLoaded();
+    await waitFor(() => expect(document.querySelector("[data-backlog-loading]")).toBeNull());
     const rows = Array.from(document.querySelector("[data-overview-cards]")!.children);
-    expect(rows.map((r) => r.children.length)).toEqual([4, 3]);
+    expect(rows.map((r) => r.children.length)).toEqual([4, 5]);
+    expect(rows.map((r) => r.getAttribute("data-testid"))).toEqual(["big-cards", "small-cards"]);
   });
 
   it("says what each change is measured against, in one ink, without a hover lift", async () => {
@@ -335,6 +350,7 @@ describe("dashboard — the overview cards", () => {
 describe("dashboard — lists and chart", () => {
   it("has no (คลิก…) notes; the top-10 rows are buttons", async () => {
     await renderLoaded();
+    openTab("อันดับ");
     expect(document.body.textContent).not.toMatch(/\(คลิก/);
     expect(screen.getByRole("button", { name: /เครื่องชั่ง A/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: /บริษัท ลูกค้า/ })).toBeTruthy();
@@ -342,6 +358,7 @@ describe("dashboard — lists and chart", () => {
 
   it("opens a salesperson's sales from the keyboard", async () => {
     await renderLoaded();
+    openTab("อันดับ");
     const row = screen.getByRole("row", { name: "ดูประวัติการขายของ สมชาย" });
     expect(row.tabIndex).toBe(0);
     fireEvent.keyDown(row, { key: "Enter" });
@@ -427,6 +444,7 @@ describe("dashboard — back to top", () => {
 describe("dashboard — colours and headings", () => {
   it("heads the top lists in Thai words alone, and gives the jump-to-now button the brand's orange text", async () => {
     await renderLoaded();
+    openTab("อันดับ");
     expect(screen.getByRole("heading", { name: "สินค้าขายดี 10 อันดับแรก" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "ลูกค้ายอดซื้อสูงสุด 10 อันดับแรก" })).toBeTruthy();
     expect(screen.queryByText(/🏆|🏢/)).toBeNull();
@@ -461,6 +479,7 @@ describe("dashboard — colours and headings", () => {
 
   it("gives the rank badges of the two top lists a peach ground and orange words, and their rows an orange hover", async () => {
     await renderLoaded();
+    openTab("อันดับ");
     for (const name of [/เครื่องชั่ง A/, /บริษัท ลูกค้า/]) {
       const row = screen.getByRole("button", { name });
       const rank = row.querySelector("span") as HTMLElement;
@@ -482,6 +501,7 @@ describe("dashboard — colours and headings", () => {
       return { ok: true, status: 200, json: async () => ({ ...body, salespersonLeaderboard: team }) } as Response;
     });
     await renderLoaded();
+    openTab("อันดับ");
     const rows = screen.getAllByRole("row", { name: /^ดูประวัติการขายของ/ });
     expect(rows).toHaveLength(4);
     rows.forEach((row, i) => {
@@ -503,7 +523,8 @@ describe("dashboard — colours and headings", () => {
   });
 });
 
-// Round 2, step 1 — what the two money charts are drawn in, and how they speak.
+// Round 2, step 1 — what the two money views are drawn in, and how they speak.
+// (Step 2: ONE chart shows one view at a time; this switches to the other.)
 describe("dashboard — the charts' colours and the words of a chart", () => {
   beforeEach(() => {
     chartProbe.bars.length = 0;
@@ -511,19 +532,26 @@ describe("dashboard — the charts' colours and the words of a chart", () => {
   });
 
   const fillOf = (dataKey: string) => chartProbe.bars.find((b) => b.dataKey === dataKey)?.fill;
+  const showView = (name: "ยอดขาย & ต้นทุน" | "รายรับ & รายจ่าย") => fireEvent.click(screen.getByRole("button", { name }));
 
-  it("draws money in orange in both charts, the cost in light violet and the expense in deep violet", async () => {
+  it("draws money in orange in both views, the cost in light violet and the expense in deep violet", async () => {
     await renderLoaded();
     expect(fillOf("revenue")).toBe(MONEY_IN);
-    expect(fillOf("received")).toBe(MONEY_IN);
     expect(fillOf("cost")).toBe(COST);
+    showView("รายรับ & รายจ่าย");
+    expect(fillOf("received")).toBe(MONEY_IN);
     expect(fillOf("expense")).toBe(EXPENSE);
   });
 
   it("prints each tooltip line in ink, beside a small swatch of the series colour — the words never wear it", async () => {
     await renderLoaded();
     const row = { period: "2026-01", name: "ม.ค.", revenue: 1000, received: 400, cost: 300, expense: 700 };
-    const bodies = chartProbe.tooltips.map((content) => render(<>{content({ active: true, payload: [{ payload: row }], label: "ม.ค." })}</>).container);
+    const bodies: HTMLElement[] = [];
+    for (const name of ["ยอดขาย & ต้นทุน", "รายรับ & รายจ่าย"] as const) {
+      showView(name);
+      const content = chartProbe.tooltips[chartProbe.tooltips.length - 1];
+      bodies.push(render(<>{content({ active: true, payload: [{ payload: row }], label: "ม.ค." })}</>).container);
+    }
     expect(bodies).toHaveLength(2);
     const expected: Array<[RegExp, string]> = [
       [/^ยอดขาย: ฿1,000\.00$/, MONEY_IN],
@@ -551,28 +579,32 @@ describe("dashboard — the charts' colours and the words of a chart", () => {
 
   it("says the legend words in ink — Recharts would paint them in the series colour", async () => {
     await renderLoaded();
-    await waitFor(() => expect(document.querySelectorAll(".recharts-legend-item-text").length).toBe(4));
-    for (const item of Array.from(document.querySelectorAll(".recharts-legend-item-text"))) {
-      const label = item.firstElementChild as HTMLElement | null;
-      expect(label, item.textContent ?? "").not.toBeNull();
-      expect(label!.tagName).toBe("SPAN");
-      expect(label!.className).toContain("text-gray-700");
+    for (const name of ["ยอดขาย & ต้นทุน", "รายรับ & รายจ่าย"] as const) {
+      showView(name);
+      await waitFor(() => expect(document.querySelectorAll(".recharts-legend-item-text").length).toBe(2));
+      for (const item of Array.from(document.querySelectorAll(".recharts-legend-item-text"))) {
+        const label = item.firstElementChild as HTMLElement | null;
+        expect(label, item.textContent ?? "").not.toBeNull();
+        expect(label!.tagName).toBe("SPAN");
+        expect(label!.className).toContain("text-gray-700");
+      }
     }
   });
 });
 
-// ยอดขาย (top chart) is the invoices issued, by issue date; รายรับ (bottom chart)
-// is the money actually collected, by the day it was paid — two different
-// series now, so the bottom chart reads `received`, never `revenue`.
-describe("dashboard — รายรับ is money collected (the bottom chart)", () => {
-  // The permanent note under the charts, as five short lines (round 2, step 1) —
-  // the same facts the one long sentence said, nothing dropped.
+// ยอดขาย (the first view) is the invoices issued, by issue date; รายรับ (the
+// second view) is the money actually collected, by the day it was paid — two
+// different series, so the second view reads `received`, never `revenue`.
+describe("dashboard — รายรับ is money collected (the รายรับ & รายจ่าย view)", () => {
+  // The permanent note under the chart, as five short lines (round 2, step 1) —
+  // the same facts the one long sentence said, nothing dropped; step 2 points
+  // each line at the VIEW it belongs to, now that there is one chart.
   const NOTE_LINES = [
-    "“ยอดขาย” (กราฟบน) — ใบแจ้งหนี้ที่ออกแล้ว นับตามวันที่ออกใบ",
-    "“รายรับ” (กราฟล่าง) — เงินที่เก็บได้จริง นับตามวันที่รับเงิน ก่อน VAT นับรวมส่วนที่ลูกค้าหัก ณ ที่จ่าย รวมเงินมัดจำ และหักเงินที่คืนลูกค้า ใบที่ยังไม่ได้เก็บเงินจึงยังไม่นับ",
-    "“ต้นทุนสินค้า” (กราฟบน) — ต้นทุนทั้งหมดที่กรอกไว้ในยอดขาย (ราคาทุนสินค้า ค่ารถ ค่าขนส่ง ค่าคอมมิชชั่น ฯลฯ)",
-    "“รายจ่าย” (กราฟล่าง) — ต้นทุนสินค้า รวมกับรายจ่ายบริษัท (ค่าเช่า เงินเดือน ค่าน้ำ-ค่าไฟ)",
-    "ตัวเลขสองกราฟจึงไม่เท่ากันเป็นปกติ",
+    "“ยอดขาย” (มุมมอง ยอดขาย & ต้นทุน) — ใบแจ้งหนี้ที่ออกแล้ว นับตามวันที่ออกใบ",
+    "“รายรับ” (มุมมอง รายรับ & รายจ่าย) — เงินที่เก็บได้จริง นับตามวันที่รับเงิน ก่อน VAT นับรวมส่วนที่ลูกค้าหัก ณ ที่จ่าย รวมเงินมัดจำ และหักเงินที่คืนลูกค้า ใบที่ยังไม่ได้เก็บเงินจึงยังไม่นับ",
+    "“ต้นทุนสินค้า” (มุมมอง ยอดขาย & ต้นทุน) — ต้นทุนทั้งหมดที่กรอกไว้ในยอดขาย (ราคาทุนสินค้า ค่ารถ ค่าขนส่ง ค่าคอมมิชชั่น ฯลฯ)",
+    "“รายจ่าย” (มุมมอง รายรับ & รายจ่าย) — ต้นทุนสินค้า รวมกับรายจ่ายบริษัท (ค่าเช่า เงินเดือน ค่าน้ำ-ค่าไฟ)",
+    "ตัวเลขสองมุมมองจึงไม่เท่ากันเป็นปกติ",
   ];
 
   /** The note is a heading and a list of five lines; the first four wear the swatch of the series they name. */
@@ -597,23 +629,28 @@ describe("dashboard — รายรับ is money collected (the bottom chart)
     chartProbe.tooltips.length = 0;
   });
 
-  /** What each chart's tooltip says for one period row, as plain text. */
+  /** What each view's tooltip says for one period row, as plain text: the ยอดขาย & ต้นทุน view's, then the รายรับ & รายจ่าย view's. */
   function tooltipTexts(row: Record<string, unknown>): string[] {
-    return chartProbe.tooltips.map((content) => {
+    const texts: string[] = [];
+    for (const name of ["ยอดขาย & ต้นทุน", "รายรับ & รายจ่าย"] as const) {
+      fireEvent.click(screen.getByRole("button", { name }));
+      const content = chartProbe.tooltips[chartProbe.tooltips.length - 1];
       const { container, unmount } = render(<>{content({ active: true, payload: [{ payload: row }], label: "ม.ค." })}</>);
-      const text = container.textContent ?? "";
+      texts.push(container.textContent ?? "");
       unmount();
-      return text;
-    });
+    }
+    return texts;
   }
 
-  it("draws the top chart's green bars from `revenue` and the bottom chart's from `received`", async () => {
+  it("draws the first view's bars from `revenue` and `cost` and the second view's from `received` and `expense`", async () => {
     await renderLoaded();
-    const keys = new Set(chartProbe.bars.map((b) => b.dataKey));
-    expect(keys).toEqual(new Set(["cost", "revenue", "expense", "received"]));
+    expect(new Set(chartProbe.bars.map((b) => b.dataKey))).toEqual(new Set(["cost", "revenue"]));
+    chartProbe.bars.length = 0;
+    fireEvent.click(screen.getByRole("button", { name: "รายรับ & รายจ่าย" }));
+    expect(new Set(chartProbe.bars.map((b) => b.dataKey))).toEqual(new Set(["expense", "received"]));
   });
 
-  it("the bottom chart's tooltip shows รายรับ as the money collected, not the sales — and its รายจ่าย as before", async () => {
+  it("the รายรับ & รายจ่าย view's tooltip shows รายรับ as the money collected, not the sales — and its รายจ่าย as before", async () => {
     await renderLoaded();
     const row = { period: "2026-01", name: "ม.ค.", revenue: 1000, received: 400, cost: 300, expense: 700 };
     const texts = tooltipTexts(row);
@@ -625,7 +662,7 @@ describe("dashboard — รายรับ is money collected (the bottom chart)
     expect(bottom).not.toContain("1,000.00");
   });
 
-  it("the top chart's tooltip still shows ยอดขาย from `revenue` — the collected money never reaches it", async () => {
+  it("the ยอดขาย & ต้นทุน view's tooltip still shows ยอดขาย from `revenue` — the collected money never reaches it", async () => {
     await renderLoaded();
     const texts = tooltipTexts({ period: "2026-01", name: "ม.ค.", revenue: 1000, received: 400, cost: 300, expense: 700 });
 
@@ -642,14 +679,16 @@ describe("dashboard — รายรับ is money collected (the bottom chart)
     expect(bottom).toContain("รายรับ: ฿0.00");
   });
 
-  it("keeps the legend words รายรับ / รายจ่าย for the bottom chart", async () => {
+  it("keeps the legend words รายรับ / รายจ่าย for the second view, ยอดขาย / ต้นทุนสินค้า for the first", async () => {
     await renderLoaded();
-    await waitFor(() => expect(document.querySelectorAll(".recharts-legend-item-text").length).toBeGreaterThan(0));
-    const legend = Array.from(document.querySelectorAll(".recharts-legend-item-text")).map((e) => e.textContent);
-    expect(legend).toEqual(expect.arrayContaining(["รายรับ", "รายจ่าย", "ยอดขาย", "ต้นทุนสินค้า"]));
+    const legend = () => Array.from(document.querySelectorAll(".recharts-legend-item-text")).map((e) => e.textContent);
+    await waitFor(() => expect(legend().length).toBeGreaterThan(0));
+    expect(legend()).toEqual(expect.arrayContaining(["ยอดขาย", "ต้นทุนสินค้า"]));
+    fireEvent.click(screen.getByRole("button", { name: "รายรับ & รายจ่าย" }));
+    await waitFor(() => expect(legend()).toEqual(expect.arrayContaining(["รายรับ", "รายจ่าย"])));
   });
 
-  it("explains both charts in a permanent note: ยอดขาย by the invoice's date, รายรับ as cash collected (before VAT, withholding counted, deposits in, refunds out)", async () => {
+  it("explains both views in a permanent note: ยอดขาย by the invoice's date, รายรับ as cash collected (before VAT, withholding counted, deposits in, refunds out)", async () => {
     render(<DashboardPage />);
     // Outside the loading branch — on screen before any data arrives.
     expect(document.querySelector("[data-overview-cards]")).toBeNull();

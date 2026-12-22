@@ -1,31 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { errorMessageOf } from "../lib/apiErrorMessage";
 import { formatDisplayDate } from "../lib/dateFormat";
 import { formatSatang } from "../lib/accounting/money";
-
-interface BacklogRow {
-  id: string;
-  customerPoNo: string;
-  buyerName: string;
-  projectName: string;
-  expectedDeliveryDate: string | null;
-  backlogSatang: number;
-  /** Deposits received against it, not yet deducted — ex VAT (absent from an older answer). */
-  depositLeftSatang?: number;
-  late: boolean;
-}
-interface Backlog {
-  rows: BacklogRow[];
-  totals: { backlogSatang: number; count: number; lateSatang: number; lateCount: number; depositLeftSatang?: number };
-}
+import type { Backlog, BacklogState } from "./useBacklog";
 
 /** Rows shown here; the rest are a click away on /accounting/sales-orders. */
 const SHOWN = 8;
-
-type State = { status: "loading" } | { status: "hidden" } | { status: "error"; message: string } | { status: "ok"; data: Backlog };
 
 /**
  * "ยอดรอส่งของ · ณ วันนี้" — what customers have ordered (a PO received) and
@@ -33,46 +14,11 @@ type State = { status: "loading" } | { status: "hidden" } | { status: "error"; m
  * shows above, and kept OUT of its sales figures: it becomes sales delivery by
  * delivery, when each is invoiced. Late deliveries first, in red.
  */
-export default function BacklogSection() {
-  const [state, setState] = useState<State>({ status: "loading" });
-  const [attempt, setAttempt] = useState(0);
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch("/api/accounting/sales-orders/backlog", { cache: "no-store" });
-        // The module switched off for this deployment: nothing to show.
-        if (res.status === 404) {
-          if (!cancelled) setState({ status: "hidden" });
-          return;
-        }
-        if (!res.ok) {
-          const message = await errorMessageOf(res, "โหลดยอดรอส่งของไม่สำเร็จ");
-          if (!cancelled) setState({ status: "error", message });
-          return;
-        }
-        const data = (await res.json()) as Partial<Backlog> | null;
-        if (cancelled) return;
-        // A side section must never take the dashboard down with it.
-        if (!data || !Array.isArray(data.rows) || !data.totals || typeof data.totals.backlogSatang !== "number") {
-          setState({ status: "error", message: "โหลดยอดรอส่งของไม่สำเร็จ" });
-          return;
-        }
-        setState({ status: "ok", data: data as Backlog });
-      } catch {
-        if (!cancelled) setState({ status: "error", message: "โหลดยอดรอส่งของไม่สำเร็จ ตรวจสอบการเชื่อมต่อแล้วลองใหม่" });
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [attempt]);
-
+export default function BacklogSection({ state, onRetry }: { state: BacklogState; onRetry: () => void }) {
   if (state.status === "hidden") return null;
 
   return (
-    <section className="bg-white rounded-2xl p-6 shadow-sm border border-orange-200 mb-8" aria-labelledby="backlog-title" data-testid="backlog-section">
+    <section id="backlog-section" className="bg-white rounded-2xl p-6 shadow-sm border border-orange-200 mb-8" aria-labelledby="backlog-title" data-testid="backlog-section">
       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 mb-4">
         <div>
           <h2 id="backlog-title" className="text-lg font-bold text-gray-800">ยอดรอส่งของ · ณ วันนี้</h2>
@@ -90,7 +36,7 @@ export default function BacklogSection() {
       {state.status === "error" && (
         <div role="alert" className="text-sm space-y-2">
           <p className="text-red-700">{state.message}</p>
-          <button type="button" onClick={() => { setState({ status: "loading" }); setAttempt((n) => n + 1); }}
+          <button type="button" onClick={onRetry}
             className="font-semibold text-[var(--brand-orange-text)] hover:underline">ลองใหม่</button>
         </div>
       )}

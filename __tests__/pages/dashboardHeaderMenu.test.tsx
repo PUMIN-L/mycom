@@ -57,6 +57,7 @@ const json = (body: unknown) => ({ ok: true, status: 200, json: async () => body
 
 beforeEach(() => {
   Element.prototype.scrollIntoView = vi.fn();
+  window.scrollTo = vi.fn() as unknown as typeof window.scrollTo;
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-10-19T05:00:00Z"));
   // The new-sale FORM is the main button here (the accounting module off); the
@@ -274,13 +275,13 @@ describe("dashboard header — the open menu", () => {
     expect(screen.queryByRole("menu")).toBeNull();
   });
 
-  it("scrolls down to the sales table from รายการขาย, and closes", async () => {
+  it("goes to the sales table from รายการขาย — picks its tab, scrolls down to it — and closes", async () => {
     await openMenu();
+    expect(screen.getByRole("tab", { name: /^รายการขาย/ }).getAttribute("aria-selected")).toBe("false");
     fireEvent.click(screen.getByRole("menuitem", { name: /^รายการขาย/ }));
     expect(screen.queryByRole("menu")).toBeNull();
-    const scroll = vi.mocked(Element.prototype.scrollIntoView);
-    await waitFor(() => expect(scroll).toHaveBeenCalled());
-    expect(scroll.mock.contexts.some((el) => (el as Element).id === "sales-records-section")).toBe(true);
+    expect(screen.getByRole("tab", { name: /^รายการขาย/ }).getAttribute("aria-selected")).toBe("true");
+    await waitFor(() => expect(window.scrollTo).toHaveBeenCalled());
   });
 
   it("stays on the screen: placed from the button, and the page can still be told it moved", async () => {
