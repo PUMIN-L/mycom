@@ -117,6 +117,71 @@ describe("sanitizeRichText", () => {
   });
 });
 
+// The content editors (RichTextEditor `contentTools`) write headings and links.
+// What Quill 2 puts in its HTML for them has to survive the save path's sanitizer
+// (that is what the page then shows), and a link to javascript: must not.
+describe("sanitizeRichText — what the heading picker and the link button write", () => {
+  it("keeps an H2 and an H3, with their alignment class and inline formatting", () => {
+    const html =
+      '<h2 class="ql-align-center">Advantages</h2>' +
+      '<h3><strong>Technical</strong> <span style="color: rgb(230, 0, 0);">Parameter</span></h3>' +
+      "<p>Body text</p>";
+    expect(sanitizeRichText(html)).toBe(
+      '<h2 class="ql-align-center">Advantages</h2>' +
+        '<h3><strong>Technical</strong> <span style="color:rgb(230, 0, 0)">Parameter</span></h3>' +
+        "<p>Body text</p>"
+    );
+  });
+
+  it("keeps every heading level (a page pasted from a supplier's site has any of them)", () => {
+    for (const h of ["h1", "h2", "h3", "h4", "h5", "h6"]) {
+      expect(sanitizeRichText(`<${h}>x</${h}>`)).toBe(`<${h}>x</${h}>`);
+    }
+  });
+
+  it("keeps a link exactly as the editor writes it: href, target and rel", () => {
+    const link = '<a href="https://example.com/spec?id=1&amp;lang=th" rel="noopener noreferrer" target="_blank">spec sheet</a>';
+    const out = sanitizeRichText(`<p>See the ${link}.</p>`);
+    expect(out).toContain('href="https://example.com/spec?id=1&amp;lang=th"');
+    expect(out).toContain('target="_blank"');
+    expect(out).toContain('rel="noopener noreferrer"');
+    expect(out).toContain(">spec sheet</a>");
+  });
+
+  it("a link with a target always ends with rel noopener noreferrer, even if the editor's rel was lost", () => {
+    const out = sanitizeRichText('<a href="https://example.com" target="_blank">x</a>');
+    expect(out).toMatch(/rel="[^"]*noopener[^"]*"/);
+    expect(out).toMatch(/rel="[^"]*noreferrer[^"]*"/);
+  });
+
+  it("keeps mailto: and tel: links", () => {
+    expect(sanitizeRichText('<a href="mailto:sales@example.com">mail</a>')).toBe('<a href="mailto:sales@example.com">mail</a>');
+    expect(sanitizeRichText('<a href="tel:+6621234567">call</a>')).toBe('<a href="tel:+6621234567">call</a>');
+  });
+
+  it("a javascript: link loses its address and keeps its words", () => {
+    for (const href of ["javascript:alert(1)", "JaVaScRiPt:alert(1)", " javascript:alert(1)", "&#106;avascript:alert(1)"]) {
+      const out = sanitizeRichText(`<p><a href="${href}" rel="noopener noreferrer" target="_blank">click</a></p>`);
+      expect(out, href).not.toMatch(/javascript/i);
+      expect(out, href).not.toContain("href");
+      expect(out, href).toContain("click");
+    }
+  });
+
+  it("a data: or vbscript: link loses its address too", () => {
+    for (const href of ["data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==", "vbscript:msgbox(1)"]) {
+      const out = sanitizeRichText(`<a href="${href}">x</a>`);
+      expect(out, href).not.toContain("href");
+    }
+  });
+
+  it("a link inside a heading survives, and so does a heading inside nothing else", () => {
+    expect(sanitizeRichText('<h3><a href="https://example.com">Datasheet</a></h3>')).toBe(
+      '<h3><a href="https://example.com">Datasheet</a></h3>'
+    );
+  });
+});
+
 // Plain-text fields are SHOWN AS TEXT everywhere (React text nodes, PDFs,
 // Excel, text emails). sanitize-html's own output escapes & < >, which used to
 // be stored and then shown literally: "A&B Co., Ltd." read "A&amp;B Co., Ltd."

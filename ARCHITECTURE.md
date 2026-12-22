@@ -566,6 +566,121 @@ were laid out inline — ran every line into one. So:
   function). The real Quill mounts in jsdom
   (`__tests__/components/RichTextEditorRealQuill.test.tsx`).
 
+**What a visitor sees of a content block, and the content editors' extras** (step 2 of the
+content-editor job, 2026-12). The text of a `text` / `text-image` block on `/showcase/[id]`
+is shown as `rich-text content-body` from `richTextBlockHtml(block.content)`. Nothing else
+uses either: the title, the product badge and product text stay `rich-text` +
+`richTextHtml`.
+- **Headings and links** — `.content-body h1…h6` and `a` (`globals.css`, straight after
+  the `@layer components` block of `.rich-text`): h1 / h2 about 1.5rem (1.375rem under
+  640px), h3 1.25rem, h4 1.125rem, h5 / h6 1rem; bold (h4–h6 semibold), gray-900,
+  line-height 1.35, room above and a little below, no top margin on the first child.
+  Links are the accent colour (`var(--accent)`), underlined, with a `:focus-visible`
+  ring. **Unlayered on purpose**: `.rich-text h2 { margin: 0 }` is inside
+  `@layer components`, and an unlayered rule beats a layered one whatever its
+  specificity (Tailwind's preflight heading reset, in `@layer base`, loses the same
+  way). Every selector starts with `.content-body`. Test: `contentBodyCss`.
+- **Runs of empty lines show as one** — `collapseBlankLines(html)`
+  (`lib/richTextDisplay.ts`). A "blank line" is a top-level `<p>`, `<div>` or
+  `<h1>`–`<h6>` that shows nothing: only spaces, `&nbsp;` / U+00A0 and zero-width
+  characters, `<br>` and empty formatting tags — no `<img>` / `<iframe>` / `<video>`, list or
+  `<pre>` inside. A run of two or more (whitespace between them allowed) becomes the
+  FIRST of them, as written; blank lines at the very start and end go; everything else
+  comes out byte for byte, and a list item or a `<pre>` is never touched. Quill's HTML
+  writes an empty line as `<p></p>`, which `richTextHtml` turns into `<p><br></p>` — so
+  `richTextBlockHtml` collapses FIRST and runs `richTextHtml` after. **Display only: the
+  stored text is not changed.** Tests: `collapseBlankLines`, `ShowcaseClientTextRendering`.
+- **Less room under the title** — header `pt-8 sm:pt-12 pb-3 sm:pb-4`, blocks container
+  `pt-3 sm:pt-4 pb-6 sm:pb-10` (while editing it stays `py-6 sm:py-10`, as before: the banner
+  must not touch the title editor, and the edit page has no `pb-` — the save bar's room
+  comes through `<html>`), plus the first block's `py-2`: 32px on a phone, 40px from `sm` up (it was
+  64 / 96). Side paddings and `COLUMN_PX` are unchanged. The header's row is a flex column with
+  `gap-4` on a phone, so a SECOND child there costs 16px even when it is empty: the
+  admin's buttons' area (`flex items-center gap-2`) is therefore rendered only when
+  `isLoggedIn` (a visitor's gap was 48px while it was an empty `<div>`); for an admin it is
+  there as before, empty while editing.
+- **`RichTextEditor contentTools`** — only the text editors of a block on
+  `/showcase/[id]` (edit mode) and `/create-content` pass it; the title editors and the
+  product editors do not, and their toolbar is exactly what it was. It adds a heading
+  picker (`[{ header: [false, 2, 3] }]`: ข้อความ / หัวข้อ = H2 / หัวข้อย่อย = H3, no H1 —
+  the page has its own) as the FIRST control, a `link` button before `clean`, and the
+  class `rich-text-editor--content` (headings bold inside the editor too). The toolbar
+  config stays memoised (on `contentTools`). The server keeps what these write:
+  `h1`–`h6`, `a[href]` with http / https / mailto / tel, and `rel="noopener noreferrer"`
+  forced on a link with a target (`sanitizeHtml` test).
+- **The link box opens EMPTY, and a typed address gets its scheme** (`lib/linkHref.ts`).
+  Quill's own handler copied the selected TEXT into the box, so "save" without typing made
+  `href="บล็อกแรก ข้อความ"`, a link to a page that does not exist. With `contentTools` the
+  toolbar is `{ container, handlers: { link } }` (without it the plain list it always
+  was): `openLinkBox` makes the same calls as Quill's snow handler (pressed on a link:
+  `format('link', false)`; nothing selected: nothing happens; Ctrl+K calls the same
+  handler) but fills the box only when the selected text is itself a web or email
+  address (`linkBoxPrefill`: `https://…` and `www.…` as they are, a bare email with
+  `mailto:` in front). The empty box's placeholder is `https://www.example.com`, not Quill's
+  own `https://quilljs.com`: `openLinkBox` sets the input's `data-link` before calling
+  `tooltip.edit`, which copies `data-link` into the placeholder. What is typed goes through `normalizeLinkHref`: an email gets
+  `mailto:`, `www.…` or a host ending like a real one (`example.co.th`, optional
+  `:port`/path/query/fragment) gets `https://`; anything with a scheme, a leading `/ # ? .`,
+  a space, Thai words or no dot is left as typed. It is applied in ONE place: when the editor
+  module loads (inside the `dynamic` loader, before any editor is built) a subclass of Quill's
+  Link format whose `static sanitize` normalises first is registered over `formats/link`
+  (`Quill.register(…, true)`), because Link.create and Link.format both send the href
+  through `sanitize` — typed, pasted or read from stored text. That is global to every editor
+  on the page, which is fine: a stored or pasted link is already absolute and the rule leaves
+  those alone (the product editors have no link button). A box saved empty changes nothing
+  (Quill's formatText with `''` makes no wrap and no change). A box of only spaces is not
+  caught: it saves a link with an empty href (as before). Tests: `linkHref`,
+  `RichTextEditorLinkRealQuill`.
+- **The box stays inside the editor's frame** (`bounds`). The frame is
+  `overflow-hidden`, and Quill kept the link box only inside `document.body`, so on the first
+  line of a text its left 29px were cut off ("ใส่ลิงก์:" read "ลิงก์:"; on the last line the
+  bottom would be cut the same way). Every editor passes
+  `bounds={'[data-rte-bounds="<useId()>"]'}` and puts that attribute on its own wrapper;
+  Quill resolves the string with `document.querySelector` as it builds the editor, and then
+  `Tooltip.position` shifts the box sideways to stay in and flips it above the line
+  (`ql-flip`) at the bottom. The string must be STABLE: `bounds` is one of react-quill-new's
+  dirty props (a change rebuilds the editor), which is why it is an id selector and not an
+  element held in state.
+- **A paste is cleaned BEFORE it goes into the text** (`contentTools` only) — in the
+  same `dynamic()` loader that registers the link rule (once), a subclass of Quill's clipboard
+  module is registered over `modules/clipboard` (`registerPasteRule`): `onPaste` sets a
+  `pasting` flag around `super.onPaste` (reset in `finally`), and `convert` returns
+  `super.convert(…)` run through `collapseBlankLineOps` (`lib/richTextDisplay.ts`) ONLY
+  while that flag is on AND the editor's modules say `clipboard: { collapseBlankLines: true }`
+  (what `contentTools` adds; without it the modules hold the toolbar and nothing else).
+  Quill's own `onPaste` calls `convert`, inserts the result with source `"user"` and puts
+  the caret at its end, so the text that was already there is not touched, Quill places
+  the caret itself, the page gets ONE `"user"` change and one undo takes the whole paste
+  away. `convert` is also what react-quill uses to load the stored `value` (and what
+  `dangerouslyPasteHTML` uses): the flag keeps those as they are, so stored text is shown
+  as stored. `collapseBlankLineOps(ops)` works on the plain ops (`{ insert, attributes }`),
+  so it is testable without Quill: it cuts them into lines at each `"\n"` (one string
+  insert can hold several), a line is blank when it holds only spaces, U+00A0 or zero-width
+  characters (the same character class as `collapseBlankLines`) and no embed, and its
+  newline has no `list` / `code-block` / `blockquote` (a `header` or `align` alone does
+  not stop it). A run of blank lines becomes the FIRST of them, blank lines at the start and
+  the end of the pasted part go, then a trailing unformatted `"\n"` is dropped (as Quill's own
+  `convert` does) so the caret lands right after the last pasted text; a last line with no
+  newline stays; every other op is as it was. Blank lines that were in the block BEFORE
+  the paste are left alone (the page shows a run as one anyway). Typing Enter twice is not
+  a paste and still gives two empty lines. (The first design cleaned the whole block after
+  the paste through the controlled `value` and put the caret back by hand, counting the
+  text left after it — blank lines have no text, so the caret landed in the next
+  paragraph. Do not go back to it.) Tests: `collapseBlankLineOps` (the ops), `RichTextEditorContentTools`
+  (the modules), `RichTextEditorPasteRealQuill` (the real Quill, a real `paste` event: end of
+  text, middle of a line then typing, an empty line, over a selection, plain text, one
+  change, one undo, stored text untouched).
+- **Quill's words in Thai** — its snow theme writes the picker labels and the link
+  tooltip with CSS `content:` ("Normal", "Heading 2", "Small", "Enter link:", "Save"…).
+  `globals.css` overrides them under `.rich-text-editor .ql-snow` (heading picker ข้อความ /
+  หัวข้อ / หัวข้อย่อย, size picker เล็ก / ปกติ / ใหญ่ / ใหญ่มาก, tooltip ใส่ลิงก์: / ลิงก์: /
+  แก้ไข / บันทึก / ลบลิงก์; the heading picker is 7rem wide). **Outside every `@layer`**:
+  `quill.snow.css` is imported unlayered, so a layered rule would lose to it whatever
+  its specificity. The tooltip's two states are told apart by `.ql-editing`, not by
+  `data-mode` (Quill leaves `data-mode="link"` on after the first edit). Every product
+  editor gets the Thai size labels too: it is the same picker. `contentBodyCss` also checks
+  that the Quill selectors being overridden still exist in `quill.snow.css`.
+
 **Plain text is stored as typed (schema v44).** Every other text column — names,
 addresses, notes, references, line-item names (the list is `PLAIN_TEXT_COLUMNS`
 in `db.ts`) — is written through `sanitizePlainText`, which removes REAL tags

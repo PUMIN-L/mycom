@@ -7,7 +7,7 @@ It exists so an AI that picks up the work later is not confused about what was l
 
 The owner is not technical and works in Thai. Report to them in Thai, plainly.
 
-Last updated: 2026-12-22 (Bangkok), `main` = `f3276e2`, live since 2026-12-22 00:09: the search, item 6 below. **Waiting for a push:** the Next.js 16.5.3 upgrade (item 7). **In progress:** the content editor job (item 8). Before that, on 2026-12-21, in two pushes: the test fix under "Known test quirk", all 4 steps of the code audit's fix plan, the whole home page plan (steps 1 to 5), the new addresses `/lol` and `/loginlol`, then the gold of the other public pages to orange (fd8b668).
+Last updated: 2026-12-22 (Bangkok), `main` = `f3276e2`, live since 2026-12-22 00:09: the search, item 6 below. **Waiting for a push:** the Next.js 16.5.3 upgrade (item 7) and steps 1–2 of the content editor job (item 8). **In progress:** step 3 of item 8. Before that, on 2026-12-21, in two pushes: the test fix under "Known test quirk", all 4 steps of the code audit's fix plan, the whole home page plan (steps 1 to 5), the new addresses `/lol` and `/loginlol`, then the gold of the other public pages to orange (fd8b668).
 
 ---
 
@@ -175,7 +175,22 @@ The owner asked for these two plans on 2026-12-18 and said "เก็บแผ�
    - After the push: check the deployment (see item 6), then ask the owner to log in, open a quotation and save one.
 8. **The content editor and the content page** (`/create-content` and the edit mode of `/showcase/[id]`). Asked 2026-12-22, a plan first, then "ทำตาม คำแนะนำแบ่งเป็นขั้น ทั้งหมด" (all four steps). **In progress.**
    - Step 1, nothing lost by mistake. **DONE 2026-12-22, not pushed.** In the edit mode, moving, deleting, adding or replacing a picture no longer saves the page on its own (each used to PUT the whole page, half-typed text included); everything waits for บันทึก; the pictures the saved page no longer has are offered for deletion only after that save (the gallery ✕ used to offer it before anything was saved); ยกเลิก asks when there are changes; a warning before leaving (tab close / reload, and any link of the site; not the browser's Back button); `EditorSaveBar` fixed at the bottom of the screen on both pages (the body is padded and the admin bell lifted while it shows); `/create-content` asks for the product first; an emptied title is refused in Thai. How it works: `ARCHITECTURE.md` §11, "The content editors save in one place". Checks: full suite 566 files / 14,220 tests, tsc, lint no file worse, a clean build on Node 24, and 28 scenarios in a real browser on that build with a stand-in database and a signed test session (the saves answered by the test, never by a server). No TEST DB.
-   - Step 2, what visitors see: headings that look like headings, less empty space under the product name, runs of empty lines shown as one, heading and link buttons in the editor, empty lines cleaned on paste.
+   - Step 2, what visitors see. **DONE 2026-12-22, not pushed.**
+     - **Headings and links:** the text of a text / text-image block on `/showcase/[id]` is `rich-text content-body`. Its headings are sized, bold and dark, and its links are orange and underlined. Nothing else on the site changes.
+     - **Empty lines:** runs show as one, and none at the start or end of a block. This is display only; the stored text is unchanged.
+     - **Space under the title:** 32 px on a phone and 40 px from `sm` up (it was 64 / 96).
+     - **Editor buttons** (block editors only, not the titles or the product editors): a heading picker (ข้อความ / หัวข้อ / หัวข้อย่อย) and a link button.
+       - The link box opens empty unless the selected text is an address, and its example address is our own.
+       - "www.x.com" is saved as https://www.x.com.
+       - The box stays inside the editor frame.
+     - **Paste:** a paste is cleaned BEFORE the editor puts it in (a Quill Clipboard subclass). The caret lands right after the pasted text, and one Ctrl+Z removes it. A first design cleaned the whole block after the paste; the browser showed the caret landing in the next line, so it was replaced.
+     - **Words:** the editor's pickers and link box are in Thai.
+     - **How it works:** `ARCHITECTURE.md` §5, "What a visitor sees of a content block, and the content editors' extras".
+     - **Checks:**
+       - full suite 575 files / 14,472 tests; tsc; lint, no file worse;
+       - a clean build on Node 24;
+       - a real browser on that build: 30 step-2 scenarios plus 10 for a paste in the middle of a block (computer and phone sizes), and the 28 step-1 scenarios again.
+       - No TEST DB.
    - Step 3, easier to use: one shared editor in Thai for both pages, "+" between blocks, a settings menu per block, a preview, the gallery (buttons always visible, order, first picture), a description for each picture, a shorter title box, a better empty start.
    - Step 4, larger: a spec-table block, a ready-made product page to start from, content in several languages (ask the owner how before building it).
 9. **The `/dashboard`, a second round. QUEUED after item 8, all 3 steps approved** (asked 2026-12-22, "ทำให้สวยและดูง่ายขึ้น ใช้ง่ายขึ้นได้ยังไงบ้าง"; then "ต่อคิว dashboard ไว้เลย ทำทั้ง 3 ขั้น"). An earlier 12-item round was done in November (`ARCHITECTURE.md` §8f). No figure is computed differently. The permanent note under the charts must stay visible (it may become short lines under the chart, never hidden).

@@ -413,6 +413,78 @@ input[type="number"] {
   }
 }
 
+/* Headings and links in the text of a content page's blocks. `content-body` sits
+   beside `rich-text` on the text of `text` and `text-image` blocks only
+   (app/showcase/[id]/ShowcaseClient.tsx). That text is pasted from a supplier's
+   site, so its headings are <h2> / <h3>, and `.rich-text h1…h6` above gives them
+   only `margin: 0` while Tailwind's preflight makes every heading the size and
+   weight of the body — "Advantages" read as a plain line.
+   OUTSIDE every @layer on purpose: `.rich-text h2 { margin: 0 }` is inside
+   @layer components, and a rule outside the layers beats one inside them whatever
+   its specificity (preflight's heading reset, in @layer base, loses the same way),
+   so these win without a specificity fight. Every selector starts with
+   `.content-body`, so `.rich-text` stays as it is for the titles, the product text
+   and the product badge. #111827 is Tailwind's gray-900; the link colour is the
+   site's accent. */
+.content-body h1,
+.content-body h2 {
+  margin: 1.1em 0 0.35em;
+  font-size: 1.375rem;
+  font-weight: 700;
+  line-height: 1.35;
+  color: #111827;
+}
+@media (min-width: 640px) {
+  .content-body h1,
+  .content-body h2 {
+    font-size: 1.5rem;
+  }
+}
+.content-body h3 {
+  margin: 1em 0 0.3em;
+  font-size: 1.25rem;
+  font-weight: 700;
+  line-height: 1.35;
+  color: #111827;
+}
+.content-body h4 {
+  margin: 0.9em 0 0.3em;
+  font-size: 1.125rem;
+  font-weight: 600;
+  line-height: 1.35;
+  color: #111827;
+}
+.content-body h5,
+.content-body h6 {
+  margin: 0.8em 0 0.3em;
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.35;
+  color: #111827;
+}
+/* A heading that opens the block has nothing above it to be separated from. */
+.content-body h1:first-child,
+.content-body h2:first-child,
+.content-body h3:first-child,
+.content-body h4:first-child,
+.content-body h5:first-child,
+.content-body h6:first-child {
+  margin-top: 0;
+}
+.content-body a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+.content-body a:hover {
+  color: var(--accent-dark);
+}
+.content-body a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
 /* The editor itself, set to show text as the pages do: the site's font, not
    quill.snow.css's Helvetica/Arial (Thai fell back to a system font), and the
    line height the content pages use. quill.snow.css is unlayered — it beats
@@ -422,6 +494,76 @@ input[type="number"] {
 }
 .rich-text-editor .ql-editor {
   line-height: 1.6;
+}
+
+/* The content editors (RichTextEditor `contentTools`) have a heading picker: show
+   a heading bold in the editor too, as the page does. Preflight made every heading
+   the weight of the body, and Quill's own stylesheet only sizes them. */
+.rich-text-editor--content .ql-editor h1,
+.rich-text-editor--content .ql-editor h2,
+.rich-text-editor--content .ql-editor h3,
+.rich-text-editor--content .ql-editor h4,
+.rich-text-editor--content .ql-editor h5,
+.rich-text-editor--content .ql-editor h6 {
+  font-weight: 700;
+}
+
+/* The editor's own words, in Thai. Quill's snow theme writes its picker labels and
+   its link tooltip with CSS `content:` ("Normal", "Heading 2", "Small", "Enter
+   link:", "Visit URL:", "Save", "Edit", "Remove"). quill.snow.css is imported
+   UNLAYERED (RichTextEditor.tsx), and an unlayered rule beats any rule inside an
+   @layer whatever its specificity — so these are outside every layer too. Each
+   starts with `.rich-text-editor .ql-snow`, one class more than Quill's own
+   selector, so it wins by specificity as well, wherever the two sheets land in the
+   page. The heading picker is wider than Quill's 98px so "หัวข้อย่อย" fits. */
+.rich-text-editor .ql-snow .ql-picker.ql-header {
+  width: 7rem;
+}
+.rich-text-editor .ql-snow .ql-picker.ql-header .ql-picker-label::before,
+.rich-text-editor .ql-snow .ql-picker.ql-header .ql-picker-item::before {
+  content: "ข้อความ";
+}
+.rich-text-editor .ql-snow .ql-picker.ql-header .ql-picker-label[data-value="2"]::before,
+.rich-text-editor .ql-snow .ql-picker.ql-header .ql-picker-item[data-value="2"]::before {
+  content: "หัวข้อ";
+}
+.rich-text-editor .ql-snow .ql-picker.ql-header .ql-picker-label[data-value="3"]::before,
+.rich-text-editor .ql-snow .ql-picker.ql-header .ql-picker-item[data-value="3"]::before {
+  content: "หัวข้อย่อย";
+}
+.rich-text-editor .ql-snow .ql-picker.ql-size .ql-picker-label::before,
+.rich-text-editor .ql-snow .ql-picker.ql-size .ql-picker-item::before {
+  content: "ปกติ";
+}
+.rich-text-editor .ql-snow .ql-picker.ql-size .ql-picker-label[data-value="small"]::before,
+.rich-text-editor .ql-snow .ql-picker.ql-size .ql-picker-item[data-value="small"]::before {
+  content: "เล็ก";
+}
+.rich-text-editor .ql-snow .ql-picker.ql-size .ql-picker-label[data-value="large"]::before,
+.rich-text-editor .ql-snow .ql-picker.ql-size .ql-picker-item[data-value="large"]::before {
+  content: "ใหญ่";
+}
+.rich-text-editor .ql-snow .ql-picker.ql-size .ql-picker-label[data-value="huge"]::before,
+.rich-text-editor .ql-snow .ql-picker.ql-size .ql-picker-item[data-value="huge"]::before {
+  content: "ใหญ่มาก";
+}
+/* The link tooltip. Quill keeps `data-mode="link"` on it after the first edit, so
+   its own "Enter link:" would also show while only previewing a link: the two
+   states are told apart by `.ql-editing` instead. */
+.rich-text-editor .ql-snow .ql-tooltip:not(.ql-editing)::before {
+  content: "ลิงก์:";
+}
+.rich-text-editor .ql-snow .ql-tooltip.ql-editing::before {
+  content: "ใส่ลิงก์:";
+}
+.rich-text-editor .ql-snow .ql-tooltip a.ql-action::after {
+  content: "แก้ไข";
+}
+.rich-text-editor .ql-snow .ql-tooltip.ql-editing a.ql-action::after {
+  content: "บันทึก";
+}
+.rich-text-editor .ql-snow .ql-tooltip a.ql-remove::before {
+  content: "ลบลิงก์";
 }
 
 /* Room for the content editors' fixed save bar (components/EditorSaveBar.tsx).

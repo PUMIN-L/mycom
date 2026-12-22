@@ -19,7 +19,7 @@ import { useLeaveGuard, useLinkLeaveGuard, LeaveGuardModal } from "../../compone
 import type { RichTextChangeSource } from "../../components/RichTextEditor";
 import type { OrphanedImage } from "../../components/ImageDeleteConfirmDialog";
 import { stripHtml, htmlToText } from "../../lib/stripHtml";
-import { escapeHtmlText, richTextHtml, richTextInline, htmlToTextLines } from "../../lib/richTextDisplay";
+import { escapeHtmlText, richTextBlockHtml, richTextHtml, richTextInline, htmlToTextLines } from "../../lib/richTextDisplay";
 import type { ContentBlock, Supplier } from "../../lib/types";
 import { removedPictures } from "../../lib/blockImageUrls";
 import SupplierInfo from "../../components/SupplierInfo";
@@ -1100,8 +1100,15 @@ export default function ShowcaseClient({
         />
 
         {/* ── Header ── */}
+        {/* The space between the product badge and the first block was about 64px on
+            a phone and 96px from sm up: this header's bottom padding, the blocks
+            container's top padding and the first block's own py-2 (8px) add up to
+            32px and 40px now. The top and the sides are as they were. For a visitor
+            there must be nothing else in the row below: an empty <div> after the
+            title column (the admin's buttons' area) still costs the row's gap-4 on
+            a phone, which made it 48px. */}
         <div className="bg-white">
-          <div className="max-w-4xl lg:max-w-5xl xl:max-w-6xl 2xl:max-w-7xl mx-auto px-6 sm:px-10 lg:px-16 py-8 sm:py-12">
+          <div className="max-w-4xl lg:max-w-5xl xl:max-w-6xl 2xl:max-w-7xl mx-auto px-6 sm:px-10 lg:px-16 pt-8 sm:pt-12 pb-3 sm:pb-4">
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
               <div className="flex-1 min-w-0">
                 {isEditing ? (
@@ -1169,10 +1176,13 @@ export default function ShowcaseClient({
                 ) : null}
               </div>
 
-              {/* Action buttons — only logged-in users */}
+              {/* Action buttons — only logged-in users. The area is not there at all for
+                  a visitor (see the note above); an admin who is editing still has it,
+                  empty, as before. */}
+              {isLoggedIn && (
               <div className="flex items-center gap-2 flex-shrink-0">
                 {/* While editing, ยกเลิก / บันทึก live in the bar at the foot of the screen. */}
-                {isLoggedIn && !isEditing && (
+                {!isEditing && (
                     <>
                       {content.productId && (
                         <button
@@ -1203,13 +1213,20 @@ export default function ShowcaseClient({
                     </>
                 )}
               </div>
+              )}
             </div>
           </div>
         </div>
 
 
         {/* ── Content Blocks ── */}
-        <div className="max-w-4xl lg:max-w-5xl xl:max-w-6xl 2xl:max-w-7xl mx-auto px-6 sm:px-10 lg:px-16 py-6 sm:py-10">
+        {/* Tight under the header for a visitor (see the header's note); while editing
+            the orange banner and the add-block buttons come first, so the padding stays
+            what it was (they must not touch the title editor and the product picker).
+            Edit mode keeps one `py-` pair on purpose: the save bar leaves room at the
+            bottom through <html>, and a `pb-` here would count that twice
+            (ShowcaseEditorLeave.test.tsx). */}
+        <div className={`max-w-4xl lg:max-w-5xl xl:max-w-6xl 2xl:max-w-7xl mx-auto px-6 sm:px-10 lg:px-16 ${isEditing ? "py-6 sm:py-10" : "pt-3 sm:pt-4 pb-6 sm:pb-10"}`}>
           {isEditing && (
             <div className="mb-4 space-y-3">
               <div className="p-3 bg-orange-50 border border-orange-200 rounded-lg text-sm text-orange-700 font-medium">
@@ -1324,11 +1341,12 @@ export default function ShowcaseClient({
                         value={block.content ?? ""}
                         onChange={(text, source) => onBlockText(block.id, text, source)}
                         placeholder="พิมพ์ข้อความของคุณที่นี่..."
+                        contentTools
                       />
                     </div>
                   ) : (
                     <div
-                      className="rich-text w-full"
+                      className="rich-text content-body w-full"
                       style={{
                         fontSize: `${block.fontSize}px`,
                         fontWeight: block.fontWeight as any,
@@ -1336,7 +1354,7 @@ export default function ShowcaseClient({
                         color: block.textColor,
                         lineHeight: "1.6",
                       }}
-                      dangerouslySetInnerHTML={{ __html: richTextHtml(block.content) }}
+                      dangerouslySetInnerHTML={{ __html: richTextBlockHtml(block.content) }}
                     />
                   )
                 ) : block.type === "image" ? (
@@ -1422,11 +1440,12 @@ export default function ShowcaseClient({
                             value={block.content ?? ""}
                             onChange={(text, source) => onBlockText(block.id, text, source)}
                             placeholder="พิมพ์ข้อความของคุณที่นี่..."
+                            contentTools
                           />
                         </div>
                       ) : (
                         <div
-                          className="rich-text w-full"
+                          className="rich-text content-body w-full"
                           style={{
                             fontSize: `${block.fontSize}px`,
                             fontWeight: block.fontWeight as any,
@@ -1434,7 +1453,7 @@ export default function ShowcaseClient({
                             color: block.textColor,
                             lineHeight: "1.6",
                           }}
-                          dangerouslySetInnerHTML={{ __html: richTextHtml(block.content) }}
+                          dangerouslySetInnerHTML={{ __html: richTextBlockHtml(block.content) }}
                         />
                       )}
                     </div>

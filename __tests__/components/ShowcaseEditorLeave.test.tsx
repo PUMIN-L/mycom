@@ -348,7 +348,9 @@ describe("closing or reloading the tab", () => {
     page.putAnswer.current = null;
     fireEvent.click(saveButton());
     await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
-    expect(tabClosing()).toBe(false); // saved
+    // Waited for as well: the listener is taken off in a passive effect, which may run
+    // after the bar has left the screen (a loaded machine did exactly that once).
+    await waitFor(() => expect(tabClosing()).toBe(false)); // saved
   });
 
   it("is not warned after the edits were thrown away", async () => {
@@ -358,7 +360,8 @@ describe("closing or reloading the tab", () => {
     fireEvent.click(cancelButton());
     fireEvent.click(await screen.findByRole("button", { name: "ทิ้งการแก้ไข" }));
     await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
-    expect(tabClosing()).toBe(false);
+    // The listener is taken off in a passive effect, which may run after the bar is gone.
+    await waitFor(() => expect(tabClosing()).toBe(false));
   });
 });
 

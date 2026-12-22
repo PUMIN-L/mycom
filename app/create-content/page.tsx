@@ -725,6 +725,7 @@ function CreateContentInner() {
                       value={block.content ?? ""}
                       onChange={(content) => updateBlock(block.id, { content })}
                       placeholder="พิมพ์ข้อความของคุณที่นี่..."
+                      contentTools
                     />
                   </div>
                 ) : block.type === "image" ? (
@@ -775,6 +776,7 @@ function CreateContentInner() {
                           value={block.content ?? ""}
                           onChange={(content) => updateBlock(block.id, { content })}
                           placeholder="พิมพ์ข้อความของคุณที่นี่..."
+                          contentTools
                         />
                       </div>
                     </div>
