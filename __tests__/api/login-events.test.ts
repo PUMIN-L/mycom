@@ -9,9 +9,12 @@
  *                             backup at the code step;
  *   - nothing for a wrong password or a wrong code;
  *   - "new" means no valid device cookie FOR THIS ACCOUNT.
- * Also GET /api/auth/login-history: logged in only.
+ * The /settings box that listed these (GET /api/auth/login-history) was removed
+ * 2026-12-22 — the route must stay gone; the recording above is what remains.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import { createFakeTwoFactorDb, type FakeTwoFactorDb } from "../helpers/fakeTwoFactorDb";
@@ -37,15 +40,11 @@ vi.mock("@/app/lib/session", () => ({
 }));
 vi.mock("@/app/lib/loginEvents", () => ({
   noteLoginEvent: vi.fn(),
-  listLoginHistory: vi.fn(async () => []),
-  LOGIN_HISTORY_RETENTION_DAYS: 365,
 }));
 
-import { getSession } from "@/app/lib/session";
-import { listLoginHistory, noteLoginEvent } from "@/app/lib/loginEvents";
+import { noteLoginEvent } from "@/app/lib/loginEvents";
 import { POST as loginPOST } from "@/app/api/auth/login/route";
 import { POST as twoFactorPOST } from "@/app/api/auth/login/2fa/route";
-import { GET as historyGET } from "@/app/api/auth/login-history/route";
 import { issueLoginDeviceToken } from "@/app/lib/loginDevice";
 import { loginIpLimiter } from "@/app/lib/loginThrottle";
 import { beginTotpSetup, confirmTotpSetup } from "@/app/lib/twoFactor";
@@ -182,20 +181,13 @@ describe("two-factor account", () => {
   });
 });
 
-describe("GET /api/auth/login-history", () => {
-  it("refuses without a session", async () => {
-    vi.mocked(getSession).mockResolvedValue(null);
-    const res = await historyGET();
-    expect(res.status).toBe(401);
-    expect(listLoginHistory).not.toHaveBeenCalled();
+describe("the login-history box is gone from /settings", () => {
+  it("the GET /api/auth/login-history route no longer exists", () => {
+    expect(existsSync(join(process.cwd(), "app", "api", "auth", "login-history", "route.ts"))).toBe(false);
+    expect(existsSync(join(process.cwd(), "app", "api", "auth", "login-history"))).toBe(false);
   });
 
-  it("answers the lines, where the emails go (masked) and how long they are kept", async () => {
-    vi.mocked(getSession).mockResolvedValue({ userId: "admin-001", username: "admin" } as never);
-    const line = { id: "x", username: "admin", at: "2026-11-04T07:00:00.000Z", result: "signed_in" };
-    vi.mocked(listLoginHistory).mockResolvedValue([line] as never);
-    const res = await historyGET();
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ entries: [line], alertEmail: "am****@gmail.com", retentionDays: 365 });
+  it("its screen is gone too", () => {
+    expect(existsSync(join(process.cwd(), "app", "components", "LoginHistorySettings.tsx"))).toBe(false);
   });
 });

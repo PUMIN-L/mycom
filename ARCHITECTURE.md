@@ -458,7 +458,6 @@ manual auth checks — that's the duplication this replaced.
 | `GET /api/auth/me`, `POST /api/auth/login`/`logout` | `POST /api/upload`, `DELETE /api/upload/delete` | |
 | `POST /api/auth/login/2fa` (needs the 5-min pending cookie, §10) | `GET /api/auth/2fa`, `POST /api/auth/2fa/{setup,enable,disable,backup-codes}` — the last three also re-ask the password (+ a code once on) | |
 | `POST /api/auth/forgot-password` + `/otp` (emailed code to the fixed address, + a 2FA code once on, §10) | `POST /api/auth/password` + `/otp` — the current password, an emailed code (+ a 2FA code once on) | |
-| — | `GET /api/auth/login-history` (every account's logins, §10) | |
 | `POST /api/contact` (sends email)               | all `/api/quotations/**` (GET/POST/[id]/docnos) | `cleanup` = **cron** (`CRON_SECRET`) |
 | `GET /api/health`                               | `GET`/`PUT /api/settings/contact-email` | |
 | `GET /api/catalog-search` (static, `revalidate = 60`; no session read) | — | |
@@ -5885,10 +5884,18 @@ package. Storage and checks in [`lib/twoFactor.ts`](./app/lib/twoFactor.ts).
   people share it, they all scan the same QR — it is per ACCOUNT, not per
   person. Per-person codes need per-person accounts first.
 
-**Login history and the new-device email (schema v49, table `login_events`)**
-— [`lib/loginEvents.ts`](./app/lib/loginEvents.ts), lines built by
-[`lib/loginHistory.ts`](./app/lib/loginHistory.ts), shown on /settings →
-"ประวัติการเข้าสู่ระบบ" (`GET /api/auth/login-history`):
+**Login record and the new-device email (schema v49, table `login_events`)**
+— [`lib/loginEvents.ts`](./app/lib/loginEvents.ts), the row shapes in
+[`lib/loginHistory.ts`](./app/lib/loginHistory.ts). ⚠️ The /settings box
+"ประวัติการเข้าสู่ระบบ" (and `GET /api/auth/login-history`) was **REMOVED
+2026-12-22** — the owner does not use it ("ไม่ได้ใช้"); nothing in the app reads
+the rows any more. They are **still written and still pruned to 365 days**
+because the email's cap (below) counts them, so do not drop the table or the
+`noteLoginEvent` calls. If the history is ever needed it can be read in the
+TiDB console: `SELECT username, outcome, method, newDevice, alert, ip,
+location, userAgent, createdAt FROM login_events ORDER BY createdAt DESC LIMIT
+100;` (columns: `id, userId, username, outcome, method, newDevice, alert,
+attemptId, ip, location, userAgent, createdAt`).
 - **Every step that got past the password is stored:** a session on the
   password alone (`signed_in` / `password`), a right password on a 2FA account
   (`password_ok`), and its code step (`signed_in` / `totp` | `backup`). The
@@ -5909,16 +5916,15 @@ package. Storage and checks in [`lib/twoFactor.ts`](./app/lib/twoFactor.ts).
   over and spend Gmail's daily sending limit — the mailbox the password-reset
   codes come from. Past the cap the step is stored as `capped`. A failed count
   sends anyway; a step that cannot be stored still gets its email.
-- **The history pairs the two steps of a 2FA login into one line**
-  (`mergeLoginSteps`) by their **`attemptId`**: the password step makes a UUID,
-  the pending token carries it as its jti (`readTwoFactorPendingToken` refuses
-  a token without one), and the code step stores the same id. ⚠️ Never pair by
-  time: one account can have several attempts open at once (a shared account,
-  or a stranger typing the password while the owner logs in), and "the latest
-  password step before the code" joined the owner's code to the stranger's
-  step — leaving the warning line with the OWNER's device and address. A
-  password step nothing joined is shown as "ใส่รหัสผ่านถูก แต่ไม่ได้ใส่รหัสยืนยัน
-  2 ขั้นต่อ", highlighted.
+- **`attemptId` is still stored with both steps of a 2FA login:** the password
+  step makes a UUID, the pending token carries it as its jti
+  (`readTwoFactorPendingToken` refuses a token without one), and the code step
+  stores the same id. Nothing pairs the steps on screen now (the old
+  `mergeLoginSteps` went with the box), but the id is what tells the two steps
+  of one login from another login's. ⚠️ Never pair by time: one account can
+  have several attempts open at once (a shared account, or a stranger typing
+  the password while the owner logs in), and "the latest password step before
+  the code" would join the owner's code to the stranger's step.
 - Address, place and browser are for reading only: `clientKey`, Vercel's
   `x-vercel-ip-city` / `-country`, and Next's `userAgent()` for "Chrome บน
   Windows". Nothing decides anything from them.
@@ -7181,7 +7187,7 @@ the public pages follow; `__tests__/components/MobileLayout.test.tsx` pins them:
   **`service_job_equipments`** (composite PK `(jobId, equipmentId)`, no foreign
   keys; see §13), **`service_job_contacts`** (v71 — composite PK `(jobId,
   customerId)`, the people printed under a sheet's main contact, ids and order
-  only, no foreign keys; see §13), plus **`login_events`** (v49 — the login history, §10), plus
+  only, no foreign keys; see §13), plus **`login_events`** (v49 — the login record behind the new-device email, §10), plus
   the accounting module's `acc_*` tables (§8g). `billing_documents` and
   `billing_payments` (the old /billing) were dropped in v55.
 

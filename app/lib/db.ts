@@ -165,12 +165,14 @@ async function bootstrapSchemaOnce(): Promise<void> {
         )
       `);
 
-    // v49 — login history (lib/loginEvents.ts): one row per login step that
-    // got past the password, shown on /settings. `alert` is what became of the
+    // v49 — login record (lib/loginEvents.ts): one row per login step that
+    // got past the password. Not shown anywhere since the /settings box was
+    // removed (2026-12-22), but still written: the new-device email's hourly /
+    // daily cap counts these rows. `alert` is what became of the
     // new-device email (NULL when none was due). `attemptId` is the same on a
-    // two-factor login's password step and its code step, which the history
-    // joins by it. Pruned to a year on write. The city in `location` and the
-    // user agent are free text from headers, so utf8mb4.
+    // two-factor login's password step and its code step. Pruned to a year on
+    // write. The city in `location` and the user agent are free text from
+    // headers, so utf8mb4.
     await connection.query(`
         CREATE TABLE IF NOT EXISTS login_events (
           id VARCHAR(36) PRIMARY KEY,

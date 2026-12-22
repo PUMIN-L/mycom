@@ -293,6 +293,20 @@ describe('mailer', () => {
       expect(mail.text).not.toContain('เปิดการยืนยันตัวตน 2 ขั้น ถ้ายังไม่ได้เปิด');
     });
 
+    it('no longer points at the login-history box (it is gone from /settings), and ends on its last instruction, not a blank line', async () => {
+      await sendNewDeviceLoginEmail('owner@site.com', info);
+      await sendNewDeviceLoginEmail('owner@site.com', { ...info, awaitingCode: true });
+      const [plain, twoFactor] = sendMailMock.mock.calls.map(([mail]) => mail.text as string);
+      for (const text of [plain, twoFactor]) {
+        expect(text).not.toContain('ดูประวัติการเข้าสู่ระบบ');
+        expect(text).not.toContain('ประวัติการเข้าสู่ระบบ');
+        expect(text).toBe(text.trimEnd());
+      }
+      // Everything else stays: the last words are still what to do if it was not him.
+      expect(plain.endsWith('2. เปิดการยืนยันตัวตน 2 ขั้น ถ้ายังไม่ได้เปิด')).toBe(true);
+      expect(twoFactor.endsWith('และอย่าบอกรหัสจากแอปกับใคร')).toBe(true);
+    });
+
     it('propagates SMTP failures (throws)', async () => {
       sendMailMock.mockRejectedValueOnce(new Error('SMTP down'));
       await expect(sendNewDeviceLoginEmail('owner@site.com', info)).rejects.toThrow('SMTP down');

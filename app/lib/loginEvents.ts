@@ -5,19 +5,13 @@ import { query } from "./db";
 import { clientKey } from "./rateLimit";
 import { isMailConfigured, sendNewDeviceLoginEmail } from "./mailer";
 import { PASSWORD_OTP_EMAIL } from "./passwordReset";
-import {
-  LOGIN_ALERT_STATUSES,
-  LOGIN_METHODS,
-  LOGIN_OUTCOMES,
-  mergeLoginSteps,
-  type LoginAlertStatus,
-  type LoginHistoryEntry,
-  type LoginMethod,
-  type LoginOutcome,
-  type LoginStepRecord,
-} from "./loginHistory";
+import type { LoginAlertStatus, LoginMethod, LoginOutcome } from "./loginHistory";
 
-// Login history (schema v49, table login_events) and the new-device email.
+// Login record (schema v49, table login_events) and the new-device email.
+//
+// Nothing on screen lists these rows any more (the /settings box was removed
+// 2026-12-22, "ไม่ได้ใช้"), but they are still written, and still pruned: the
+// email's hourly / daily cap below counts them.
 //
 // Every step of a login that got past the password is stored: a session
 // issued on the password alone, a right password on a two-factor account
@@ -43,8 +37,6 @@ export const LOGIN_HISTORY_RETENTION_DAYS = 365;
  *  is still stored, marked "capped". */
 export const LOGIN_ALERTS_PER_HOUR = 5;
 export const LOGIN_ALERTS_PER_DAY = 20;
-/** Stored steps the history reads (it pairs them into fewer lines). */
-export const LOGIN_HISTORY_LIST_LIMIT = 100;
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -224,37 +216,4 @@ export async function recordLoginEvent(step: LoginStep, details: LoginRequestDet
   } catch (error) {
     console.error("[login-history] could not drop old records:", error);
   }
-}
-
-function oneOf<T extends string>(value: unknown, allowed: readonly T[]): T | null {
-  return allowed.includes(value as T) ? (value as T) : null;
-}
-
-function stepOf(row: RowDataPacket): LoginStepRecord | null {
-  const outcome = oneOf(row.outcome, LOGIN_OUTCOMES);
-  const method = oneOf(row.method, LOGIN_METHODS);
-  if (!outcome || !method) return null;
-  return {
-    id: String(row.id),
-    userId: String(row.userId),
-    username: String(row.username),
-    outcome,
-    method,
-    newDevice: Number(row.newDevice) === 1,
-    alert: oneOf(row.alert, LOGIN_ALERT_STATUSES),
-    ip: row.ip ? String(row.ip) : null,
-    location: row.location ? String(row.location) : null,
-    device: deviceLabel(row.userAgent ? String(row.userAgent) : null),
-    attemptId: row.attemptId ? String(row.attemptId) : null,
-    createdAt: String(row.createdAt),
-  };
-}
-
-/** The newest logins, every account, as /settings shows them. */
-export async function listLoginHistory(): Promise<LoginHistoryEntry[]> {
-  const [rows] = await query<RowDataPacket[]>(
-    "SELECT id, userId, username, outcome, method, newDevice, alert, attemptId, ip, location, userAgent, createdAt" +
-      ` FROM login_events ORDER BY createdAt DESC LIMIT ${LOGIN_HISTORY_LIST_LIMIT}`
-  );
-  return mergeLoginSteps(rows.map(stepOf).filter((s): s is LoginStepRecord => s !== null));
 }

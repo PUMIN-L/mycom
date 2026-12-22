@@ -38,8 +38,9 @@ export const LOGIN_2FA_COOKIE_CLEAR = { ...LOGIN_2FA_COOKIE_OPTIONS, maxAge: 0 }
 export interface TwoFactorPending {
   userId: string;
   username: string;
-  /** The login attempt the token belongs to (its jti). The login history
-   *  joins the password step and the code step by it (lib/loginHistory.ts). */
+  /** The login attempt the token belongs to (its jti). It is still stored with
+   *  both the password step and the code step in login_events, so the two
+   *  steps of one login can be told apart (nothing on screen pairs them now). */
   attemptId: string;
 }
 

@@ -1,5 +1,7 @@
 /**
- * Login history and the new-device email (app/lib/loginEvents.ts):
+ * The login record and the new-device email (app/lib/loginEvents.ts). Nothing
+ * on screen lists the record any more (the /settings box was removed
+ * 2026-12-22), but it is still written, because the email's cap counts it:
  *   - every step that got past the password is stored, after the response;
  *   - the PASSWORD step from a browser with no device cookie emails the fixed
  *     address — on a two-factor account too, where it says the code is still
@@ -35,7 +37,6 @@ import {
   LOGIN_ALERTS_PER_HOUR,
   LOGIN_HISTORY_RETENTION_DAYS,
   deviceLabel,
-  listLoginHistory,
   locationOf,
   loginAlertDue,
   loginRequestDetails,
@@ -64,7 +65,6 @@ const step = (over: Partial<LoginStep> = {}): LoginStep => ({
 let calls: Array<{ sql: string; params: unknown[] }>;
 let counts: { lastHour: number; lastDay: number };
 let failing: RegExp | null;
-let listRows: Record<string, unknown>[];
 
 const sqlOf = (re: RegExp) => calls.filter((c) => re.test(c.sql));
 
@@ -75,14 +75,12 @@ beforeEach(() => {
   calls = [];
   counts = { lastHour: 0, lastDay: 0 };
   failing = null;
-  listRows = [];
   vi.mocked(isMailConfigured).mockReturnValue(true);
   vi.mocked(sendNewDeviceLoginEmail).mockResolvedValue(undefined);
   vi.mocked(query).mockImplementation((async (sql: string, params: unknown[] = []) => {
     calls.push({ sql, params });
     if (failing?.test(sql)) throw new Error("db down");
     if (sql.startsWith("SELECT COUNT(*)")) return [[counts], []];
-    if (sql.startsWith("SELECT id")) return [listRows, []];
     return [{ affectedRows: 1 }, []];
   }) as never);
 });
@@ -269,62 +267,5 @@ describe("recordLoginEvent", () => {
     await expect(recordLoginEvent(step({ newDevice: true }), DETAILS, AT)).resolves.toBeUndefined();
     expect(error).toHaveBeenCalledTimes(2);
     error.mockRestore();
-  });
-});
-
-describe("listLoginHistory", () => {
-  const row = (over: Record<string, unknown>) => ({
-    id: "r1",
-    userId: "admin-001",
-    username: "admin",
-    outcome: "signed_in",
-    method: "password",
-    newDevice: 0,
-    alert: null,
-    attemptId: null,
-    ip: "203.0.113.9",
-    location: "Bangkok, TH",
-    userAgent: CHROME_WINDOWS,
-    createdAt: AT,
-    ...over,
-  });
-
-  it("reads the newest steps and pairs them into lines", async () => {
-    listRows = [
-      row({ id: "code", method: "totp", newDevice: 1, attemptId: "A", createdAt: "2026-11-04T07:00:30.000Z" }),
-      row({ id: "pw", outcome: "password_ok", newDevice: 1, alert: "sent", attemptId: "A", createdAt: AT }),
-      // Another attempt's password step, left unfinished: not joined.
-      row({ id: "other", outcome: "password_ok", newDevice: 1, alert: "sent", attemptId: "B", createdAt: "2026-11-04T07:00:10.000Z" }),
-    ];
-    const lines = await listLoginHistory();
-    expect(calls[0].sql).toContain("attemptId");
-    expect(calls[0].sql).toContain("ORDER BY createdAt DESC LIMIT 100");
-    expect(lines).toEqual([
-      {
-        id: "code",
-        username: "admin",
-        at: "2026-11-04T07:00:30.000Z",
-        result: "signed_in",
-        method: "totp",
-        newDevice: true,
-        alert: "sent",
-        ip: "203.0.113.9",
-        location: "Bangkok, TH",
-        device: "Chrome บน Windows",
-      },
-      expect.objectContaining({ id: "other", result: "awaiting_2fa", newDevice: true, alert: "sent" }),
-    ]);
-  });
-
-  it("skips a row it cannot read, and an unknown email status reads as none", async () => {
-    listRows = [
-      row({ id: "bad-outcome", outcome: "hacked" }),
-      row({ id: "bad-method", method: "sms" }),
-      row({ id: "ok", alert: "weird", ip: null, location: null, userAgent: null }),
-    ];
-    const lines = await listLoginHistory();
-    expect(lines).toEqual([
-      expect.objectContaining({ id: "ok", alert: null, ip: null, location: null, device: "ไม่ทราบอุปกรณ์" }),
-    ]);
   });
 });

@@ -8,7 +8,6 @@ import Toast, { useToastMessage } from "../components/Toast";
 import ConfirmDialog from "../components/ConfirmDialog";
 import TwoFactorSettings from "../components/TwoFactorSettings";
 import PasswordSettings from "../components/PasswordSettings";
-import LoginHistorySettings from "../components/LoginHistorySettings";
 import MissingImagesScanner from "../components/MissingImagesScanner";
 import { ORPHAN_DELETE_MAX, ORPHAN_MIN_AGE_DAYS } from "../lib/orphanDelete";
 import { LOGIN_PATH } from "../lib/loginPath";
@@ -915,9 +914,6 @@ export default function SettingsPage() {
 
         {/* ── โหมดปรับปรุงเว็บไซต์ (Maintenance Mode) ─────────────────── */}
         <MaintenanceModeSection showToast={showToast} />
-
-        {/* ── ประวัติการเข้าสู่ระบบ ─────────────────────────────────────── */}
-        <LoginHistorySettings />
 
         {/* ── ออกจากระบบอุปกรณ์อื่น ─────────────────────────────────────── */}
         <SessionsSection showToast={showToast} />
