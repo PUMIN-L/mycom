@@ -28,6 +28,10 @@ import type {
   ServiceSchedule,
 } from "../lib/types";
 import { displayText } from "../lib/stripHtml";
+import { useMinWidth } from "../lib/useMinWidth";
+import { CardFooter, CardList, CardSortSelect, ListCard } from "./ListCards";
+import { CardSkeleton } from "./ListBoxes";
+import { EQUIPMENT_SORTS, describeEquipmentSort, pickSort, sortOptions, sortValue } from "./cardSort";
 
 /** Strip HTML tags from rich-text product titles for plain-text display. */
 /** Only allow Cloudinary image URLs to prevent XSS/SSRF via img src */
@@ -79,6 +83,77 @@ const OWNERSHIP_FILTER_OPTIONS: SearchableDropdownOption[] = [
   { value: "customer_owned", label: "ที่มา: ลูกค้าซื้อมาเอง เราดูแลให้" },
 ];
 
+/** The product's small picture, when it has one of ours (see safeImageUrl) —
+ *  one place for the table's row and the card, so the two draw it alike. */
+function ProductThumb({ url, className }: { url: string | undefined | null; className: string }) {
+  const src = safeImageUrl(url);
+  return src ? <img src={src} alt="" className={className} /> : null;
+}
+
+/** Why this machine never shows up in the warranty alert — visible from the
+ *  list (the table and the cards), without opening the form. whitespace-nowrap:
+ *  at 1,440 px the chip broke onto two lines in the table's narrow cell. */
+function AlertOffChip() {
+  return (
+    <div
+      className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold rounded-full bg-slate-100 text-slate-500 border border-slate-200 whitespace-nowrap"
+      title="ปิดการเตือนประกันใกล้หมดไว้ — เครื่องนี้จะไม่ขึ้นในหน้าแจ้งเตือน แต่วันประกันยังถูกเก็บไว้ครบ (การเตือนสอบเทียบ/ข้อมูลไม่ครบ ยังทำงานตามปกติ)"
+    >
+      🔕 ปิดเตือนประกัน
+    </div>
+  );
+}
+
+/** A machine list that never loaded: what failed, and a retry. The table puts
+ *  it in a cell, the cards stand it on its own — the words are the same. */
+function EquipmentLoadError({ isLoading, onRetry }: { isLoading: boolean; onRetry: () => void }) {
+  return (
+    <div role="alert" className="flex flex-col items-center gap-3">
+      <p className="text-gray-800 font-semibold">โหลดรายการอุปกรณ์ไม่สำเร็จ</p>
+      <p className="text-sm text-gray-500">ตรวจสอบการเชื่อมต่อแล้วลองใหม่อีกครั้ง</p>
+      <button
+        type="button"
+        onClick={onRetry}
+        disabled={isLoading}
+        className="px-5 py-2.5 bg-[var(--brand-orange)] hover:bg-[var(--brand-orange-hover)] text-[var(--brand-navy)] font-semibold rounded-xl transition-all shadow-sm disabled:opacity-60"
+      >
+        {isLoading ? "กำลังโหลด..." : "ลองใหม่"}
+      </button>
+    </div>
+  );
+}
+
+/** No machine to show: none yet (offer the first), or none that passes the
+ *  filters (offer to clear them). Table and cards alike. */
+function EquipmentEmpty({ isFiltered, onClearFilters, onAdd }: { isFiltered: boolean; onClearFilters: () => void; onAdd: () => void }) {
+  return (
+    <div className="flex flex-col items-center gap-3">
+      <div className="text-6xl">📦</div>
+      {isFiltered ? (
+        <>
+          <p className="text-gray-400 text-lg">ไม่พบอุปกรณ์ที่ตรงกับตัวกรอง</p>
+          <button
+            onClick={onClearFilters}
+            className="mt-2 px-4 py-2 bg-gray-100 text-gray-700 rounded-xl hover:bg-gray-200 transition-all text-sm font-semibold"
+          >
+            ล้างตัวกรองทั้งหมด
+          </button>
+        </>
+      ) : (
+        <>
+          <p className="text-gray-400 text-lg">ยังไม่มีอุปกรณ์ที่บันทึกไว้</p>
+          <button
+            onClick={onAdd}
+            className="mt-2 px-4 py-2 bg-[var(--brand-orange)] text-[var(--brand-navy)] rounded-xl hover:bg-[var(--brand-orange-hover)] transition-all text-sm font-semibold"
+          >
+            + เพิ่มอุปกรณ์ตัวแรก
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
 // ── Interfaces for lookups ───────────────────────────────────────────────────
 
 interface Company {
@@ -125,6 +200,11 @@ export default function EquipmentTab({ showToast, onCountChange }: EquipmentTabP
   const loadSeqRef = useRef(0);
   // null: the API's order (newest first) until a header is clicked.
   const [sort, setSort] = useState<EquipmentSort | null>(null);
+  // Below 1,024 px the machines are cards, not a table with eight columns.
+  // Only one of the two is rendered (the same serial numbers twice would break
+  // every test and every screen reader that reads the list); without a way to
+  // ask the width (the server, jsdom) it is the table.
+  const wide = useMinWidth(1024);
   // The tab's top: a page change from the pager under the table goes back to it.
   const topRef = useRef<HTMLDivElement>(null);
 
@@ -406,6 +486,13 @@ export default function EquipmentTab({ showToast, onCountChange }: EquipmentTabP
     setCurrentPage(1);
   };
   const dirOf = (key: EquipmentSortKey) => (sort?.key === key ? sort.dir : null);
+  /** The cards' "เรียงตาม": sets the sort a header sets, and starts from page 1 like a header click. */
+  const chooseSort = (value: string) => {
+    const picked = pickSort(EQUIPMENT_SORTS, value);
+    if (picked === undefined) return; // not one on offer (the sort a header set, shown as it is)
+    setSort(picked);
+    setCurrentPage(1);
+  };
   const goToPage = (page: number) => {
     setCurrentPage(page);
     const top = topRef.current;
@@ -562,6 +649,63 @@ export default function EquipmentTab({ showToast, onCountChange }: EquipmentTabP
     return <span className="px-2.5 py-1 text-xs font-semibold rounded-full bg-yellow-100 text-yellow-700">รอดำเนินการ</span>;
   };
 
+  // The three buttons of a machine — ใบ Job, edit, delete — for a table row
+  // ("row": small, delete shown on hover) and for a card ("card": 40 px, delete
+  // always shown: a phone has no hover; the dialog still asks before it deletes).
+  // None of them opens the machine's details.
+  //
+  // ใบ Job (v38). Opens the sheet builder already pointed at THIS machine, so
+  // its serial number is carried across from the registry rather than typed
+  // again — a retyped serial binds the visit to the wrong unit. The machine's
+  // existing sheets are listed in the details view (click the row): that is
+  // where a per-machine history belongs, and fetching a count for every row
+  // here would be one request per row.
+  const jobLink = (eq: CustomerEquipment, size: "row" | "card") => (
+    <Link
+      href={`/service-job?equipmentId=${encodeURIComponent(eq.id)}`}
+      onClick={(e) => e.stopPropagation()}
+      className={
+        size === "card"
+          ? "inline-flex items-center justify-center gap-1.5 min-h-10 px-3 rounded-xl border border-orange-200 bg-orange-50 text-orange-700 hover:bg-orange-100 text-sm font-semibold whitespace-nowrap transition-colors"
+          : "p-1.5 text-gray-400 hover:text-orange-600 transition-colors rounded-lg hover:bg-orange-50"
+      }
+      title="ออกใบ Job ให้เครื่องนี้"
+    >
+      <svg className={size === "card" ? "w-5 h-5" : "w-4 h-4"} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
+      {size === "card" && "ใบ Job"}
+    </Link>
+  );
+  const editButton = (eq: CustomerEquipment, size: "row" | "card") => (
+    <button
+      onClick={(e) => { e.stopPropagation(); setEditing({ ...eq, productId: eq.productId || "_custom" }); setSubmitAttempted(false); setIsModalOpen(true); }}
+      className={`${size === "card" ? "p-2.5" : "p-1.5"} text-gray-400 hover:text-orange-600 transition-colors rounded-lg hover:bg-orange-50`}
+      title="แก้ไขอุปกรณ์"
+      aria-label="แก้ไขอุปกรณ์"
+    >
+      <svg className={size === "card" ? "w-5 h-5" : "w-4 h-4"} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"></path></svg>
+    </button>
+  );
+  const deleteButton = (eq: CustomerEquipment, size: "row" | "card") => (
+    <button
+      onClick={(e) => { e.stopPropagation(); setDeleteConfirm(eq); }}
+      className={`${size === "card" ? "p-2.5" : "p-1.5"} text-gray-400 hover:text-red-500 transition-all rounded-lg hover:bg-red-50${size === "card" ? "" : " opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"}`}
+      title="ลบอุปกรณ์"
+      aria-label="ลบอุปกรณ์"
+    >
+      <svg className={size === "card" ? "w-5 h-5" : "w-4 h-4"} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
+    </button>
+  );
+
+  // Both the table's empty cell and the cards' empty box.
+  const emptyBox = (
+    <EquipmentEmpty
+      isFiltered={isFiltered}
+      onClearFilters={() => { setSearchText(""); setFilterType("all"); setFilterSource("all"); }}
+      onAdd={() => { setEditing({}); setSubmitAttempted(false); setIsModalOpen(true); }}
+    />
+  );
+  const loadErrorBox = <EquipmentLoadError isLoading={isLoading} onRetry={() => fetchEquipments()} />;
+
   // ── Render ─────────────────────────────────────────────────────────────────
 
   return (
@@ -648,11 +792,94 @@ export default function EquipmentTab({ showToast, onCountChange }: EquipmentTabP
         </div>
       )}
 
-      {/* Table. `relative` is not decoration: the จัดการ header holds an
-          `sr-only` span, which is position: absolute. With no positioned
-          ancestor inside this scroll box its containing block is OUTSIDE it —
-          the span sat where that column is in the unscrolled table and
-          widened a 390 px phone's page to 772 px. */}
+      {!wide && (
+        <>
+          {hasLoaded && filtered.length > 0 && (
+            <CardSortSelect
+              id="equipment-sort"
+              options={sortOptions(EQUIPMENT_SORTS, sort, describeEquipmentSort)}
+              value={sortValue(sort)}
+              onChange={chooseSort}
+            />
+          )}
+          {loadFailed && !hasLoaded ? (
+            <div className="py-14 text-center">{loadErrorBox}</div>
+          ) : !hasLoaded ? (
+            <CardSkeleton />
+          ) : filtered.length === 0 ? (
+            <div className="py-16 text-center">{emptyBox}</div>
+          ) : (
+            <CardList label="รายการอุปกรณ์ที่ขาย">
+              {paginatedEquipments.map((eq) => {
+                const left = warrantyLeftText(warrantyDaysLeft(eq.warrantyEndDate));
+                return (
+                  <ListCard
+                    key={eq.id}
+                    label={`ดูข้อมูล ${displayText(eq.productName) || eq.productId} ${eq.serialNumber || ""}`.trim()}
+                    onOpen={() => setViewingEquipment(eq)}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <ProductThumb url={eq.productImage} className="w-10 h-10 rounded object-cover border border-gray-100 bg-gray-50 shrink-0" />
+                        <p className="font-bold text-gray-900 break-words">{displayText(eq.productName) || eq.productId}</p>
+                      </div>
+                      {statusBadge(eq)}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-sm text-gray-500">
+                        S/N <span className="font-mono text-gray-700 break-all">{eq.serialNumber || "—"}</span>
+                      </p>
+                      <p className="font-medium text-gray-700 break-words">{eq.customerName || "—"}</p>
+                      {eq.companyName && <p className="text-sm text-gray-500 break-words">{eq.companyName}</p>}
+                    </div>
+                    <div>{ownershipBadge(eq)}</div>
+                    <div className="text-sm text-gray-600">
+                      <p>ประกัน {eq.warrantyType || "—"}</p>
+                      <p>
+                        หมดประกัน{" "}
+                        {eq.warrantyEndDate ? (
+                          <span className="tabular-nums text-gray-700">{formatThaiDate(eq.warrantyEndDate)}</span>
+                        ) : (
+                          <span className="text-gray-300">—</span>
+                        )}
+                      </p>
+                      {/* "Expired" is said once, by the badge on top: no second
+                          "หมดแล้ว" under the date. Today and days left stay. */}
+                      {eq.warrantyEndDate && left && left.tone !== "expired" && (
+                        <p
+                          data-testid="warranty-left"
+                          className={`text-xs mt-0.5 ${left.tone === "soon" ? "text-amber-600 font-semibold" : "text-gray-400"}`}
+                        >
+                          {left.text}
+                        </p>
+                      )}
+                      {!warrantyAlertOn(eq) && <AlertOffChip />}
+                    </div>
+                    <CardFooter
+                      actions={
+                        <div className="flex items-center gap-1">
+                          {editButton(eq, "card")}
+                          {deleteButton(eq, "card")}
+                        </div>
+                      }
+                    >
+                      {jobLink(eq, "card")}
+                    </CardFooter>
+                  </ListCard>
+                );
+              })}
+            </CardList>
+          )}
+        </>
+      )}
+
+      {/* The table, from 1,024 px up (below it, the cards above). `relative`
+          is not decoration: the จัดการ header holds an `sr-only` span, which
+          is position: absolute. With no positioned ancestor inside this scroll
+          box its containing block is OUTSIDE it — the span sat where that
+          column is in the unscrolled table and widened a 390 px phone's page
+          to 772 px. */}
+      {wide && (
       <div className="relative overflow-x-auto">
         <table className="w-full text-left">
           <thead>
@@ -671,18 +898,7 @@ export default function EquipmentTab({ showToast, onCountChange }: EquipmentTabP
             {loadFailed && !hasLoaded ? (
               <tr>
                 <td colSpan={8} className="py-14 text-center">
-                  <div role="alert" className="flex flex-col items-center gap-3">
-                    <p className="text-gray-800 font-semibold">โหลดรายการอุปกรณ์ไม่สำเร็จ</p>
-                    <p className="text-sm text-gray-500">ตรวจสอบการเชื่อมต่อแล้วลองใหม่อีกครั้ง</p>
-                    <button
-                      type="button"
-                      onClick={() => fetchEquipments()}
-                      disabled={isLoading}
-                      className="px-5 py-2.5 bg-[var(--brand-orange)] hover:bg-[var(--brand-orange-hover)] text-[var(--brand-navy)] font-semibold rounded-xl transition-all shadow-sm disabled:opacity-60"
-                    >
-                      {isLoading ? "กำลังโหลด..." : "ลองใหม่"}
-                    </button>
-                  </div>
+                  {loadErrorBox}
                 </td>
               </tr>
             ) : !hasLoaded ? (
@@ -701,30 +917,7 @@ export default function EquipmentTab({ showToast, onCountChange }: EquipmentTabP
             ) : filtered.length === 0 ? (
               <tr>
                 <td colSpan={8} className="py-16 text-center">
-                  <div className="flex flex-col items-center gap-3">
-                    <div className="text-6xl">📦</div>
-                    {isFiltered ? (
-                      <>
-                        <p className="text-gray-400 text-lg">ไม่พบอุปกรณ์ที่ตรงกับตัวกรอง</p>
-                        <button
-                          onClick={() => { setSearchText(""); setFilterType("all"); setFilterSource("all"); }}
-                          className="mt-2 px-4 py-2 bg-gray-100 text-gray-700 rounded-xl hover:bg-gray-200 transition-all text-sm font-semibold"
-                        >
-                          ล้างตัวกรองทั้งหมด
-                        </button>
-                      </>
-                    ) : (
-                      <>
-                        <p className="text-gray-400 text-lg">ยังไม่มีอุปกรณ์ที่บันทึกไว้</p>
-                        <button
-                          onClick={() => { setEditing({}); setSubmitAttempted(false); setIsModalOpen(true); }}
-                          className="mt-2 px-4 py-2 bg-[var(--brand-orange)] text-[var(--brand-navy)] rounded-xl hover:bg-[var(--brand-orange-hover)] transition-all text-sm font-semibold"
-                        >
-                          + เพิ่มอุปกรณ์ตัวแรก
-                        </button>
-                      </>
-                    )}
-                  </div>
+                  {emptyBox}
                 </td>
               </tr>
             ) : (
@@ -753,9 +946,7 @@ export default function EquipmentTab({ showToast, onCountChange }: EquipmentTabP
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2">
-                        {safeImageUrl(eq.productImage) && (
-                          <img src={safeImageUrl(eq.productImage)!} alt="" className="w-8 h-8 rounded object-cover border border-gray-100 bg-gray-50 shrink-0" />
-                        )}
+                        <ProductThumb url={eq.productImage} className="w-8 h-8 rounded object-cover border border-gray-100 bg-gray-50 shrink-0" />
                         <span className="text-sm text-gray-700">{displayText(eq.productName) || eq.productId}</span>
                       </div>
                     </td>
@@ -778,52 +969,14 @@ export default function EquipmentTab({ showToast, onCountChange }: EquipmentTabP
                           )}
                         </div>
                       ) : <span className="text-gray-300">—</span>}
-                      {/* Why this machine never shows up in the warranty alert
-                          — visible from the list, without opening the form. */}
-                      {!warrantyAlertOn(eq) && (
-                        <div
-                          className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold rounded-full bg-slate-100 text-slate-500 border border-slate-200"
-                          title="ปิดการเตือนประกันใกล้หมดไว้ — เครื่องนี้จะไม่ขึ้นในหน้าแจ้งเตือน แต่วันประกันยังถูกเก็บไว้ครบ (การเตือนสอบเทียบ/ข้อมูลไม่ครบ ยังทำงานตามปกติ)"
-                        >
-                          🔕 ปิดเตือนประกัน
-                        </div>
-                      )}
+                      {!warrantyAlertOn(eq) && <AlertOffChip />}
                     </td>
                     <td className="px-4 py-3">{statusBadge(eq)}</td>
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-1">
-                        {/* ใบ Job (v38). Opens the sheet builder already
-                            pointed at THIS machine, so its serial number is
-                            carried across from the registry rather than typed
-                            again — a retyped serial binds the visit to the
-                            wrong unit. The machine's existing sheets are listed
-                            in the details view (click the row): that is where a
-                            per-machine history belongs, and fetching a count
-                            for every row here would be one request per row. */}
-                        <Link
-                          href={`/service-job?equipmentId=${encodeURIComponent(eq.id)}`}
-                          onClick={(e) => e.stopPropagation()}
-                          className="p-1.5 text-gray-400 hover:text-orange-600 transition-colors rounded-lg hover:bg-orange-50"
-                          title="ออกใบ Job ให้เครื่องนี้"
-                        >
-                          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
-                        </Link>
-                        <button
-                          onClick={(e) => { e.stopPropagation(); setEditing({ ...eq, productId: eq.productId || "_custom" }); setSubmitAttempted(false); setIsModalOpen(true); }}
-                          className="p-1.5 text-gray-400 hover:text-orange-600 transition-colors rounded-lg hover:bg-orange-50"
-                          title="แก้ไขอุปกรณ์"
-                          aria-label="แก้ไขอุปกรณ์"
-                        >
-                          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"></path></svg>
-                        </button>
-                        <button
-                          onClick={(e) => { e.stopPropagation(); setDeleteConfirm(eq); }}
-                          className="p-1.5 text-gray-400 hover:text-red-500 transition-all rounded-lg hover:bg-red-50 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
-                          title="ลบอุปกรณ์"
-                          aria-label="ลบอุปกรณ์"
-                        >
-                          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
-                        </button>
+                        {jobLink(eq, "row")}
+                        {editButton(eq, "row")}
+                        {deleteButton(eq, "row")}
                       </div>
                     </td>
                   </tr>
@@ -833,6 +986,7 @@ export default function EquipmentTab({ showToast, onCountChange }: EquipmentTabP
           </tbody>
         </table>
       </div>
+      )}
       {hasLoaded && (
         <Pagination
           page={safePage}

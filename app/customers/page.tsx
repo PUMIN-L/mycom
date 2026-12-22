@@ -54,6 +54,20 @@ import {
   type SortState,
 } from "./listHelpers";
 import { LOGIN_PATH } from "../lib/loginPath";
+import { useMinWidth } from "../lib/useMinWidth";
+import { CompanyCards, CustomerCards, SalespersonCards } from "./EntityCards";
+import { CardSortSelect } from "./ListCards";
+import { CardSkeleton, EmptyBox, EmptyCardBox, LoadErrorBox, LoadErrorCardBox } from "./ListBoxes";
+import { PRIMARY_BUTTON, ROW_FOCUS, SECONDARY_BUTTON } from "./listStyles";
+import {
+  COMPANY_SORTS,
+  CUSTOMER_SORTS,
+  describeCompanySort,
+  describeCustomerSort,
+  pickSort,
+  sortOptions,
+  sortValue,
+} from "./cardSort";
 
 const CUSTOMERS_PER_PAGE = 50;
 const TAB_ORDER: readonly CustomersTab[] = ["customers", "companies", "salespeople", "equipments"];
@@ -65,51 +79,25 @@ const COMPANIES_PER_PAGE = 50;
  *  eight columns of px-4 padding were a few dozen pixels too many. */
 const TH = "px-3 py-3 text-xs font-semibold";
 const TD = "px-3 py-3";
-/** A row reached with Tab shows it — the same ring on every list. */
-const ROW_FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-orange-300";
-// whitespace-nowrap: on a phone a header button squeezed into a narrow row used
-// to break its words onto three lines; its group wraps to a second row instead.
-// A filled orange button is the brand orange with NAVY words — white on that
-// orange is too faint (the dashboard's main button is the model).
-const PRIMARY_BUTTON =
-  "bg-[var(--brand-orange)] hover:bg-[var(--brand-orange-hover)] text-[var(--brand-navy)] px-5 py-2.5 rounded-xl font-semibold transition-all shadow-sm hover:shadow-md flex items-center gap-2 whitespace-nowrap";
-const SECONDARY_BUTTON =
-  "bg-white border border-gray-200 text-gray-700 hover:bg-gray-50 px-5 py-2.5 rounded-xl font-medium transition-all shadow-sm flex items-center gap-2 whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed";
 
 /** The empty-table message: "nothing matches" when a search is narrowing the
  *  list (with a way to clear it) — not "there is no data", which is what the
- *  three lists used to say about a search that found nothing. */
-function EmptyRows({
-  colSpan,
-  searching,
-  emptyText,
-  noMatchText,
-  onClear,
-  icon,
-}: {
-  colSpan: number;
-  searching: boolean;
-  emptyText: string;
-  noMatchText: string;
-  onClear: () => void;
-  icon: React.ReactNode;
-}) {
+ *  three lists used to say about a search that found nothing. The words and the
+ *  button are EmptyBox's (./ListBoxes), shared with the cards. */
+function EmptyRows({ colSpan, ...box }: { colSpan: number } & Parameters<typeof EmptyBox>[0]) {
   return (
     <tr>
       <td colSpan={colSpan} className="px-4 py-12 text-center text-gray-500">
-        <div className="flex flex-col items-center justify-center gap-3">
-          {icon}
-          <p>{searching ? noMatchText : emptyText}</p>
-          {searching && (
-            <button type="button" onClick={onClear} className="px-4 py-2 bg-gray-100 text-gray-700 rounded-xl hover:bg-gray-200 transition-all text-sm font-semibold">
-              ล้างคำค้น
-            </button>
-          )}
-        </div>
+        <EmptyBox {...box} />
       </td>
     </tr>
   );
 }
+
+// The icons over the empty messages: the table and the cards both show them.
+const COMPANY_EMPTY_ICON = <svg className="w-12 h-12 text-gray-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"></path></svg>;
+const CUSTOMER_EMPTY_ICON = <svg className="w-12 h-12 text-gray-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z"></path></svg>;
+const SALESPERSON_EMPTY_ICON = <svg className="w-12 h-12 text-gray-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z"></path></svg>;
 
 /**
  * "อัปเดตล่าสุด" cell, in Thai ("22 ธ.ค. 2569" — the Buddhist year; screens
@@ -166,19 +154,12 @@ const LOAD_FAILED: Record<ListKey, string> = {
   salespeople: "โหลดรายชื่อพนักงานขายไม่สำเร็จ",
 };
 
-/** In place of a list that could not be loaded: what failed, and a retry. */
-function LoadErrorRow({ colSpan, message, onRetry }: { colSpan: number; message: string; onRetry: () => void }) {
+/** In place of a list that could not be loaded: what failed, and a retry (LoadErrorBox, shared with the cards). */
+function LoadErrorRow({ colSpan, ...box }: { colSpan: number } & Parameters<typeof LoadErrorBox>[0]) {
   return (
     <tr>
       <td colSpan={colSpan} className="px-4 py-14 text-center">
-        <div role="alert" className="flex flex-col items-center justify-center gap-3">
-          <svg aria-hidden="true" className="w-12 h-12 text-red-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
-          <p className="text-gray-800 font-semibold">{message}</p>
-          <p className="text-sm text-gray-500">ตรวจสอบการเชื่อมต่อแล้วลองใหม่อีกครั้ง</p>
-          <button type="button" onClick={onRetry} className={PRIMARY_BUTTON}>
-            ลองใหม่
-          </button>
-        </div>
+        <LoadErrorBox {...box} />
       </td>
     </tr>
   );
@@ -552,6 +533,13 @@ function CustomersInner() {
     setCompanySort((s) => nextSort(s, key, key === "customers" ? "desc" : "asc"));
     setCompanyPage(1);
   };
+  /** The cards' "เรียงตาม": sets the sort a header sets, and starts from page 1 like a header click. */
+  const chooseCompanySort = (value: string) => {
+    const sort = pickSort(COMPANY_SORTS, value);
+    if (sort === undefined) return; // not one on offer (the sort a header set, shown as it is)
+    setCompanySort(sort);
+    setCompanyPage(1);
+  };
   const companyTotalPages = Math.max(1, Math.ceil(filteredCompanies.length / COMPANIES_PER_PAGE));
   const safeCompanyPage = Math.min(companyPage, companyTotalPages);
   const pagedCompanies = filteredCompanies.slice(
@@ -597,6 +585,13 @@ function CustomersInner() {
   const sortCustomersBy = (key: CustomerSortKey) => {
     // Dates start newest-first (the default order); names start ก→ฮ.
     setCustomerSort((s) => nextSort(s, key, key === "activity" ? "desc" : "asc"));
+    setCustomerPage(1);
+  };
+  /** The cards' "เรียงตาม": sets the sort a header sets, and starts from page 1 like a header click. */
+  const chooseCustomerSort = (value: string) => {
+    const sort = pickSort(CUSTOMER_SORTS, value);
+    if (!sort) return; // not one on offer (customers always have a sort, so never "default")
+    setCustomerSort(sort);
     setCustomerPage(1);
   };
 
@@ -688,6 +683,37 @@ function CustomersInner() {
   // save keeps the rows (and the pager) on screen — the table used to flash
   // to five grey bars and back, and the page jumped with it.
   const firstLoad = (key: ListKey) => listStatus[key] === "loading";
+
+  // Below 1,024 px every list is a list of cards instead of a wide table — a
+  // table of seven columns does not fit a phone. Only ONE of the two is
+  // rendered, never both hidden by CSS: the same names twice on the page would
+  // double every text a test or a screen reader finds. Without a way to ask the
+  // width (the server, jsdom) it is the table.
+  const wide = useMinWidth(1024);
+
+  // What each list says when it has nothing to show: the table's rows and the
+  // cards use the same words and the same buttons.
+  const companiesEmpty = {
+    searching: companySearching,
+    emptyText: "ยังไม่มีข้อมูลบริษัท",
+    noMatchText: "ไม่พบบริษัทที่ตรงกับคำค้น",
+    onClear: () => { setSearchCompany(""); setCompanyPage(1); },
+    icon: COMPANY_EMPTY_ICON,
+  };
+  const customersEmpty = {
+    searching: customerSearching,
+    emptyText: "ยังไม่มีข้อมูลลูกค้า",
+    noMatchText: "ไม่พบลูกค้าที่ตรงกับคำค้น",
+    onClear: () => { setSearchCustomerName(""); setCustomerPage(1); },
+    icon: CUSTOMER_EMPTY_ICON,
+  };
+  const salespeopleEmpty = {
+    searching: salespersonSearching,
+    emptyText: "ยังไม่มีข้อมูลพนักงานขาย",
+    noMatchText: "ไม่พบพนักงานขายที่ตรงกับคำค้น",
+    onClear: () => setSearchSalespersonName(""),
+    icon: SALESPERSON_EMPTY_ICON,
+  };
 
   if (isLoading || !isLoggedIn) return null;
 
@@ -826,6 +852,37 @@ function CustomersInner() {
                 onChange={(value) => { setSearchCompany(value); setCompanyPage(1); }}
               />
 
+              {!wide && (
+                <>
+                  {listStatus.companies === "ok" && filteredCompanies.length > 0 && (
+                    <CardSortSelect
+                      id="company-sort"
+                      options={sortOptions(COMPANY_SORTS, companySort, describeCompanySort)}
+                      value={sortValue(companySort)}
+                      onChange={chooseCompanySort}
+                    />
+                  )}
+                  {listStatus.companies === "error" ? (
+                    <LoadErrorCardBox message={LOAD_FAILED.companies} onRetry={retryLoad} />
+                  ) : firstLoad("companies") ? (
+                    <CardSkeleton />
+                  ) : filteredCompanies.length === 0 ? (
+                    <EmptyCardBox {...companiesEmpty} />
+                  ) : (
+                    <CompanyCards
+                      companies={pagedCompanies}
+                      salespersonNames={salespersonNames}
+                      customerCounts={customerCounts}
+                      customersLoaded={listStatus.customers === "ok"}
+                      onOpen={setViewingCompany}
+                      onEdit={setCompanyForm}
+                      onDelete={(c) => setDeleteTarget({ kind: "company", id: c.id, name: c.name })}
+                    />
+                  )}
+                </>
+              )}
+
+              {wide && (
               <div className="overflow-x-auto">
                 <table className="w-full text-left whitespace-nowrap">
                   <thead>
@@ -891,18 +948,12 @@ function CustomersInner() {
                       </tr>
                     ))}
                     {listStatus.companies === "ok" && filteredCompanies.length === 0 && (
-                      <EmptyRows
-                        colSpan={7}
-                        searching={companySearching}
-                        emptyText="ยังไม่มีข้อมูลบริษัท"
-                        noMatchText="ไม่พบบริษัทที่ตรงกับคำค้น"
-                        onClear={() => { setSearchCompany(""); setCompanyPage(1); }}
-                        icon={<svg className="w-12 h-12 text-gray-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"></path></svg>}
-                      />
+                      <EmptyRows colSpan={7} {...companiesEmpty} />
                     )}
                   </tbody>
                 </table>
               </div>
+              )}
               {listStatus.companies === "ok" && (
                 <Pagination
                   page={safeCompanyPage}
@@ -991,7 +1042,7 @@ function CustomersInner() {
                 {listStatus.customers === "ok" && anyRecentlyNoted(filteredCustomers, (c) => isNoteRecentlyUpdated(c, now)) && (
                   <p className="flex items-center gap-2 text-xs text-gray-500" data-testid="recent-note-legend">
                     <span aria-hidden="true" className="inline-block w-3 h-3 rounded-sm bg-green-100 border border-green-200" />
-                    แถวสีเขียว = บันทึกลูกค้าถูกแก้ภายใน 12 ชั่วโมงที่ผ่านมา
+                    {wide ? "แถวสีเขียว" : "การ์ดสีเขียว"} = บันทึกลูกค้าถูกแก้ภายใน 12 ชั่วโมงที่ผ่านมา
                   </p>
                 )}
               </div>
@@ -1026,6 +1077,37 @@ function CustomersInner() {
                 </div>
               )}
 
+              {!wide && (
+                <>
+                  {listStatus.customers === "ok" && filteredCustomers.length > 0 && (
+                    <CardSortSelect
+                      id="customer-sort"
+                      options={sortOptions(CUSTOMER_SORTS, customerSort, describeCustomerSort)}
+                      value={sortValue(customerSort)}
+                      onChange={chooseCustomerSort}
+                    />
+                  )}
+                  {listStatus.customers === "error" ? (
+                    <LoadErrorCardBox message={LOAD_FAILED.customers} onRetry={retryLoad} />
+                  ) : firstLoad("customers") ? (
+                    <CardSkeleton />
+                  ) : filteredCustomers.length === 0 ? (
+                    <EmptyCardBox {...customersEmpty} />
+                  ) : (
+                    <CustomerCards
+                      customers={pagedCustomers}
+                      now={now}
+                      provinces={provinces}
+                      caretakers={caretakers}
+                      onOpen={setViewingCustomer}
+                      onEdit={setCustomerForm}
+                      onDelete={(c) => setDeleteTarget({ kind: "customer", id: c.id, name: c.name })}
+                    />
+                  )}
+                </>
+              )}
+
+              {wide && (
               <div className="overflow-x-auto">
                 <table className="w-full text-left whitespace-nowrap">
                   <thead>
@@ -1102,18 +1184,12 @@ function CustomersInner() {
                       </tr>
                     ))}
                     {listStatus.customers === "ok" && filteredCustomers.length === 0 && (
-                      <EmptyRows
-                        colSpan={7}
-                        searching={customerSearching}
-                        emptyText="ยังไม่มีข้อมูลลูกค้า"
-                        noMatchText="ไม่พบลูกค้าที่ตรงกับคำค้น"
-                        onClear={() => { setSearchCustomerName(""); setCustomerPage(1); }}
-                        icon={<svg className="w-12 h-12 text-gray-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z"></path></svg>}
-                      />
+                      <EmptyRows colSpan={7} {...customersEmpty} />
                     )}
                   </tbody>
                 </table>
               </div>
+              )}
               {listStatus.customers === "ok" && (
                 <Pagination
                   page={safeCustomerPage}
@@ -1171,6 +1247,27 @@ function CustomersInner() {
                 onChange={setSearchSalespersonName}
               />
 
+              {!wide && (
+                <>
+                  {listStatus.salespeople === "error" ? (
+                    <LoadErrorCardBox message={LOAD_FAILED.salespeople} onRetry={retryLoad} />
+                  ) : firstLoad("salespeople") ? (
+                    <CardSkeleton />
+                  ) : filteredSalespeople.length === 0 ? (
+                    <EmptyCardBox {...salespeopleEmpty} />
+                  ) : (
+                    <SalespersonCards
+                      salespeople={filteredSalespeople}
+                      defaultApproverId={defaultApproverId}
+                      onOpen={setViewingSalesperson}
+                      onEdit={setSalespersonForm}
+                      onDelete={(s) => setDeleteTarget({ kind: "salesperson", id: s.id, name: s.name })}
+                    />
+                  )}
+                </>
+              )}
+
+              {wide && (
               <div className="overflow-x-auto">
                 <table className="w-full text-left whitespace-nowrap">
                   <thead>
@@ -1227,18 +1324,12 @@ function CustomersInner() {
                       </tr>
                     ))}
                     {listStatus.salespeople === "ok" && filteredSalespeople.length === 0 && (
-                      <EmptyRows
-                        colSpan={4}
-                        searching={salespersonSearching}
-                        emptyText="ยังไม่มีข้อมูลพนักงานขาย"
-                        noMatchText="ไม่พบพนักงานขายที่ตรงกับคำค้น"
-                        onClear={() => setSearchSalespersonName("")}
-                        icon={<svg className="w-12 h-12 text-gray-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z"></path></svg>}
-                      />
+                      <EmptyRows colSpan={4} {...salespeopleEmpty} />
                     )}
                   </tbody>
                 </table>
               </div>
+              )}
             </div>
           )}
 

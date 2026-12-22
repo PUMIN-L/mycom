@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest';
-import { formatThaiPhone, phoneParts, toThaiE164 } from '@/app/lib/phone';
+import { callHref, formatThaiPhone, mailtoHref, phoneParts, toThaiE164 } from '@/app/lib/phone';
 
 const joined = (text: string) => phoneParts(text).map((p) => p.text).join('');
 const links = (text: string) => phoneParts(text).filter((p) => p.href).map((p) => [p.text, p.href]);
@@ -90,5 +90,62 @@ describe('formatThaiPhone — a bare Thai number gets its dashes, anything else 
     expect(formatThaiPhone('')).toBe('');
     expect(formatThaiPhone(null)).toBe('');
     expect(formatThaiPhone(undefined)).toBe('');
+  });
+});
+
+// The call button on a phone's cards (/customers): ONE link, to the first number
+// of the field that can really be dialled — never a guess.
+describe('callHref — the first diallable number of a phone field', () => {
+  it.each([
+    ['081-234-5678', 'tel:+66812345678'],
+    ['0812345678', 'tel:+66812345678'],
+    ['  081-234-5678  ', 'tel:+66812345678'],
+    ['02-123-4567/8', 'tel:+6621234567'],
+    ['02-123-4567, 081-234-5678', 'tel:+6621234567'],
+    ['02-123-4567 ต่อ 12', 'tel:+6621234567'],
+    ['+66-62-012-9895', 'tel:+66620129895'],
+  ])('%p dials %p', (text, href) => {
+    expect(callHref(text)).toBe(href);
+  });
+
+  it('skips a part that is only words and takes the first real number', () => {
+    expect(callHref('รอสาย, 081-234-5678')).toBe('tel:+66812345678');
+  });
+
+  it.each([[''], ['   '], [null], [undefined], ['abc'], ['โทร'], ['1234'], ['081-234-567'], ['02-123-4567-8']])(
+    '%p has nothing to dial',
+    (text) => {
+      expect(callHref(text as string | null | undefined)).toBeNull();
+    }
+  );
+
+  it('agrees with phoneParts: the same first link', () => {
+    for (const text of ['02-123-4567/8', '062-012-9895', 'x, 099 999 9999']) {
+      expect(callHref(text)).toBe(phoneParts(text).find((p) => p.href)?.href ?? null);
+    }
+  });
+});
+
+// A mailto: link is built only from something that is one plain address — a
+// typed "a@b, c@d" or "a@b.co?subject=x" would otherwise mail the wrong people
+// or add a header nobody typed.
+describe('mailtoHref — a mailto: link for one plain address, else nothing', () => {
+  it.each([
+    ['a@b.co', 'mailto:a@b.co'],
+    ['somchai@example.com', 'mailto:somchai@example.com'],
+    ['  a@b.co  ', 'mailto:a@b.co'],
+    ['first.last+tag@mail.example.co.th', 'mailto:first.last+tag@mail.example.co.th'],
+    ['A@B.CO', 'mailto:A@B.CO'],
+  ])('%p becomes %p', (text, href) => {
+    expect(mailtoHref(text)).toBe(href);
+  });
+
+  it.each([
+    [''], ['   '], [null], [undefined],
+    ['a@b'], ['a b@c.co'], ['a@b c.co'], ['a@b.co,c@d.co'], ['a@b.co;c@d.co'], ['a@b.co c@d.co'],
+    ['a@b.co?subject=x'], ['a@b.co#x'], ['a@@b.co'], ['@b.co'], ['a@'], ['a@.co'], ['a@b..co'], ['a@b.co.'],
+    ['mailto:a@b.co'], ['คุณสมชาย <a@b.co>'], ['not-an-email'],
+  ])('%p is not linked', (text) => {
+    expect(mailtoHref(text as string | null | undefined)).toBeNull();
   });
 });

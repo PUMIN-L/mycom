@@ -1190,6 +1190,58 @@ lists and which window is open; the windows live beside it.
   `text-gray-600` (was 500; `SortableTh`, shared, is untouched) and the page
   header is shorter (`pt-6 sm:pt-10`, `mb-6`, title `text-2xl sm:text-3xl`,
   subtitle `mt-1 text-sm sm:text-base`).
+- **Cards on a phone** (2026-12-23;
+  [`customersCards.test.tsx`](./__tests__/pages/customersCards.test.tsx)).
+  Below **1,024 px** every tab shows cards instead of its table (seven or eight
+  columns do not fit a phone); from 1,024 px up the tables are as they were.
+  The page and the equipment tab ask [`useMinWidth(1024)`](./app/lib/useMinWidth.ts)
+  (`useSyncExternalStore` over `matchMedia`, so a resize swaps the layout with no
+  reload) and render ONE of the two, never both with one hidden by CSS: every
+  name would be on the page twice, for a screen reader and for the many tests
+  that find a row by its text. **Where the width cannot be asked — the server
+  render, and jsdom (no `matchMedia`) — it answers `true`: the table**, so the
+  server's markup is the first client render's and every test written before
+  the cards keeps seeing its table. The pieces:
+  [`ListCards.tsx`](./app/customers/ListCards.tsx) (`CardList` — a `<ul>`,
+  `grid sm:grid-cols-2 gap-3` — `ListCard`, `CardFooter`, `CallLink`, `MailLink`,
+  `CardSortSelect`), [`EntityCards.tsx`](./app/customers/EntityCards.tsx) (customer,
+  company, salesperson), the machine cards in `EquipmentTab.tsx`,
+  [`ListBoxes.tsx`](./app/customers/ListBoxes.tsx) and
+  [`listStyles.ts`](./app/customers/listStyles.ts) (what a Next page file may
+  not export). A card is a white `rounded-2xl` `<li>` that opens its record as a
+  row does (`tabIndex=0`, the same "ดูข้อมูล …" label, click, Enter / Space, the
+  same focus ring); links and buttons in it stop the click from reaching it.
+  *Contents:* customer — name, company and department, "จังหวัด · เซลล์ผู้ดูแล"
+  (a missing part is left out, never a lone "-"), "บันทึกล่าสุด" in Thai (none
+  without a note), green for a note changed in the last 12 hours; company —
+  name, note in two lines, "จังหวัด · อำเภอ", "เซลล์ผู้ดูแล: …", "ลูกค้า N คน";
+  salesperson — name and pills; machine — product and status badge, S/N,
+  customer, origin, warranty type, หมดประกัน with the days-left line, the 🔕
+  chip. Bottom row: **โทร**, **อีเมล**, edit, delete (a machine: ใบ Job, edit,
+  delete), each at least 40 px.
+  *Links:* `callHref(phone)` ([`lib/phone.ts`](./app/lib/phone.ts)) is the `tel:`
+  of the FIRST diallable number of the free-text field (`phoneParts`), else
+  null; `CallLink` shows it as "โทร 081-234-5678" and leaves the rest of the
+  typed field beside it as text ("02-123-4567/8": "/8" stays), and a field with
+  no diallable number as plain text. `mailtoHref(email)` is `mailto:` + the
+  trimmed address only for ONE plain address (no space, comma, ";", "?", "#"…),
+  else null — "a@b.co, c@d.co" must not become a link.
+  *`RowActions size="card"`*: 40 px buttons, and **delete is always visible**
+  (a phone has no hover, so `opacity-0 group-hover:opacity-100` would hide it for
+  good; the delete dialog still asks first). The machine cards' own buttons are
+  treated the same. *Sorting:* above the cards only, one "เรียงตาม"
+  `SearchableDropdown` sets the SAME sort the headers set
+  ([`cardSort.ts`](./app/customers/cardSort.ts)) and goes back to page 1;
+  salespeople have none. A company's or machine's "no sort" is the API's order,
+  newest added first (`createdAt DESC`), and is named so ("ค่าเริ่มต้น (เพิ่มล่าสุดก่อน)");
+  a sort a header set that is not on offer (name ฮ → ก) is added to the options.
+  *Loading, failed, empty:* `EmptyBox` / `LoadErrorBox` (the machine tab's
+  `EquipmentEmpty` / `EquipmentLoadError`) are the inner box both the table's
+  `<tr><td>` and the cards use — same words, same ลองใหม่ / ล้างคำค้น; the
+  skeleton is three gray `animate-pulse` cards. The legend says "การ์ดสีเขียว"
+  on cards, "แถวสีเขียว" on the table. Pager, search, Excel exports, windows,
+  forms and the delete dialog are unchanged. Also: the table's
+  `🔕 ปิดเตือนประกัน` chip no longer breaks onto two lines (`whitespace-nowrap`).
 
 ### 6. Security headers & CSRF
 - [`next.config.ts`](./next.config.ts) sets an **enforced**

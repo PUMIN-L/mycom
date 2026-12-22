@@ -88,3 +88,59 @@ describe("openOnKey", () => {
     expect(event.defaultPrevented).toBe(true);
   });
 });
+
+// A phone has no hover: on a card the buttons are finger-sized and delete is
+// always there (the delete dialog still asks before anything goes).
+describe('RowActions size="card"', () => {
+  function renderCard(withCopy = false) {
+    const handlers = { onEdit: vi.fn(), onDelete: vi.fn(), onCopy: vi.fn(), onCard: vi.fn() };
+    render(
+      <ul>
+        <li tabIndex={0} aria-label="card" onClick={handlers.onCard} className="group">
+          <RowActions size="card" name="สเปค 5kN" onEdit={handlers.onEdit} onDelete={handlers.onDelete} onCopy={withCopy ? handlers.onCopy : undefined} />
+        </li>
+      </ul>
+    );
+    return handlers;
+  }
+
+  it("makes every button at least 40 px square, with a 20 px icon", () => {
+    renderCard(true);
+    for (const name of ["แก้ไข สเปค 5kN", "ลบ สเปค 5kN", "ทำสำเนา สเปค 5kN"]) {
+      const b = screen.getByRole("button", { name });
+      expect(b).toHaveClass("p-2.5");
+      expect(b).not.toHaveClass("p-1.5");
+      const icon = b.querySelector("svg") as SVGElement;
+      expect(icon).toHaveClass("w-5", "h-5");
+      expect(icon).not.toHaveClass("w-4");
+    }
+  });
+
+  it("shows delete all the time: no opacity-0, nothing to hover", () => {
+    renderCard();
+    const del = screen.getByRole("button", { name: "ลบ สเปค 5kN" });
+    expect(del.className).not.toContain("opacity-0");
+    expect(del.className).not.toContain("group-hover:opacity-100");
+    // …and keeps its red hover and its names.
+    expect(del).toHaveClass("hover:text-red-500", "hover:bg-red-50");
+    expect(del).toHaveAttribute("title", "ลบ");
+  });
+
+  it("still edits, deletes and copies without opening the card", () => {
+    const h = renderCard(true);
+    fireEvent.click(screen.getByRole("button", { name: "แก้ไข สเปค 5kN" }));
+    fireEvent.click(screen.getByRole("button", { name: "ลบ สเปค 5kN" }));
+    fireEvent.click(screen.getByRole("button", { name: "ทำสำเนา สเปค 5kN" }));
+    expect(h.onEdit).toHaveBeenCalledTimes(1);
+    expect(h.onDelete).toHaveBeenCalledTimes(1);
+    expect(h.onCopy).toHaveBeenCalledTimes(1);
+    expect(h.onCard).not.toHaveBeenCalled();
+  });
+
+  it("the default size is the row's, unchanged", () => {
+    renderRow(false);
+    const del = screen.getByRole("button", { name: "ลบ สเปค 5kN" });
+    expect(del).toHaveClass("p-1.5", "opacity-0");
+    expect(del.querySelector("svg")).toHaveClass("w-4", "h-4");
+  });
+});

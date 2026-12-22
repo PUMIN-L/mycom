@@ -88,3 +88,35 @@ export function phoneParts(text: string): PhonePart[] {
       return isDiallable(e164) ? { text: part, href: `tel:${e164}` } : { text: part, href: null };
     });
 }
+
+/**
+ * The link a "โทร" button on a phone points at: the FIRST number of a phone
+ * field that can really be dialled (see `phoneParts`), "tel:+66…", or null
+ * when there is none — an empty field, words, a number of the wrong shape.
+ * A field with two numbers links the first; the rest is left to the screen.
+ */
+export function callHref(phone: string | null | undefined): string | null {
+  const text = (phone || "").trim();
+  if (!text) return null;
+  return phoneParts(text).find((part) => part.href)?.href ?? null;
+}
+
+/**
+ * One address: a name, "@", then domain labels each separated by ONE dot (no
+ * leading, trailing or doubled dot, at least one dot). Left out of every part:
+ * spaces, a second "@", and what would end the address or add to the link — a
+ * comma or ";" between two addresses, ":" ("mailto:a@b.co" typed in), "<" ">"
+ * and quotes (a pasted "Name <a@b.co>"), "?" and "#" (a subject, a body).
+ */
+const ONE_ADDRESS = /^[^\s@,;:?#<>"]+@(?:[^\s@,;:?#<>".]+\.)+[^\s@,;:?#<>".]+$/;
+
+/**
+ * The link an "อีเมล" button points at: "mailto:" and the address — but only
+ * when the field is ONE plain address. The field is free text, and a link made
+ * from "a@b.co, c@d.co" or "a@b.co?subject=…" would mail the wrong people or
+ * add something nobody typed, so anything else gets no link (null).
+ */
+export function mailtoHref(email: string | null | undefined): string | null {
+  const text = (email || "").trim();
+  return ONE_ADDRESS.test(text) ? `mailto:${text}` : null;
+}
