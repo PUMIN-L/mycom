@@ -110,7 +110,7 @@ app/
 ├── context/             Client React contexts: AuthContext, NavContext.
 ├── i18n/                LanguageContext + translations.ts (the string table).
 ├── components/          Shared client UI (see "Shared UI" below).
-│   └── contentBlocks/   The blocks of a content page: ContentBlockList, GalleryViewer, galleryEdits, PictureDescriptionField, pictureAlt, AddBlockBar, BlockInserter, BlockStartPanel, newBlocks, deleteBlockQuestion (§11, "The content editors save in one place").
+│   └── contentBlocks/   The blocks of a content page: ContentBlockList, GalleryViewer, galleryEdits, PictureDescriptionField, pictureAlt, AddBlockBar, BlockInserter, BlockStartPanel, newBlocks, deleteBlockQuestion, ContentProductBadge, EditorPreviewBanner, previewLabels (§11, "The content editors save in one place").
 ├── about/ catalog/ contact/   Public pages.
 ├── create-product/ edit-product/ create-content/   Admin product/content pages.
 ├── document/            PDF document viewer/manager page.
@@ -6251,6 +6251,47 @@ rejects it with a 500).
     `ContentBlockList` (the field on image / text-image blocks, the alt a visitor gets), `contentStore` (`picture descriptions`),
     `ShowcaseEditorPictureNotes` and `createContentPictureNotes` (what บันทึก / เผยแพร่ send). The helper `thumbnailCrosses`
     (`__tests__/helpers/showcaseEditorPage.tsx`) finds the gallery's ✕ by its name "ลบรูปที่ N", not by "no title".
+- **Preview — "👁 ดูตัวอย่าง"** (editor step 3.5, 2026-12). Both editors show the page as a visitor will see it, from the edit as it is
+  now, without saving or sending anything; "✏ กลับไปแก้ไข" returns to the editors with everything as it was.
+  - **The editors stay MOUNTED and are only HIDDEN.** Each page has `previewing` (state). While it is on, every edit-only part
+    carries the `hidden` attribute (display none, and out of the accessibility tree): on `/showcase/[id]` the header (title
+    editor and product picker) and the blocks' container (orange note, the editing list, the "เพิ่มบล็อกท้ายหน้า" bar); on
+    `/create-content` the whole form column (heading, title and product cards, the three file inputs, the list, the end bar).
+    The attribute is not set when `previewing` is false, so a visitor's HTML and the editors' HTML are unchanged (a dump of the
+    page before and after is identical). **Why not unmount:** Quill would be rebuilt on the way back — its undo history lost, and its
+    HTML re-normalised, which could mark a clean page as changed. The upload code, the leave guard and the save all keep running.
+  - **A second list with its own ids.** The preview section draws `ContentBlockList` again with `editing={false}` and the edit's
+    blocks. The two lists would both write `id="block-<id>"`, so the list has an optional prop **`blockIdPrefix`** (default
+    `"block-"`); the preview passes `"preview-block-"`. Scripts and tests that look for `[id^="block-"]` therefore still see only
+    the editors' blocks. Nothing else differs between the preview's list and a visitor's (a test compares the HTML, ids renamed).
+    The preview's heading is the visitor's `<h1 className="rich-text text-3xl sm:text-4xl …">` from `richTextHtml(title)`, laid out
+    in the same column and paddings (`COLUMN_CLASS` on both pages; `pt-8 sm:pt-12 pb-3 sm:pb-4` for the header, `pt-3 sm:pt-4 pb-6 sm:pb-10`
+    for the blocks). The related products, the footer links and the header's แก้ไข / ลบ buttons stay away while editing, preview included.
+  - **[`ContentProductBadge`](./app/components/contentBlocks/ContentProductBadge.tsx)** (props: the product id, the products, the language)
+    is the product's badge, moved out of `ShowcaseClient` unchanged and used by the visitor's page, the showcase preview (the EDIT's
+    product, not the saved one) and the create page's preview — one markup, so the preview cannot drift. A test pins its HTML.
+  - **The save bar**: `EditorSaveBar` takes two optional props, `onPreview` and `previewing`. Given `onPreview` a button sits LEFT of
+    ยกเลิก: "ดูตัวอย่าง", or "กลับไปแก้ไข" while previewing, `aria-pressed`, off while saving (on while a picture uploads). Below `sm:` only its
+    icon shows and the words are its `aria-label`, so a phone's bar is not crowded. Without `onPreview` the buttons are exactly as they were (the wrapping below applies to every bar).
+    **A narrow phone:** the row wraps (`flex-wrap`, `gap-x-3 gap-y-2`), the state has `grow basis-24 min-w-0` and the buttons' box `ml-auto`: with less than 6rem left
+    the state takes a line of its own ABOVE the buttons, which stay at the right (at 320 / 360 px; measured in Chrome with three buttons the words had
+    47 / 87 px and the unsaved state broke into 5 lines); from about 390 px, and on every desktop, it is one row as before. A bar without `onPreview` stays one row.
+    The words and icons are ONE set, [`previewLabels.ts`](./app/components/contentBlocks/previewLabels.ts) (icons as escapes: the eye `\u{1F441}`,
+    the pencil `\u270F\uFE0F`).
+  - **The banner** ([`EditorPreviewBanner`](./app/components/contentBlocks/EditorPreviewBanner.tsx)): an orange-tinted box at the top of the
+    preview — "👁 ตัวอย่าง — หน้าตาแบบที่ลูกค้าจะเห็น ยังไม่ได้บันทึก" (create page: "…ยังไม่ได้เผยแพร่") and a "กลับไปแก้ไข" button. It has no
+    `role` on purpose: the save bar's `role="status"` must stay the only one on the page.
+  - **What ends a preview.** The toggle (bar or banner), scrolling to the top both ways (`window.scrollTo({ top: 0 })`); on the showcase
+    page also entering edit mode, leaving it (save, ยกเลิก, discard) and a successful save. A full-screen picture the preview opened
+    (the same `PictureViewer`; the create page loads it with `next/dynamic`) is closed with it.
+  - **The primary button from the preview** (บันทึก / เผยแพร่เนื้อหา) sends exactly what it sends from the editors (they read the edit's
+    state). Every early return that shows a message — no title, a title over 255, no product, an upload still running, no block — first
+    LEAVES the preview, then shows its toast / error box and scrolls as it did. The create page's missing-product case scrolls to the
+    product card, which is `hidden` while previewing: it leaves with `flushSync`, so the card is on the screen when it is scrolled to.
+    A failed request leaves the preview up. A successful publish on the create page navigates away and leaves the preview as it is.
+  - Tests: `EditorSaveBar` (the button), `EditorPreviewBanner`, `ContentProductBadge` (the visitor's markup), `ContentBlockList`
+    (`blockIdPrefix`), `ShowcaseEditorPreview` and `createContentPreview` (the pages: what the preview shows, the editors still mounted and
+    hidden, nothing sent, the state unchanged, the checks, ยกเลิก, the picture viewer).
 - **/create-content needs a product**: a publish with none picked is refused before it
   takes its lock — no POST, a Thai toast, the picker's card scrolled into view.
   Tests: `ShowcaseEditorSave`, `ShowcaseEditorLeave`, `ShowcaseClientSaveBlocks`,

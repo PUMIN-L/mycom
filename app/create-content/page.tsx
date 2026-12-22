@@ -1,8 +1,11 @@
 "use client";
 import { useState, useRef, useEffect, useMemo, Suspense } from "react";
 import AdminHomeButton from "../components/AdminHomeButton";
+import { flushSync } from "react-dom";
+import dynamic from "next/dynamic";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "../context/AuthContext";
+import { useLanguage } from "../i18n/LanguageContext";
 import SearchableDropdown from "../components/SearchableDropdown";
 import type { SearchableDropdownOption } from "../components/SearchableDropdown";
 import RichTextEditor from "../components/RichTextEditor";
@@ -10,12 +13,15 @@ import Toast, { useToastMessage } from "../components/Toast";
 import ErrorModal from "../components/ErrorModal";
 import ConfirmDialog from "../components/ConfirmDialog";
 import { stripHtml } from "../lib/stripHtml";
+import { richTextHtml } from "../lib/richTextDisplay";
 import { useLeaveGuard, useLinkLeaveGuard, LeaveGuardModal } from "../components/LeaveGuard";
 import EditorSaveBar from "../components/EditorSaveBar";
 import AddBlockBar from "../components/contentBlocks/AddBlockBar";
 import type { AddBlockHandlers } from "../components/contentBlocks/addBlockButtons";
 import BlockStartPanel from "../components/contentBlocks/BlockStartPanel";
 import ContentBlockList from "../components/contentBlocks/ContentBlockList";
+import ContentProductBadge from "../components/contentBlocks/ContentProductBadge";
+import EditorPreviewBanner from "../components/contentBlocks/EditorPreviewBanner";
 import { blockHasContent, deleteBlockQuestion } from "../components/contentBlocks/deleteBlockQuestion";
 import {
   insertBlockBefore,
@@ -31,6 +37,9 @@ import { uploadFormData } from "../lib/uploadClient";
 import { errorMessageOf } from "../lib/apiErrorMessage";
 import { smallPictureSize, smallPictureWarning, type PictureSize } from "../lib/pictureSize";
 import { LOGIN_PATH } from "../lib/loginPath";
+
+// The full-screen viewer of a picture, for the preview's enlarge button: loaded only when one is pressed.
+const PictureViewer = dynamic(() => import("../components/PictureViewer"), { ssr: false });
 
 // What the toast says when the upload's answer has no reason of its own (the
 // network, a proxy's error page) — Thai, never the browser's English.
@@ -78,6 +87,7 @@ function CreateContentInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { isLoggedIn, isLoading } = useAuth();
+  const { lang } = useLanguage();
   const [blocks, setBlocks] = useState<ContentBlock[]>([]);
   const [title, setTitle] = useState("");
   const [selectedProductId, setSelectedProductId] = useState<string>(
@@ -109,6 +119,12 @@ function CreateContentInner() {
   // show.
   const savingRef = useRef(false);
   const [saving, setSaving] = useState(false);
+
+  // "ดูตัวอย่าง": the page as a visitor will see it, built from what is typed. The form stays mounted and is
+  // only hidden while it shows (Quill would lose its undo history if it were rebuilt; the file inputs must
+  // outlive an upload in flight). The full-screen picture is the preview's own enlarge button's.
+  const [previewing, setPreviewing] = useState(false);
+  const [viewerPicture, setViewerPicture] = useState<string | null>(null);
 
   // ── Unsaved-changes guard ──
   const formData = { title, blocks, selectedProductId };
@@ -365,12 +381,32 @@ function CreateContentInner() {
     });
   };
 
+  /** "ดูตัวอย่าง" / "กลับไปแก้ไข": nothing is published, sent or changed — only which of the two is in front. */
+  const togglePreview = () => {
+    if (previewing) setViewerPicture(null);
+    setPreviewing(!previewing);
+    window.scrollTo({ top: 0 });
+  };
+
+  /** A check of the publish refused: what it says is about the form, so the form comes back first. The form is on the
+   *  screen when this returns (flushSync): something inside it can be scrolled to at once, which a `hidden` card cannot. */
+  const leavePreview = () => {
+    if (!previewing) return;
+    flushSync(() => {
+      setPreviewing(false);
+      setViewerPicture(null);
+    });
+    window.scrollTo({ top: 0 });
+  };
+
   const handleSubmit = async () => {
     if (!stripHtml(title).trim()) {
+      leavePreview();
       showToast("กรุณากรอกหัวข้อคอนเทนต์", "error");
       return;
     }
     if (stripHtml(title).length > 255) {
+      leavePreview();
       setErrorModal({ isOpen: true, message: "หัวข้อคอนเทนต์ต้องมีความยาวไม่เกิน 255 ตัวอักษร" });
       return;
     }
@@ -378,11 +414,13 @@ function CreateContentInner() {
     // and the content list is read through it). Before the lock below, so a
     // refused press can be repeated once a product is picked.
     if (!selectedProductId) {
+      leavePreview();
       showToast("กรุณาเลือกสินค้าที่จะผูกกับเนื้อหานี้", "error");
       productCardRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
       return;
     }
     if (blocks.length === 0) {
+      leavePreview();
       showToast("กรุณาเพิ่มเนื้อหาอย่างน้อย 1 บล็อก", "error");
       return;
     }
@@ -472,7 +510,7 @@ function CreateContentInner() {
           onCancel={() => setPendingDeleteBlock(null)}
         />
       )}
-      <div className={COLUMN_CLASS}>
+      <div className={COLUMN_CLASS} hidden={previewing}>
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-8">
           <div>
             <h1 className="text-4xl font-bold mb-2 text-gray-900">สร้างเนื้อหาใหม่</h1>
@@ -590,6 +628,52 @@ function CreateContentInner() {
         </div>
       </div>
 
+      {/* ── Preview ("ดูตัวอย่าง") ──
+          The page as a visitor will see it, from what is typed now, in the real page's column (COLUMN_CLASS and the
+          paddings of /showcase/[id]): the banner, then the heading, the badge (the shared component) and the blocks
+          (the same list, `editing` off, with its own id prefix because the form's list is on the page too, hidden).
+          Nothing here is sent anywhere. */}
+      {previewing && (
+        <div data-testid="editor-preview">
+          <div className={COLUMN_CLASS}>
+            <EditorPreviewBanner note="ยังไม่ได้เผยแพร่" onBack={togglePreview} />
+          </div>
+          <div className="mt-6 bg-white">
+            <div className={`${COLUMN_CLASS} pt-8 sm:pt-12 pb-3 sm:pb-4`}>
+              <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+                <div className="flex-1 min-w-0">
+                  <h1 className="rich-text text-3xl sm:text-4xl font-bold text-gray-900 wrap-break-word" dangerouslySetInnerHTML={{ __html: richTextHtml(title) }} />
+                  {selectedProductId ? <ContentProductBadge productId={selectedProductId} products={allProducts} lang={lang} /> : null}
+                </div>
+              </div>
+            </div>
+            <div className={`${COLUMN_CLASS} pt-3 sm:pt-4 pb-6 sm:pb-10`}>
+              <ContentBlockList
+                blocks={blocks}
+                editing={false}
+                blockIdPrefix="preview-block-"
+                imageAlt={imageAlt}
+                uploadingBlockId={null}
+                // Nothing below is called while `editing` is off, but the list wants them.
+                onUpdateBlock={updateBlock}
+                onBlockText={(id, html) => updateBlock(id, { content: html })}
+                onMoveBlock={moveBlock}
+                onDeleteBlock={() => undefined}
+                onPickPicture={() => undefined}
+                onPickGalleryPictures={() => undefined}
+                // A visitor's picture opens full screen, so the preview's does too.
+                onOpenPicture={(url) => setViewerPicture(url)}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Full-screen view of a picture of the preview */}
+      {viewerPicture && previewing && (
+        <PictureViewer images={[viewerPicture]} startIndex={0} alt={imageAlt} onClose={() => setViewerPicture(null)} />
+      )}
+
       {/* The one way to publish; it lives in the bar so it is always in reach. */}
       <EditorSaveBar
         dirty={isDirty}
@@ -598,6 +682,8 @@ function CreateContentInner() {
         onSave={handleSubmit}
         saveLabel={PUBLISH_LABEL}
         uploadingSaveLabel="กำลังอัปโหลด..."
+        onPreview={togglePreview}
+        previewing={previewing}
         containerClassName={SAVE_BAR_COLUMN_CLASS}
       />
 

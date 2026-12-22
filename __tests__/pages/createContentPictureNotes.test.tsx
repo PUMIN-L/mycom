@@ -61,8 +61,9 @@ function stubFetch() {
 
 const fileInputs = () => Array.from(document.querySelectorAll<HTMLInputElement>('input[type="file"]'));
 const file = (name: string) => new File(["x"], `${name}.jpg`, { type: "image/jpeg" });
+// By its words: the preview button (ดูตัวอย่าง) is in the bar too.
 const publishButton = () =>
-  within(screen.getByRole("status").closest(".fixed") as HTMLElement).getByRole("button") as HTMLButtonElement;
+  within(screen.getByRole("status").closest(".fixed") as HTMLElement).getByRole("button", { name: "เผยแพร่เนื้อหา" }) as HTMLButtonElement;
 const blockIds = () => Array.from(document.querySelectorAll('[id^="block-"]')).map((el) => el.id.slice("block-".length));
 const firstBlock = () => document.getElementById(`block-${blockIds()[0]}`) as HTMLElement;
 

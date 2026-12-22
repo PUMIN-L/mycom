@@ -84,6 +84,10 @@ export interface ContentBlockListProps {
   /** Edit mode: the page's five "add a block" handlers. Given, every block gets a "+ เพิ่มตรงนี้" row above it
    *  that adds a block right before it (the handler is called with that block's id). Left out: no rows. */
   addBlockHandlers?: AddBlockHandlers;
+  /** What every block's wrapper id starts with: "block-" (so a block is `block-<id>`) unless given. The editors' preview
+   *  draws a SECOND list on the same page as the edit one and passes "preview-block-", so no id is on the page twice —
+   *  and scripts and tests that look for `[id^="block-"]` still find only the page's own blocks. Nothing else changes. */
+  blockIdPrefix?: string;
 }
 
 /**
@@ -108,6 +112,7 @@ export default function ContentBlockList({
   onOpenPicture,
   emptyEditing,
   addBlockHandlers,
+  blockIdPrefix = "block-",
 }: ContentBlockListProps) {
   const t = useT();
   const enlargeLabel = t(translations.pictureViewer.enlarge);
@@ -146,7 +151,7 @@ export default function ContentBlockList({
         ),
         <div
           key={block.id}
-          id={`block-${block.id}`}
+          id={`${blockIdPrefix}${block.id}`}
           // Each block owns its bottom gap (spacingBelow) — applied in EDIT
           // mode too so dragging the "ระยะห่างล่าง" slider updates the gap
           // live. 16px default matches the old space-y-4 look for legacy blocks.

@@ -1484,3 +1484,66 @@ describe("the heavy parts are loaded on demand", () => {
     expect(src).not.toMatch(/^import (?!type ).* from "\.\.\/PictureViewer"/m);
   });
 });
+
+// ─── blockIdPrefix: a second list on the same page (the editors' preview) ────
+
+describe("ContentBlockList — blockIdPrefix", () => {
+  const PREFIX = "preview-block-";
+  const idsStartingWith = (start: string) =>
+    Array.from(document.querySelectorAll(`[id^="${start}"]`)).map((el) => el.id.slice(start.length));
+  const renderWith = (opts: { prefix?: string; editing?: boolean }) =>
+    render(
+      <ContentBlockList
+        blocks={ALL}
+        editing={opts.editing ?? false}
+        imageAlt={ALT}
+        uploadingBlockId={null}
+        blockIdPrefix={opts.prefix}
+        {...handlers()}
+      />
+    );
+
+  it("left out, a block's id is block-<id>, as it always was", () => {
+    renderWith({});
+    expect(idsStartingWith("block-")).toEqual(["t1", "i1", "ti1", "g1", "y1"]);
+  });
+
+  it("given, every block's id starts with it and none starts with block- any more", () => {
+    renderWith({ prefix: PREFIX });
+    expect(idsStartingWith(PREFIX)).toEqual(["t1", "i1", "ti1", "g1", "y1"]);
+    expect(idsStartingWith("block-")).toEqual([]);
+    expect(document.getElementById("preview-block-i1")).not.toBeNull();
+  });
+
+  it("only the ids differ: a visitor's HTML with a prefix is the HTML without it, the ids renamed", () => {
+    const plain = renderWith({}).container.innerHTML;
+    cleanup();
+    const prefixed = renderWith({ prefix: PREFIX }).container.innerHTML;
+    expect(prefixed).not.toBe(plain);
+    expect(prefixed).toBe(plain.split('id="block-').join(`id="${PREFIX}`));
+  });
+
+  it("in edit mode too (the ⚙ panel's id is still settings-<id>, never starting with the prefix)", async () => {
+    renderWith({ prefix: PREFIX, editing: true });
+    await editControlsLoaded();
+    expect(idsStartingWith(PREFIX)).toEqual(["t1", "i1", "ti1", "g1", "y1"]);
+    expect(idsStartingWith("block-")).toEqual([]);
+    const gear = within(document.getElementById(`${PREFIX}t1`) as HTMLElement).getByTitle("ตั้งค่าบล็อกนี้");
+    fireEvent.click(gear);
+    expect(document.getElementById("settings-t1")).not.toBeNull();
+  });
+
+  it("two lists on one page (the editor and its preview) share no id", () => {
+    const h = handlers();
+    render(
+      <>
+        <ContentBlockList blocks={ALL} editing={false} imageAlt={ALT} uploadingBlockId={null} {...h} />
+        <ContentBlockList blocks={ALL} editing={false} imageAlt={ALT} uploadingBlockId={null} blockIdPrefix={PREFIX} {...h} />
+      </>
+    );
+    const ids = Array.from(document.querySelectorAll("[id]")).map((el) => el.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(idsStartingWith("block-")).toHaveLength(5);
+    expect(idsStartingWith(PREFIX)).toHaveLength(5);
+  });
+});

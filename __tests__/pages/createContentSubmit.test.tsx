@@ -77,10 +77,11 @@ function stubFetch() {
 const answerNext = (a: Answer) => act(async () => pending.shift()!(a));
 
 const PUBLISH = "เผยแพร่เนื้อหา";
-// The bar's one button. Looked up inside the bar: the add-picture button above also
-// says กำลังอัปโหลด... while a picture uploads.
+// The bar's publish button — by its words, since the preview button (ดูตัวอย่าง) is in the bar too. Looked up inside
+// the bar: the add-picture button above also says กำลังอัปโหลด... while a picture uploads.
+const bar = () => screen.getByRole("status").closest(".fixed") as HTMLElement;
 const button = () =>
-  within(screen.getByRole("status").closest(".fixed") as HTMLElement).getByRole("button") as HTMLButtonElement;
+  within(bar()).getByRole("button", { name: /^(เผยแพร่เนื้อหา|กำลังบันทึก\.\.\.|กำลังอัปโหลด\.\.\.)$/ }) as HTMLButtonElement;
 // At the top of the screen here: the save bar owns the bottom.
 const toastText = () => (document.querySelector(".animate-slideUp, .animate-fade-in") as HTMLElement | null)?.textContent ?? "";
 const barState = () => screen.getByRole("status").textContent;
@@ -275,10 +276,11 @@ describe("create-content — a content needs a product", () => {
 });
 
 describe("create-content — the save bar", () => {
-  it("replaces the big Publish Content button: one button, in the bar", async () => {
+  it("replaces the big Publish Content button: one publish button, in the bar — beside the preview button, with no ยกเลิก", async () => {
     render(<CreateContent />);
     expect(screen.queryByText("Publish Content")).toBeNull();
     expect(screen.getAllByRole("button", { name: PUBLISH })).toHaveLength(1);
+    expect(within(bar()).getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["ดูตัวอย่าง", PUBLISH]);
     expect(screen.queryByRole("button", { name: "ยกเลิก" })).toBeNull();
     expect(button().className).toContain("bg-orange-500");
     expect(barState()).toBe("ยังไม่มีการแก้ไข");

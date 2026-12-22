@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef } from "react";
 import Spinner from "./Spinner";
+import { BACK_TO_EDIT_LABEL, EDIT_ICON, PREVIEW_ICON, PREVIEW_LABEL } from "./contentBlocks/previewLabels";
 
 /** Set on <html> (to how many bars are mounted) while a save bar is on the page. */
 export const EDITOR_SAVE_BAR_ATTRIBUTE = "data-editor-save-bar";
@@ -18,6 +19,15 @@ export const EDITOR_SAVE_BAR_HEIGHT_VARIABLE = "--editor-save-bar-height";
  * then "unsaved edits" with an amber dot, then "no edits". Right: an optional
  * secondary button and the primary (orange) one. The primary is off while the
  * page saves or a picture uploads; the secondary is off while it saves.
+ *
+ * Given `onPreview` there is a button LEFT of the secondary: "ดูตัวอย่าง" (the page as a visitor will see
+ * it), or "กลับไปแก้ไข" while `previewing`. It is off while the page saves and stays on while a picture
+ * uploads. Below sm: it shows only its icon (the words are its aria-label), so a phone's bar is not crowded.
+ *
+ * A narrow phone: the buttons never shrink, so with three of them the state's words had 47 px at 320 px and 87 px at
+ * 360 px (the unsaved state broke into 5 lines and the bar was twice as tall). The row therefore wraps: the state has
+ * a 6rem flex-basis (`basis-24`) and grows to fill the row (`grow`), so when less than 6rem is left it takes a line
+ * of its own ABOVE the buttons, which stay at the right (`ml-auto`); otherwise it is one row, as it always was.
  *
  * Layers: z-40 puts it under every dialog (ErrorModal z-50, ConfirmDialog z-100,
  * the leave and picture-deletion dialogs z-9999) and under SearchableDropdown's
@@ -44,6 +54,8 @@ export default function EditorSaveBar({
   onCancel,
   cancelLabel = "ยกเลิก",
   containerClassName = "max-w-4xl px-4",
+  onPreview,
+  previewing = false,
 }: {
   /** Anything differs from what is saved. */
   dirty: boolean;
@@ -61,6 +73,10 @@ export default function EditorSaveBar({
   cancelLabel?: string;
   /** The width and padding the page gives its own content, so the bar lines up with it. */
   containerClassName?: string;
+  /** Given: a button that shows the page as a visitor will see it (the page does the showing). Left out: no such button. */
+  onPreview?: () => void;
+  /** The page is showing that preview: the button says "กลับไปแก้ไข" and is pressed. */
+  previewing?: boolean;
 }) {
   const barRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -93,9 +109,9 @@ export default function EditorSaveBar({
 
   return (
     <div ref={barRef} className="fixed inset-x-0 bottom-0 z-40 border-t border-gray-200 bg-white shadow-[0_-4px_16px_rgba(0,0,0,0.08)]">
-      <div className={`mx-auto flex items-center justify-between gap-3 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] ${containerClassName}`}>
+      <div className={`mx-auto flex flex-wrap items-center justify-between gap-x-3 gap-y-2 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] ${containerClassName}`}>
         {/* A live region from the first render, so a change of state is read out. */}
-        <p role="status" aria-live="polite" className="flex min-w-0 items-center gap-2 text-sm font-medium text-gray-700">
+        <p role="status" aria-live="polite" className="flex min-w-0 grow basis-24 items-center gap-2 text-sm font-medium text-gray-700">
           {uploading ? (
             <Spinner className="h-4 w-4 shrink-0 text-orange-500" />
           ) : dirty ? (
@@ -103,7 +119,24 @@ export default function EditorSaveBar({
           ) : null}
           <span>{state}</span>
         </p>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="ml-auto flex shrink-0 items-center gap-2">
+          {onPreview && (
+            <button
+              type="button"
+              onClick={onPreview}
+              disabled={saving}
+              aria-pressed={previewing}
+              aria-label={previewing ? BACK_TO_EDIT_LABEL : PREVIEW_LABEL}
+              className={`flex items-center gap-1.5 rounded-lg border px-3 py-2 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-60 sm:px-4 ${
+                previewing
+                  ? "border-orange-400 bg-orange-50 text-orange-700 hover:bg-orange-100"
+                  : "border-gray-300 bg-white text-gray-700 hover:bg-gray-50"
+              }`}
+            >
+              <span aria-hidden="true">{previewing ? EDIT_ICON : PREVIEW_ICON}</span>
+              <span className="hidden sm:inline">{previewing ? BACK_TO_EDIT_LABEL : PREVIEW_LABEL}</span>
+            </button>
+          )}
           {onCancel && (
             <button
               type="button"

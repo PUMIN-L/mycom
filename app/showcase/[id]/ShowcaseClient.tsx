@@ -19,7 +19,7 @@ import { useLeaveGuard, useLinkLeaveGuard, LeaveGuardModal } from "../../compone
 import type { RichTextChangeSource } from "../../components/RichTextEditor";
 import type { OrphanedImage } from "../../components/ImageDeleteConfirmDialog";
 import { stripHtml, htmlToText } from "../../lib/stripHtml";
-import { escapeHtmlText, richTextHtml, richTextInline, htmlToTextLines } from "../../lib/richTextDisplay";
+import { richTextHtml, htmlToTextLines } from "../../lib/richTextDisplay";
 import type { ContentBlock, Supplier } from "../../lib/types";
 import { removedPictures } from "../../lib/blockImageUrls";
 import SupplierInfo from "../../components/SupplierInfo";
@@ -31,6 +31,8 @@ import AddBlockBar from "../../components/contentBlocks/AddBlockBar";
 import type { AddBlockHandlers } from "../../components/contentBlocks/addBlockButtons";
 import BlockStartPanel from "../../components/contentBlocks/BlockStartPanel";
 import ContentBlockList from "../../components/contentBlocks/ContentBlockList";
+import ContentProductBadge from "../../components/contentBlocks/ContentProductBadge";
+import EditorPreviewBanner from "../../components/contentBlocks/EditorPreviewBanner";
 import { columnSizes } from "../../components/contentBlocks/columnSizes";
 import { blockHasContent, deleteBlockQuestion } from "../../components/contentBlocks/deleteBlockQuestion";
 import {
@@ -131,6 +133,10 @@ interface ShowcaseClientProps {
   adminView: boolean;
 }
 
+/** The width and padding of the content column, as the header and the blocks below have it — the editor's preview draws
+ *  its own header and blocks in the same one. */
+const COLUMN_CLASS = "max-w-4xl lg:max-w-5xl xl:max-w-6xl 2xl:max-w-7xl mx-auto px-6 sm:px-10 lg:px-16";
+
 /** The unpicked state of the product dropdown. Kept as a real (disabled) option
  * rather than only a placeholder so it renders in the list exactly like the
  * native `<option value="" disabled>` it replaces: visible, never re-selectable
@@ -207,6 +213,9 @@ export default function ShowcaseClient({
   const [editBlocks, setEditBlocks] = useState<ContentBlock[]>(initialContent.blocks);
   const [editProductId, setEditProductId] = useState<string>(initialContent.productId ?? "");
   const [saving, setSaving] = useState(false);
+  // "ดูตัวอย่าง": the page as a visitor will see it, built from the edit. The editors stay mounted and are only
+  // hidden while it shows (Quill would lose its undo history if it were rebuilt).
+  const [previewing, setPreviewing] = useState(false);
   // One press, one save: checked and set in the same breath (the state would still
   // read false for a second press in the same tick).
   const savingRef = useRef(false);
@@ -407,6 +416,7 @@ export default function ShowcaseClient({
     setEditBlocks(seed.blocks);
     setEditProductId(seed.productId);
     guard.setSnapshot(seed);
+    endPreview();
     setIsEditing(true);
   }
 
@@ -414,8 +424,30 @@ export default function ShowcaseClient({
   function leaveEditing() {
     editSession.current += 1;
     guard.setSnapshot(NOT_EDITING);
+    endPreview();
     setIsEditing(false);
     setShowDiscardConfirm(false);
+  }
+
+  // ── Preview ────────────────────────────────────────────────────────────────
+  /** The preview is over: the editors are in front again, as they were. A picture the preview opened full screen goes with it. */
+  function endPreview() {
+    setPreviewing(false);
+    setViewerPicture(null);
+  }
+
+  /** "ดูตัวอย่าง" / "กลับไปแก้ไข": nothing is saved, sent or changed — only which of the two is in front. */
+  function togglePreview() {
+    if (previewing) endPreview();
+    else setPreviewing(true);
+    window.scrollTo({ top: 0 });
+  }
+
+  /** A check of "บันทึก" refused: its toast is about the editors, so they come back first. */
+  function leavePreview() {
+    if (!previewing) return;
+    endPreview();
+    window.scrollTo({ top: 0 });
   }
 
   /** "ยกเลิก": at once when nothing changed, otherwise only after asking. */
@@ -453,22 +485,26 @@ export default function ShowcaseClient({
   async function handleSaveEdit(thenGo?: string): Promise<boolean> {
     if (!content || savingRef.current) return false;
     if (uploading) {
+      leavePreview();
       showToast("กำลังอัปโหลดรูปอยู่ — รอให้เสร็จก่อน แล้วกดบันทึกอีกครั้ง", "error");
       return false;
     }
     // The title is Quill HTML: an emptied editor holds "<p><br></p>", so judge its TEXT
     // (as /create-content does), not the markup.
     if (!stripHtml(editTitle).trim()) {
+      leavePreview();
       showToast("กรุณากรอกหัวข้อคอนเทนต์", "error");
       return false;
     }
     // Same limit, counted the same way, as the create form and the server
     // (lib/richTextLimits.ts): characters of TEXT, formatting not counted.
     if (stripHtml(editTitle).length > 255) {
+      leavePreview();
       showToast("หัวข้อคอนเทนต์ต้องมีความยาวไม่เกิน 255 ตัวอักษร", "error");
       return false;
     }
     if (!editProductId) {
+      leavePreview();
       showToast("กรุณาเลือก Product ที่จะผูกกับ Content นี้", "error");
       return false;
     }
@@ -839,7 +875,7 @@ export default function ShowcaseClient({
             there must be nothing else in the row below: an empty <div> after the
             title column (the admin's buttons' area) still costs the row's gap-4 on
             a phone, which made it 48px. */}
-        <div className="bg-white">
+        <div className="bg-white" hidden={previewing}>
           <div className="max-w-4xl lg:max-w-5xl xl:max-w-6xl 2xl:max-w-7xl mx-auto px-6 sm:px-10 lg:px-16 pt-8 sm:pt-12 pb-3 sm:pb-4">
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
               <div className="flex-1 min-w-0">
@@ -874,38 +910,7 @@ export default function ShowcaseClient({
                     />
                   </div>
                 ) : content.productId ? (
-                  <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2">
-                    {/* A box, not a pill. Product titles are often several
-                        lines (brand / type / model), and rounded-full bent
-                        those into a blob. White, so the colour the admin gave
-                        each line reads as chosen rather than tinted orange. */}
-                    <span className="inline-flex max-w-full items-start gap-2 rounded-xl border border-orange-200 bg-white px-3 py-2 text-sm font-semibold leading-snug text-gray-800 shadow-sm">
-                      <svg className="mt-0.5 h-4 w-4 shrink-0 text-orange-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z" />
-                      </svg>
-                      <span className="rich-text min-w-0 wrap-break-word" dangerouslySetInnerHTML={{
-                        __html: (() => {
-                          const p = allProducts.find((p) => p.id === content.productId);
-                          // An id with no product behind it: text, never markup.
-                          if (!p) return escapeHtmlText(content.productId);
-                          if (lang === "zh") return richTextInline(p.title_zh || p.title_en || p.title_th);
-                          if (lang === "en") return richTextInline(p.title_en || p.title_th);
-                          return richTextInline(p.title_th || p.title_en || p.title_zh);
-                        })()
-                      }} />
-                    </span>
-                    {/* The English name too when the page is in another
-                        language, as on the home grid: buyers search
-                        equipment by it, and this is crawlable text. */}
-                    {(() => {
-                      if (!linkedProductItem || lang === "en") return null;
-                      const en = htmlToText(linkedProductItem.title_en);
-                      const shown = htmlToText(localize(linkedProductItem, "title", lang));
-                      return en && en.toLowerCase() !== shown.toLowerCase() ? (
-                        <span className="text-sm text-gray-500">{en}</span>
-                      ) : null;
-                    })()}
-                  </div>
+                  <ContentProductBadge productId={content.productId} products={allProducts} lang={lang} />
                 ) : null}
               </div>
 
@@ -952,6 +957,46 @@ export default function ShowcaseClient({
         </div>
 
 
+        {/* ── Preview ("ดูตัวอย่าง") ──
+            The page as a visitor will see it, from the edit as it is now: the banner, then the same heading, badge
+            and blocks (the badge is the shared component; the blocks the same list, `editing` off, with its own id
+            prefix because the editors' list is on the page too, hidden). Nothing here is sent anywhere. */}
+        {isEditing && previewing && (
+          <div data-testid="editor-preview">
+            <div className={`${COLUMN_CLASS} pt-6`}>
+              <EditorPreviewBanner note="ยังไม่ได้บันทึก" onBack={togglePreview} />
+            </div>
+            <div className="bg-white">
+              <div className={`${COLUMN_CLASS} pt-8 sm:pt-12 pb-3 sm:pb-4`}>
+                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+                  <div className="flex-1 min-w-0">
+                    <h1 className="rich-text text-3xl sm:text-4xl font-bold text-gray-900 wrap-break-word" dangerouslySetInnerHTML={{ __html: richTextHtml(editTitle) }} />
+                    {editProductId ? <ContentProductBadge productId={editProductId} products={allProducts} lang={lang} /> : null}
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div className={`${COLUMN_CLASS} pt-3 sm:pt-4 pb-6 sm:pb-10`}>
+              <ContentBlockList
+                blocks={editBlocks}
+                editing={false}
+                blockIdPrefix="preview-block-"
+                imageAlt={imageAlt}
+                uploadingBlockId={null}
+                // Nothing below is called while `editing` is off, but the list wants them.
+                onUpdateBlock={updateBlock}
+                onBlockText={onBlockText}
+                onMoveBlock={moveBlock}
+                onDeleteBlock={() => undefined}
+                onPickPicture={() => undefined}
+                onPickGalleryPictures={() => undefined}
+                // A visitor's picture opens full screen, so the preview's does too.
+                onOpenPicture={(url) => setViewerPicture(url)}
+              />
+            </div>
+          </div>
+        )}
+
         {/* ── Content Blocks ── */}
         {/* Tight under the header for a visitor (see the header's note); while editing
             the orange banner and the add-block buttons come first, so the padding stays
@@ -959,7 +1004,7 @@ export default function ShowcaseClient({
             Edit mode keeps one `py-` pair on purpose: the save bar leaves room at the
             bottom through <html>, and a `pb-` here would count that twice
             (ShowcaseEditorLeave.test.tsx). */}
-        <div className={`max-w-4xl lg:max-w-5xl xl:max-w-6xl 2xl:max-w-7xl mx-auto px-6 sm:px-10 lg:px-16 ${isEditing ? "py-6 sm:py-10" : "pt-3 sm:pt-4 pb-6 sm:pb-10"}`}>
+        <div className={`max-w-4xl lg:max-w-5xl xl:max-w-6xl 2xl:max-w-7xl mx-auto px-6 sm:px-10 lg:px-16 ${isEditing ? "py-6 sm:py-10" : "pt-3 sm:pt-4 pb-6 sm:pb-10"}`} hidden={previewing}>
           {isEditing && (
             <div className="mb-4 space-y-3">
               <div className="p-3 bg-orange-50 border border-orange-200 rounded-lg text-sm text-orange-700 font-medium">
@@ -1172,7 +1217,7 @@ export default function ShowcaseClient({
       <Footer email={companyInfo.email} phone={companyInfo.phone} address={companyInfo.address} maintenanceOn={maintenanceOn} />
 
       {/* Full-screen view of an image / text-image block's picture */}
-      {viewerPicture && !isEditing && (
+      {viewerPicture && (!isEditing || previewing) && (
         <PictureViewer
           images={[viewerPicture]}
           startIndex={0}
@@ -1203,6 +1248,8 @@ export default function ShowcaseClient({
           onSave={() => void handleSaveEdit()}
           saveLabel="บันทึก"
           onCancel={handleCancelEdit}
+          onPreview={togglePreview}
+          previewing={previewing}
           containerClassName="max-w-4xl lg:max-w-5xl xl:max-w-6xl 2xl:max-w-7xl px-6 sm:px-10 lg:px-16"
         />
       )}
