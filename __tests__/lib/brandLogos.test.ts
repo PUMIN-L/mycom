@@ -123,7 +123,19 @@ describe("public/images/brands/ — the files", () => {
 describe("the comment at the top of lib/brandLogos.ts", () => {
   const source = fs.readFileSync(path.join(root, "app/lib/brandLogos.ts"), "utf8");
   // the comment as one run of words: a line break inside a sentence is not a difference
-  const comment = source.slice(0, source.indexOf("export")).replace(/\n\/\/ ?/g, " ");
+  // (and neither is the kind of line break: a Windows checkout has CRLF, not LF)
+  const commentOf = (text: string) => {
+    const lf = text.replace(/\r\n/g, "\n");
+    return lf.slice(0, lf.indexOf("export")).replace(/\n\/\/ ?/g, " ");
+  };
+  const comment = commentOf(source);
+
+  it("reads the same whether the file has LF or CRLF line endings (a fresh Windows checkout has CRLF)", () => {
+    const crlf = source.replace(/\r?\n/g, "\r\n");
+    expect(crlf).toContain("\r\n");
+    expect(commentOf(crlf)).toBe(comment);
+    expect(commentOf(crlf)).toMatch(/never recoloured, cropped or redrawn/);
+  });
 
   it("names the site each logo came from, and the date", () => {
     for (const site of [
