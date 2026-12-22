@@ -28,8 +28,17 @@ import { uploadFormData } from "../../lib/uploadClient";
 import { errorMessageOf } from "../../lib/apiErrorMessage";
 import { smallPictureSize, smallPictureWarning, type PictureSize } from "../../lib/pictureSize";
 import AddBlockBar from "../../components/contentBlocks/AddBlockBar";
+import BlockStartPanel from "../../components/contentBlocks/BlockStartPanel";
 import ContentBlockList from "../../components/contentBlocks/ContentBlockList";
 import { columnSizes } from "../../components/contentBlocks/columnSizes";
+import { blockHasContent, deleteBlockQuestion } from "../../components/contentBlocks/deleteBlockQuestion";
+import {
+  newGalleryBlock,
+  newImageBlock,
+  newTextBlock,
+  newTextImageBlock,
+  newYoutubeBlock,
+} from "../../components/contentBlocks/newBlocks";
 
 // The full-screen viewer is loaded only when a picture's "ขยายภาพ" is pressed,
 // so no visitor downloads it (or its pointer / zoom code) before then.
@@ -590,32 +599,14 @@ export default function ShowcaseClient({
 
   // ── Add new text block ────────────────────────────────────────────────────
   function addTextBlock() {
-    const newBlock: ContentBlock = {
-      id: crypto.randomUUID(),
-      type: "text",
-      content: "",
-      fontSize: "16",
-      fontWeight: "400",
-      textAlign: "left",
-      textColor: "#111827",
-    };
+    const newBlock = newTextBlock();
     setEditBlocks((prev) => [...prev, newBlock]);
     scrollToBlock(newBlock.id);
   }
 
   // ── Add new text-image block ───────────────────────────────────────────────
   function addTextImageBlock() {
-    const newBlock: ContentBlock = {
-      id: crypto.randomUUID(),
-      type: "text-image",
-      content: "Edit this text",
-      imageUrl: "",
-      imagePosition: "right",
-      fontSize: "16",
-      fontWeight: "400",
-      textAlign: "left",
-      textColor: "#111827",
-    };
+    const newBlock = newTextImageBlock();
     setEditBlocks((prev) => [...prev, newBlock]);
     scrollToBlock(newBlock.id);
   }
@@ -636,11 +627,7 @@ export default function ShowcaseClient({
       }
       const { url } = await uploadRes.json();
       if (session !== editSession.current) return; // that edit is over
-      const newBlock: ContentBlock = {
-        id: crypto.randomUUID(),
-        type: "image",
-        imageUrl: url,
-      };
+      const newBlock = newImageBlock(url);
       setEditBlocks((prev) => [...prev, newBlock]);
       scrollToBlock(newBlock.id);
       showUploadedToast("เพิ่มรูปภาพแล้ว (ยังไม่ได้บันทึก)", [await sizeCheck]);
@@ -706,28 +693,29 @@ export default function ShowcaseClient({
   }
 
   function addGalleryBlock() {
-    const newBlock: ContentBlock = {
-      id: crypto.randomUUID(),
-      type: "gallery",
-      imageUrls: [],
-      selectedImageIndex: 0,
-    };
+    const newBlock = newGalleryBlock();
     setEditBlocks((prev) => [...prev, newBlock]);
     scrollToBlock(newBlock.id);
   }
 
   // ── Add new YouTube block ──────────────────────────────────────────────────
   function addYoutubeBlock() {
-    const newBlock: ContentBlock = {
-      id: crypto.randomUUID(),
-      type: "youtube",
-      youtubeUrl: "",
-    };
+    const newBlock = newYoutubeBlock();
     setEditBlocks((prev) => [...prev, newBlock]);
     scrollToBlock(newBlock.id);
   }
 
   const displayBlocks = isEditing ? editBlocks : content.blocks;
+
+  // The five "add a block" buttons: the row once the page has a block, the start panel until then.
+  const addBlockHandlers = {
+    onAddText: addTextBlock,
+    onAddImage: () => addImageFileRef.current?.click(),
+    addingImage,
+    onAddTextImage: addTextImageBlock,
+    onAddGallery: addGalleryBlock,
+    onAddYoutube: addYoutubeBlock,
+  };
 
   // Alt text for this page's images: what the page is about — the content
   // title plus its product's names (lib/showcaseSeo.ts) — rather than the
@@ -789,11 +777,7 @@ export default function ShowcaseClient({
         {/* ── Confirm delete block ── */}
         {pendingDeleteBlock && (
           <ConfirmDialog
-            message={
-              pendingDeleteBlock.type === "image"
-                ? "ต้องการลบรูปภาพนี้ใช่ไหม? การลบจะมีผลเมื่อกดบันทึก"
-                : "ต้องการลบข้อความนี้ใช่ไหม?"
-            }
+            message={deleteBlockQuestion(pendingDeleteBlock, { savedLater: true })}
             onConfirm={() => handleDeleteBlock(pendingDeleteBlock)}
             onCancel={() => setPendingDeleteBlock(null)}
           />
@@ -852,6 +836,7 @@ export default function ShowcaseClient({
                       value={editTitle}
                       onChange={onTitleChange}
                       placeholder="หัวข้อ..."
+                      compact
                     />
                   </div>
                 ) : (
@@ -967,15 +952,9 @@ export default function ShowcaseClient({
               <div className="p-3 bg-orange-50 border border-orange-200 rounded-lg text-sm text-orange-700 font-medium">
                 🖊️ โหมดแก้ไข — แก้ไขข้อความในแต่ละบล็อกได้โดยตรง กดปุ่ม ✕ เพื่อลบบล็อก การเปลี่ยนแปลงทั้งหมดจะมีผลเมื่อกดบันทึกที่แถบด้านล่าง
               </div>
-              {/* Add block toolbar */}
-              <AddBlockBar
-                onAddText={addTextBlock}
-                onAddImage={() => addImageFileRef.current?.click()}
-                addingImage={addingImage}
-                onAddTextImage={addTextImageBlock}
-                onAddGallery={addGalleryBlock}
-                onAddYoutube={addYoutubeBlock}
-              />
+              {/* Add block toolbar — once there is a block; until then the start panel
+                  below says what to begin with. */}
+              {editBlocks.length > 0 && <AddBlockBar {...addBlockHandlers} />}
             </div>
           )}
 
@@ -987,7 +966,8 @@ export default function ShowcaseClient({
             onUpdateBlock={updateBlock}
             onBlockText={onBlockText}
             onMoveBlock={moveBlock}
-            onDeleteBlock={(block) => setPendingDeleteBlock(block)}
+            // A block with nothing in it goes at once; one with something asks first.
+            onDeleteBlock={(block) => (blockHasContent(block) ? setPendingDeleteBlock(block) : handleDeleteBlock(block))}
             onPickPicture={(blockId) => {
               setReplacingBlockId(blockId);
               fileInputRef.current?.click();
@@ -997,6 +977,7 @@ export default function ShowcaseClient({
               galleryInputRef.current?.click();
             }}
             onOpenPicture={(url) => setViewerPicture(url)}
+            emptyEditing={<BlockStartPanel {...addBlockHandlers} />}
           />
 
 

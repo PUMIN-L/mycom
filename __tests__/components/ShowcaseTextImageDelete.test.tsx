@@ -78,7 +78,7 @@ async function enterEditMode() {
 /** Delete the n-th block: press ✕, then "ลบ" in the question that opens. */
 async function deleteBlock(n: number) {
   fireEvent.click(screen.getAllByTitle("ลบบล็อกนี้")[n]);
-  const question = await screen.findByText("ต้องการลบข้อความนี้ใช่ไหม?");
+  const question = await screen.findByText("ต้องการลบบล็อกข้อความและรูปภาพนี้ใช่ไหม? การลบจะมีผลเมื่อกดบันทึก");
   fireEvent.click(within(question.parentElement!).getByRole("button", { name: "ลบ" }));
 }
 

@@ -47,6 +47,9 @@ const toast = () => document.querySelector(TOAST) as HTMLElement | null;
 const toastText = () => toast()?.textContent ?? "";
 const fileInputs = () => Array.from(document.querySelectorAll<HTMLInputElement>('input[type="file"]'));
 const file = (name: string) => new File(["x"], name, { type: "image/jpeg" });
+// A picture on the page. Its alt text is the page's (title and product names, or "Profin Lab
+// Scale"), no longer the "Content" it used to be — so it is found inside a block.
+const pictureOnPage = () => document.querySelector('[id^="block-"] img');
 
 function measuring(sizes: Record<string, { width: number; height: number }>) {
   const create = vi.fn(async (blob: Blob) => ({ ...sizes[(blob as File).name], close: vi.fn() }));
@@ -85,14 +88,14 @@ describe("create-content — adding an image block", () => {
     expect(toast()!.className).toMatch(/\bbg-amber-/);
     expect(timers.at(-1)?.ms).toBe(8000);
     // The block was added all the same.
-    await waitFor(() => expect(document.querySelector('img[alt="Content"]')).not.toBeNull());
+    await waitFor(() => expect(pictureOnPage()).not.toBeNull());
   });
 
   it("a large picture: no toast at all, as before — and the block is added", async () => {
     measuring({ "big.jpg": { width: 4000, height: 3000 } });
     renderPage();
     fireEvent.change(fileInputs()[0], { target: { files: [file("big.jpg")] } });
-    await waitFor(() => expect(document.querySelector('img[alt="Content"]')).not.toBeNull());
+    await waitFor(() => expect(pictureOnPage()).not.toBeNull());
     expect(toast()).toBeNull();
   });
 
@@ -100,7 +103,7 @@ describe("create-content — adding an image block", () => {
     vi.stubGlobal("createImageBitmap", undefined);
     renderPage();
     fireEvent.change(fileInputs()[0], { target: { files: [file("a4.jpg")] } });
-    await waitFor(() => expect(document.querySelector('img[alt="Content"]')).not.toBeNull());
+    await waitFor(() => expect(pictureOnPage()).not.toBeNull());
     expect(toast()).toBeNull();
   });
 
@@ -132,14 +135,14 @@ describe("create-content — replacing the picture of a text-and-image block", (
     await waitFor(() => expect(toastText()).toContain("ภาพนี้เล็ก"));
     expect(toastText()).toBe("ภาพนี้เล็ก (595×842) ขยายแล้วอาจไม่ชัด");
     expect(timers.at(-1)?.ms).toBe(8000);
-    await waitFor(() => expect(document.querySelector('img[alt="Content"]')).not.toBeNull());
+    await waitFor(() => expect(pictureOnPage()).not.toBeNull());
   });
 
   it("a large picture: no toast", async () => {
     measuring({ "big.jpg": { width: 4000, height: 3000 } });
     renderPage();
     await pickPicture(file("big.jpg"));
-    await waitFor(() => expect(document.querySelector('img[alt="Content"]')).not.toBeNull());
+    await waitFor(() => expect(pictureOnPage()).not.toBeNull());
     expect(toast()).toBeNull();
   });
 });

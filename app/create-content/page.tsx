@@ -3,18 +3,28 @@ import { useState, useRef, useEffect, useMemo, Suspense } from "react";
 import AdminHomeButton from "../components/AdminHomeButton";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "../context/AuthContext";
-import ColorPickerDropdown from "../components/ColorPickerDropdown";
 import SearchableDropdown from "../components/SearchableDropdown";
 import type { SearchableDropdownOption } from "../components/SearchableDropdown";
 import RichTextEditor from "../components/RichTextEditor";
-import BlockRangeControl from "../components/BlockRangeControl";
 import Toast, { useToastMessage } from "../components/Toast";
 import ErrorModal from "../components/ErrorModal";
+import ConfirmDialog from "../components/ConfirmDialog";
 import { stripHtml } from "../lib/stripHtml";
 import { useLeaveGuard, useLinkLeaveGuard, LeaveGuardModal } from "../components/LeaveGuard";
 import EditorSaveBar from "../components/EditorSaveBar";
-import YoutubeEmbed from "../components/YoutubeEmbed";
+import AddBlockBar from "../components/contentBlocks/AddBlockBar";
+import BlockStartPanel from "../components/contentBlocks/BlockStartPanel";
+import ContentBlockList from "../components/contentBlocks/ContentBlockList";
+import { blockHasContent, deleteBlockQuestion } from "../components/contentBlocks/deleteBlockQuestion";
+import {
+  newGalleryBlock,
+  newImageBlock,
+  newTextBlock,
+  newTextImageBlock,
+  newYoutubeBlock,
+} from "../components/contentBlocks/newBlocks";
 import type { ContentBlock } from "../lib/types";
+import { showcasePageTitle } from "../lib/showcaseSeo";
 import { uploadFormData } from "../lib/uploadClient";
 import { errorMessageOf } from "../lib/apiErrorMessage";
 import { smallPictureSize, smallPictureWarning, type PictureSize } from "../lib/pictureSize";
@@ -43,24 +53,18 @@ interface ProductItem {
   title_zh: string;
 }
 
-/**
- * PROJECT RULE — every dropdown on this page is `SearchableDropdown`, never a
- * native `<select>` (AGENTS.md / ARCHITECTURE.md §11). A native one is painted
- * by the OPERATING SYSTEM, so on a dark-mode machine it opens as a dark grey
- * popup in the middle of this white form.
- *
- * Two fixed options, so `searchable={false}` — a search box over two rows is
- * dead weight. The values stay the exact strings `ContentBlock.imagePosition`
- * has always held ("left" / "right"), because they are written straight into
- * the blocks JSON that both this page and `/showcase/[id]` save.
- *
- * The twin of this control lives in `app/showcase/[id]/ShowcaseClient.tsx`
- * (the in-place editor of the same blocks) and must stay identical to it.
- */
-const IMAGE_POSITION_OPTIONS: SearchableDropdownOption[] = [
-  { value: "right", label: "รูปอยู่ขวา" },
-  { value: "left", label: "รูปอยู่ซ้าย" },
-];
+// PROJECT RULE — every dropdown on this page is `SearchableDropdown`, never a native
+// `<select>` (AGENTS.md / ARCHITECTURE.md §11): the product picker below. The blocks'
+// own dropdown (which side the picture is on) lives in the shared block list.
+
+// The words of the primary button, and of the sentence under the heading that points at it.
+const PUBLISH_LABEL = "เผยแพร่เนื้อหา";
+
+// The width and padding of the content column on /showcase/[id]: the title, the product
+// picker and the blocks use it here too, so a text wraps in the editor as it will on the
+// page. Keep it the same as the real page's (ShowcaseClient.tsx).
+const COLUMN_CLASS = "max-w-4xl lg:max-w-5xl xl:max-w-6xl 2xl:max-w-7xl mx-auto px-6 sm:px-10 lg:px-16";
+const SAVE_BAR_COLUMN_CLASS = "max-w-4xl lg:max-w-5xl xl:max-w-6xl 2xl:max-w-7xl px-6 sm:px-10 lg:px-16";
 
 /** The unpicked state of the product dropdown. Kept as a real (disabled) option
  * rather than only a placeholder so it renders in the list exactly like the
@@ -80,11 +84,12 @@ function CreateContentInner() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const replaceImageInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
-  const [editingBlockId, setEditingBlockId] = useState<string | null>(null);
   const [replacingBlockId, setReplacingBlockId] = useState<string | null>(null);
   const [galleryUploadingId, setGalleryUploadingId] = useState<string | null>(null);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadingBlockId, setUploadingBlockId] = useState<string | null>(null);
+  // The block whose ✕ was pressed while it holds something: it is deleted only after the question.
+  const [pendingDeleteBlock, setPendingDeleteBlock] = useState<ContentBlock | null>(null);
   // The corner toast: an error or a warning (a small picture) stays 8 seconds,
   // a success 3, and its ✕ closes it by hand.
   const { toast, show: showToast, close: closeToast } = useToastMessage();
@@ -190,24 +195,16 @@ function CreateContentInner() {
     ];
   }, [allCategories, allProducts, linkedProductIds, searchParams]);
 
-  const addTextBlock = () => {
-    const newBlock: ContentBlock = {
-      id: crypto.randomUUID(),
-      type: "text",
-      content: "Edit this text",
-      fontSize: "16",
-      fontWeight: "400",
-      textAlign: "left",
-      textColor: "#000000",
-    };
-    setBlocks((prev) => [...prev, newBlock]);
-    scrollToBlock(newBlock.id);
-  };
-
   const scrollToBlock = (id: string) => {
     setTimeout(() => {
       document.getElementById(`block-${id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
     }, 100);
+  };
+
+  /** Puts a new block at the end of the page and brings it into view. */
+  const addBlock = (newBlock: ContentBlock) => {
+    setBlocks((prev) => [...prev, newBlock]);
+    scrollToBlock(newBlock.id);
   };
 
   /** The amber warning for the pictures just uploaded (one entry per file), if any is small. */
@@ -215,47 +212,6 @@ function CreateContentInner() {
     const warning = smallPictureWarning(sizes);
     if (warning) showToast(warning, "warning");
   }
-
-  const addImageBlock = () => {
-    fileInputRef.current?.click();
-  };
-
-  const addTextImageBlock = () => {
-    const newBlock: ContentBlock = {
-      id: crypto.randomUUID(),
-      type: "text-image",
-      content: "Edit this text",
-      imageUrl: "",
-      imagePosition: "right",
-      fontSize: "16",
-      fontWeight: "400",
-      textAlign: "left",
-      textColor: "#000000",
-    };
-    setBlocks((prev) => [...prev, newBlock]);
-    scrollToBlock(newBlock.id);
-  };
-
-  const addGalleryBlock = () => {
-    const newBlock: ContentBlock = {
-      id: crypto.randomUUID(),
-      type: "gallery",
-      imageUrls: [],
-      selectedImageIndex: 0,
-    };
-    setBlocks((prev) => [...prev, newBlock]);
-    scrollToBlock(newBlock.id);
-  };
-
-  const addYoutubeBlock = () => {
-    const newBlock: ContentBlock = {
-      id: crypto.randomUUID(),
-      type: "youtube",
-      youtubeUrl: "",
-    };
-    setBlocks((prev) => [...prev, newBlock]);
-    scrollToBlock(newBlock.id);
-  };
 
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -275,13 +231,7 @@ function CreateContentInner() {
       }
 
       const data = await response.json();
-      const newBlock: ContentBlock = {
-        id: crypto.randomUUID(),
-        type: "image",
-        imageUrl: data.url,
-      };
-      setBlocks((prev) => [...prev, newBlock]);
-      scrollToBlock(newBlock.id);
+      addBlock(newImageBlock(data.url));
       warnIfSmall([await sizeCheck]);
     } catch (error) {
       showToast(error instanceof UploadRefused ? error.message : UPLOAD_IMAGE_FAILED, "error");
@@ -469,6 +419,21 @@ function CreateContentInner() {
     }
   };
 
+  // What the add bar (once there is a block) and the start panel (until then) call: the
+  // same five handlers, so a block is added the same way from either.
+  const addBlockHandlers = {
+    onAddText: () => addBlock(newTextBlock()),
+    onAddImage: () => fileInputRef.current?.click(),
+    addingImage: isUploading,
+    onAddTextImage: () => addBlock(newTextImageBlock()),
+    onAddGallery: () => addBlock(newGalleryBlock()),
+    onAddYoutube: () => addBlock(newYoutubeBlock()),
+  };
+
+  // The alt text of the pictures: what the page is about, as the real page will give it.
+  const selectedProduct = allProducts.find((p) => p.id === selectedProductId);
+  const imageAlt = showcasePageTitle(title, selectedProduct) || "Profin Lab Scale";
+
   return (
     <div className="min-h-screen bg-gray-50 py-12">
       {/* At the top: at the bottom it would sit on the save bar's button. */}
@@ -481,12 +446,24 @@ function CreateContentInner() {
         saving={saving}
         documentLabel="เนื้อหา"
       />
-      <div className="max-w-4xl mx-auto px-4">
+      {/* Before a block with something in it is deleted. Nothing is saved yet here, so the
+          delete is final the moment it is made (no "takes effect on save" in the question). */}
+      {pendingDeleteBlock && (
+        <ConfirmDialog
+          message={deleteBlockQuestion(pendingDeleteBlock, { savedLater: false })}
+          onConfirm={() => {
+            deleteBlock(pendingDeleteBlock.id);
+            setPendingDeleteBlock(null);
+          }}
+          onCancel={() => setPendingDeleteBlock(null)}
+        />
+      )}
+      <div className={COLUMN_CLASS}>
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-8">
           <div>
-            <h1 className="text-4xl font-bold mb-2 text-gray-900">Create Content</h1>
+            <h1 className="text-4xl font-bold mb-2 text-gray-900">สร้างเนื้อหาใหม่</h1>
             <p className="text-gray-600">
-              Build your content by adding text and images
+              {`เพิ่มข้อความ รูปภาพ แกลเลอรี หรือวิดีโอ แล้วกด "${PUBLISH_LABEL}" ที่แถบด้านล่าง`}
             </p>
           </div>
           <AdminHomeButton guard={guardedNavigate} className="self-start sm:self-auto" />
@@ -495,13 +472,14 @@ function CreateContentInner() {
         {/* Title Input */}
         <div className="bg-white rounded-lg shadow p-6 mb-6">
           <label className="block text-sm font-semibold mb-2 text-gray-700">
-            Content Title
+            หัวข้อ
           </label>
           <div className="w-full bg-white border border-gray-200 rounded">
             <RichTextEditor
               value={title}
               onChange={setTitle}
-              placeholder="Enter your content title..."
+              placeholder="พิมพ์หัวข้อ..."
+              compact
             />
           </div>
         </div>
@@ -511,8 +489,7 @@ function CreateContentInner() {
           <label className="block text-sm font-semibold mb-2 text-gray-700">
             ผูกกับ Product (จำเป็น)
           </label>
-          {/* Searchable: the catalog is long, so the search box earns its place
-              here (unlike the two-option image-position control below). */}
+          {/* Searchable: the catalog is long, so the search box earns its place here. */}
           <SearchableDropdown
             options={productOptions}
             value={selectedProductId}
@@ -528,360 +505,70 @@ function CreateContentInner() {
           )}
         </div>
 
-        {/* Add block toolbar */}
-        <div className="mb-6 space-y-3">
-          <div className="flex flex-wrap gap-3">
-            <button
-              onClick={addTextBlock}
-              className="flex items-center gap-2 px-4 py-2 rounded-lg border-2 border-dashed border-gray-300 text-gray-600 hover:border-orange-400 hover:text-orange-600 hover:bg-orange-50 transition text-sm font-semibold"
-            >
-              📝 เพิ่มบล็อกข้อความ
-            </button>
-            <button
-              onClick={() => fileInputRef.current?.click()}
-              disabled={isUploading}
-              className="flex items-center gap-2 px-4 py-2 rounded-lg border-2 border-dashed border-gray-300 text-gray-600 hover:border-orange-400 hover:text-orange-600 hover:bg-orange-50 transition text-sm font-semibold disabled:opacity-60"
-            >
-              {isUploading ? (
-                <>
-                  <svg className="animate-spin h-4 w-4" viewBox="0 0 24 24" fill="none">
-                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                  </svg>
-                  กำลังอัปโหลด...
-                </>
-              ) : (
-                <>🖼️ เพิ่มรูปภาพ</>
-              )}
-            </button>
-            <button
-              onClick={addTextImageBlock}
-              className="flex items-center gap-2 px-4 py-2 rounded-lg border-2 border-dashed border-gray-300 text-gray-600 hover:border-orange-400 hover:text-orange-600 hover:bg-orange-50 transition text-sm font-semibold"
-            >
-              📝🖼️ เพิ่มข้อความและรูปภาพ
-            </button>
-            <button
-              onClick={addGalleryBlock}
-              className="flex items-center gap-2 px-4 py-2 rounded-lg border-2 border-dashed border-gray-300 text-gray-600 hover:border-orange-400 hover:text-orange-600 hover:bg-orange-50 transition text-sm font-semibold"
-            >
-              🖼️🖼️ เพิ่มแกลลอรี่ (Gallery)
-            </button>
-            <button
-              onClick={addYoutubeBlock}
-              className="flex items-center gap-2 px-4 py-2 rounded-lg border-2 border-dashed border-gray-300 text-gray-600 hover:border-orange-400 hover:text-orange-600 hover:bg-orange-50 transition text-sm font-semibold"
-            >
-              ▶️ เพิ่มลิงก์ YouTube
-            </button>
+        {/* The file pickers the buttons and the blocks open: add a picture block, replace
+            the picture of a block, add pictures to a gallery. They stay here whether or not
+            the page has a block yet. */}
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*"
+          onChange={handleImageUpload}
+          className="hidden"
+        />
+        <input
+          ref={replaceImageInputRef}
+          type="file"
+          accept="image/*"
+          onChange={handleReplaceImageUpload}
+          className="hidden"
+        />
+        <input
+          ref={galleryInputRef}
+          type="file"
+          accept="image/*"
+          multiple
+          onChange={handleGalleryUpload}
+          className="hidden"
+        />
+
+        {/* Add block toolbar — once there is a block; until then the start panel (below,
+            in the list's empty state) says what to begin with. */}
+        {blocks.length > 0 && (
+          <div className="mb-6">
+            <AddBlockBar {...addBlockHandlers} />
           </div>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/*"
-            onChange={handleImageUpload}
-            className="hidden"
-          />
-          <input
-            ref={replaceImageInputRef}
-            type="file"
-            accept="image/*"
-            onChange={handleReplaceImageUpload}
-            className="hidden"
-          />
-          <input
-            ref={galleryInputRef}
-            type="file"
-            accept="image/*"
-            multiple
-            onChange={handleGalleryUpload}
-            className="hidden"
-          />
-        </div>
+        )}
 
-        {/* Content Blocks */}
+        {/* Content Blocks — the same list, with the same controls, as /showcase/[id] in edit mode. */}
         <div className="mb-8">
-          {blocks.length === 0 ? (
-            <div className="bg-white rounded-xl shadow-sm p-12 text-center border border-dashed border-gray-300">
-              <p className="text-gray-500">ไม่มีบล็อกใดแล้ว</p>
-            </div>
-          ) : (
-            blocks.map((block, index) => (
-              <div
-                key={block.id}
-                id={`block-${block.id}`}
-                // Live gap: dragging "ระยะห่างล่าง" updates the space immediately.
-                style={{ marginBottom: block.spacingBelow ?? 16 }}
-                className="relative group transition-all duration-300 bg-white rounded-xl p-6 border-2 border-dashed border-gray-200 hover:border-orange-400"
-              >
-                <div className="absolute -top-3 left-3 z-10 flex gap-1">
-                  <button
-                    onClick={() => moveBlock(block.id, "up")}
-                    disabled={index === 0}
-                    title="เลื่อนบล็อกขึ้น"
-                    className="w-8 h-8 rounded-full bg-white border border-gray-200 text-gray-500 hover:bg-orange-50 hover:text-orange-600 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:bg-white disabled:hover:text-gray-500 transition flex items-center justify-center text-sm font-bold shadow-md"
-                  >
-                    ▲
-                  </button>
-                  <button
-                    onClick={() => moveBlock(block.id, "down")}
-                    disabled={index === blocks.length - 1}
-                    title="เลื่อนบล็อกลง"
-                    className="w-8 h-8 rounded-full bg-white border border-gray-200 text-gray-500 hover:bg-orange-50 hover:text-orange-600 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:bg-white disabled:hover:text-gray-500 transition flex items-center justify-center text-sm font-bold shadow-md"
-                  >
-                    ▼
-                  </button>
-                </div>
-                <button
-                  onClick={() => deleteBlock(block.id)}
-                  title="ลบบล็อกนี้"
-                  className="absolute -top-3 -right-3 z-10 w-8 h-8 rounded-full bg-red-100 text-red-500 hover:bg-red-500 hover:text-white transition flex items-center justify-center text-sm font-bold shadow-md"
-                >
-                  ✕
-                </button>
-
-                {block.type === "gallery" ? (
-                  <div className="flex flex-col items-center gap-4">
-                    {/* Main Image */}
-                    <div className="w-full flex items-center justify-center bg-gray-50 rounded-lg p-4 min-h-[300px] border border-gray-200">
-                      {block.imageUrls && block.imageUrls.length > 0 ? (
-                        <img
-                          src={block.imageUrls[block.selectedImageIndex || 0]}
-                          alt="Main Gallery"
-                          className="max-w-full max-h-[500px] object-contain rounded-lg shadow-sm"
-                        />
-                      ) : (
-                        <div className="flex flex-col items-center justify-center h-full text-gray-400">
-                          {uploadingBlockId === block.id ? (
-                            <div className="flex flex-col items-center">
-                              <svg className="animate-spin h-8 w-8 text-orange-500 mb-2" viewBox="0 0 24 24" fill="none">
-                                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                              </svg>
-                              <span className="text-sm">กำลังอัปโหลด...</span>
-                            </div>
-                          ) : (
-                            <span>ยังไม่มีรูปภาพ กรุณาเพิ่มรูปภาพ</span>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                    
-                    {/* Thumbnails */}
-                    {block.imageUrls && block.imageUrls.length > 0 && (
-                      <div className="flex flex-wrap gap-3 justify-center w-full p-2">
-                        {block.imageUrls.map((url, idx) => (
-                          <div key={idx} className="relative group">
-                            <img
-                              src={url}
-                              alt={`Thumbnail ${idx}`}
-                              onClick={() => updateBlock(block.id, { selectedImageIndex: idx })}
-                              className={`w-24 h-24 object-cover rounded-md cursor-pointer border-4 ${
-                                (block.selectedImageIndex || 0) === idx ? "border-orange-500 shadow-md" : "border-transparent"
-                              } hover:border-orange-300 transition-all`}
-                            />
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                const newUrls = block.imageUrls!.filter((_, i) => i !== idx);
-                                let newIndex = block.selectedImageIndex || 0;
-                                if (newIndex >= newUrls.length) newIndex = Math.max(0, newUrls.length - 1);
-                                updateBlock(block.id, { imageUrls: newUrls, selectedImageIndex: newIndex });
-                              }}
-                              className="absolute -top-2 -right-2 bg-red-500 text-white rounded-full w-6 h-6 flex items-center justify-center text-xs opacity-0 group-hover:opacity-100 transition-opacity shadow-sm font-bold"
-                            >
-                              ✕
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                    
-                    {/* Upload button for gallery */}
-                    {(!block.imageUrls || block.imageUrls.length < 10) && (
-                      <button
-                        onClick={() => {
-                          setGalleryUploadingId(block.id);
-                          galleryInputRef.current?.click();
-                        }}
-                        disabled={uploadingBlockId === block.id}
-                        className="px-6 py-2.5 mt-4 text-sm rounded-lg bg-orange-100 text-orange-600 hover:bg-orange-200 transition font-bold border border-orange-300 disabled:opacity-50 flex items-center gap-2 shadow-sm"
-                      >
-                        {uploadingBlockId === block.id ? (
-                          <>
-                            <svg className="animate-spin h-4 w-4" viewBox="0 0 24 24" fill="none">
-                              <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                              <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                            </svg>
-                            กำลังอัปโหลด...
-                          </>
-                        ) : (
-                          `➕ เพิ่มรูปภาพ (${block.imageUrls?.length || 0}/10)`
-                        )}
-                      </button>
-                    )}
-                  </div>
-                ) : block.type === "text" ? (
-                  <div className="flex flex-col gap-4">
-                    <RichTextEditor
-                      value={block.content ?? ""}
-                      onChange={(content) => updateBlock(block.id, { content })}
-                      placeholder="พิมพ์ข้อความของคุณที่นี่..."
-                      contentTools
-                    />
-                  </div>
-                ) : block.type === "image" ? (
-                  <div className="flex flex-col items-center gap-3">
-                    <div className="relative w-full flex justify-center">
-                      {uploadingBlockId === block.id ? (
-                        <div className="flex items-center justify-center w-64 h-40 bg-gray-100 rounded-lg">
-                          <svg className="animate-spin h-8 w-8 text-orange-500" viewBox="0 0 24 24" fill="none">
-                            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                          </svg>
-                        </div>
-                      ) : (
-                        <img
-                          src={block.imageUrl}
-                          alt="Content"
-                          className="h-auto rounded-lg"
-                          style={{ width: `${block.imageWidth ?? 100}%` }}
-                        />
-                      )}
-                    </div>
-                    <div className="flex flex-wrap gap-2 justify-center items-center">
-                      <button
-                        onClick={() => {
-                          setReplacingBlockId(block.id);
-                          replaceImageInputRef.current?.click();
-                        }}
-                        className="px-4 py-1.5 text-sm rounded-lg bg-orange-100 text-orange-600 hover:bg-orange-200 transition font-semibold border border-orange-300"
-                      >
-                        🔄 เปลี่ยนรูป
-                      </button>
-                      <BlockRangeControl
-                        label="🔍 ขนาดรูป"
-                        value={block.imageWidth ?? 100}
-                        min={25}
-                        max={100}
-                        step={5}
-                        unit="%"
-                        onChange={(v) => updateBlock(block.id, { imageWidth: v })}
-                      />
-                    </div>
-                  </div>
-                ) : block.type === "text-image" ? (
-                  <div className={`flex flex-col-reverse md:flex-row gap-8 items-center ${block.imagePosition === 'left' ? 'md:flex-row-reverse' : ''}`}>
-                    <div className="flex-1 w-full min-w-0">
-                      <div className="flex flex-col gap-4">
-                        <RichTextEditor
-                          value={block.content ?? ""}
-                          onChange={(content) => updateBlock(block.id, { content })}
-                          placeholder="พิมพ์ข้อความของคุณที่นี่..."
-                          contentTools
-                        />
-                      </div>
-                    </div>
-                    <div className="flex-1 w-full min-w-0 flex flex-col items-center">
-                      <div className="relative w-full">
-                        {uploadingBlockId === block.id ? (
-                          <div className="flex items-center justify-center w-full h-64 bg-gray-100 rounded-lg">
-                            <span className="text-sm text-gray-500">กำลังอัปโหลด...</span>
-                          </div>
-                        ) : block.imageUrl ? (
-                          <img
-                            src={block.imageUrl}
-                            alt="Content"
-                            className="h-auto object-cover rounded-lg mx-auto"
-                            style={{ width: `${block.imageWidth ?? 100}%` }}
-                          />
-                        ) : (
-                          <button
-                            onClick={() => {
-                              setReplacingBlockId(block.id);
-                              replaceImageInputRef.current?.click();
-                            }}
-                            className="flex flex-col items-center justify-center w-full h-64 bg-gray-50 border-2 border-dashed border-gray-300 hover:border-orange-400 hover:text-orange-500 text-gray-400 transition cursor-pointer rounded-lg"
-                          >
-                            <span className="text-sm font-semibold">+ เพิ่มรูปภาพ</span>
-                          </button>
-                        )}
-                      </div>
-                      <div className="mt-4 flex flex-wrap gap-2 w-full justify-center items-center">
-                        {block.imageUrl && (
-                          <button
-                            onClick={() => {
-                              setReplacingBlockId(block.id);
-                              replaceImageInputRef.current?.click();
-                            }}
-                            className="px-4 py-1.5 text-sm rounded-lg bg-orange-100 text-orange-600 hover:bg-orange-200 transition font-semibold border border-orange-300"
-                          >
-                            🔄 เปลี่ยนรูป
-                          </button>
-                        )}
-                        <SearchableDropdown
-                          searchable={false}
-                          options={IMAGE_POSITION_OPTIONS}
-                          value={block.imagePosition || "right"}
-                          onChange={(value) =>
-                            updateBlock(block.id, {
-                              imagePosition: value as "left" | "right",
-                            })
-                          }
-                          className="w-40"
-                        />
-                        {block.imageUrl && (
-                          <BlockRangeControl
-                            label="🔍 ขนาดรูป"
-                            value={block.imageWidth ?? 100}
-                            min={25}
-                            max={100}
-                            step={5}
-                            unit="%"
-                            onChange={(v) => updateBlock(block.id, { imageWidth: v })}
-                          />
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex flex-col gap-3">
-                    <input
-                      type="url"
-                      value={block.youtubeUrl ?? ""}
-                      onChange={(e) => updateBlock(block.id, { youtubeUrl: e.target.value })}
-                      placeholder="วางลิงก์ YouTube ที่นี่ เช่น https://www.youtube.com/watch?v=..."
-                      className="w-full px-4 py-2.5 text-sm border border-gray-300 rounded-lg focus:outline-none focus:border-orange-400"
-                    />
-                    {block.youtubeUrl ? (
-                      <YoutubeEmbed url={block.youtubeUrl} />
-                    ) : (
-                      <div className="aspect-video w-full rounded-lg bg-gray-50 border-2 border-dashed border-gray-300 flex items-center justify-center text-sm text-gray-400">
-                        วางลิงก์ YouTube ด้านบนเพื่อดูตัวอย่าง
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* Per-block spacing control (all block types) */}
-                <div className="mt-4 pt-3 border-t border-dashed border-gray-200 flex justify-center">
-                  <BlockRangeControl
-                    label="↕ ระยะห่างล่าง"
-                    value={block.spacingBelow ?? 16}
-                    min={0}
-                    max={100}
-                    step={4}
-                    unit="px"
-                    onChange={(v) => updateBlock(block.id, { spacingBelow: v })}
-                  />
-                </div>
-              </div>
-            ))
-          )}
+          <ContentBlockList
+            blocks={blocks}
+            editing
+            imageAlt={imageAlt}
+            uploadingBlockId={uploadingBlockId}
+            onUpdateBlock={updateBlock}
+            onBlockText={(id, html) => updateBlock(id, { content: html })}
+            onMoveBlock={moveBlock}
+            // A block with nothing in it goes at once; one with something asks first.
+            onDeleteBlock={(block) => (blockHasContent(block) ? setPendingDeleteBlock(block) : deleteBlock(block.id))}
+            onPickPicture={(blockId) => {
+              setReplacingBlockId(blockId);
+              replaceImageInputRef.current?.click();
+            }}
+            onPickGalleryPictures={(blockId) => {
+              setGalleryUploadingId(blockId);
+              galleryInputRef.current?.click();
+            }}
+            // Never called while editing: a picture only opens full screen on the visitor's page.
+            onOpenPicture={() => undefined}
+            emptyEditing={<BlockStartPanel {...addBlockHandlers} />}
+          />
         </div>
 
         {/* Back Link */}
         <div className="mt-4 text-center">
           <a href="/" className="text-gray-600 hover:text-gray-900">
-            ← Back to Home
+            ← กลับหน้าแรก
           </a>
         </div>
       </div>
@@ -892,8 +579,9 @@ function CreateContentInner() {
         uploading={uploading}
         saving={saving}
         onSave={handleSubmit}
-        saveLabel="เผยแพร่เนื้อหา"
+        saveLabel={PUBLISH_LABEL}
         uploadingSaveLabel="กำลังอัปโหลด..."
+        containerClassName={SAVE_BAR_COLUMN_CLASS}
       />
 
       <ErrorModal
@@ -908,7 +596,7 @@ function CreateContentInner() {
 
 export default function CreateContent() {
   return (
-    <Suspense fallback={<div className="min-h-screen flex items-center justify-center bg-gray-50"><p className="text-gray-500">Loading...</p></div>}>
+    <Suspense fallback={<div className="min-h-screen flex items-center justify-center bg-gray-50"><p className="text-gray-500">กำลังโหลด...</p></div>}>
       <CreateContentInner />
     </Suspense>
   );

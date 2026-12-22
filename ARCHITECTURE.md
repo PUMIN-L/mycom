@@ -110,7 +110,7 @@ app/
 ├── context/             Client React contexts: AuthContext, NavContext.
 ├── i18n/                LanguageContext + translations.ts (the string table).
 ├── components/          Shared client UI (see "Shared UI" below).
-│   └── contentBlocks/   The blocks of a content page: ContentBlockList, GalleryViewer, AddBlockBar (§11, "The content editors save in one place").
+│   └── contentBlocks/   The blocks of a content page: ContentBlockList, GalleryViewer, AddBlockBar, BlockStartPanel, newBlocks, deleteBlockQuestion (§11, "The content editors save in one place").
 ├── about/ catalog/ contact/   Public pages.
 ├── create-product/ edit-product/ create-content/   Admin product/content pages.
 ├── document/            PDF document viewer/manager page.
@@ -6093,7 +6093,7 @@ rejects it with a 500).
   lose to them. A page therefore adds **no** bottom padding for the bar. Tests:
   `EditorSaveBar` (the mark, the count, the height), `editorSaveBarCss` (the two rules
   exist and are outside every `@layer`), `GlobalAdminBell` (the class).
-- **The block list and the add bar are shared components** (editor step 3.1, 2026-12), in
+- **The block list and the add bar are shared components** (editor steps 3.1 and 3.2, 2026-12), in
   [`components/contentBlocks/`](./app/components/contentBlocks/): `ContentBlockList` (every
   block type — text, image, text-image, gallery, YouTube — each block's wrapper and its
   ▲ ▼ ✕, the per-block gap control, the empty state), `GalleryViewer`, `AddBlockBar` (the
@@ -6105,10 +6105,53 @@ rejects it with a 500).
   `onAddText` … `onAddYoutube`, `addingImage`). `/showcase/[id]` renders them in view mode (the
   visitor's page) AND in edit mode, with the page's HTML exactly what it was before the code
   moved; `ShowcaseClient` keeps the state, the handlers, the hidden file inputs, the dialogs
-  and the save bar. **`/create-content` still has its own older copy of the block markup**
-  and moves to this list in the next step (3.2), so the two editors become one — until
-  then a change to a block's look is made in both. Tests: `ContentBlockList`,
-  `AddBlockBar`, and every `Showcase*` test (they render the whole page).
+  and the save bar. `/create-content` draws its blocks with the same list (next bullet), so a
+  change to a block's look is made once. Tests: `ContentBlockList`, `AddBlockBar`, and every
+  `Showcase*` test (they render the whole page).
+- **Both editors are one editor** (editor step 3.2, 2026-12). `/create-content` has no block
+  markup of its own any more: it renders `ContentBlockList` (`editing` always on) and
+  `AddBlockBar`, wired to its own state — `onBlockText` is `updateBlock(id, { content })` (no
+  snapshot patch: the new page's baseline is empty, so adding a block already makes it dirty),
+  `onPickPicture` sets `replacingBlockId` and opens the replace input, `onPickGalleryPictures`
+  sets `galleryUploadingId` and opens the gallery input, and `onOpenPicture` is a no-op (a picture
+  only opens full screen on the visitor's page). What stays in the page: the upload code, the
+  three hidden file inputs (add / replace / gallery, in that DOM order, rendered whether or not
+  there is a block), the toast, the leave guard, the save bar and the publish. `imageAlt` is
+  `showcasePageTitle(title, selectedProduct)`, else "Profin Lab Scale" — what the real page will
+  give its pictures (it used to be `alt="Content"`).
+  - **`newBlocks.ts`**: the ONE set of starting values (`newTextBlock`, `newTextImageBlock`,
+    `newGalleryBlock`, `newYoutubeBlock`, `newImageBlock(url)`), each with a fresh
+    `crypto.randomUUID()` id. A text block starts EMPTY (the editor's Thai placeholder shows);
+    nothing starts with "Edit this text" any more, and the text colour is the page's `#111827`.
+  - **`deleteBlockQuestion.ts`**: `blockHasContent(block)` (text with any visible text after
+    `htmlToText` — `<p><br></p>` and `&nbsp;` are nothing —, a picture, a gallery picture, a
+    YouTube link) and `deleteBlockQuestion(block, { savedLater })`, the Thai question by kind
+    ("ต้องการลบบล็อกข้อความนี้ใช่ไหม?", …, the gallery's with its number of pictures), with
+    " การลบจะมีผลเมื่อกดบันทึก" added when `savedLater`. On BOTH pages ✕ on a block with nothing in
+    it removes it at once; a block with something asks with `ConfirmDialog`. Showcase:
+    `savedLater: true`, and its toast "ลบบล็อกแล้ว — กดบันทึกเพื่อยืนยัน" follows every delete (an
+    empty block's too). `/create-content`: `savedLater: false` (nothing is saved yet), no toast.
+  - **`addBlockButtons.ts` + `BlockStartPanel.tsx`**: the five buttons' icon, name and one-line
+    hint are ONE list (`ADD_BLOCK_BUTTONS`) that `AddBlockBar` (small row, "icon name") and
+    `BlockStartPanel` (large buttons, 1 / 2 / 3 columns) both read, so their names cannot drift;
+    both take the same handlers (`AddBlockHandlers`) and show the same spinner on the picture
+    button. **While EDITING with no block**, the panel is shown in place of the list's empty state
+    (`ContentBlockList`'s `emptyEditing` prop) and the `AddBlockBar` row is not rendered; with one
+    block or more it is the row, as before. The visitor's "ไม่มีบล็อกใดแล้ว" is unchanged.
+  - **`RichTextEditor compact`**: the editing area's minimum height is 56px instead of 150px.
+    Used by the TITLE editor of both pages only; without it the class string is exactly what it
+    was (the class is chosen between two literal strings, so Tailwind sees both).
+  - **`/create-content` is in Thai** ("สร้างเนื้อหาใหม่", the line under it that names the
+    publish button — both read `PUBLISH_LABEL` —, the label "หัวข้อ", "พิมพ์หัวข้อ...", "← กลับหน้าแรก",
+    "กำลังโหลด..."). It shares the real page's column: `COLUMN_CLASS` / `SAVE_BAR_COLUMN_CLASS`
+    are the same classes as `ShowcaseClient`'s container and its `EditorSaveBar`
+    `containerClassName`, so a text wraps in the editor as it will on the page — change one,
+    change the other. The words "Product" / "content" inside Thai labels ("ผูกกับ Product
+    (จำเป็น)", the picker's placeholder) are the showcase page's words too and are left as they
+    are.
+  - Tests: `newBlocks`, `deleteBlockQuestion`, `BlockStartPanel`, `RichTextEditorCompact`,
+    `ContentBlockList` (`emptyEditing`), `createContentSharedEditor` and `ShowcaseEditorStart`
+    (the start panel, the question, the starting values, the compact title, the column).
 - **/create-content needs a product**: a publish with none picked is refused before it
   takes its lock — no POST, a Thai toast, the picker's card scrolled into view.
   Tests: `ShowcaseEditorSave`, `ShowcaseEditorLeave`, `ShowcaseClientSaveBlocks`,
@@ -6664,7 +6707,9 @@ max-w-4xl, then lg max-w-5xl, xl max-w-6xl, 2xl max-w-7xl (the 1280px of
 864px column on every screen, which left a large monitor mostly empty. Header
 and blocks share the container. Every image `sizes` there comes from
 `COLUMN_PX` through `columnSizes()` (`components/contentBlocks/columnSizes.ts`), so a photo is fetched as wide as it is
-shown. Change the container and you must change `COLUMN_PX` with it. The product badge under
+shown. Change the container and you must change `COLUMN_PX` with it — and the same classes in
+`/create-content` (`COLUMN_CLASS`, `SAVE_BAR_COLUMN_CLASS`), which uses the real page's column
+so its text wraps as it will on the page. The product badge under
 the title is a box (`rounded-xl`), not a pill: product titles are often
 several lines (brand / type / model).
 
@@ -6926,9 +6971,9 @@ Tackle in small, verifiable steps — the test suite is now a safety net for the
    repeated `res.ok` / `res.json()` boilerplate across pages.
 2. **`create-content/page.tsx` and the showcase editor are large** and duplicate
    block-styling controls (font size/weight/align/color repeated for `text` and
-   `text-image` blocks). Extract a shared `BlockEditor` / `BlockToolbar`. (Started: the showcase
-   page's block list is one shared component in `components/contentBlocks/` — §11; `/create-content`
-   moves to it next.)
+   `text-image` blocks). Extract a shared `BlockEditor` / `BlockToolbar`. (The block
+   markup is done: both pages draw their blocks with the one list in `components/contentBlocks/`
+   — §11. What each page still has of its own is the state: uploads, the save, the leave guard.)
 3. **Auth redirect is duplicated** in admin pages
    (`useEffect(() => { if (!loading && !loggedIn) router.replace(LOGIN_PATH) })`).
    Extract a `useRequireAuth()` hook.

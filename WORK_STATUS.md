@@ -7,7 +7,7 @@ It exists so an AI that picks up the work later is not confused about what was l
 
 The owner is not technical and works in Thai. Report to them in Thai, plainly.
 
-Last updated: 2026-12-22 (Bangkok), `main` = `f3276e2`, live since 2026-12-22 00:09: the search, item 6 below. **Waiting for a push:** the Next.js 16.5.3 upgrade (item 7) and steps 1–2 of the content editor job (item 8). **In progress:** step 3 of item 8. Before that, on 2026-12-21, in two pushes: the test fix under "Known test quirk", all 4 steps of the code audit's fix plan, the whole home page plan (steps 1 to 5), the new addresses `/lol` and `/loginlol`, then the gold of the other public pages to orange (fd8b668).
+Last updated: 2026-12-22 (Bangkok), `main` = `f3276e2`, live since 2026-12-22 00:09: the search, item 6 below. **Waiting for a push:** the Next.js 16.5.3 upgrade (item 7) and steps 1, 2, 3.1 and 3.2 of the content editor job (item 8). **In progress:** step 3.3 of item 8. Before that, on 2026-12-21, in two pushes: the test fix under "Known test quirk", all 4 steps of the code audit's fix plan, the whole home page plan (steps 1 to 5), the new addresses `/lol` and `/loginlol`, then the gold of the other public pages to orange (fd8b668).
 
 ---
 
@@ -193,7 +193,7 @@ The owner asked for these two plans on 2026-12-18 and said "เก็บแผ�
        - No TEST DB.
    - Step 3, easier to use: one shared editor in Thai for both pages, "+" between blocks, a settings menu per block, a preview, the gallery (buttons always visible, order, first picture), a description for each picture, a shorter title box, a better empty start. Split in five, told to the owner:
      - 3.1 **DONE 2026-12-22, not pushed.** The block list and the add-block bar of `/showcase/[id]` moved to `app/components/contentBlocks/` (`ContentBlockList`, `GalleryViewer`, `AddBlockBar`, `columnSizes`). Nothing visible changed: a canonical dump of the page's DOM (visitor, admin, edit mode, at 1440 and 390 px) is identical before and after on a Node 24 build, and the step 1–2 browser runs pass again. Suite 577 files / 14,525 tests.
-     - 3.2 `/create-content` uses the shared list (it looks like the edit mode and the real page), in Thai, a shorter title box, an empty start with big buttons.
+     - 3.2 **DONE 2026-12-22, not pushed.** `/create-content` now uses the shared block list and add bar, so it looks like the edit mode and the real page (same width). In Thai; the title box is short (the `compact` prop of `RichTextEditor`); a page with no block shows big buttons for the first block (`BlockStartPanel`, on both pages). New blocks start empty (`newBlocks.ts`). ✕ on a block with something in it asks first, by block type (`deleteBlockQuestion.ts`); an empty block goes without asking. Checks: suite 583 files / 14,630 tests; tsc; lint, no file worse; a clean build on Node 24; a real browser on it: 26 step-3.2 scenarios (computer and phone sizes) and the step 1–2 runs again (28, 30, 10). No TEST DB.
      - 3.3 a frame per block: a type label, "+ เพิ่มตรงนี้" between blocks, a "⚙ ตั้งค่า" menu (spacing, picture size, picture side).
      - 3.4 the gallery (buttons always visible, order, "ตั้งเป็นรูปแรก") and a description for each picture (stored in the block JSON; clean it in `contentStore.sanitizeBlocks`).
      - 3.5 "ดูตัวอย่าง" on both pages.

@@ -3,7 +3,7 @@
  * `text-image` block) get the content tools — the heading picker, the link button,
  * the cleaning of a paste. The title's editor does not.
  */
-import { render, screen, fireEvent, cleanup, configure } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, configure, waitFor } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 configure({ asyncUtilTimeout: 10_000 });
@@ -41,7 +41,7 @@ vi.mock("@/app/components/RichTextEditor", () => ({
 
 import CreateContent from "@/app/create-content/page";
 
-const TITLE = "rich:Enter your content title...";
+const TITLE = "rich:พิมพ์หัวข้อ...";
 const BLOCK = "rich:พิมพ์ข้อความของคุณที่นี่...";
 
 beforeEach(() => {
@@ -74,12 +74,13 @@ describe("create-content — which editors get the content tools", () => {
     expect(screen.getByTestId(TITLE).getAttribute("data-content-tools")).toBe("no");
   });
 
-  it("the editor of a text block does, and so does that of a text-image block", () => {
+  it("the editor of a text block does, and so does that of a text-image block", async () => {
     render(<CreateContent />);
-    fireEvent.click(screen.getByText("📝 เพิ่มบล็อกข้อความ"));
-    fireEvent.click(screen.getByText("📝🖼️ เพิ่มข้อความและรูปภาพ"));
+    fireEvent.click(screen.getByRole("button", { name: /เพิ่มบล็อกข้อความ/ }));
+    fireEvent.click(screen.getByRole("button", { name: /เพิ่มข้อความและรูปภาพ/ }));
+    // The block list loads its editors on demand (next/dynamic): they arrive a moment later.
+    await waitFor(() => expect(screen.getAllByTestId(BLOCK)).toHaveLength(2));
     const editors = screen.getAllByTestId(BLOCK);
-    expect(editors).toHaveLength(2);
     for (const el of editors) expect(el.getAttribute("data-content-tools")).toBe("yes");
     // the title's is still without
     expect(screen.getByTestId(TITLE).getAttribute("data-content-tools")).toBe("no");

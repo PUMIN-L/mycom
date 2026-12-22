@@ -94,7 +94,8 @@ describe("create-content — adding an image block", () => {
     await waitFor(() => expect(toastText()).toContain(TOO_BIG));
     expect(toast()!.className).toContain("bg-red-500");
     expect(toastText()).not.toContain("Error uploading");
-    expect(document.querySelector('img[alt="Content"]')).toBeNull();
+    // No block was added: nothing on the page but the start panel.
+    expect(document.querySelector('[id^="block-"]')).toBeNull();
   });
 
   it("an answer with no reason: a Thai sentence, not English", async () => {

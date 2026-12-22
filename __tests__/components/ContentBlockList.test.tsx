@@ -513,6 +513,47 @@ describe("ContentBlockList — no blocks", () => {
   });
 });
 
+describe("ContentBlockList — emptyEditing: what an editor shows while the page has no block", () => {
+  const start = <div data-testid="start-here">เริ่มที่นี่</div>;
+
+  function renderEmpty(opts: { editing: boolean; blocks?: ContentBlock[]; emptyEditing?: React.ReactNode }) {
+    return render(
+      <ContentBlockList
+        blocks={opts.blocks ?? []}
+        editing={opts.editing}
+        imageAlt={ALT}
+        uploadingBlockId={null}
+        emptyEditing={opts.emptyEditing}
+        {...handlers()}
+      />
+    );
+  }
+
+  it("editing with no blocks: it replaces the old empty state", () => {
+    renderEmpty({ editing: true, emptyEditing: start });
+    expect(screen.getByTestId("start-here")).toBeInTheDocument();
+    expect(screen.queryByText("ไม่มีบล็อกใดแล้ว")).toBeNull();
+  });
+
+  it("editing with no blocks and nothing given: the old empty state, as before", () => {
+    renderEmpty({ editing: true });
+    expect(screen.getByText("ไม่มีบล็อกใดแล้ว")).toBeInTheDocument();
+  });
+
+  it("not editing: the visitor's empty state does not change, whatever is given", () => {
+    renderEmpty({ editing: false, emptyEditing: start });
+    expect(screen.getByText("ไม่มีบล็อกใดแล้ว")).toBeInTheDocument();
+    expect(screen.queryByTestId("start-here")).toBeNull();
+  });
+
+  it("editing with a block: not shown", async () => {
+    renderEmpty({ editing: true, blocks: [text], emptyEditing: start });
+    await editControlsLoaded();
+    expect(screen.queryByTestId("start-here")).toBeNull();
+    expect(screen.queryByText("ไม่มีบล็อกใดแล้ว")).toBeNull();
+  });
+});
+
 // ─── the parts the page keeps using ──────────────────────────────────────────
 
 describe("columnSizes — the `sizes` of a picture, worked from the content column", () => {

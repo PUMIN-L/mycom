@@ -158,9 +158,16 @@ interface RichTextEditorProps {
    * Without it the toolbar is exactly what it has always been.
    */
   contentTools?: boolean;
+  /**
+   * A short editor for a line or two of text — the title of a content page. The editing
+   * area is about 56px tall at least instead of 150px (a title in a box as tall as a
+   * content block looked like an empty block). Nothing else changes; left off, the
+   * editor is exactly what it has always been.
+   */
+  compact?: boolean;
 }
 
-export default function RichTextEditor({ value, onChange, placeholder, contentTools = false }: RichTextEditorProps) {
+export default function RichTextEditor({ value, onChange, placeholder, contentTools = false, compact = false }: RichTextEditorProps) {
   // Quill keeps the box of the link button (its tooltip) inside `bounds`, which is the
   // whole page unless told otherwise — and this editor's frame cuts off whatever
   // sticks out of it (`overflow-hidden`, below), so on the first line of a text the
@@ -217,7 +224,7 @@ export default function RichTextEditor({ value, onChange, placeholder, contentTo
   return (
     <div
       data-rte-bounds={boundsId}
-      className={`rich-text-editor${contentTools ? " rich-text-editor--content" : ""} rounded-lg overflow-hidden border border-gray-300 focus-within:border-orange-500 focus-within:ring-1 focus-within:ring-orange-500 transition-colors [&_.ql-toolbar]:border-none [&_.ql-toolbar]:border-b [&_.ql-toolbar]:border-gray-300 [&_.ql-toolbar]:bg-gray-50 [&_.ql-container]:border-none [&_.ql-editor]:min-h-[150px] [&_.ql-editor]:text-base`}
+      className={`rich-text-editor${contentTools ? " rich-text-editor--content" : ""} rounded-lg overflow-hidden border border-gray-300 focus-within:border-orange-500 focus-within:ring-1 focus-within:ring-orange-500 transition-colors [&_.ql-toolbar]:border-none [&_.ql-toolbar]:border-b [&_.ql-toolbar]:border-gray-300 [&_.ql-toolbar]:bg-gray-50 [&_.ql-container]:border-none ${compact ? "[&_.ql-editor]:min-h-[56px]" : "[&_.ql-editor]:min-h-[150px]"} [&_.ql-editor]:text-base`}
     >
       <ReactQuill
         theme="snow"

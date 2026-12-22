@@ -30,10 +30,6 @@ const SearchableDropdown = dynamic(() => import("../SearchableDropdown"), { ssr:
  * Two fixed options, so `searchable={false}`. The values stay the exact strings
  * `ContentBlock.imagePosition` has always held ("left" / "right") — they are
  * written straight into the blocks JSON the page saves.
- *
- * The twin of this control is in `app/create-content/page.tsx` until that page
- * uses this list too; the two edit the same field of the same blocks, so they
- * must stay identical.
  */
 const IMAGE_POSITION_OPTIONS: SearchableDropdownOption[] = [
   { value: "right", label: "รูปอยู่ขวา" },
@@ -64,6 +60,10 @@ export interface ContentBlockListProps {
   onPickGalleryPictures: (blockId: string) => void;
   /** View mode: an image or text-image block's picture was pressed — the page shows it full screen. */
   onOpenPicture: (url: string) => void;
+  /** What to show in place of "ไม่มีบล็อกใดแล้ว" while EDITING a page with no block (the
+   *  editors give it a panel that says what to start with). Left out: the empty state
+   *  below. The visitor's empty state does not change. */
+  emptyEditing?: React.ReactNode;
 }
 
 /**
@@ -83,6 +83,7 @@ export default function ContentBlockList({
   onPickPicture,
   onPickGalleryPictures,
   onOpenPicture,
+  emptyEditing,
 }: ContentBlockListProps) {
   const t = useT();
   const enlargeLabel = t(translations.pictureViewer.enlarge);
@@ -397,11 +398,14 @@ export default function ContentBlockList({
         </div>
       ))}
 
-      {blocks.length === 0 && (
-        <div className="bg-white rounded-xl shadow-sm p-12 text-center border border-dashed border-gray-300">
-          <p className="text-gray-500">ไม่มีบล็อกใดแล้ว</p>
-        </div>
-      )}
+      {blocks.length === 0 &&
+        (editing && emptyEditing ? (
+          emptyEditing
+        ) : (
+          <div className="bg-white rounded-xl shadow-sm p-12 text-center border border-dashed border-gray-300">
+            <p className="text-gray-500">ไม่มีบล็อกใดแล้ว</p>
+          </div>
+        ))}
     </div>
   );
 }

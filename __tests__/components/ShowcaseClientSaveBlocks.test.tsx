@@ -114,7 +114,7 @@ const puts = (m: ReturnType<typeof renderEditor>) =>
 /** Press ✕ on the first block and answer ลบ in the question that opens. */
 async function confirmDelete() {
   fireEvent.click(screen.getAllByTitle("ลบบล็อกนี้")[0]);
-  const question = await screen.findByText("ต้องการลบข้อความนี้ใช่ไหม?");
+  const question = await screen.findByText("ต้องการลบบล็อกข้อความนี้ใช่ไหม? การลบจะมีผลเมื่อกดบันทึก");
   fireEvent.click(within(question.parentElement!).getByRole("button", { name: "ลบ" }));
 }
 

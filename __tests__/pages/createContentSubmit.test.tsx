@@ -40,7 +40,7 @@ vi.mock("@/app/components/RichTextEditor", () => ({
 import CreateContent from "@/app/create-content/page";
 import { EDITOR_SAVE_BAR_ATTRIBUTE } from "@/app/components/EditorSaveBar";
 
-const TITLE = "Enter your content title...";
+const TITLE = "พิมพ์หัวข้อ...";
 const NO_PRODUCT = "กรุณาเลือกสินค้าที่จะผูกกับเนื้อหานี้";
 
 type Answer = { status: number; body?: unknown };
@@ -85,10 +85,14 @@ const button = () =>
 const toastText = () => (document.querySelector(".animate-slideUp, .animate-fade-in") as HTMLElement | null)?.textContent ?? "";
 const barState = () => screen.getByRole("status").textContent;
 
+// The empty page shows the start panel (large buttons: icon, name, one line), so the add
+// button is found by its name, as it is on the page's small add bar afterwards.
+const addTextButton = () => screen.getByRole("button", { name: /เพิ่มบล็อกข้อความ/ });
+
 /** A page with a title and one block: ready to publish. */
 function fillIn() {
   fireEvent.change(screen.getByTestId(`rich:${TITLE}`), { target: { value: "หัวข้อ" } });
-  fireEvent.click(screen.getByText("📝 เพิ่มบล็อกข้อความ"));
+  fireEvent.click(addTextButton());
 }
 
 beforeEach(() => {
@@ -199,7 +203,7 @@ describe("create-content — publishing", () => {
 describe("create-content — the texts of a refused publish are Thai", () => {
   it("no title: a Thai toast, and the button is not locked", async () => {
     render(<CreateContent />);
-    fireEvent.click(screen.getByText("📝 เพิ่มบล็อกข้อความ"));
+    fireEvent.click(addTextButton());
     fireEvent.click(button());
     await waitFor(() => expect(toastText()).toContain("กรุณากรอกหัวข้อคอนเทนต์"));
     expect(toastText()).not.toContain("Please enter a title");
@@ -324,8 +328,8 @@ describe("create-content — the save bar", () => {
 });
 
 describe("create-content — a click on a link of the site", () => {
-  /** The "← Back to Home" link at the foot of the page. */
-  const home = () => screen.getByRole("link", { name: /Back to Home/ });
+  /** The "← กลับหน้าแรก" link at the foot of the page. */
+  const home = () => screen.getByRole("link", { name: /กลับหน้าแรก/ });
   /** Click, then say whether the page cancelled it (the test's own listener cancels it afterwards, so jsdom does not navigate). */
   function click(el: Element) {
     let cancelled = false;
