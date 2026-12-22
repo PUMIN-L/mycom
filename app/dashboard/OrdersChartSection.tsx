@@ -15,9 +15,9 @@ import {
   type OrderDay,
 } from "../lib/accounting/orderChart";
 import type { PeriodType } from "../lib/dashboardPeriod";
+import { MONEY_IN_COLOR } from "./chartColours";
+import { TooltipRow } from "./chartLegend";
 
-/** Its own colour: not the sales green, the cost amber or the backlog's. */
-const PO_BLUE = "#0284c7";
 const FAILED = "โหลดยอดตาม PO ลูกค้าไม่สำเร็จ";
 
 /** The answer belongs to the range it was asked for (`for`), so a slower answer
@@ -54,9 +54,9 @@ function OrdersTooltip({ active, payload }: { active?: boolean; payload?: { payl
   return (
     <div className="bg-white rounded-2xl border border-gray-100 p-3 shadow-lg text-sm">
       <div className="font-semibold text-gray-900 mb-1">{row.title}</div>
-      <div className="font-medium" style={{ color: PO_BLUE }}>
+      <TooltipRow color={MONEY_IN_COLOR}>
         ฿{formatSatang(row.satang)} · {row.count} PO
-      </div>
+      </TooltipRow>
     </div>
   );
 }
@@ -133,7 +133,7 @@ export default function OrdersChartSection({
   const heading = grain === "year" ? `ปี ${Number(start.slice(0, 4)) + 543}–${Number(end.slice(0, 4)) - 1 + 543}` : label;
 
   return (
-    <section className="bg-white rounded-2xl p-6 shadow-sm border border-sky-100 mb-8" aria-labelledby="orders-chart-title" data-testid="orders-chart-section">
+    <section className="bg-white rounded-2xl p-6 shadow-sm border border-orange-100 mb-8" aria-labelledby="orders-chart-title" data-testid="orders-chart-section">
       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 mb-4">
         <div>
           <h2 id="orders-chart-title" className="text-lg font-bold text-gray-800">
@@ -155,13 +155,13 @@ export default function OrdersChartSection({
                 type="button"
                 aria-pressed={grain === g}
                 onClick={() => setChosen(g)}
-                className={`px-3 py-1 text-xs font-medium rounded-md transition-all ${grain === g ? "bg-white shadow-sm text-sky-700" : "text-gray-500"}`}
+                className={`px-3 py-1 text-xs font-medium rounded-md transition-all ${grain === g ? "bg-white shadow-sm text-[var(--brand-orange-text)]" : "text-gray-500"}`}
               >
                 {ORDER_CHART_GRAIN_LABEL[g]}
               </button>
             ))}
           </div>
-          <Link href="/accounting/sales-orders" className="text-sm font-semibold text-sky-700 hover:text-sky-800 whitespace-nowrap">
+          <Link href="/accounting/sales-orders" className="text-sm font-semibold text-[var(--brand-orange-text)] hover:underline whitespace-nowrap">
             ดู PO ทั้งหมด
           </Link>
         </div>
@@ -177,7 +177,7 @@ export default function OrdersChartSection({
               setState({ status: "loading" });
               setAttempt((n) => n + 1);
             }}
-            className="font-semibold text-sky-700 hover:text-sky-800"
+            className="font-semibold text-[var(--brand-orange-text)] hover:underline"
           >
             ลองใหม่
           </button>
@@ -198,7 +198,7 @@ function OrdersChartBody({ days, range, grain }: { days: OrderDay[]; range: { st
         <p>ยังไม่มี PO ลูกค้าในช่วงนี้</p>
         <Link
           href="/accounting/sales-orders/new"
-          className="px-4 py-2 rounded-full bg-white border border-sky-300 text-sky-800 text-sm font-semibold hover:bg-sky-50"
+          className="px-4 py-2 rounded-full bg-white border border-orange-300 text-[var(--brand-orange-text)] text-sm font-semibold hover:bg-orange-50"
         >
           + รับ PO ลูกค้า
         </Link>
@@ -220,7 +220,7 @@ function OrdersChartBody({ days, range, grain }: { days: OrderDay[]; range: { st
             <XAxis dataKey="name" tick={{ fontSize: 11, fill: "#6b7280" }} axisLine={false} tickLine={false} interval="preserveStartEnd" />
             <YAxis tickFormatter={axisBaht} tick={{ fontSize: 11, fill: "#6b7280" }} axisLine={false} tickLine={false} />
             <Tooltip content={<OrdersTooltip />} />
-            <Bar dataKey="baht" name="ยอดตาม PO" fill={PO_BLUE} radius={[4, 4, 0, 0]} maxBarSize={40} />
+            <Bar dataKey="baht" name="ยอดตาม PO" fill={MONEY_IN_COLOR} radius={[4, 4, 0, 0]} maxBarSize={40} />
           </BarChart>
         </ResponsiveContainer>
       </div>

@@ -4,8 +4,8 @@
  * 2026-12-21). Colours only: no size, shape, spacing, wording or layout moved.
  *
  * What this pins:
- *  - no gold hex is left anywhere under app/ (the admin dashboard keeps its own
- *    gold in its title, and is left out on purpose);
+ *  - no gold hex is left anywhere under app/, the admin dashboard included (its
+ *    title is plain navy now; the test has no exception);
  *  - globals.css points --accent at the orange that reads as TEXT on a light
  *    ground, and the unused gold (gradients, premium classes) is gone;
  *  - no class string puts white words on an orange or accent fill: white on
@@ -105,11 +105,8 @@ describe("no gold is left under app/", () => {
     expect(appFiles.map(rel)).toContain("app/globals.css");
   });
 
-  it("no file has a gold hex, except the dashboard's title", () => {
-    const offenders = appFiles
-      .filter((file) => rel(file) !== "app/dashboard/page.tsx")
-      .filter((file) => GOLD.test(fs.readFileSync(file, "utf8")))
-      .map(rel);
+  it("no file has a gold hex — the dashboard's title is plain navy too", () => {
+    const offenders = appFiles.filter((file) => GOLD.test(fs.readFileSync(file, "utf8"))).map(rel);
     expect(offenders).toEqual([]);
   });
 });

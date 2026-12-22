@@ -88,6 +88,13 @@ afterEach(() => {
 
 const table = () => within(document.getElementById("sales-records-section") as HTMLElement);
 const heading = () => table().getByRole("heading", { level: 2 }).textContent;
+/** The count beside รายการขาย — it lives in the หน้าอื่น menu now: open it, read it, close it. */
+const recordsCount = () => {
+  fireEvent.click(screen.getByRole("button", { name: "หน้าอื่น" }));
+  const count = document.querySelector("[data-records-count]")?.textContent ?? null;
+  fireEvent.keyDown(document, { key: "Escape" });
+  return count;
+};
 /** The bills in the table, by the date column. */
 const listedDates = () =>
   Array.from(document.querySelectorAll("#sales-records-section tbody tr"))
@@ -104,7 +111,7 @@ describe("dashboard sales table — the period", () => {
     await renderLoaded();
     expect(listedDates()).toEqual(["5 ต.ค. 2569", "15 ต.ค. 2569", "10 ก.ย. 2569"]);
     // The header's รายการขาย button counts the same sales, not every year's 4.
-    expect(document.querySelector("[data-records-count]")!.textContent).toBe("3");
+    expect(recordsCount()).toBe("3");
   });
 
   it("follows ◀ to the year before", async () => {
@@ -112,7 +119,7 @@ describe("dashboard sales table — the period", () => {
     fireEvent.click(screen.getByRole("button", { name: "ช่วงก่อนหน้า" }));
     await waitFor(() => expect(heading()).toBe("รายการขาย ปี 2568 (1)"));
     expect(listedDates()).toEqual(["20 ธ.ค. 2568"]);
-    expect(document.querySelector("[data-records-count]")!.textContent).toBe("1");
+    expect(recordsCount()).toBe("1");
   });
 
   it("shows every sale on request", async () => {
@@ -179,13 +186,16 @@ describe("dashboard sales table — Export", () => {
     await waitFor(() => expect(downloadExcel).toHaveBeenCalledTimes(1));
     const [filename, sheets] = vi.mocked(downloadExcel).mock.calls[0];
     expect(filename).toBe("sales-report-2026.xlsx");
-    expect(sheets[0].name).toBe("Sales ปี 2569");
+    expect(sheets[0].name).toBe("ยอดขาย ปี 2569");
     const rows = sheets[0].rows as Record<string, unknown>[];
     expect(rows.map((r) => r["วันที่"])).toEqual(["2026-10-05", "2026-10-15", "2026-09-10"]);
     expect(rows[0]["ยอดรวม"]).toBe(3000);
     expect(rows[0]["ราคาต่อหน่วย"]).toBe(1000);
     expect(rows[0]["ต้นทุน"]).toBe(400);
     expect(rows[0]["กำไร"]).toBe(2600);
+    // 2,600 of 3,000 — the column is named in Thai, like the others.
+    expect(rows[0]["อัตรากำไร%"]).toBe(87);
+    expect(Object.keys(rows[0])).not.toContain("Margin%");
     expect(rows[0]["สินค้าทั้งหมดในบิล"]).toBe("Scale A, Scale B");
   });
 
@@ -207,7 +217,7 @@ describe("dashboard sales table — Export", () => {
     await waitFor(() => expect(downloadExcel).toHaveBeenCalledTimes(1));
     const [filename, sheets] = vi.mocked(downloadExcel).mock.calls[0];
     expect(filename).toBe("sales-report-all.xlsx");
-    expect(sheets[0].name).toBe("Sales ทุกช่วงเวลา");
+    expect(sheets[0].name).toBe("ยอดขาย ทุกช่วงเวลา");
     expect(sheets[0].rows).toHaveLength(4);
   });
 });

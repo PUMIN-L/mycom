@@ -175,7 +175,7 @@ describe("dashboard sale form — closing", () => {
       return undefined;
     };
     const dialog = await openNewSale();
-    fireEvent.click(within(dialog).getByLabelText(/ขายงาน Service/));
+    fireEvent.click(within(dialog).getByLabelText(/ขายงานบริการ/));
     fireEvent.change(within(dialog).getByPlaceholderText("ชื่อเครื่อง / สินค้า / บริการ"), { target: { value: "งานซ่อม" } });
     const priceBox = within(dialog).getByText(/ราคาต่อหน่วย/).parentElement!.querySelector("input")!;
     fireEvent.change(priceBox, { target: { value: "1000" } });
@@ -264,14 +264,14 @@ describe("dashboard sale form — a sale an accounting document made", () => {
     const dialog = await openEdit();
     for (const locked of [
       within(dialog).getByLabelText(/ขายเครื่อง/),
-      within(dialog).getByLabelText(/ขายงาน Service/),
+      within(dialog).getByLabelText(/ขายงานบริการ/),
       inputUnder(dialog, /^วันที่ขาย/),
       within(dialog).getByPlaceholderText("ชื่อเครื่อง / สินค้า / บริการ"),
       inputUnder(dialog, /^จำนวน/),
       inputUnder(dialog, /ราคาต่อหน่วย/),
       inputUnder(dialog, /^ยอดรวม/),
       poInput(),
-      within(dialog).getByPlaceholderText("เลขที่ใบ Invoice"),
+      within(dialog).getByPlaceholderText("เลขที่ใบแจ้งหนี้"),
       within(dialog).getByPlaceholderText("เลขที่ใบเสร็จ"),
     ]) {
       expect(locked).toBeDisabled();
@@ -375,7 +375,7 @@ describe("dashboard sale form — a sale an accounting document made", () => {
     const dialog = await openEdit();
     expect(within(dialog).queryByTestId("sale-accounting-lock")).toBeNull();
     expect(poInput()).not.toBeDisabled();
-    expect(within(dialog).getByPlaceholderText("เลขที่ใบ Invoice")).not.toBeDisabled();
+    expect(within(dialog).getByPlaceholderText("เลขที่ใบแจ้งหนี้")).not.toBeDisabled();
     expect(inputUnder(dialog, /^วันที่ขาย/)).not.toBeDisabled();
     expect(within(dialog).getByPlaceholderText("ชื่อเครื่อง / สินค้า / บริการ")).not.toBeDisabled();
     // ...and the empty PO of a sale that had none is still asked for.
@@ -436,14 +436,14 @@ describe("dashboard sale form — sections and the bill's money", () => {
     expect(headings).toEqual(expect.arrayContaining(["ข้อมูลการขาย", "สินค้าและลูกค้า", "ต้นทุน", "เอกสารอ้างอิง", "หมายเหตุ"]));
     // A machine sale has its warranty under its own heading; a service sale has none.
     expect(headings).toContain("การรับประกัน");
-    fireEvent.click(within(dialog).getByLabelText(/ขายงาน Service/));
+    fireEvent.click(within(dialog).getByLabelText(/ขายงานบริการ/));
     expect(within(dialog).queryByRole("heading", { name: "การรับประกัน" })).toBeNull();
   });
 
   it("shows sales, cost, profit and margin by the save button — as they are typed", async () => {
     const dialog = await openNewSale();
     expect(within(dialog).queryByTestId("sale-form-summary")).toBeNull();
-    fireEvent.click(within(dialog).getByLabelText(/ขายงาน Service/));
+    fireEvent.click(within(dialog).getByLabelText(/ขายงานบริการ/));
     const priceBox = within(dialog).getByText(/ราคาต่อหน่วย/).parentElement!.querySelector("input")!;
     fireEvent.change(priceBox, { target: { value: "1000" } });
     fireEvent.click(within(dialog).getByRole("button", { name: /เปิด ตัวช่วยคำนวณต้นทุน/ }));
@@ -453,8 +453,50 @@ describe("dashboard sale form — sections and the bill's money", () => {
     expect(summary.textContent).toMatch(/ยอดขาย ฿1,000\.00/);
     expect(summary.textContent).toMatch(/ต้นทุน ฿1,200\.00/);
     expect(summary.textContent).toMatch(/กำไร ฿-200\.00/);
-    expect(within(summary).getByText("Margin -20%").className).toContain("bg-red-600");
-    // The save button is the header's green, not a second colour for the same action.
-    expect(within(dialog).getByRole("button", { name: "บันทึกยอดขาย" }).className).toContain("bg-[#065f46]");
+    expect(within(summary).getByText("อัตรากำไร -20%").className).toContain("bg-red-600");
+    expect(summary.textContent).not.toContain("Margin");
+    // The save button is the header's orange (navy words), not a second colour for the same action.
+    const save = within(dialog).getByRole("button", { name: "บันทึกยอดขาย" });
+    expect(save.className).toContain("bg-[var(--brand-orange)]");
+    expect(save.className).toContain("text-[var(--brand-navy)]");
+    expect(save.className).toContain("hover:bg-[var(--brand-orange-hover)]");
+    expect(save.className).not.toContain("text-white");
+  });
+
+  it("keeps the margin badge's meaning colours: 20% and over green, 10-20% amber, under that red", async () => {
+    const dialog = await openNewSale();
+    fireEvent.click(within(dialog).getByLabelText(/ขายงานบริการ/));
+    const priceBox = within(dialog).getByText(/ราคาต่อหน่วย/).parentElement!.querySelector("input")!;
+    fireEvent.change(priceBox, { target: { value: "1000" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: /เปิด ตัวช่วยคำนวณต้นทุน/ }));
+    const costBox = () => within(within(dialog).getByPlaceholderText("รายละเอียด (เช่น ค่ารถไปส่ง)").parentElement!).getByPlaceholderText("0");
+    const badge = (text: string) => within(within(dialog).getByTestId("sale-form-summary")).getByText(text);
+    fireEvent.change(costBox(), { target: { value: "700" } }); // profit 300 → 30%
+    expect(badge("อัตรากำไร 30%").className).toContain("bg-emerald-100");
+    fireEvent.change(costBox(), { target: { value: "850" } }); // 15%
+    expect(badge("อัตรากำไร 15%").className).toContain("bg-amber-100");
+    fireEvent.change(costBox(), { target: { value: "950" } }); // 5%
+    expect(badge("อัตรากำไร 5%").className).toContain("bg-red-100");
+  });
+
+  it("draws the form's cost box and its fields in orange, not green or indigo — and in Thai words", async () => {
+    const dialog = await openNewSale();
+    const open = within(dialog).getByRole("button", { name: /เปิด ตัวช่วยคำนวณต้นทุน/ });
+    expect(open.className).toContain("text-[var(--brand-orange-text)]");
+    const box = open.closest("div.border-dashed") as HTMLElement;
+    expect(box.className).toContain("border-orange-300");
+    expect(box.className).toContain("bg-orange-50/50");
+    // The cost box and the page's own fields: nothing green for decoration, nothing indigo.
+    fireEvent.click(open);
+    expect(box.innerHTML).not.toMatch(/\b(?:indigo|sky|violet|purple|blue|yellow|emerald)-\d/);
+    expect(within(box).getByRole("button", { name: "+ เพิ่มรายการต้นทุน" }).className).toContain("text-[var(--brand-orange-text)]");
+    expect(within(dialog).getByPlaceholderText("เลขที่ใบ PO").className).toContain("focus:border-orange-400");
+    expect(within(dialog).getByPlaceholderText("เลขที่ใบ PO").className).not.toContain("indigo");
+    expect(within(dialog).getByRole("radio", { name: /ขายเครื่อง/ }).className).toContain("text-orange-600");
+    expect(within(dialog).getByRole("radio", { name: /ขายงานบริการ/ }).className).toContain("text-orange-600");
+    // Thai words for the invoice reference and the kind of sale.
+    expect(within(dialog).getByText("อ้างอิงใบแจ้งหนี้")).toBeTruthy();
+    expect(within(dialog).getByPlaceholderText("เลขที่ใบแจ้งหนี้")).toBeTruthy();
+    expect(within(dialog).queryByText(/Invoice|Service/)).toBeNull();
   });
 });

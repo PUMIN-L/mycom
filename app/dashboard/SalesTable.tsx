@@ -110,12 +110,12 @@ function QuotationLink({
         href={`/quotation?id=${encodeURIComponent(quotationId)}&view=1`}
         target="_blank"
         rel="noopener noreferrer"
-        className="px-3 py-1.5 text-xs font-semibold bg-indigo-50 text-indigo-600 hover:bg-indigo-100 rounded-lg transition-colors inline-flex items-center gap-1.5"
+        className="px-3 py-1.5 text-xs font-semibold bg-orange-50 text-[var(--brand-orange-text)] hover:bg-orange-100 rounded-lg transition-colors inline-flex items-center gap-1.5"
         title={quotationRef ? `ใบเสนอราคา ${quotationRef}` : "เปิดใบเสนอราคาต้นทาง"}
       >
         <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" /></svg>
         เปิดใบเสนอราคาต้นทาง
-        {quotationRef && <span className="font-normal text-indigo-400">({quotationRef})</span>}
+        {quotationRef && <span className="font-normal">({quotationRef})</span>}
       </a>
     );
   }
@@ -154,7 +154,7 @@ function SaleDetailPanel({
   if (!entry || entry.status === "loading") {
     return (
       <div className="bg-white border border-gray-100 rounded-xl p-4 flex items-center gap-2 text-sm text-gray-500">
-        <Spinner className="h-4 w-4 text-indigo-500" />
+        <Spinner className="h-4 w-4 text-[var(--brand-orange-text)]" />
         กำลังโหลดรายการในบิล...
       </div>
     );
@@ -228,7 +228,7 @@ function SaleDetailPanel({
                     {discount > 0 ? `−฿${fmtDec(discount)}` : "—"}
                   </td>
                   <td className="py-2 pr-3 text-sm text-right font-semibold text-gray-800">฿{fmtDec(it.totalAmount)}</td>
-                  <td className="py-2 text-sm text-right text-amber-600">฿{fmtDec(it.costAmount)}</td>
+                  <td className="py-2 text-sm text-right text-gray-600">฿{fmtDec(it.costAmount)}</td>
                 </tr>
                 );
               })}
@@ -249,7 +249,7 @@ function SaleDetailPanel({
               <thead>
                 <tr className="text-left text-[11px] font-medium text-gray-400 uppercase tracking-wider">
                   <th className="pb-2 pr-3">สินค้า</th>
-                  <th className="pb-2 pr-3">Serial Number</th>
+                  <th className="pb-2 pr-3">หมายเลขซีเรียล</th>
                   <th className="pb-2 pr-3">ประเภทประกัน</th>
                   <th className="pb-2 pr-3">เริ่มประกัน</th>
                   <th className="pb-2">หมดประกัน</th>
@@ -269,7 +269,7 @@ function SaleDetailPanel({
             </table>
           </div>
         ) : (
-          <p className="text-sm text-gray-400">ไม่มีเครื่อง/Serial number ที่ผูกกับใบขายนี้</p>
+          <p className="text-sm text-gray-400">ไม่มีเครื่อง/หมายเลขซีเรียลที่ผูกกับใบขายนี้</p>
         )}
       </div>
     </div>
@@ -461,20 +461,20 @@ export default function SalesTable({
             value={recordSearch}
             onChange={setRecordSearch}
             label="ค้นหารายการขาย"
-            placeholder="ค้นหาสินค้า ลูกค้า บริษัท เซลล์ PO Invoice"
+            placeholder="ค้นหาสินค้า ลูกค้า บริษัท เซลล์ PO ใบแจ้งหนี้"
             className="w-full sm:w-72 text-sm"
           />
         </div>
       </div>
       {focus && (
         <div className="mb-4 flex flex-wrap items-center gap-2 text-sm" data-sales-focus>
-          <span className="inline-flex items-center gap-2 rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 text-indigo-700">
+          <span className="inline-flex items-center gap-2 rounded-full border border-orange-200 bg-orange-50 px-3 py-1 text-[var(--brand-orange-text)]">
             <span>เฉพาะ{focusText}</span>
             <button
               type="button"
               onClick={onClearFocus}
               aria-label={`เลิกกรองเฉพาะ${focusText}`}
-              className="rounded-full px-1 text-indigo-400 hover:bg-indigo-100 hover:text-indigo-700"
+              className="rounded-full px-1 text-[var(--brand-orange-text)] hover:bg-orange-100"
             >
               ✕
             </button>
@@ -511,7 +511,7 @@ export default function SalesTable({
                 <th className="pb-3 pr-3 text-right">จำนวน</th>
                 <th className="pb-3 pr-3 text-right">ยอดรวม</th>
                 <th className="pb-3 pr-3 text-right">กำไร</th>
-                <th className="pb-3 pr-3 text-right">Margin</th>
+                <th className="pb-3 pr-3 text-right">อัตรากำไร</th>
                 <th className="pb-3 text-right pr-2">การจัดการ</th>
               </tr>
             </thead>
@@ -524,7 +524,7 @@ export default function SalesTable({
                   aria-busy={openingId === r.id || undefined}
                   aria-label={`ดูรายการขาย ${displayText(r.productName) || "ไม่ระบุสินค้า"} วันที่ ${fmtThaiDate(r.saleDate)}`}
                   tabIndex={0}
-                  className={`border-t border-gray-50 hover:bg-indigo-50/30 cursor-pointer transition-colors group outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-400 ${openingId === r.id ? "bg-indigo-50/60" : ""}`}
+                  className={`border-t border-gray-50 hover:bg-orange-50/60 cursor-pointer transition-colors group outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-orange-400 ${openingId === r.id ? "bg-orange-50" : ""}`}
                   onClick={() => onView(r)}
                   onKeyDown={(e) => {
                     // The row itself, from the keyboard — not a key pressed on a button inside it.
@@ -539,7 +539,7 @@ export default function SalesTable({
                     <button
                       onClick={(e) => { e.stopPropagation(); toggleExpanded(r.id); }}
                       aria-expanded={isExpanded}
-                      className={`p-1 rounded-lg transition-colors ${isExpanded ? "text-indigo-600 bg-indigo-50" : "text-gray-300 hover:text-indigo-600 hover:bg-indigo-50"}`}
+                      className={`p-1 rounded-lg transition-colors ${isExpanded ? "text-[var(--brand-orange-text)] bg-orange-50" : "text-gray-300 hover:text-[var(--brand-orange-text)] hover:bg-orange-50"}`}
                       title={isExpanded ? "ซ่อนรายการในบิล" : "ดูรายการสินค้าในบิล"}
                     >
                       <span className="sr-only">{isExpanded ? "ซ่อนรายการในบิล" : "ดูรายการสินค้าในบิล"}</span>
@@ -606,7 +606,7 @@ export default function SalesTable({
                         <button
                           onClick={(e) => { e.stopPropagation(); onEdit(r); }}
                           disabled={openingId !== null}
-                          className="px-2.5 py-1 text-xs font-semibold bg-indigo-50 text-indigo-600 hover:bg-indigo-100 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-wait"
+                          className="px-2.5 py-1 text-xs font-semibold bg-orange-50 text-[var(--brand-orange-text)] hover:bg-orange-100 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-wait"
                           title="แก้ไขยอดขาย"
                         >
                           แก้ไข
@@ -619,7 +619,7 @@ export default function SalesTable({
                           href={accountingDocHref(r.accountingDoc)}
                           onClick={(e) => e.stopPropagation()}
                           title="ดูเอกสารในระบบบัญชี"
-                          className="px-2 py-1 text-xs font-semibold text-sky-700 bg-sky-50 hover:bg-sky-100 rounded-lg transition-colors whitespace-nowrap"
+                          className="px-2 py-1 text-xs font-semibold text-[var(--brand-orange-text)] bg-orange-50 hover:bg-orange-100 rounded-lg transition-colors whitespace-nowrap"
                         >
                           {r.accountingDoc.docNo || accountingDocLabel(r.accountingDoc)}
                         </Link>
@@ -636,7 +636,7 @@ export default function SalesTable({
                   </td>
                 </tr>
                 {isExpanded && (
-                  <tr className="bg-indigo-50/20">
+                  <tr className="bg-orange-50/30">
                     <td colSpan={10} className="px-2 pb-4 pt-0">
                       <SaleDetailPanel
                         entry={details[r.id]}

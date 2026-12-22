@@ -182,7 +182,7 @@ describe('SalesTable — expandable sale rows', () => {
     expect(screen.getByText('เครื่องเก่า')).toBeInTheDocument();
     expect(screen.queryByText('โหลดรายการสินค้าในใบขายไม่สำเร็จ')).not.toBeInTheDocument();
     // No machines is a normal state for this bill, explained rather than blank.
-    expect(screen.getByText('ไม่มีเครื่อง/Serial number ที่ผูกกับใบขายนี้')).toBeInTheDocument();
+    expect(screen.getByText('ไม่มีเครื่อง/หมายเลขซีเรียลที่ผูกกับใบขายนี้')).toBeInTheDocument();
   });
 
   it('offers the source quotation when the sale has one and it still exists', async () => {
@@ -462,9 +462,53 @@ describe('SalesTable — reading and using it', () => {
     renderTable({ recordSearch: 'PO-1', setRecordSearch });
     const box = screen.getByRole('textbox', { name: 'ค้นหารายการขาย' });
     expect((box as HTMLInputElement).value).toBe('PO-1');
-    expect((box as HTMLInputElement).placeholder).toMatch(/^ค้นหาสินค้า .*PO Invoice$/);
+    expect((box as HTMLInputElement).placeholder).toMatch(/^ค้นหาสินค้า .*PO ใบแจ้งหนี้$/);
     fireEvent.change(box, { target: { value: 'INV-9' } });
     expect(setRecordSearch).toHaveBeenLastCalledWith('INV-9');
+  });
+});
+
+// Round 2, step 1 — the site's own colours and Thai words (no figure changes).
+describe('SalesTable — the brand colours and Thai words', () => {
+  it('heads the margin column อัตรากำไร, and no column in English', () => {
+    renderTable();
+    const headers = screen.getAllByRole('columnheader').map((th) => th.textContent);
+    expect(headers).toContain('อัตรากำไร');
+    expect(headers).not.toContain('Margin');
+    expect(headers.some((h) => /[A-Za-z]{3,}/.test(h ?? ''))).toBe(false);
+  });
+
+  it('draws แก้ไข, the expand arrow and the table itself without indigo, sky or yellow', async () => {
+    mockFetchSequence([{ ok: true, body: { ...ITEMS_BODY, quotationId: null } }]);
+    const { container } = renderTable();
+    const edit = screen.getByRole('button', { name: 'แก้ไข' });
+    expect(edit.className).toContain('bg-orange-50');
+    expect(edit.className).toContain('text-[var(--brand-orange-text)]');
+    fireEvent.click(expandButton());
+    await screen.findByText('รายการสินค้าในบิล (3)');
+    expect(screen.getByRole('button', { name: 'ซ่อนรายการในบิล' }).className).toContain('text-[var(--brand-orange-text)]');
+    expect(container.innerHTML).not.toMatch(/\b(?:indigo|sky|violet|purple|blue|yellow)-\d/);
+    // The meaning colours stay: the profit is green here.
+    expect(screen.getByText('฿93,000.00').className).toContain('text-emerald-700');
+  });
+
+  it('lights a row in a soft orange when pointed at, and rings it in orange from the keyboard', () => {
+    renderTable();
+    const row = screen.getByRole('row', { name: /^ดูรายการขาย/ });
+    expect(row.className).toContain('hover:bg-orange-50/60');
+    expect(row.className).toContain('focus-visible:ring-orange-400');
+  });
+
+  it('says the filter chip in orange too, and the serial-number words in Thai in the bill', async () => {
+    mockFetchSequence([{ ok: true, body: { ...ITEMS_BODY, quotationId: null } }]);
+    renderTable({ focus: { kind: 'product', id: 'p-1', name: 'เครื่องชั่ง XA-220' } });
+    const chip = document.querySelector('[data-sales-focus] span') as HTMLElement;
+    expect(chip.className).toContain('bg-orange-50');
+    expect(chip.className).toContain('text-[var(--brand-orange-text)]');
+    fireEvent.click(expandButton());
+    await screen.findByText('รายการสินค้าในบิล (3)');
+    expect(screen.getByRole('columnheader', { name: 'หมายเลขซีเรียล' })).toBeInTheDocument();
+    expect(screen.queryByText('Serial Number')).not.toBeInTheDocument();
   });
 });
 

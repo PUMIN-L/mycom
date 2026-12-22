@@ -14,6 +14,9 @@ import {
   Legend,
 } from "recharts";
 import CategoryShareChart from "./CategoryShareChart";
+import DashboardMoreMenu from "./DashboardMoreMenu";
+import { MONEY_IN_COLOR, COST_COLOR, EXPENSE_COLOR, CURRENT_MARK_COLOR } from "./chartColours";
+import { SeriesSwatch, TooltipRow, legendLabel } from "./chartLegend";
 import SearchableDropdown from "../components/SearchableDropdown";
 import type { SearchableDropdownOption } from "../components/SearchableDropdown";
 import FormattedNumberInput from "../components/FormattedNumberInput";
@@ -77,16 +80,11 @@ import {
  * can stop a save — the exact failure mode this phase forbids. */
 const SERIAL_CHECK_TIMEOUT_MS = 8000;
 
-/** The one green for money coming in (ยอดขาย / รายรับ) in BOTH bar charts.
- * emerald-500 — already this file's green: the "กำไร" overview card is
- * emerald. Declared once on purpose: the top chart plots `revenue` (ยอดขาย,
- * invoices by issue date) and the bottom one `received` (รายรับ, money
- * collected) — different figures, one meaning, so they must never be able to
- * drift into two different colours again. The matching tooltip text is `text-emerald-600`
- * (same -500 fill / -600 text pairing the amber and rose series already use).
- * ต้นทุนสินค้า stays amber and รายจ่าย stays rose — they mean different things
- * (see the permanent note under the charts). */
-const REVENUE_GREEN = "#10b981";
+// The charts' colours live in ./chartColours: money in (ยอดขาย in the top
+// chart, `revenue`; รายรับ in the bottom one, `received`) is ONE orange in both;
+// ต้นทุนสินค้า and รายจ่าย are two violets of different depth, because they mean
+// different things (§8b of ARCHITECTURE.md, and the note under the charts). The
+// words of a chart are never painted in those colours — see ./chartLegend.
 
 /** How many years back the period pickers (and the ◀ step) reach. */
 const PERIOD_YEARS_BACK = 4;
@@ -94,12 +92,13 @@ const PERIOD_YEARS_BACK = 4;
 /** Today's calendar year and month — Bangkok's, as the server reads "now". */
 const bangkokNow = () => bangkokParts(new Date());
 
-/** One overview card: what it is, its figure, and how that moved. */
-function OverviewCard({ label, value, change, versus }: { label: string; value: string; change: Change; versus: string }) {
+/** One overview card: what it is (and, when it is a ratio, what it is worked out from), its figure, and how that moved. */
+function OverviewCard({ label, value, change, versus, hint }: { label: string; value: string; change: Change; versus: string; hint?: string }) {
   return (
     <div className="rounded-2xl p-5 shadow-sm border border-gray-100 bg-white flex flex-col justify-between">
       <div>
         <div className="text-[13px] font-semibold text-gray-500 mb-1">{label}</div>
+        {hint && <div className="text-xs text-gray-500 mb-1">{hint}</div>}
         <div className="text-2xl sm:text-3xl font-black tracking-tight text-gray-900 tabular-nums">{value}</div>
       </div>
       {change.label !== "—" && (
@@ -123,7 +122,7 @@ function PeriodTick({ x, y, payload, current }: {
         {payload?.value}
       </text>
       {isCurrent && (
-        <text dy={26} textAnchor="middle" fontSize={10} fill="#4f46e5">{current.marker}</text>
+        <text dy={26} textAnchor="middle" fontSize={10} fill={CURRENT_MARK_COLOR}>{current.marker}</text>
       )}
     </g>
   );
@@ -1112,7 +1111,7 @@ export default function DashboardPage() {
           "ยอดรวม": total,
           "ต้นทุน": cost,
           "กำไร": total - cost,
-          "Margin%": total > 0 ? Math.round(((total - cost) / total) * 100) : 0,
+          "อัตรากำไร%": total > 0 ? Math.round(((total - cost) / total) * 100) : 0,
           "ลูกค้า": r.customerName || "",
           "บริษัท": r.companyName || "",
           "เซลล์": r.salespersonName || "",
@@ -1123,7 +1122,7 @@ export default function DashboardPage() {
       const periodScoped = recordScope === "period";
       const sheetLabel = periodScoped ? shownPeriodLabel : "ทุกช่วงเวลา";
       const filename = salesExportFileName(periodScoped ? periodValue : null);
-      await downloadExcel(filename, [{ name: `Sales ${sheetLabel}`, rows }]);
+      await downloadExcel(filename, [{ name: `ยอดขาย ${sheetLabel}`, rows }]);
       showToast(
         `ส่งออก ${rows.length} รายการเป็นไฟล์ ${filename} เรียบร้อยแล้ว${cutOff ? ` (ไม่ครบ — ตารางมีเฉพาะ ${cutOff.shown.toLocaleString("th-TH")} รายการล่าสุดจากทั้งหมด ${cutOff.total.toLocaleString("th-TH")})` : ""}`,
         "success"
@@ -1143,7 +1142,7 @@ export default function DashboardPage() {
   // ── Render ─────────────────────────────────────────────────────────────────
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-gray-50 to-gray-100">
+    <div className="min-h-screen bg-gray-50">
       <Suspense fallback={null}>
         <AutoEditHandler salesRecords={salesRecords} onEdit={handleEdit} />
       </Suspense>
@@ -1155,75 +1154,44 @@ export default function DashboardPage() {
             <div className="flex items-center gap-3 mb-2">
               <img 
                 src="/images/profin-logo-3.png" 
-                alt="Profin Logo" 
+                alt="โลโก้ Profin" 
                 className="h-10 sm:h-12 object-contain drop-shadow-sm"
               />
-              <h1 className="text-3xl sm:text-4xl font-black text-transparent bg-clip-text bg-gradient-to-r from-[#170d3e] to-[#87704d] tracking-tight whitespace-nowrap drop-shadow-sm">
+              <h1 className="text-3xl sm:text-4xl font-black text-[var(--brand-navy)] tracking-tight whitespace-nowrap">
                 ภาพรวมยอดขาย
               </h1>
             </div>
             <div className="flex flex-wrap items-center gap-2 text-sm font-medium whitespace-nowrap pl-[52px] sm:pl-[60px]">
               {/* The period actually on screen — it used to say ประจำปี even
                   with a single month picked. */}
-              <span className="bg-[#f9f7f4] text-[#87704d] px-3 py-1 rounded-full border border-[#87704d]/20 shadow-sm">
+              <span className="bg-[var(--brand-peach)] text-[var(--brand-orange-text)] px-3 py-1 rounded-full border border-orange-200 shadow-sm">
                 ภาพรวม{shownPeriodLabel}
               </span>
             </div>
           </div>
 
-          {/* The row wraps at every width (no flex-nowrap): with the two pills
-              below it is wider than the room beside the title at xl, and every
-              item is whitespace-nowrap shrink-0, so a narrow screen gets more
-              lines, never a sideways scroll. */}
+          {/* The row wraps at every width (no flex-nowrap): every item is
+              whitespace-nowrap shrink-0, so a narrow screen gets more lines,
+              never a sideways scroll. The pages that used to be pills here
+              (อุปกรณ์ที่ขาย, บันทึกรายจ่าย) and the jump down to the list are in
+              the หน้าอื่น menu: fewer buttons, the same ways to go. */}
           <div className="flex flex-wrap items-center gap-3 w-full lg:w-auto">
             {/* ปุ่มกลับไประบบจัดการ — มุมขวาบน สไตล์เดียวกับหน้า admin อื่นๆ */}
             <AdminHomeButton />
-            {/* Other pages: tinted pills the size of รายการขาย / Excel beside
-                them, so they are easy to see — the only way to /customers
-                (equipment) and /expenses from here. They stay <Link>s (this
-                page has no tabs, and nothing here should look like one that is
-                selected — item 6); each icon is aria-hidden so the names stay
-                exactly อุปกรณ์ที่ขาย / บันทึกรายจ่าย. */}
-            <nav aria-label="หน้าที่เกี่ยวข้อง" className="flex flex-wrap items-center gap-2">
-              <Link
-                href="/customers?tab=equipment"
-                className="h-[40px] px-4 rounded-full border border-sky-200 bg-sky-50 text-sky-800 hover:bg-sky-100 text-sm font-semibold flex items-center gap-2 whitespace-nowrap shrink-0 shadow-sm transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-sky-400"
-              >
-                <svg aria-hidden="true" className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" /></svg>
-                อุปกรณ์ที่ขาย
-              </Link>
-              <Link
-                href="/expenses"
-                className="h-[40px] px-4 rounded-full border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 text-sm font-semibold flex items-center gap-2 whitespace-nowrap shrink-0 shadow-sm transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-rose-400"
-              >
-                <svg aria-hidden="true" className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 14l6-6m-5.5.5h.01m4.99 5h.01M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16l3.5-2 3.5 2 3.5-2 3.5 2z" /></svg>
-                บันทึกรายจ่าย
-              </Link>
-            </nav>
-            {/* What this page does with its list: go down to it, or write it to Excel. */}
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handleScrollToRecords}
-                className="h-[40px] px-4 rounded-full border border-gray-200 bg-white text-sm font-semibold text-gray-700 hover:bg-gray-50 transition-all flex items-center gap-2 whitespace-nowrap shrink-0"
-              >
-                {/* The table's own count — every year's sales here said 120
-                    beside a table that listed this year's 35. */}
-                รายการขาย {visibleRecords.length > 0 && <span className="bg-gray-100 text-gray-600 px-2 py-0.5 rounded-full font-bold text-xs" data-records-count>{visibleRecords.length}</span>}
-                <svg aria-hidden="true" className="w-3.5 h-3.5 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7" /></svg>
-              </button>
-              <button
-                type="button"
-                onClick={handleExport}
-                disabled={isExporting}
-                title="ส่งออกรายการขายที่ตารางแสดงเป็นไฟล์ Excel"
-                className="h-[40px] px-4 rounded-full border border-gray-200 bg-white text-sm font-semibold text-gray-700 hover:bg-gray-50 transition-all flex items-center gap-2 whitespace-nowrap shrink-0 disabled:opacity-60"
-              >
-                <svg aria-hidden="true" className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
-                {isExporting ? "กำลังส่งออก…" : "Excel"}
-              </button>
-            </div>
-            
+            {/* The table's own count rides in the menu — every year's sales here
+                said 120 beside a table that listed this year's 35. */}
+            <DashboardMoreMenu recordsCount={visibleRecords.length} onScrollToRecords={handleScrollToRecords} />
+            <button
+              type="button"
+              onClick={handleExport}
+              disabled={isExporting}
+              title="ส่งออกรายการขายที่ตารางแสดงเป็นไฟล์ Excel"
+              className="h-[40px] px-4 rounded-full border border-gray-200 bg-white text-sm font-semibold text-gray-700 hover:bg-gray-50 transition-all flex items-center gap-2 whitespace-nowrap shrink-0 disabled:opacity-60"
+            >
+              <svg aria-hidden="true" className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
+              {isExporting ? "กำลังส่งออก…" : "Excel"}
+            </button>
+
             {/* Action Button. With the accounting module on, a sale starts as an
                 invoice (§8g): issuing it records the sale here by itself, so
                 typing it in again would count it twice. Until then (the live
@@ -1232,13 +1200,13 @@ export default function DashboardPage() {
               <Link
                 href="/accounting/invoices/new"
                 title="ออกใบแจ้งหนี้ในระบบบัญชี — ระบบจะบันทึกยอดขายที่นี่ให้อัตโนมัติ"
-                className="px-5 py-2 bg-[#065f46] text-white rounded-full text-sm font-semibold hover:bg-[#047857] transition-all shadow-md flex items-center justify-center gap-1.5 whitespace-nowrap w-full sm:w-auto h-[40px] shrink-0 border border-[#064e3b]"
+                className="px-5 py-2 bg-[var(--brand-orange)] text-[var(--brand-navy)] rounded-full text-sm font-semibold hover:bg-[var(--brand-orange-hover)] transition-all shadow-md flex items-center justify-center gap-1.5 whitespace-nowrap w-full sm:w-auto h-[40px] shrink-0"
               >
                 <svg aria-hidden="true" className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 4v16m8-8H4"/></svg>
                 บันทึกยอดขาย (ออกใบแจ้งหนี้)
               </Link>
             ) : (
-              <button onClick={() => openSaleForm(null, emptyForm(), [])} className="px-5 py-2 bg-[#065f46] text-white rounded-full text-sm font-semibold hover:bg-[#047857] transition-all shadow-md flex items-center justify-center gap-1.5 whitespace-nowrap w-full sm:w-auto h-[40px] shrink-0 border border-[#064e3b]">
+              <button onClick={() => openSaleForm(null, emptyForm(), [])} className="px-5 py-2 bg-[var(--brand-orange)] text-[var(--brand-navy)] rounded-full text-sm font-semibold hover:bg-[var(--brand-orange-hover)] transition-all shadow-md flex items-center justify-center gap-1.5 whitespace-nowrap w-full sm:w-auto h-[40px] shrink-0">
                 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 4v16m8-8H4"/></svg>
                 บันทึกยอดขาย
               </button>
@@ -1354,7 +1322,7 @@ export default function DashboardPage() {
               type="button"
               onClick={() => setPeriodValue(currentPeriodValue(periodType, bangkokNow()))}
               disabled={isCurrentPeriod}
-              className="ml-1 h-8 px-3 shrink-0 rounded-full text-xs font-semibold text-indigo-600 border border-indigo-200 hover:bg-indigo-50 transition-all disabled:opacity-40 disabled:hover:bg-transparent whitespace-nowrap"
+              className="ml-1 h-8 px-3 shrink-0 rounded-full text-xs font-semibold text-[var(--brand-orange-text)] border border-orange-200 hover:bg-orange-50 transition-all disabled:opacity-40 disabled:hover:bg-transparent whitespace-nowrap"
             >
               {currentPeriodName(periodType)}
             </button>
@@ -1402,12 +1370,12 @@ export default function DashboardPage() {
             { label: `ยอดขาย ${ov.periodLabel}`, value: `฿${fmt(curM.revenue)}`, change: pctChange(curM.revenue, prevM.revenue) },
             { label: "ต้นทุนและรายจ่ายรวม", value: `฿${fmt(curM.cost)}`, change: pctChange(curM.cost, prevM.cost, { higherIsBetter: false }) },
             { label: `กำไร ${ov.periodLabel}`, value: `฿${fmt(curM.profit)}`, change: pctChange(curM.profit, prevM.profit) },
-            { label: "Profit Margin", value: curMargin === null ? "—" : `${curMargin}%`, change: pointChange(curMargin, marginOf(prevM)) },
+            { label: "อัตรากำไร", value: curMargin === null ? "—" : `${curMargin}%`, change: pointChange(curMargin, marginOf(prevM)) },
           ];
           const selling = [
             { label: "จำนวนดีล", value: String(curM.deals), change: pctChange(curM.deals, prevM.deals) },
             { label: "ลูกค้าใหม่", value: String(curM.newCustomers), change: pctChange(curM.newCustomers, prevM.newCustomers) },
-            { label: "Conversion Rate", value: curConversion === null ? "—" : `${curConversion}%`, change: pointChange(curConversion, conversionOf(prevM)) },
+            { label: "อัตราปิดการขาย", hint: "ดีล ÷ ใบเสนอราคา", value: curConversion === null ? "—" : `${curConversion}%`, change: pointChange(curConversion, conversionOf(prevM)) },
           ];
           return (
             <div className="space-y-4 mb-8" data-overview-cards>
@@ -1442,10 +1410,10 @@ export default function DashboardPage() {
               {/* Only for a year — and not named like the period picker's รายเดือน / รายไตรมาส. */}
               {periodType === "year" && (
                 <div role="group" aria-label="แบ่งแท่งกราฟ" className="flex bg-gray-100 rounded-lg p-1">
-                  <button type="button" aria-pressed={chartMode === "monthly"} onClick={() => setChartMode("monthly")} className={`px-3 py-1 text-xs font-medium rounded-md transition-all ${chartMode === "monthly" ? "bg-white shadow-sm text-indigo-600" : "text-gray-500"}`}>
+                  <button type="button" aria-pressed={chartMode === "monthly"} onClick={() => setChartMode("monthly")} className={`px-3 py-1 text-xs font-medium rounded-md transition-all ${chartMode === "monthly" ? "bg-white shadow-sm text-[var(--brand-orange-text)]" : "text-gray-500"}`}>
                     แยกตามเดือน
                   </button>
-                  <button type="button" aria-pressed={chartMode === "quarterly"} onClick={() => setChartMode("quarterly")} className={`px-3 py-1 text-xs font-medium rounded-md transition-all ${chartMode === "quarterly" ? "bg-white shadow-sm text-indigo-600" : "text-gray-500"}`}>
+                  <button type="button" aria-pressed={chartMode === "quarterly"} onClick={() => setChartMode("quarterly")} className={`px-3 py-1 text-xs font-medium rounded-md transition-all ${chartMode === "quarterly" ? "bg-white shadow-sm text-[var(--brand-orange-text)]" : "text-gray-500"}`}>
                     แยกตามไตรมาส
                   </button>
                 </div>
@@ -1477,17 +1445,17 @@ export default function DashboardPage() {
                           return (
                             <div className="bg-white rounded-[16px] border border-gray-100 p-4 shadow-[0_4px_20px_-4px_rgba(0,0,0,0.1)] text-sm">
                               <div className="font-semibold text-gray-900 mb-2">{label}</div>
-                              <div className="text-emerald-600 font-medium">ยอดขาย: ฿{fmtDec(d?.revenue || 0)}</div>
-                              <div className="text-amber-600 font-medium">ต้นทุนสินค้า: ฿{fmtDec(d?.cost || 0)}</div>
+                              <TooltipRow color={MONEY_IN_COLOR}>ยอดขาย: ฿{fmtDec(d?.revenue || 0)}</TooltipRow>
+                              <TooltipRow color={COST_COLOR}>ต้นทุนสินค้า: ฿{fmtDec(d?.cost || 0)}</TooltipRow>
                             </div>
                           );
                         }}
                       />
-                      <Legend formatter={(value: string) => value === "revenue" ? "ยอดขาย" : "ต้นทุนสินค้า"} wrapperStyle={{ paddingTop: "10px" }} />
+                      <Legend formatter={(value: string) => legendLabel(value === "revenue" ? "ยอดขาย" : "ต้นทุนสินค้า")} wrapperStyle={{ paddingTop: "10px" }} />
                       <ReferenceLine y={0} stroke="#cbd5e1" />
-                      {/* amber, deliberately NOT the rose of Chart 2's รายจ่าย (task 17.2) */}
-                      <Bar dataKey="cost" fill="#f59e0b" radius={[4, 4, 0, 0]} name="cost" maxBarSize={40} />
-                      <Bar dataKey="revenue" fill={REVENUE_GREEN} radius={[4, 4, 0, 0]} name="revenue" maxBarSize={40} />
+                      {/* light violet, deliberately NOT the deep violet of Chart 2's รายจ่าย (task 17.2) */}
+                      <Bar dataKey="cost" fill={COST_COLOR} radius={[4, 4, 0, 0]} name="cost" maxBarSize={40} />
+                      <Bar dataKey="revenue" fill={MONEY_IN_COLOR} radius={[4, 4, 0, 0]} name="revenue" maxBarSize={40} />
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
@@ -1510,16 +1478,16 @@ export default function DashboardPage() {
                           return (
                             <div className="bg-white rounded-[16px] border border-gray-100 p-4 shadow-[0_4px_20px_-4px_rgba(0,0,0,0.1)] text-sm">
                               <div className="font-semibold text-gray-900 mb-2">{label}</div>
-                              <div className="text-emerald-600 font-medium">รายรับ: ฿{fmtDec(d?.received || 0)}</div>
-                              <div className="text-rose-500 font-medium">รายจ่าย: ฿{fmtDec(d?.expense || 0)}</div>
+                              <TooltipRow color={MONEY_IN_COLOR}>รายรับ: ฿{fmtDec(d?.received || 0)}</TooltipRow>
+                              <TooltipRow color={EXPENSE_COLOR}>รายจ่าย: ฿{fmtDec(d?.expense || 0)}</TooltipRow>
                             </div>
                           );
                         }}
                       />
-                      <Legend formatter={(value: string) => value === "expense" ? "รายจ่าย" : "รายรับ"} wrapperStyle={{ paddingTop: "10px" }} />
-                      <Bar dataKey="expense" fill="#f43f5e" radius={[4, 4, 0, 0]} name="expense" maxBarSize={40} />
+                      <Legend formatter={(value: string) => legendLabel(value === "expense" ? "รายจ่าย" : "รายรับ")} wrapperStyle={{ paddingTop: "10px" }} />
+                      <Bar dataKey="expense" fill={EXPENSE_COLOR} radius={[4, 4, 0, 0]} name="expense" maxBarSize={40} />
                       <ReferenceLine y={0} stroke="#cbd5e1" />
-                      <Bar dataKey="received" name="received" maxBarSize={40} radius={[4, 4, 0, 0]} fill={REVENUE_GREEN} />
+                      <Bar dataKey="received" name="received" maxBarSize={40} radius={[4, 4, 0, 0]} fill={MONEY_IN_COLOR} />
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
@@ -1530,11 +1498,31 @@ export default function DashboardPage() {
                 (invoices issued, by issue date) vs รายรับ (money collected, by the
                 day it was paid), and the two different meanings of "ต้นทุน".
                 Lives outside the loading branch so it is always on screen: no tooltip,
-                no popover, no accordion, no `hidden`/`sm:block`, no truncate. */}
-            <p className="mt-6 pt-4 border-t border-gray-100 text-xs leading-relaxed text-gray-500">
-              <span className="font-semibold text-gray-600">หมายเหตุ:</span>{" "}
-              {"“ยอดขาย” ในกราฟบน นับจากใบแจ้งหนี้ที่ออกแล้ว ตามวันที่ออกใบ ส่วน “รายรับ” ในกราฟล่าง คือเงินที่เก็บได้จริง ตามวันที่รับเงิน (ก่อน VAT นับรวมส่วนที่ลูกค้าหัก ณ ที่จ่าย รวมเงินมัดจำ และหักเงินที่คืนลูกค้า) ใบที่ยังไม่ได้เก็บเงินจึงยังไม่นับ “ต้นทุนสินค้า” ในกราฟบน คือต้นทุนทั้งหมดที่กรอกไว้ในยอดขาย (ราคาทุนสินค้า ค่ารถ ค่าขนส่ง ค่าคอมมิชชั่น ฯลฯ) ส่วน “รายจ่าย” ในกราฟล่าง รวมรายจ่ายบริษัท (ค่าเช่า เงินเดือน ค่าน้ำ-ค่าไฟ) เข้าไปด้วย ตัวเลขสองกราฟจึงไม่เท่ากันเป็นปกติ"}
-            </p>
+                no popover, no accordion, no `hidden`/`sm:block`, no truncate. Five
+                short lines (round 2): a swatch of the series colour starts each line
+                that names a series, so the words can stay ink. */}
+            <section data-testid="chart-note" aria-labelledby="chart-note-title" className="mt-6 pt-4 border-t border-gray-100">
+              <h3 id="chart-note-title" className="text-xs font-semibold text-gray-600">หมายเหตุ</h3>
+              <ul className="mt-2 space-y-1.5 text-xs leading-relaxed text-gray-500">
+                <li className="flex items-start gap-2">
+                  <span className="mt-1"><SeriesSwatch color={MONEY_IN_COLOR} /></span>
+                  <span>“ยอดขาย” (กราฟบน) — ใบแจ้งหนี้ที่ออกแล้ว นับตามวันที่ออกใบ</span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <span className="mt-1"><SeriesSwatch color={MONEY_IN_COLOR} /></span>
+                  <span>“รายรับ” (กราฟล่าง) — เงินที่เก็บได้จริง นับตามวันที่รับเงิน ก่อน VAT นับรวมส่วนที่ลูกค้าหัก ณ ที่จ่าย รวมเงินมัดจำ และหักเงินที่คืนลูกค้า ใบที่ยังไม่ได้เก็บเงินจึงยังไม่นับ</span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <span className="mt-1"><SeriesSwatch color={COST_COLOR} /></span>
+                  <span>“ต้นทุนสินค้า” (กราฟบน) — ต้นทุนทั้งหมดที่กรอกไว้ในยอดขาย (ราคาทุนสินค้า ค่ารถ ค่าขนส่ง ค่าคอมมิชชั่น ฯลฯ)</span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <span className="mt-1"><SeriesSwatch color={EXPENSE_COLOR} /></span>
+                  <span>“รายจ่าย” (กราฟล่าง) — ต้นทุนสินค้า รวมกับรายจ่ายบริษัท (ค่าเช่า เงินเดือน ค่าน้ำ-ค่าไฟ)</span>
+                </li>
+                <li>ตัวเลขสองกราฟจึงไม่เท่ากันเป็นปกติ</li>
+              </ul>
+            </section>
           </div>
 
           {/* Category Pie Chart */}
@@ -1554,7 +1542,7 @@ export default function DashboardPage() {
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
           {/* Top Products */}
           <div className="bg-white rounded-2xl p-6 shadow-sm border border-gray-100">
-            <h2 className="text-lg font-bold text-gray-800 mb-4">Top 10 สินค้าขายดี</h2>
+            <h2 className="text-lg font-bold text-gray-800 mb-4">สินค้าขายดี 10 อันดับแรก</h2>
             {loading ? (
               <div className="space-y-3">{Array.from({ length: 5 }).map((_, i) => (
                 <div key={i} className="flex gap-3 animate-pulse">
@@ -1569,8 +1557,8 @@ export default function DashboardPage() {
                     keyboard can reach it — in place of a "(คลิกเพื่อดู/แก้ไข)"
                     note in the heading. */}
                 {data.topProducts.map((p, i) => (
-                  <button key={p.id} type="button" onClick={() => handleProductClick(p)} className="group w-full text-left flex items-center gap-3 p-2 rounded-xl hover:bg-indigo-50/60 focus-visible:bg-indigo-50/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-200 cursor-pointer transition-colors">
-                    <span className="w-7 h-7 rounded-full bg-indigo-100 text-indigo-600 flex items-center justify-center text-xs font-bold shrink-0">{i + 1}</span>
+                  <button key={p.id} type="button" onClick={() => handleProductClick(p)} className="group w-full text-left flex items-center gap-3 p-2 rounded-xl hover:bg-orange-50/60 focus-visible:bg-orange-50/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-200 cursor-pointer transition-colors">
+                    <span className="w-7 h-7 rounded-full bg-[var(--brand-peach)] text-[var(--brand-orange-text)] flex items-center justify-center text-xs font-bold shrink-0">{i + 1}</span>
                     <span className="block flex-1 min-w-0">
                       <span className="block text-sm font-medium text-gray-800 truncate">{displayText(p.name)}</span>
                       <span className="block text-xs text-gray-400">{p.qty} เครื่อง · {p.deals} ดีล</span>
@@ -1590,7 +1578,7 @@ export default function DashboardPage() {
 
           {/* Top Customers */}
           <div className="bg-white rounded-2xl p-6 shadow-sm border border-gray-100">
-            <h2 className="text-lg font-bold text-gray-800 mb-4">Top 10 ลูกค้า</h2>
+            <h2 className="text-lg font-bold text-gray-800 mb-4">ลูกค้ายอดซื้อสูงสุด 10 อันดับแรก</h2>
             {loading ? (
               <div className="space-y-3">{Array.from({ length: 5 }).map((_, i) => (
                 <div key={i} className="flex gap-3 animate-pulse">
@@ -1602,8 +1590,8 @@ export default function DashboardPage() {
             ) : data && data.topCustomers.length > 0 ? (
               <div className="space-y-2">
                 {data.topCustomers.map((c, i) => (
-                  <button key={c.id} type="button" onClick={() => handleCustomerClick(c)} className="group w-full text-left flex items-center gap-3 p-2 rounded-xl hover:bg-amber-50/60 focus-visible:bg-amber-50/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-200 cursor-pointer transition-colors">
-                    <span className="w-7 h-7 rounded-full bg-amber-100 text-amber-600 flex items-center justify-center text-xs font-bold shrink-0">{i + 1}</span>
+                  <button key={c.id} type="button" onClick={() => handleCustomerClick(c)} className="group w-full text-left flex items-center gap-3 p-2 rounded-xl hover:bg-orange-50/60 focus-visible:bg-orange-50/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-200 cursor-pointer transition-colors">
+                    <span className="w-7 h-7 rounded-full bg-[var(--brand-peach)] text-[var(--brand-orange-text)] flex items-center justify-center text-xs font-bold shrink-0">{i + 1}</span>
                     <span className="block flex-1 min-w-0">
                       <span className="block text-sm font-medium text-gray-800 truncate">{c.name}</span>
                       <span className="block text-xs text-gray-400">{c.deals} ดีล</span>
@@ -1661,10 +1649,10 @@ export default function DashboardPage() {
                       }}
                       tabIndex={0}
                       aria-label={`ดูประวัติการขายของ ${s.name}`}
-                      className="group border-t border-gray-50 hover:bg-indigo-50/40 focus-visible:bg-indigo-50/40 focus-visible:outline-none cursor-pointer transition-colors"
+                      className="group border-t border-gray-50 hover:bg-orange-50/60 focus-visible:bg-orange-50/60 focus-visible:outline-none cursor-pointer transition-colors"
                     >
                       <td className="py-3 pr-4">
-                        <div className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold ${i === 0 ? "bg-yellow-100 text-yellow-600" : i === 1 ? "bg-gray-200 text-gray-600" : i === 2 ? "bg-orange-100 text-orange-600" : "bg-gray-100 text-gray-500"}`}>{i + 1}</div>
+                        <div className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold ${i < 3 ? "bg-[var(--brand-peach)] text-[var(--brand-orange-text)]" : "bg-gray-100 text-gray-500"}`}>{i + 1}</div>
                       </td>
                       <td className="py-3 pr-4 font-medium text-gray-800 flex items-center gap-2">
                         {s.name}
@@ -1675,7 +1663,7 @@ export default function DashboardPage() {
                       <td className="py-3 pr-4 text-right">
                         <div className="flex items-center justify-end gap-2">
                           <div className="w-16 h-2 bg-gray-100 rounded-full overflow-hidden">
-                            <div className="h-full bg-indigo-500 rounded-full" style={{ width: `${Math.min(s.percentage, 100)}%` }} />
+                            <div className="h-full rounded-full" style={{ width: `${Math.min(s.percentage, 100)}%`, backgroundColor: MONEY_IN_COLOR }} />
                           </div>
                           <span className="text-sm text-gray-600">{s.percentage}%</span>
                         </div>
@@ -1762,7 +1750,7 @@ export default function DashboardPage() {
                 <span>ต้นทุน <span className="font-semibold text-gray-800">฿{fmtDec(billCost)}</span></span>
                 <span>กำไร <span className={`font-bold ${formProfit >= 0 ? "text-emerald-700" : "text-red-600"}`}>฿{fmtDec(formProfit)}</span></span>
                 <span className={`px-2 py-0.5 rounded-full text-xs font-bold ${formMargin >= 20 ? "bg-emerald-100 text-emerald-700" : formMargin >= 10 ? "bg-amber-100 text-amber-700" : formMargin >= 0 ? "bg-red-100 text-red-700" : "bg-red-600 text-white"}`}>
-                  Margin {formMargin}%
+                  อัตรากำไร {formMargin}%
                 </span>
               </div>
             ) : null
@@ -1775,8 +1763,8 @@ export default function DashboardPage() {
             ) : null
           }
           actions={
-            <button onClick={handleSave} disabled={isSaving || checkingSerials} className="px-5 py-2.5 bg-[#065f46] text-white rounded-xl font-semibold hover:bg-[#047857] transition-all text-sm disabled:opacity-50">
-              {isSaving ? "กำลังบันทึก..." : checkingSerials ? "กำลังตรวจสอบ Serial..." : editingId ? "บันทึกการแก้ไข" : "บันทึกยอดขาย"}
+            <button onClick={handleSave} disabled={isSaving || checkingSerials} className="px-5 py-2.5 bg-[var(--brand-orange)] text-[var(--brand-navy)] rounded-xl font-semibold hover:bg-[var(--brand-orange-hover)] transition-all text-sm disabled:opacity-50">
+              {isSaving ? "กำลังบันทึก..." : checkingSerials ? "กำลังตรวจสอบหมายเลขซีเรียล..." : editingId ? "บันทึกการแก้ไข" : "บันทึกยอดขาย"}
             </button>
           }
         >
@@ -1791,12 +1779,12 @@ export default function DashboardPage() {
               <fieldset disabled={accountingLock !== null} className="contents">
               <div className="flex items-center gap-6 pb-2">
                 <label className="flex items-center gap-2 cursor-pointer">
-                  <input type="radio" name="saleType" value="equipment" checked={form.saleType === "equipment"} onChange={(e) => { const v = e.target.value; setForm(prev => ({ ...prev, saleType: v })); }} className="w-4 h-4 text-indigo-600 focus:ring-indigo-500" />
+                  <input type="radio" name="saleType" value="equipment" checked={form.saleType === "equipment"} onChange={(e) => { const v = e.target.value; setForm(prev => ({ ...prev, saleType: v })); }} className="w-4 h-4 text-orange-600 accent-[var(--brand-orange)] focus:ring-orange-500" />
                   <span className="text-sm font-semibold text-gray-800">💻 ขายเครื่อง</span>
                 </label>
                 <label className="flex items-center gap-2 cursor-pointer">
-                  <input type="radio" name="saleType" value="service" checked={form.saleType === "service"} onChange={(e) => { const v = e.target.value; setForm(prev => ({ ...prev, saleType: v })); }} className="w-4 h-4 text-amber-600 focus:ring-amber-500" />
-                  <span className="text-sm font-semibold text-gray-800">🔧 ขายงาน Service</span>
+                  <input type="radio" name="saleType" value="service" checked={form.saleType === "service"} onChange={(e) => { const v = e.target.value; setForm(prev => ({ ...prev, saleType: v })); }} className="w-4 h-4 text-orange-600 accent-[var(--brand-orange)] focus:ring-orange-500" />
+                  <span className="text-sm font-semibold text-gray-800">🔧 ขายงานบริการ</span>
                 </label>
               </div>
               </fieldset>
@@ -1807,7 +1795,7 @@ export default function DashboardPage() {
                   <DatePicker
                       selected={form.saleDate ? new Date(form.saleDate) : null}
                       onChange={(date) => { const v = date ? toLocalDateString(date) : ""; setForm(prev => ({ ...prev, saleDate: v })); }}
-                      className={`w-full px-4 py-2.5 border rounded-xl text-sm focus:outline-none focus:ring-2 transition-all disabled:bg-gray-100 disabled:text-gray-500 ${fieldErrors.saleDate ? "border-red-500 bg-red-50 focus:border-red-500 focus:ring-red-200 error-border" : "bg-gray-50 border-gray-200 focus:ring-indigo-500/20 focus:border-indigo-500"}`}
+                      className={`w-full px-4 py-2.5 border rounded-xl text-sm focus:outline-none focus:ring-2 transition-all disabled:bg-gray-100 disabled:text-gray-500 ${fieldErrors.saleDate ? "border-red-500 bg-red-50 focus:border-red-500 focus:ring-red-200 error-border" : "bg-gray-50 border-gray-200 focus:ring-orange-500/20 focus:border-orange-500"}`}
                     />
                 </div>
                 <div>
@@ -1876,7 +1864,7 @@ export default function DashboardPage() {
                     ถ้าแก้จากที่นี่ ยอดขายรวมจะไม่ตรงกับรายการสินค้าในบิล
                     กดลูกศร ▸ หน้าแถวในตาราง &quot;รายการขาย&quot; เพื่อดูรายการสินค้าทั้งหมดของบิลนี้
                     ถ้าต้องแก้จำนวน ราคา หรือตัวสินค้า ให้ลบใบขายนี้แล้วสร้างใหม่จากใบเสนอราคาเดิม
-                    ส่วนวันที่ขาย ลูกค้า เลขที่ PO / Invoice / ใบส่งของ / ใบเสร็จ การรับประกัน และหมายเหตุ แก้ได้ตามปกติ
+                    ส่วนวันที่ขาย ลูกค้า เลขที่ PO / ใบแจ้งหนี้ / ใบส่งของ / ใบเสร็จ การรับประกัน และหมายเหตุ แก้ได้ตามปกติ
                   </p>
                 </div>
               )}
@@ -1914,7 +1902,7 @@ export default function DashboardPage() {
                   value={form.productName}
                   onChange={(e) => { const v = e.target.value; setForm(prev => ({ ...prev, productName: v })); }}
                   placeholder="ชื่อเครื่อง / สินค้า / บริการ"
-                  className={`w-full px-3 py-2.5 border rounded-xl text-sm focus:ring-2 outline-none disabled:bg-gray-100 disabled:text-gray-500 ${fieldErrors.productName ? "border-red-500 bg-red-50 focus:border-red-500 focus:ring-red-200 error-border" : "border-gray-200 focus:ring-indigo-200 focus:border-indigo-400"}`}
+                  className={`w-full px-3 py-2.5 border rounded-xl text-sm focus:ring-2 outline-none disabled:bg-gray-100 disabled:text-gray-500 ${fieldErrors.productName ? "border-red-500 bg-red-50 focus:border-red-500 focus:ring-red-200 error-border" : "border-gray-200 focus:ring-orange-200 focus:border-orange-400"}`}
                 />
               </div>
               </fieldset>
@@ -1960,7 +1948,7 @@ export default function DashboardPage() {
                     }}
                     onWheel={(e) => e.currentTarget.blur()}
                     placeholder="1"
-                    className={`w-full px-3 py-2.5 border rounded-xl text-sm focus:ring-2 outline-none disabled:bg-gray-100 disabled:text-gray-500 ${fieldErrors.qty ? "border-red-500 bg-red-50 focus:border-red-500 focus:ring-red-200 error-border" : "border-gray-200 focus:ring-indigo-200 focus:border-indigo-400"}`}
+                    className={`w-full px-3 py-2.5 border rounded-xl text-sm focus:ring-2 outline-none disabled:bg-gray-100 disabled:text-gray-500 ${fieldErrors.qty ? "border-red-500 bg-red-50 focus:border-red-500 focus:ring-red-200 error-border" : "border-gray-200 focus:ring-orange-200 focus:border-orange-400"}`}
                   />
                 </div>
                 <div>
@@ -1972,7 +1960,7 @@ export default function DashboardPage() {
                       setForm(prev => ({ ...prev, unitPrice: p, totalAmount: (prev.qty || 1) * p }));
                     }}
                     placeholder="0"
-                    className={`w-full px-3 py-2.5 border rounded-xl text-sm focus:ring-2 outline-none font-medium text-gray-800 disabled:bg-gray-100 disabled:text-gray-500 ${fieldErrors.unitPrice ? "border-red-500 bg-red-50 focus:border-red-500 focus:ring-red-200 error-border" : "border-gray-200 focus:ring-indigo-200 focus:border-indigo-400"}`}
+                    className={`w-full px-3 py-2.5 border rounded-xl text-sm focus:ring-2 outline-none font-medium text-gray-800 disabled:bg-gray-100 disabled:text-gray-500 ${fieldErrors.unitPrice ? "border-red-500 bg-red-50 focus:border-red-500 focus:ring-red-200 error-border" : "border-gray-200 focus:ring-orange-200 focus:border-orange-400"}`}
                   />
                 </div>
                 <div>
@@ -1983,7 +1971,7 @@ export default function DashboardPage() {
                       setForm(prev => ({ ...prev, totalAmount: val }));
                     }}
                     placeholder="0"
-                    className="w-full px-3 py-2.5 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-indigo-200 focus:border-indigo-400 outline-none bg-gray-50 font-semibold text-gray-800 disabled:text-gray-500"
+                    className="w-full px-3 py-2.5 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-orange-200 focus:border-orange-400 outline-none bg-gray-50 font-semibold text-gray-800 disabled:text-gray-500"
                   />
                 </div>
               </div>
@@ -1992,12 +1980,12 @@ export default function DashboardPage() {
 
               <h3 className="pt-3 border-t border-gray-100 text-xs font-bold uppercase tracking-wide text-gray-500">ต้นทุน</h3>
               {/* ── Cost Calculator ──────────────────────────────────── */}
-              <div className="border border-dashed border-emerald-300 rounded-xl bg-emerald-50/50 p-4">
+              <div className="border border-dashed border-orange-300 rounded-xl bg-orange-50/50 p-4">
                 <div className="flex justify-between items-center mb-3">
                   <button
                     type="button"
                     onClick={() => { setShowCostCalc(!showCostCalc); if (!showCostCalc && costItems.length === 0) addLocalCostItem(); }}
-                    className="text-sm font-semibold text-emerald-700 hover:text-emerald-800 flex items-center gap-1.5"
+                    className="text-sm font-semibold text-[var(--brand-orange-text)] hover:underline flex items-center gap-1.5"
                   >
                     💰 {showCostCalc ? "ซ่อน" : "เปิด"} ตัวช่วยคำนวณต้นทุน
                   </button>
@@ -2010,7 +1998,7 @@ export default function DashboardPage() {
                     number for the same money — the API refuses it, so the type is
                     removed from the list here instead. */}
                 {linesActive && (
-                  <div className="mb-3 rounded-lg border border-emerald-200 bg-white px-3 py-2 text-xs text-emerald-800">
+                  <div className="mb-3 rounded-lg border border-orange-200 bg-white px-3 py-2 text-xs text-gray-700">
                     ต้นทุนสินค้าของบิลนี้กรอกที่ช่อง «ต้นทุนสินค้า» ของแต่ละรายการด้านบนแล้ว
                     (รวม ฿{fmtDec(lineSummaryCost)}) — ตารางนี้ใช้สำหรับค่าใช้จ่ายอื่นของใบขาย เช่น ค่ารถ ค่าขนส่ง ค่าคอมมิชชั่น
                   </div>
@@ -2033,13 +2021,13 @@ export default function DashboardPage() {
                           value={ci.label}
                           onChange={(e) => updateLocalCostItem(idx, "label", e.target.value)}
                           placeholder="รายละเอียด (เช่น ค่ารถไปส่ง)"
-                          className="flex-1 px-3 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-emerald-200 outline-none"
+                          className="flex-1 px-3 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-orange-200 outline-none"
                         />
                         <FormattedNumberInput
                           value={ci.amount || 0}
                           onChange={(val) => updateLocalCostItem(idx, "amount", val)}
                           placeholder="0"
-                          className={`w-28 px-3 py-2 border rounded-lg text-sm text-right font-medium outline-none ${costSubmitError && (!ci.amount || ci.amount <= 0) ? "border-red-400 bg-red-50 focus:ring-2 focus:ring-red-200 error-border" : "border-gray-200 focus:ring-2 focus:ring-emerald-200"}`}
+                          className={`w-28 px-3 py-2 border rounded-lg text-sm text-right font-medium outline-none ${costSubmitError && (!ci.amount || ci.amount <= 0) ? "border-red-400 bg-red-50 focus:ring-2 focus:ring-red-200 error-border" : "border-gray-200 focus:ring-2 focus:ring-orange-200"}`}
                         />
                         <button
                           type="button"
@@ -2061,12 +2049,12 @@ export default function DashboardPage() {
                       <button
                         type="button"
                         onClick={addLocalCostItem}
-                        className="text-sm text-emerald-600 hover:text-emerald-700 font-medium"
+                        className="text-sm text-[var(--brand-orange-text)] hover:underline font-medium"
                       >
                         + เพิ่มรายการต้นทุน
                       </button>
                       <div className="text-sm font-semibold text-gray-700">
-                        รวมต้นทุน{linesActive ? "อื่น" : ""}: <span className="text-amber-700">฿{fmtDec(costTotal)}</span>
+                        รวมต้นทุน{linesActive ? "อื่น" : ""}: <span className="text-gray-900">฿{fmtDec(costTotal)}</span>
                         {linesActive && (
                           <span className="text-gray-500 font-normal"> · รวมทั้งบิล ฿{fmtDec(billCost)}</span>
                         )}
@@ -2084,14 +2072,14 @@ export default function DashboardPage() {
                 <div>
                   <label className="block text-sm font-semibold text-gray-700 mb-1.5">อ้างอิงใบเสนอราคา</label>
                   <input type="text" value={form.quotationRef} onChange={(e) => { const v = e.target.value; setForm(prev => ({ ...prev, quotationRef: v })); }} placeholder="เลขที่ใบเสนอราคา"
-                    className="w-full px-3 py-2.5 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-indigo-200 focus:border-indigo-400 outline-none" />
+                    className="w-full px-3 py-2.5 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-orange-200 focus:border-orange-400 outline-none" />
                 </div>
                 )}
                 <fieldset disabled={accountingLock !== null} className="contents">
                 <div>
                   <label className="block text-sm font-semibold text-gray-700 mb-1.5">อ้างอิงใบ PO <span className="text-red-500">*</span></label>
                   <input type="text" value={form.poRef} onChange={(e) => { const v = e.target.value; setForm(prev => ({ ...prev, poRef: v })); }} placeholder="เลขที่ใบ PO"
-                    className={`w-full px-3 py-2.5 border rounded-xl text-sm focus:ring-2 outline-none disabled:bg-gray-100 disabled:text-gray-500 ${fieldErrors.poRef ? "border-red-500 bg-red-50 focus:border-red-500 focus:ring-red-200 error-border" : "border-gray-200 focus:ring-indigo-200 focus:border-indigo-400"}`} />
+                    className={`w-full px-3 py-2.5 border rounded-xl text-sm focus:ring-2 outline-none disabled:bg-gray-100 disabled:text-gray-500 ${fieldErrors.poRef ? "border-red-500 bg-red-50 focus:border-red-500 focus:ring-red-200 error-border" : "border-gray-200 focus:ring-orange-200 focus:border-orange-400"}`} />
                 </div>
                 </fieldset>
               </div>
@@ -2100,20 +2088,20 @@ export default function DashboardPage() {
                 <div>
                   <label className="block text-sm font-semibold text-gray-700 mb-1.5">อ้างอิงใบส่งสินค้า</label>
                   <input type="text" value={form.deliveryRef} onChange={(e) => { const v = e.target.value; setForm(prev => ({ ...prev, deliveryRef: v })); }} placeholder="เลขที่ใบส่งสินค้า"
-                    className="w-full px-3 py-2.5 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-indigo-200 focus:border-indigo-400 outline-none" />
+                    className="w-full px-3 py-2.5 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-orange-200 focus:border-orange-400 outline-none" />
                 </div>
                 <fieldset disabled={accountingLock !== null} className="contents">
                 <div>
-                  <label className="block text-sm font-semibold text-gray-700 mb-1.5">อ้างอิงใบ Invoice</label>
-                  <input type="text" value={form.invoiceRef} onChange={(e) => { const v = e.target.value; setForm(prev => ({ ...prev, invoiceRef: v })); }} placeholder="เลขที่ใบ Invoice"
-                    className={`w-full px-3 py-2.5 border rounded-xl text-sm focus:ring-2 outline-none disabled:bg-gray-100 disabled:text-gray-500 ${fieldErrors.invoiceRef ? "border-red-500 bg-red-50 focus:border-red-500 focus:ring-red-200 error-border" : "border-gray-200 focus:ring-indigo-200 focus:border-indigo-400"}`} />
+                  <label className="block text-sm font-semibold text-gray-700 mb-1.5">อ้างอิงใบแจ้งหนี้</label>
+                  <input type="text" value={form.invoiceRef} onChange={(e) => { const v = e.target.value; setForm(prev => ({ ...prev, invoiceRef: v })); }} placeholder="เลขที่ใบแจ้งหนี้"
+                    className={`w-full px-3 py-2.5 border rounded-xl text-sm focus:ring-2 outline-none disabled:bg-gray-100 disabled:text-gray-500 ${fieldErrors.invoiceRef ? "border-red-500 bg-red-50 focus:border-red-500 focus:ring-red-200 error-border" : "border-gray-200 focus:ring-orange-200 focus:border-orange-400"}`} />
                 </div>
                 </fieldset>
                 <fieldset disabled={accountingLock !== null} className="contents">
                 <div>
                   <label className="block text-sm font-semibold text-gray-700 mb-1.5">อ้างอิงใบเสร็จ</label>
                   <input type="text" value={form.receiptRef} onChange={(e) => { const v = e.target.value; setForm(prev => ({ ...prev, receiptRef: v })); }} placeholder="เลขที่ใบเสร็จ"
-                    className="w-full px-3 py-2.5 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-indigo-200 focus:border-indigo-400 outline-none disabled:bg-gray-100 disabled:text-gray-500" />
+                    className="w-full px-3 py-2.5 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-orange-200 focus:border-orange-400 outline-none disabled:bg-gray-100 disabled:text-gray-500" />
                 </div>
                 </fieldset>
               </div>
@@ -2132,7 +2120,7 @@ export default function DashboardPage() {
                       onChange={(date) => { const v = date ? toLocalDateString(date) : ""; setForm(prev => ({ ...prev, warrantyStartDate: v })); }}
                       placeholderText="ไม่ระบุ"
                       isClearable
-                      className={`w-full px-4 py-2.5 border rounded-xl text-sm focus:outline-none focus:ring-2 transition-all ${fieldErrors.warrantyStartDate ? "border-red-500 bg-red-50 focus:border-red-500 focus:ring-red-200 error-border" : "bg-gray-50 border-gray-200 focus:ring-indigo-500/20 focus:border-indigo-500"}`}
+                      className={`w-full px-4 py-2.5 border rounded-xl text-sm focus:outline-none focus:ring-2 transition-all ${fieldErrors.warrantyStartDate ? "border-red-500 bg-red-50 focus:border-red-500 focus:ring-red-200 error-border" : "bg-gray-50 border-gray-200 focus:ring-orange-500/20 focus:border-orange-500"}`}
                     />
                   </div>
                   <div>
@@ -2142,7 +2130,7 @@ export default function DashboardPage() {
                       onChange={(date) => { const v = date ? toLocalDateString(date) : ""; setForm(prev => ({ ...prev, warrantyEndDate: v })); }}
                       placeholderText="ไม่ระบุ"
                       isClearable
-                      className={`w-full px-4 py-2.5 border rounded-xl text-sm focus:outline-none focus:ring-2 transition-all ${fieldErrors.warrantyEndDate ? "border-red-500 bg-red-50 focus:border-red-500 focus:ring-red-200 error-border" : "bg-gray-50 border-gray-200 focus:ring-indigo-500/20 focus:border-indigo-500"}`}
+                      className={`w-full px-4 py-2.5 border rounded-xl text-sm focus:outline-none focus:ring-2 transition-all ${fieldErrors.warrantyEndDate ? "border-red-500 bg-red-50 focus:border-red-500 focus:ring-red-200 error-border" : "bg-gray-50 border-gray-200 focus:ring-orange-500/20 focus:border-orange-500"}`}
                     />
                   </div>
                 </div>
@@ -2162,13 +2150,13 @@ export default function DashboardPage() {
                   </label>
                   <p className="text-xs text-gray-500 mb-3">
                     ยังไม่มีเลขเครื่องในมือ เว้นว่างไว้ก่อนแล้วบันทึกได้เลย —
-                    เครื่องที่ยังไม่มี Serial Number จะไปรออยู่ในหน้า «แจ้งเตือน»
+                    เครื่องที่ยังไม่มีหมายเลขซีเรียลจะไปรออยู่ในหน้า «แจ้งเตือน»
                     หัวข้อ «ข้อมูลไม่ครบ» จนกว่าจะกลับมาใส่ให้
                   </p>
                   {editingId && form.loadedEquipments.length > 0 && (
                     <p className="text-xs text-gray-500 mb-3">
                       แต่ละช่องผูกกับ «เครื่องเดิม» ที่ระบุไว้ใต้ช่องนั้นแล้ว —
-                      ประวัติซ่อม/สอบเทียบของเครื่องจะไม่สลับกัน แม้จะยังไม่มี Serial
+                      ประวัติซ่อม/สอบเทียบของเครื่องจะไม่สลับกัน แม้จะยังไม่มีหมายเลขซีเรียล
                     </p>
                   )}
                   {/* The sale form holds ONE product and ONE warranty pair. On a
@@ -2181,7 +2169,7 @@ export default function DashboardPage() {
                     <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 mb-3">
                       ใบขายนี้มีเครื่องหลายรุ่นในบิลเดียว — การแก้ «สินค้า» และ «วันที่รับประกัน»
                       ด้านบนจะ<strong>ไม่</strong>ถูกเขียนทับลงเครื่องแต่ละเครื่อง
-                      (กันไม่ให้เครื่องคนละรุ่นได้รุ่น/วันประกันผิด) ช่อง Serial
+                      (กันไม่ให้เครื่องคนละรุ่นได้รุ่น/วันประกันผิด) ช่องหมายเลขซีเรียล
                       ด้านล่างยังบันทึกได้ตามปกติ ถ้าต้องแก้รุ่นหรือวันประกันของเครื่องใดเครื่องหนึ่ง
                       ให้แก้รายเครื่องที่หน้า «ลูกค้า → อุปกรณ์»
                     </p>
@@ -2207,7 +2195,7 @@ export default function DashboardPage() {
                                 return { ...prev, serialNumbers: newSn };
                               });
                             }}
-                            placeholder="Serial Number..."
+                            placeholder="หมายเลขซีเรียล..."
                             className="w-full px-2 py-1 text-sm focus:outline-none bg-transparent"
                           />
                         </div>
@@ -2215,7 +2203,7 @@ export default function DashboardPage() {
                           <p className="text-xs text-gray-400 pl-1 pt-1 leading-snug">
                             {loaded
                               ? `เครื่องเดิม: ${loaded.productName || "ไม่ระบุรุ่น"}${
-                                  loaded.serialNumber ? ` • S/N เดิม ${loaded.serialNumber}` : " • ยังไม่มี Serial"
+                                  loaded.serialNumber ? ` • หมายเลขซีเรียลเดิม ${loaded.serialNumber}` : " • ยังไม่มีหมายเลขซีเรียล"
                                 }`
                               : "เครื่องใหม่ (เพิ่มจากการเพิ่มจำนวน)"}
                           </p>
@@ -2233,7 +2221,7 @@ export default function DashboardPage() {
               <div>
                 <label className="block text-sm font-semibold text-gray-700 mb-1.5">หมายเหตุ</label>
                 <textarea value={form.note} onChange={(e) => { const v = e.target.value; setForm(prev => ({ ...prev, note: v })); }} rows={2} placeholder="หมายเหตุ (ถ้ามี)"
-                  className="w-full px-3 py-2.5 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-indigo-200 focus:border-indigo-400 outline-none resize-none" />
+                  className="w-full px-3 py-2.5 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-orange-200 focus:border-orange-400 outline-none resize-none" />
               </div>
         </SaleFormShell>
       )}

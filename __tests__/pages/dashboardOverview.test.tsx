@@ -8,7 +8,11 @@
  *    measured against, colour a COST going up red, and move rates in points;
  *  • a slow response for an earlier period never overwrites a newer one;
  *  • list rows are buttons (no "(คลิก…)" notes) and the team rows answer Enter;
- *  • the sales chart marks today's month.
+ *  • the sales chart marks today's month;
+ *  • round 2, step 1: the site's own colours (money in orange, cost and expense
+ *    in two violets, the words of a chart in ink, never in a series colour),
+ *    Thai names in place of English ones, and the note under the charts as a
+ *    short list that is always on screen.
  */
 import { render, screen, fireEvent, waitFor, within, act } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -22,7 +26,7 @@ vi.mock("next/navigation", () => ({
 }));
 // What each chart is told to draw — every bar's data key and every tooltip's renderer.
 const chartProbe = vi.hoisted(() => ({
-  bars: [] as Array<{ dataKey: unknown; name: unknown }>,
+  bars: [] as Array<{ dataKey: unknown; name: unknown; fill: unknown }>,
   tooltips: [] as Array<(props: unknown) => ReactNode>,
 }));
 // A fixed-size chart, so the axes (and today's marker) render in jsdom.
@@ -32,8 +36,8 @@ vi.mock("recharts", async (importOriginal) => {
     ...actual,
     ResponsiveContainer: ({ children }: { children: ReactElement }) => cloneElement(children, { width: 800, height: 280 } as never),
     // Recorded, then drawn exactly as before.
-    Bar: (props: { dataKey: unknown; name: unknown }) => {
-      chartProbe.bars.push({ dataKey: props.dataKey, name: props.name });
+    Bar: (props: { dataKey: unknown; name: unknown; fill: unknown }) => {
+      chartProbe.bars.push({ dataKey: props.dataKey, name: props.name, fill: props.fill });
       return createElement(actual.Bar as never, props as never);
     },
     Tooltip: (props: { content?: (p: unknown) => ReactNode }) => {
@@ -104,6 +108,18 @@ const badge = () => screen.getByText(/^ภาพรวม(ปี|เดือน
 const lastCall = () => dashboardCalls[dashboardCalls.length - 1];
 const overview = () => within(document.querySelector("[data-overview-cards]") as HTMLElement);
 const card = (label: string) => overview().getByText(label).closest("div.rounded-2xl") as HTMLElement;
+
+// The chart colours, written out here on purpose: a test that imports the app's
+// own constants could not notice one of them drifting.
+const MONEY_IN = "#e85a00";
+const COST = "#8b7be0";
+const EXPENSE = "#5b45c4";
+const CURRENT_MARK = "#b84700";
+/** What jsdom reports for a colour set in a style attribute. */
+const rgb = (hex: string) => {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgb(${n >> 16}, ${(n >> 8) & 255}, ${n & 255})`;
+};
 
 async function renderLoaded() {
   render(<DashboardPage />);
@@ -298,9 +314,21 @@ describe("dashboard — the overview cards", () => {
   it("moves the margin and the conversion rate in points", async () => {
     await renderLoaded();
     // margin 30,000/150,000 = 20% vs 15,000/100,000 = 15%; conversion 3/6 = 50% vs 2/5 = 40%
-    expect(within(card("Profit Margin")).getByText("20%")).toBeTruthy();
-    expect(within(card("Profit Margin")).getByText("↑5 จุด")).toBeTruthy();
-    expect(within(card("Conversion Rate")).getByText("↑10 จุด")).toBeTruthy();
+    expect(within(card("อัตรากำไร")).getByText("20%")).toBeTruthy();
+    expect(within(card("อัตรากำไร")).getByText("↑5 จุด")).toBeTruthy();
+    expect(within(card("อัตราปิดการขาย")).getByText("↑10 จุด")).toBeTruthy();
+  });
+
+  it("names the conversion rate in Thai and says, in a small gray line, what it is worked out from", async () => {
+    await renderLoaded();
+    const rate = card("อัตราปิดการขาย");
+    expect(within(rate).getByText("50%")).toBeTruthy();
+    const hint = within(rate).getByText("ดีล ÷ ใบเสนอราคา");
+    expect(hint.className).toMatch(/text-gray-/);
+    expect(hint.className).toContain("text-xs");
+    // Only that card carries a hint.
+    expect(within(card("อัตรากำไร")).queryByText(/÷/)).toBeNull();
+    expect(within(card("จำนวนดีล")).queryByText(/÷/)).toBeNull();
   });
 });
 
@@ -323,6 +351,8 @@ describe("dashboard — lists and chart", () => {
   it("marks today's month on the sales chart", async () => {
     await renderLoaded();
     await waitFor(() => expect(screen.getAllByText("เดือนนี้").length).toBeGreaterThan(0));
+    // The marker is the brand's dark orange (it was indigo).
+    for (const marker of screen.getAllByText("เดือนนี้")) expect(marker.getAttribute("fill")).toBe(CURRENT_MARK);
   });
 
   // Item 5 — bars by month or by quarter is a choice for a year only.
@@ -366,43 +396,18 @@ describe("dashboard — lists and chart", () => {
   });
 });
 
-// Item 6 — the header: links to other pages apart from what this page does.
+// Round 2, step 1 — the header has fewer buttons: the two tinted page links and
+// the "รายการขาย ↓" scroll button moved into the หน้าอื่น menu. The menu itself
+// (its links, keyboard and placement) is pinned in dashboardHeaderMenu.test.tsx.
 describe("dashboard — the header", () => {
-  it("keeps links to other pages apart from this page's actions, and names the export Excel", async () => {
+  it("has no row of tinted page links and no scroll button of its own any more, and still names the export Excel", async () => {
     await renderLoaded();
-    const nav = screen.getByRole("navigation", { name: "หน้าที่เกี่ยวข้อง" });
-    expect(within(nav).getByRole("link", { name: "อุปกรณ์ที่ขาย" })).toHaveAttribute("href", "/customers?tab=equipment");
-    expect(within(nav).getByRole("link", { name: "บันทึกรายจ่าย" })).toHaveAttribute("href", "/expenses");
-    // Nothing among the links looks like a selected tab — the list and the export are actions beside them.
-    expect(within(nav).queryByRole("button")).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "หน้าที่เกี่ยวข้อง" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "อุปกรณ์ที่ขาย" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "บันทึกรายจ่าย" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^รายการขาย/ })).toBeNull();
     expect(screen.getByRole("button", { name: "Excel" }).textContent).toBe("Excel");
-    expect(screen.getByRole("button", { name: /^รายการขาย/ })).toBeTruthy();
-  });
-
-  // The two links are the only way to reach /customers (equipment) and /expenses
-  // from here — they read as real buttons (tinted pills the size of the
-  // รายการขาย / Excel ones) while staying links.
-  it("shows อุปกรณ์ที่ขาย and บันทึกรายจ่าย as tinted button-like links with an icon", async () => {
-    await renderLoaded();
-    const nav = screen.getByRole("navigation", { name: "หน้าที่เกี่ยวข้อง" });
-    const cases = [
-      { name: "อุปกรณ์ที่ขาย", href: "/customers?tab=equipment", tint: "bg-sky-50" },
-      { name: "บันทึกรายจ่าย", href: "/expenses", tint: "bg-rose-50" },
-    ];
-    for (const { name, href, tint } of cases) {
-      const link = within(nav).getByRole("link", { name });
-      expect(link).toHaveAttribute("href", href);
-      const icon = link.querySelector("svg");
-      expect(icon).not.toBeNull();
-      expect(icon!.getAttribute("aria-hidden")).toBe("true");
-      const classes = link.className.split(/\s+/);
-      expect(classes).toContain("rounded-full");
-      expect(classes).toContain("border");
-      expect(classes).toContain("h-[40px]");
-      expect(classes).toContain(tint);
-    }
-    // Still links, never buttons — nothing in the nav looks like a selected tab.
-    expect(within(nav).queryByRole("button")).toBeNull();
+    expect(screen.getByRole("button", { name: "หน้าอื่น" })).toBeTruthy();
   });
 });
 
@@ -417,16 +422,142 @@ describe("dashboard — back to top", () => {
   });
 });
 
-// Item 11 — one colour per meaning; headings without emoji.
+// Item 11 — one colour per meaning; headings without emoji. Round 2, step 1 —
+// the site's own colours and Thai words.
 describe("dashboard — colours and headings", () => {
-  it("heads the Top 10 lists in words alone, and gives the jump-to-now button the page's interactive colour", async () => {
+  it("heads the top lists in Thai words alone, and gives the jump-to-now button the brand's orange text", async () => {
     await renderLoaded();
-    expect(screen.getByRole("heading", { name: "Top 10 สินค้าขายดี" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Top 10 ลูกค้า" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "สินค้าขายดี 10 อันดับแรก" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "ลูกค้ายอดซื้อสูงสุด 10 อันดับแรก" })).toBeTruthy();
     expect(screen.queryByText(/🏆|🏢/)).toBeNull();
     const now = screen.getByRole("button", { name: "ปีนี้" });
-    expect(now.className).toContain("text-indigo-600");
+    expect(now.className).toContain("text-[var(--brand-orange-text)]");
+    expect(now.className).not.toContain("indigo");
     expect(now.className).not.toContain("#87704d");
+  });
+
+  it("shows no English name where there is a Thai one: Profit Margin, Conversion Rate, Top 10, Margin", async () => {
+    await renderLoaded();
+    const text = document.body.textContent ?? "";
+    for (const english of ["Profit Margin", "Conversion Rate", "Top 10", "Margin"]) {
+      expect(text, english).not.toContain(english);
+    }
+  });
+
+  it("has a plain navy title on a plain gray page — no gradient, no gold — and an orange-tinted period badge", async () => {
+    await renderLoaded();
+    const title = screen.getByRole("heading", { level: 1, name: "ภาพรวมยอดขาย" });
+    expect(title.className).toContain("text-[var(--brand-navy)]");
+    for (const gone of ["gradient", "text-transparent", "bg-clip-text", "#87704d", "#170d3e"]) {
+      expect(title.className, gone).not.toContain(gone);
+    }
+    const page = title.closest("div.min-h-screen") as HTMLElement;
+    expect(page.className).toContain("bg-gray-50");
+    expect(page.className).not.toContain("gradient");
+    expect(badge().className).toContain("bg-[var(--brand-peach)]");
+    expect(badge().className).toContain("text-[var(--brand-orange-text)]");
+    expect(badge().className).not.toContain("#");
+  });
+
+  it("gives the rank badges of the two top lists a peach ground and orange words, and their rows an orange hover", async () => {
+    await renderLoaded();
+    for (const name of [/เครื่องชั่ง A/, /บริษัท ลูกค้า/]) {
+      const row = screen.getByRole("button", { name });
+      const rank = row.querySelector("span") as HTMLElement;
+      expect(rank.textContent).toBe("1");
+      expect(rank.className).toContain("bg-[var(--brand-peach)]");
+      expect(rank.className).toContain("text-[var(--brand-orange-text)]");
+      expect(row.className).toContain("hover:bg-orange-50/60");
+      expect(`${row.className} ${rank.className}`).not.toMatch(/amber|indigo/);
+    }
+  });
+
+  it("colours the team's ranks 1-3 peach and the rest gray, and draws every share bar in the chart orange", async () => {
+    const working = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname !== "/api/admin/dashboard") return working(input, init);
+      const body = dashboardBody(url.searchParams.get("periodType") ?? "", url.searchParams.get("periodValue") ?? "");
+      const team = ["สมชาย", "สมหญิง", "สมศักดิ์", "สมศรี"].map((name, i) => ({ id: `s${i}`, name, revenue: 1000 - i, deals: 1, percentage: 25, avgDealSize: 1000 }));
+      return { ok: true, status: 200, json: async () => ({ ...body, salespersonLeaderboard: team }) } as Response;
+    });
+    await renderLoaded();
+    const rows = screen.getAllByRole("row", { name: /^ดูประวัติการขายของ/ });
+    expect(rows).toHaveLength(4);
+    rows.forEach((row, i) => {
+      const rank = row.querySelector("td div") as HTMLElement;
+      expect(rank.textContent).toBe(String(i + 1));
+      if (i < 3) {
+        expect(rank.className).toContain("bg-[var(--brand-peach)]");
+        expect(rank.className).toContain("text-[var(--brand-orange-text)]");
+      } else {
+        expect(rank.className).toContain("bg-gray-100");
+        expect(rank.className).toContain("text-gray-500");
+      }
+      expect(rank.className).not.toMatch(/yellow|indigo|bg-orange-100|bg-gray-200/);
+      expect(row.className).toContain("hover:bg-orange-50/60");
+      const bar = row.querySelector("div[style*='width']") as HTMLElement;
+      expect(bar.style.backgroundColor).toBe(rgb(MONEY_IN));
+      expect(bar.className).not.toContain("indigo");
+    });
+  });
+});
+
+// Round 2, step 1 — what the two money charts are drawn in, and how they speak.
+describe("dashboard — the charts' colours and the words of a chart", () => {
+  beforeEach(() => {
+    chartProbe.bars.length = 0;
+    chartProbe.tooltips.length = 0;
+  });
+
+  const fillOf = (dataKey: string) => chartProbe.bars.find((b) => b.dataKey === dataKey)?.fill;
+
+  it("draws money in orange in both charts, the cost in light violet and the expense in deep violet", async () => {
+    await renderLoaded();
+    expect(fillOf("revenue")).toBe(MONEY_IN);
+    expect(fillOf("received")).toBe(MONEY_IN);
+    expect(fillOf("cost")).toBe(COST);
+    expect(fillOf("expense")).toBe(EXPENSE);
+  });
+
+  it("prints each tooltip line in ink, beside a small swatch of the series colour — the words never wear it", async () => {
+    await renderLoaded();
+    const row = { period: "2026-01", name: "ม.ค.", revenue: 1000, received: 400, cost: 300, expense: 700 };
+    const bodies = chartProbe.tooltips.map((content) => render(<>{content({ active: true, payload: [{ payload: row }], label: "ม.ค." })}</>).container);
+    expect(bodies).toHaveLength(2);
+    const expected: Array<[RegExp, string]> = [
+      [/^ยอดขาย: ฿1,000\.00$/, MONEY_IN],
+      [/^ต้นทุนสินค้า: ฿300\.00$/, COST],
+      [/^รายรับ: ฿400\.00$/, MONEY_IN],
+      [/^รายจ่าย: ฿700\.00$/, EXPENSE],
+    ];
+    for (const [text, colour] of expected) {
+      const words = bodies.map((body) => within(body).queryByText(text)).find((el) => el !== null)!;
+      expect(words, String(text)).toBeTruthy();
+      const line = words.closest("div") as HTMLElement;
+      expect(`${line.className} ${words.className}`).toMatch(/text-gray-(700|900)/);
+      expect(`${line.className} ${words.className}`).not.toMatch(/text-(emerald|rose|red|amber|orange|violet|indigo|sky)-/);
+      expect(line.style.color).toBe("");
+      expect(words.style.color).toBe("");
+      const swatch = line.querySelector("[aria-hidden='true']") as HTMLElement;
+      expect(swatch.className).toContain("inline-block");
+      expect(swatch.className).toContain("h-2.5");
+      expect(swatch.className).toContain("w-2.5");
+      expect(swatch.className).toContain("rounded-sm");
+      expect(swatch.style.backgroundColor).toBe(rgb(colour));
+      expect(swatch.textContent).toBe("");
+    }
+  });
+
+  it("says the legend words in ink — Recharts would paint them in the series colour", async () => {
+    await renderLoaded();
+    await waitFor(() => expect(document.querySelectorAll(".recharts-legend-item-text").length).toBe(4));
+    for (const item of Array.from(document.querySelectorAll(".recharts-legend-item-text"))) {
+      const label = item.firstElementChild as HTMLElement | null;
+      expect(label, item.textContent ?? "").not.toBeNull();
+      expect(label!.tagName).toBe("SPAN");
+      expect(label!.className).toContain("text-gray-700");
+    }
   });
 });
 
@@ -434,8 +565,32 @@ describe("dashboard — colours and headings", () => {
 // is the money actually collected, by the day it was paid — two different
 // series now, so the bottom chart reads `received`, never `revenue`.
 describe("dashboard — รายรับ is money collected (the bottom chart)", () => {
-  const NOTE =
-    "“ยอดขาย” ในกราฟบน นับจากใบแจ้งหนี้ที่ออกแล้ว ตามวันที่ออกใบ ส่วน “รายรับ” ในกราฟล่าง คือเงินที่เก็บได้จริง ตามวันที่รับเงิน (ก่อน VAT นับรวมส่วนที่ลูกค้าหัก ณ ที่จ่าย รวมเงินมัดจำ และหักเงินที่คืนลูกค้า) ใบที่ยังไม่ได้เก็บเงินจึงยังไม่นับ “ต้นทุนสินค้า” ในกราฟบน คือต้นทุนทั้งหมดที่กรอกไว้ในยอดขาย (ราคาทุนสินค้า ค่ารถ ค่าขนส่ง ค่าคอมมิชชั่น ฯลฯ) ส่วน “รายจ่าย” ในกราฟล่าง รวมรายจ่ายบริษัท (ค่าเช่า เงินเดือน ค่าน้ำ-ค่าไฟ) เข้าไปด้วย ตัวเลขสองกราฟจึงไม่เท่ากันเป็นปกติ";
+  // The permanent note under the charts, as five short lines (round 2, step 1) —
+  // the same facts the one long sentence said, nothing dropped.
+  const NOTE_LINES = [
+    "“ยอดขาย” (กราฟบน) — ใบแจ้งหนี้ที่ออกแล้ว นับตามวันที่ออกใบ",
+    "“รายรับ” (กราฟล่าง) — เงินที่เก็บได้จริง นับตามวันที่รับเงิน ก่อน VAT นับรวมส่วนที่ลูกค้าหัก ณ ที่จ่าย รวมเงินมัดจำ และหักเงินที่คืนลูกค้า ใบที่ยังไม่ได้เก็บเงินจึงยังไม่นับ",
+    "“ต้นทุนสินค้า” (กราฟบน) — ต้นทุนทั้งหมดที่กรอกไว้ในยอดขาย (ราคาทุนสินค้า ค่ารถ ค่าขนส่ง ค่าคอมมิชชั่น ฯลฯ)",
+    "“รายจ่าย” (กราฟล่าง) — ต้นทุนสินค้า รวมกับรายจ่ายบริษัท (ค่าเช่า เงินเดือน ค่าน้ำ-ค่าไฟ)",
+    "ตัวเลขสองกราฟจึงไม่เท่ากันเป็นปกติ",
+  ];
+
+  /** The note is a heading and a list of five lines; the first four wear the swatch of the series they name. */
+  function expectNote(note: HTMLElement) {
+    expect(within(note).getByRole("heading", { name: "หมายเหตุ" })).toBeTruthy();
+    const list = within(note).getByRole("list");
+    const items = within(list).getAllByRole("listitem");
+    expect(items.map((li) => li.textContent)).toEqual(NOTE_LINES);
+    // Always on screen: nothing hides, clips or folds it, here or on the way up.
+    for (let el: HTMLElement | null = list; el && el !== document.body; el = el.parentElement) {
+      for (const token of el.className.split(/\s+/)) {
+        expect(token === "hidden" || token === "sm:block" || token.startsWith("truncate"), `${el.tagName} ${token}`).toBe(false);
+      }
+    }
+    for (const li of items) expect(li.className).not.toMatch(/hidden|truncate/);
+    const swatches = items.map((li) => (li.querySelector("[aria-hidden='true']") as HTMLElement | null)?.style.backgroundColor ?? null);
+    expect(swatches).toEqual([rgb(MONEY_IN), rgb(MONEY_IN), rgb(COST), rgb(EXPENSE), null]);
+  }
 
   beforeEach(() => {
     chartProbe.bars.length = 0;
@@ -497,11 +652,23 @@ describe("dashboard — รายรับ is money collected (the bottom chart)
   it("explains both charts in a permanent note: ยอดขาย by the invoice's date, รายรับ as cash collected (before VAT, withholding counted, deposits in, refunds out)", async () => {
     render(<DashboardPage />);
     // Outside the loading branch — on screen before any data arrives.
-    const note = Array.from(document.querySelectorAll("p")).find((p) => p.textContent?.includes(NOTE));
-    expect(note).toBeDefined();
-    expect(note!.textContent).toContain("หมายเหตุ:");
-    expect(note!.className).not.toMatch(/hidden|truncate/);
+    expect(document.querySelector("[data-overview-cards]")).toBeNull();
+    expectNote(screen.getByTestId("chart-note"));
     await waitFor(() => expect(document.querySelector("[data-overview-cards]")).toBeTruthy());
+    expectNote(screen.getByTestId("chart-note"));
+  });
+
+  it("keeps the note on screen when the figures failed to load", async () => {
+    vi.mocked(fetch).mockImplementation(async () => ({ ok: false, status: 500, json: async () => ({}) }) as Response);
+    render(<DashboardPage />);
+    await screen.findByTestId("dashboard-load-error");
+    expectNote(screen.getByTestId("chart-note"));
+  });
+
+  it("no longer carries the old one-sentence note", async () => {
+    await renderLoaded();
+    expect(document.body.textContent).not.toContain("หมายเหตุ:");
+    expect(Array.from(document.querySelectorAll("p")).some((p) => (p.textContent ?? "").includes("ในกราฟบน นับจากใบแจ้งหนี้"))).toBe(false);
   });
 
   it("no longer says the bottom chart's รายรับ is the same figure as ยอดขาย (the old note)", async () => {

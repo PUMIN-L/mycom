@@ -39,7 +39,7 @@ export default function ViewRecordModal({ record, onClose, onEdit }: ViewRecordM
               มาจาก {record.accountingDoc.docNo ? `${accountingDocLabel(record.accountingDoc)} ` : null}
               <Link
                 href={accountingDocHref(record.accountingDoc)}
-                className="font-semibold text-sky-700 hover:text-sky-800 underline"
+                className="font-semibold text-[var(--brand-orange-text)] hover:text-[var(--brand-navy)] underline"
               >
                 {record.accountingDoc.docNo || accountingDocLabel(record.accountingDoc)}
               </Link>
@@ -76,17 +76,17 @@ export default function ViewRecordModal({ record, onClose, onEdit }: ViewRecordM
             </div>
             <div>
               <div className="text-gray-500 mb-1">ยอดขายสุทธิ</div>
-              <div className="font-bold text-indigo-600 text-lg">฿{Number(record.totalAmount).toLocaleString(undefined, { minimumFractionDigits: 2 })}</div>
+              <div className="font-bold text-[var(--brand-orange-text)] text-lg">฿{Number(record.totalAmount).toLocaleString(undefined, { minimumFractionDigits: 2 })}</div>
             </div>
             <div>
               <div className="text-gray-500 mb-1">ต้นทุนรวม</div>
-              <div className="font-bold text-amber-600 text-lg">฿{Number(record.costAmount).toLocaleString(undefined, { minimumFractionDigits: 2 })}</div>
+              <div className="font-bold text-gray-700 text-lg">฿{Number(record.costAmount).toLocaleString(undefined, { minimumFractionDigits: 2 })}</div>
             </div>
           </div>
 
           {record.saleType === "equipment" && record.serialNumbers && record.serialNumbers.length > 0 && (
             <div className="pt-4 border-t border-gray-100">
-              <div className="text-gray-500 mb-2 text-sm font-semibold">Serial Numbers</div>
+              <div className="text-gray-500 mb-2 text-sm font-semibold">หมายเลขซีเรียล</div>
               <div className="flex flex-wrap gap-2">
                 {record.serialNumbers.map((sn, idx) => (
                   <span key={idx} className="px-2.5 py-1 bg-gray-100 text-gray-700 text-xs font-mono rounded-lg border border-gray-200">
@@ -111,7 +111,7 @@ export default function ViewRecordModal({ record, onClose, onEdit }: ViewRecordM
               <div className="font-semibold text-gray-800">{record.deliveryRef || "—"}</div>
             </div>
             <div>
-              <div className="text-gray-500 mb-1">อ้างอิงใบ Invoice</div>
+              <div className="text-gray-500 mb-1">อ้างอิงใบแจ้งหนี้</div>
               <div className="font-semibold text-gray-800">{record.invoiceRef || "—"}</div>
             </div>
           </div>
@@ -119,7 +119,7 @@ export default function ViewRecordModal({ record, onClose, onEdit }: ViewRecordM
           {record.note && (
             <div className="pt-4 border-t border-gray-100">
               <div className="text-gray-500 mb-1 text-sm font-semibold">หมายเหตุ</div>
-              <div className="text-sm text-gray-700 bg-amber-50 p-3 rounded-xl border border-amber-100 whitespace-pre-wrap">{record.note}</div>
+              <div className="text-sm text-gray-700 bg-orange-50 p-3 rounded-xl border border-orange-100 whitespace-pre-wrap">{record.note}</div>
             </div>
           )}
         </div>
@@ -136,7 +136,7 @@ export default function ViewRecordModal({ record, onClose, onEdit }: ViewRecordM
                 onClose();
                 onEdit(record);
               }}
-              className="px-5 py-2.5 bg-indigo-600 text-white rounded-xl font-semibold hover:bg-indigo-700 transition-all text-sm flex items-center gap-2 shadow-sm"
+              className="px-5 py-2.5 bg-[var(--brand-orange)] text-[var(--brand-navy)] rounded-xl font-semibold hover:bg-[var(--brand-orange-hover)] transition-all text-sm flex items-center gap-2 shadow-sm"
             >
               <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" /></svg>
               แก้ไขยอดขาย

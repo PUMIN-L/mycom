@@ -66,3 +66,37 @@ describe("ViewRecordModal — a sale an accounting document made", () => {
     expect(editButton()).not.toBeNull();
   });
 });
+
+// Round 2, step 1 — the site's own colours and Thai words (no figure changes).
+describe("ViewRecordModal — the brand colours and Thai words", () => {
+  it("has แก้ไขยอดขาย in brand orange with navy words — never white on orange", () => {
+    render(<ViewRecordModal record={RECORD} onClose={vi.fn()} onEdit={vi.fn()} />);
+    const edit = screen.getByRole("button", { name: "แก้ไขยอดขาย" });
+    expect(edit.className).toContain("bg-[var(--brand-orange)]");
+    expect(edit.className).toContain("text-[var(--brand-navy)]");
+    expect(edit.className).toContain("hover:bg-[var(--brand-orange-hover)]");
+    expect(edit.className).not.toContain("text-white");
+  });
+
+  it("shows the sale in orange text and the cost in ink, and the note on a soft orange ground", () => {
+    render(<ViewRecordModal record={{ ...RECORD, note: "ส่งของวันศุกร์" } as unknown as SalesRecord} onClose={vi.fn()} onEdit={vi.fn()} />);
+    expect(screen.getByText("฿5,000.00").className).toContain("text-[var(--brand-orange-text)]");
+    expect(screen.getByText("฿2,000.00").className).not.toMatch(/amber|indigo|orange/);
+    expect(screen.getByText("ส่งของวันศุกร์").className).toContain("bg-orange-50");
+  });
+
+  it("links to the accounting document in orange, and has no decorative hue anywhere", () => {
+    const withDoc = { ...RECORD, accountingDoc: { id: "inv-1", docType: "INV", docNo: "INV-2026-0007" } } as unknown as SalesRecord;
+    render(<ViewRecordModal record={withDoc} onClose={vi.fn()} onEdit={vi.fn()} />);
+    expect(screen.getByRole("link", { name: "INV-2026-0007" }).className).toContain("text-[var(--brand-orange-text)]");
+    expect(document.body.innerHTML).not.toMatch(/\b(?:indigo|sky|violet|purple|blue|yellow)-\d/);
+  });
+
+  it("names the serial numbers and the invoice reference in Thai", () => {
+    const equipment = { ...RECORD, saleType: "equipment", serialNumbers: ["SN-1", "SN-2"] } as unknown as SalesRecord;
+    render(<ViewRecordModal record={equipment} onClose={vi.fn()} onEdit={vi.fn()} />);
+    expect(screen.getByText("หมายเลขซีเรียล")).toBeTruthy();
+    expect(screen.getByText("อ้างอิงใบแจ้งหนี้")).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/Serial|Invoice/);
+  });
+});

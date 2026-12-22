@@ -72,15 +72,15 @@ export default function BacklogSection() {
   if (state.status === "hidden") return null;
 
   return (
-    <section className="bg-white rounded-2xl p-6 shadow-sm border border-amber-200 mb-8" aria-labelledby="backlog-title" data-testid="backlog-section">
+    <section className="bg-white rounded-2xl p-6 shadow-sm border border-orange-200 mb-8" aria-labelledby="backlog-title" data-testid="backlog-section">
       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 mb-4">
         <div>
           <h2 id="backlog-title" className="text-lg font-bold text-gray-800">ยอดรอส่งของ · ณ วันนี้</h2>
           <p className="text-sm text-gray-500">ลูกค้าออก PO แล้ว ยังไม่ส่งของ / ยังไม่ออกใบแจ้งหนี้ — ไม่รวมในยอดขายด้านบน</p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          <Link href="/accounting/sales-orders" className="text-sm font-semibold text-sky-700 hover:text-sky-800">ดู PO ทั้งหมด</Link>
-          <Link href="/accounting/sales-orders/new" className="px-4 py-2 rounded-full bg-white border border-amber-300 text-amber-800 text-sm font-semibold hover:bg-amber-50">
+          <Link href="/accounting/sales-orders" className="text-sm font-semibold text-[var(--brand-orange-text)] hover:underline">ดู PO ทั้งหมด</Link>
+          <Link href="/accounting/sales-orders/new" className="px-4 py-2 rounded-full bg-white border border-orange-300 text-[var(--brand-orange-text)] text-sm font-semibold hover:bg-orange-50">
             + รับ PO ลูกค้า
           </Link>
         </div>
@@ -91,7 +91,7 @@ export default function BacklogSection() {
         <div role="alert" className="text-sm space-y-2">
           <p className="text-red-700">{state.message}</p>
           <button type="button" onClick={() => { setState({ status: "loading" }); setAttempt((n) => n + 1); }}
-            className="font-semibold text-sky-700 hover:text-sky-800">ลองใหม่</button>
+            className="font-semibold text-[var(--brand-orange-text)] hover:underline">ลองใหม่</button>
         </div>
       )}
       {state.status === "ok" && <BacklogBody data={state.data} />}
@@ -104,7 +104,7 @@ function BacklogBody({ data }: { data: Backlog }) {
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4" data-testid="backlog-totals">
-        <div className="rounded-xl bg-amber-50/60 border border-amber-100 px-4 py-3">
+        <div className="rounded-xl bg-orange-50/60 border border-orange-100 px-4 py-3">
           <p className="text-sm text-gray-600">รอส่งทั้งหมด (ก่อน VAT)</p>
           <p className="text-2xl font-bold tabular-nums text-gray-900">฿{formatSatang(totals.backlogSatang)}</p>
           <p className="text-xs text-gray-500">{totals.count} PO</p>
@@ -140,7 +140,7 @@ function BacklogBody({ data }: { data: Backlog }) {
               {data.rows.slice(0, SHOWN).map((r) => (
                 <tr key={r.id} className="border-b border-gray-50">
                   <td className="py-2.5 pr-4">
-                    <Link href={`/accounting/sales-orders/${r.id}`} className="font-semibold tabular-nums text-gray-900 hover:text-sky-700">{r.customerPoNo}</Link>
+                    <Link href={`/accounting/sales-orders/${r.id}`} className="font-semibold tabular-nums text-gray-900 hover:text-[var(--brand-orange-text)]">{r.customerPoNo}</Link>
                   </td>
                   <td className="py-2.5 pr-4">
                     <div className="text-gray-900">{r.buyerName}</div>
@@ -154,7 +154,7 @@ function BacklogBody({ data }: { data: Backlog }) {
                   </td>
                   <td className="py-2.5 text-right">
                     <Link href={`/accounting/invoices/new?fromOrder=${encodeURIComponent(r.id)}`}
-                      className="px-3 py-1.5 rounded-full bg-[#065f46] text-white text-xs font-semibold hover:bg-[#047857] whitespace-nowrap">
+                      className="px-3 py-1.5 rounded-full bg-[var(--brand-orange)] text-[var(--brand-navy)] text-xs font-semibold hover:bg-[var(--brand-orange-hover)] whitespace-nowrap">
                       ส่งของ ▸
                     </Link>
                   </td>
@@ -174,14 +174,14 @@ function BacklogBody({ data }: { data: Backlog }) {
                   </p>
                 </Link>
                 <Link href={`/accounting/invoices/new?fromOrder=${encodeURIComponent(r.id)}`}
-                  className="px-3 py-1.5 rounded-full bg-[#065f46] text-white text-xs font-semibold whitespace-nowrap">
+                  className="px-3 py-1.5 rounded-full bg-[var(--brand-orange)] text-[var(--brand-navy)] text-xs font-semibold hover:bg-[var(--brand-orange-hover)] whitespace-nowrap">
                   ส่งของ ▸
                 </Link>
               </li>
             ))}
           </ul>
           {data.rows.length > SHOWN && (
-            <Link href="/accounting/sales-orders" className="inline-block text-sm font-semibold text-sky-700 hover:text-sky-800">
+            <Link href="/accounting/sales-orders" className="inline-block text-sm font-semibold text-[var(--brand-orange-text)] hover:underline">
               ดูอีก {data.rows.length - SHOWN} PO →
             </Link>
           )}

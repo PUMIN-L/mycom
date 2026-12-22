@@ -216,9 +216,9 @@ scratch/                 One-off maintenance scripts (NOT part of the app).
    the menu is white over the big photo, where the dark orange cannot be read, so
    its two hover words use `--brand-orange-on-navy`.
    `opengraph-image.tsx`, `manifest.ts` and `global-error.tsx` cannot read a
-   variable and carry the hex codes of the same colours. `/dashboard` keeps its own
-   gold in its title (the one file the gold test leaves out). The test is
-   `__tests__/lib/brandColours.test.ts`.
+   variable and carry the hex codes of the same colours. `/dashboard` is orange
+   and navy now too (round 2, step 1: its gold is gone) — the gold test has no
+   exception left. The test is `__tests__/lib/brandColours.test.ts`.
 7. **After the catalog, four more sections** — Client Components that read only
    `translations` (no data, so the page stays ISR). `Services`
    (`components/Services.tsx`; `id="services"` and `scroll-mt-20 md:scroll-mt-24`
@@ -2784,23 +2784,21 @@ the product forms that link suppliers said ผู้ผลิต.
   — it used to be a toast gone in 3 seconds.
 - **The form is in sections** — ข้อมูลการขาย, สินค้าและลูกค้า, ต้นทุน,
   เอกสารอ้างอิง, การรับประกัน (a machine sold without quotation lines),
-  หมายเหตุ — and the bill's ยอดขาย / ต้นทุน / กำไร / Margin sit by the save
+  หมายเหตุ — and the bill's ยอดขาย / ต้นทุน / กำไร / อัตรากำไร sit by the save
   button (SaleFormShell `summary`), live as they are typed, a loss in its own
-  red. Its save button is the header's green (#065f46), one colour for one
-  action.
-- **One colour per meaning** (item 11): the brand navy→gold is the title
-  block only (the heading and the period badge beside it); every interactive
-  accent — links, toggles, the jump-to-now button, chips, focus rings, the
-  chart's "now" marker — is indigo; green #065f46 is saving a sale; amber,
-  red and emerald carry meaning (no cost yet / a warning, a loss, a profit).
-  Headings carry no emoji.
-- **The header's links to other pages** (`<nav aria-label="หน้าที่เกี่ยวข้อง">`,
-  item 6): อุปกรณ์ที่ขาย (`/customers?tab=equipment`) and บันทึกรายจ่าย
-  (`/expenses`, the only way to it) are tinted pills the size of the
-  รายการขาย / Excel ones — sky and rose (rose = รายจ่าย, as chart 2's bars) —
-  with an `aria-hidden` icon, a focus ring, and still `<Link>`s, never
-  buttons: nothing in that nav may look like a selected tab. The header's
-  action row wraps at every width (no `flex-nowrap`).
+  red. Its save button is the header's brand orange with navy words, one
+  colour for one action (see "Colours and words" below).
+- **One colour per meaning** (item 11; recoloured in round 2, step 1): the
+  title is plain navy; every interactive accent — links, toggles, the
+  jump-to-now button, chips, focus rings, the chart's "now" marker — is the
+  brand orange (`--brand-orange-text` as text, `orange-50` / peach as a soft
+  ground); amber, red and emerald carry meaning (no cost yet / a warning, a
+  loss, a profit). Headings carry no emoji.
+- **The header's links to other pages** (item 6; since round 2, step 1 they
+  live in the "หน้าอื่น" menu, `DashboardMoreMenu` — see "Colours and words"
+  below): อุปกรณ์ที่ขาย (`/customers?tab=equipment`) and บันทึกรายจ่าย
+  (`/expenses`, the only way to it) are still real `<Link>`s, never buttons.
+  The header's action row wraps at every width (no `flex-nowrap`).
 - **Sales an accounting document made** (an invoice's, an external invoice's, a
   credit note's — `accountingDocsOf`, [`salesDashboardStore.ts`](./app/lib/salesDashboardStore.ts):
   one `acc_documents WHERE salesRecordId IN (…)` scan, INV preferred over CN over
@@ -2992,6 +2990,36 @@ the product forms that link suppliers said ผู้ผลิต.
   says how many there are, and the Excel's success toast says it is not whole.
   The current period, after the oldest loaded sale, is complete and says
   nothing. The cards count in SQL, so they are always whole.
+- **Colours and words (round 2, step 1)**: the page wears the brand colours
+  only (a test, `__tests__/lib/dashboardColours.test.ts`, reads every
+  `app/dashboard/*.ts(x)` and fails on an indigo / sky / violet / purple /
+  blue / yellow class or on any gold). The chart colours live in ONE file,
+  [`chartColours.ts`](./app/dashboard/chartColours.ts): money coming in is
+  the brand orange in BOTH charts (`MONEY_IN_COLOR`: ยอดขาย on top, รายรับ
+  below, the leaderboard's share bar, the category bars); ต้นทุนสินค้า is a
+  light violet and รายจ่าย a deep violet — deliberately different colours,
+  because they are different numbers (§8b: รายจ่าย = ต้นทุนสินค้า + the
+  company's own expenses); `CURRENT_MARK_COLOR` is the "now" marker. Meaning
+  colours stay for meanings only: emerald = up / profit, red = down / loss /
+  an error, amber = a warning. A filled button is `--brand-orange` with
+  NAVY words (never white on orange); the words of a chart are never painted
+  in a series colour — a tooltip line and a legend entry are gray ink with a
+  small coloured swatch (`chartLegend.tsx`: `SeriesSwatch`, `TooltipRow`,
+  `legendLabel`). Names are Thai: อัตรากำไร, อัตราปิดการขาย (with the hint
+  "ดีล ÷ ใบเสนอราคา"), สินค้าขายดี / ลูกค้ายอดซื้อสูงสุด 10 อันดับแรก,
+  หมายเลขซีเรียล, ใบแจ้งหนี้, ขายงานบริการ; the Excel's column is
+  "อัตรากำไร%" and its sheet "ยอดขาย …"; Excel, PO, VAT and the Q1–Q4 stay.
+  The header row is AdminHomeButton, ONE white "หน้าอื่น" menu button
+  ([`DashboardMoreMenu.tsx`](./app/dashboard/DashboardMoreMenu.tsx)), Excel
+  and the main button; the menu (อุปกรณ์ที่ขาย, บันทึกรายจ่าย, รายการขาย with
+  the table's count) is portaled to `<body>`, `fixed`, `data-dropdown-panel`,
+  placed like the accounting row menus, and moves with ArrowDown / ArrowUp /
+  Home / End, closes on Esc (focus back to the button), Tab, a click outside
+  or a choice. The category chart is a list of bars (no Recharts; same
+  grouping in `categorySlices.ts`, at most `MAX_NAMED_CATEGORIES` named, the
+  rest folded into "อื่นๆ"). The note under the charts is a short
+  "หมายเหตุ" heading and five lines — always on screen, outside the loading
+  and error branches, never a tooltip or a collapsed box.
 
 ### 8g. Accounting module (`/accounting`, schema v50–54) — sales side
 The in-house accounting module that replaced the old `/billing` for issuing

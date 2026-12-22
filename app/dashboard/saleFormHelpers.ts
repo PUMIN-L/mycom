@@ -82,7 +82,7 @@ export function saleFormProblems(c: SaleFormCheck): { errors: Partial<Record<Sal
   if (errors.poRef) missing.push("อ้างอิง PO");
   if (errors.warrantyStartDate) missing.push("วันเริ่มรับประกัน");
   if (errors.warrantyEndDate) missing.push("วันสิ้นสุดรับประกัน");
-  if (errors.invoiceRef) missing.push("อ้างอิง Invoice");
+  if (errors.invoiceRef) missing.push("อ้างอิงใบแจ้งหนี้");
   if (errors.lineCost) {
     // Name the exact lines, the way the serial blocker names the exact machine.
     const where = c.missingCosts.map((m) => `รายการที่ ${m.lineIndex + 1}${m.productName ? ` (${m.productName})` : ""}`).join(", ");

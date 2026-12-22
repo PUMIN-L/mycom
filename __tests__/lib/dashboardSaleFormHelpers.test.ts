@@ -61,7 +61,7 @@ describe("saleFormProblems", () => {
   });
 
   it("asks for the invoice once a delivery note is referenced", () => {
-    expect(check({ form: { ...filled, deliveryRef: "DO-1", invoiceRef: "" } }).missing).toEqual(["อ้างอิง Invoice"]);
+    expect(check({ form: { ...filled, deliveryRef: "DO-1", invoiceRef: "" } }).missing).toEqual(["อ้างอิงใบแจ้งหนี้"]);
   });
 
   it("a sale without a quotation needs a cost: the calculator closed, empty, or a row with no amount", () => {
