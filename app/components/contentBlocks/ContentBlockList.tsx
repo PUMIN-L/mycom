@@ -1,4 +1,5 @@
 "use client";
+import { useState } from "react";
 import dynamic from "next/dynamic";
 import ResponsiveImage from "../ResponsiveImage";
 import YoutubeEmbed from "../YoutubeEmbed";
@@ -7,34 +8,43 @@ import { translations } from "../../i18n/translations";
 import { richTextBlockHtml } from "../../lib/richTextDisplay";
 import type { ContentBlock } from "../../lib/types";
 import type { RichTextChangeSource } from "../RichTextEditor";
-import type { SearchableDropdownOption } from "../SearchableDropdown";
+import { BLOCK_TYPE_LABELS, type AddBlockHandlers } from "./addBlockButtons";
+import BlockInserter from "./BlockInserter";
 import { columnSizes } from "./columnSizes";
 import { ENLARGE_ICON } from "./enlargeIcon";
 import GalleryViewer from "./GalleryViewer";
 
 // These are only ever rendered in edit mode, which stays off for every anonymous
 // visitor — loading them via next/dynamic keeps the rich-text editor (Quill), its
-// CSS, the range control and the dropdown out of the JS every public showcase
-// pageview has to download. The `SearchableDropdownOption` import above is
-// type-only, erased at build time.
+// CSS and the range control out of the JS every public showcase pageview has to download.
 const RichTextEditor = dynamic(() => import("../RichTextEditor"), { ssr: false });
 const BlockRangeControl = dynamic(() => import("../BlockRangeControl"), { ssr: false });
-const SearchableDropdown = dynamic(() => import("../SearchableDropdown"), { ssr: false });
 
-/**
- * PROJECT RULE — every dropdown is `SearchableDropdown`, never a native
- * `<select>` (AGENTS.md / ARCHITECTURE.md §11). A native one is painted by the
- * OPERATING SYSTEM, so on a dark-mode machine it opens as a dark grey popup in
- * the middle of this white page.
- *
- * Two fixed options, so `searchable={false}`. The values stay the exact strings
- * `ContentBlock.imagePosition` has always held ("left" / "right") — they are
- * written straight into the blocks JSON the page saves.
- */
-const IMAGE_POSITION_OPTIONS: SearchableDropdownOption[] = [
-  { value: "right", label: "รูปอยู่ขวา" },
-  { value: "left", label: "รูปอยู่ซ้าย" },
-];
+// The header buttons of a block's frame (edit mode): 32×32, never shrinking, so the four of them
+// stay in one row on a phone while the label beside them gives way.
+const HEADER_BUTTON_CLASS =
+  "w-8 h-8 shrink-0 rounded-full flex items-center justify-center text-sm font-bold transition";
+const MOVE_BUTTON_CLASS = `${HEADER_BUTTON_CLASS} bg-white border border-gray-200 text-gray-500 hover:bg-orange-50 hover:text-orange-600 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:bg-white disabled:hover:text-gray-500`;
+
+// The two buttons that say which side a text-image block's picture is on: the chosen one is orange.
+const POSITION_BUTTON_CLASS =
+  "px-3 py-1.5 text-sm font-semibold whitespace-nowrap rounded-lg border transition";
+const POSITION_ON_CLASS = "bg-orange-500 border-orange-500 text-white";
+const POSITION_OFF_CLASS = "bg-white border-gray-300 text-gray-700 hover:bg-orange-50 hover:border-orange-300";
+
+/** The id of a block's ⚙ panel (`aria-controls` of its ⚙ button). Never "block-…": scripts and tests look for `[id^="block-"]`. */
+const settingsPanelId = (block: ContentBlock) => `settings-${block.id}`;
+
+/** What the label in a block's header says: "icon name". A block of a kind this code does not know is drawn as a
+ *  YouTube block (the last branch of the list), so it is labelled as one. */
+function blockTypeLabel(block: ContentBlock): string {
+  const { icon, name } = BLOCK_TYPE_LABELS[block.type] ?? BLOCK_TYPE_LABELS.youtube;
+  return `${icon} ${name}`;
+}
+
+/** The picture's size is a setting of an image block, and of a text-image block once it has a picture. */
+const hasSizeSetting = (block: ContentBlock) =>
+  block.type === "image" || (block.type === "text-image" && Boolean(block.imageUrl));
 
 export interface ContentBlockListProps {
   /** The blocks to show, in order: the saved page's, or the edit's own. */
@@ -64,12 +74,18 @@ export interface ContentBlockListProps {
    *  editors give it a panel that says what to start with). Left out: the empty state
    *  below. The visitor's empty state does not change. */
   emptyEditing?: React.ReactNode;
+  /** Edit mode: the page's five "add a block" handlers. Given, every block gets a "+ เพิ่มตรงนี้" row above it
+   *  that adds a block right before it (the handler is called with that block's id). Left out: no rows. */
+  addBlockHandlers?: AddBlockHandlers;
 }
 
 /**
  * The blocks of a content page — text, image, text + image, gallery, YouTube — the
  * same markup for the visitor and for the admin editing it (the edit controls are
- * added around it). It keeps no page state: every change goes out through a callback.
+ * added around it: a header row in each block's frame, its ⚙ settings and, between
+ * the blocks, the "+ เพิ่มตรงนี้" rows). It keeps no PAGE state — every change goes out
+ * through a callback; the only state it holds is which block's ⚙ panel is open and which
+ * "+ เพิ่มตรงนี้" row is open (one of each at a time), neither of which means anything to the page.
  */
 export default function ContentBlockList({
   blocks,
@@ -84,9 +100,23 @@ export default function ContentBlockList({
   onPickGalleryPictures,
   onOpenPicture,
   emptyEditing,
+  addBlockHandlers,
 }: ContentBlockListProps) {
   const t = useT();
   const enlargeLabel = t(translations.pictureViewer.enlarge);
+  // The id of the block whose ⚙ panel is open, and of the block whose "+ เพิ่มตรงนี้" row is open.
+  const [settingsOpenId, setSettingsOpenId] = useState<string | null>(null);
+  const [inserterOpenId, setInserterOpenId] = useState<string | null>(null);
+  // The showcase page keeps this list mounted when edit mode ends (บันทึก / ยกเลิก only turn `editing` off), so a
+  // panel or a row left open would come back open at the next แก้ไข. When `editing` changes, both start closed
+  // again (state adjusted while rendering — React's way of resetting state when a prop changes; no effect).
+  const [prevEditing, setPrevEditing] = useState(editing);
+  if (prevEditing !== editing) {
+    setPrevEditing(editing);
+    setSettingsOpenId(null);
+    setInserterOpenId(null);
+  }
+  const isSettingsOpen = (block: ContentBlock) => editing && settingsOpenId === block.id;
   // The ternaries below only know `block.imageUrl` is set where they test it, not
   // inside a click handler.
   const openPicture = (block: ContentBlock) => {
@@ -95,7 +125,18 @@ export default function ContentBlockList({
 
   return (
     <div>
-      {blocks.map((block, blockIndex) => (
+      {blocks.flatMap((block, blockIndex) => [
+        // The row that adds a block right before this one — a sibling of the frame below, not inside it.
+        editing && addBlockHandlers && (
+          <BlockInserter
+            key={`insert-before-${block.id}`}
+            beforeId={block.id}
+            open={inserterOpenId === block.id}
+            onOpen={() => setInserterOpenId(block.id)}
+            onClose={() => setInserterOpenId((open) => (open === block.id ? null : open))}
+            handlers={addBlockHandlers}
+          />
+        ),
         <div
           key={block.id}
           id={`block-${block.id}`}
@@ -103,38 +144,123 @@ export default function ContentBlockList({
           // mode too so dragging the "ระยะห่างล่าง" slider updates the gap
           // live. 16px default matches the old space-y-4 look for legacy blocks.
           style={{ marginBottom: block.spacingBelow ?? 16 }}
-          className={`relative group transition-all duration-300 ${editing ? "bg-white rounded-xl p-6 border-2 border-dashed border-gray-200 hover:border-orange-400" : "py-2"
+          className={`relative group transition-all duration-300 ${editing ? "bg-white rounded-xl p-4 sm:p-6 border-2 border-dashed border-gray-200 hover:border-orange-400" : "py-2"
             }`}
         >
-          {/* Delete block button (shown in edit mode or on hover when editing) */}
+          {/* The header of the frame (edit mode): what kind of block this is, then ▲ ▼ ⚙ ✕. */}
           {editing && (
-            <>
-              <div className="absolute -top-3 left-3 z-10 flex gap-1">
+            <div className="mb-3 flex items-center gap-2">
+              <div className="min-w-0 flex-1">
+                <span className="inline-block max-w-full truncate align-middle rounded-full bg-gray-100 px-3 py-1 text-xs font-semibold text-gray-600">
+                  {blockTypeLabel(block)}
+                </span>
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
                 <button
+                  type="button"
                   onClick={() => onMoveBlock(block.id, "up")}
                   disabled={blockIndex === 0}
                   title="เลื่อนบล็อกขึ้น"
-                  className="w-8 h-8 rounded-full bg-white border border-gray-200 text-gray-500 hover:bg-orange-50 hover:text-orange-600 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:bg-white disabled:hover:text-gray-500 transition flex items-center justify-center text-sm font-bold shadow-md"
+                  aria-label="เลื่อนบล็อกขึ้น"
+                  className={MOVE_BUTTON_CLASS}
                 >
                   ▲
                 </button>
                 <button
+                  type="button"
                   onClick={() => onMoveBlock(block.id, "down")}
                   disabled={blockIndex === blocks.length - 1}
                   title="เลื่อนบล็อกลง"
-                  className="w-8 h-8 rounded-full bg-white border border-gray-200 text-gray-500 hover:bg-orange-50 hover:text-orange-600 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:bg-white disabled:hover:text-gray-500 transition flex items-center justify-center text-sm font-bold shadow-md"
+                  aria-label="เลื่อนบล็อกลง"
+                  className={MOVE_BUTTON_CLASS}
                 >
                   ▼
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setSettingsOpenId(isSettingsOpen(block) ? null : block.id)}
+                  title="ตั้งค่าบล็อกนี้"
+                  aria-label="ตั้งค่าบล็อกนี้"
+                  aria-expanded={isSettingsOpen(block)}
+                  aria-controls={settingsPanelId(block)}
+                  className={`${HEADER_BUTTON_CLASS} gap-1 border sm:w-auto sm:px-3 ${
+                    isSettingsOpen(block)
+                      ? "bg-orange-500 border-orange-500 text-white"
+                      : "bg-white border-gray-200 text-gray-500 hover:bg-orange-50 hover:text-orange-600"
+                  }`}
+                >
+                  <span aria-hidden="true">⚙</span>
+                  <span className="hidden sm:inline">ตั้งค่า</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onDeleteBlock(block)}
+                  title="ลบบล็อกนี้"
+                  aria-label="ลบบล็อกนี้"
+                  className={`${HEADER_BUTTON_CLASS} bg-red-100 text-red-500 hover:bg-red-500 hover:text-white`}
+                >
+                  ✕
+                </button>
               </div>
-              <button
-                onClick={() => onDeleteBlock(block)}
-                title="ลบบล็อกนี้"
-                className="absolute -top-3 -right-3 z-10 w-8 h-8 rounded-full bg-red-100 text-red-500 hover:bg-red-500 hover:text-white transition flex items-center justify-center text-sm font-bold shadow-md"
-              >
-                ✕
-              </button>
-            </>
+            </div>
+          )}
+
+          {/* ⚙ — the block's settings, in the flow right under the header (no popup, nothing to clip):
+              the picture's size, which side the picture is on, and the gap below. */}
+          {isSettingsOpen(block) && (
+            <div
+              id={settingsPanelId(block)}
+              className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border border-orange-200 bg-orange-50/40 p-3"
+            >
+              {hasSizeSetting(block) && (
+                <BlockRangeControl
+                  label="🔍 ขนาดรูป"
+                  value={block.imageWidth ?? 100}
+                  min={25}
+                  max={100}
+                  step={5}
+                  unit="%"
+                  onChange={(v) => onUpdateBlock(block.id, { imageWidth: v })}
+                />
+              )}
+              {block.type === "text-image" && (
+                <div role="group" aria-label="ตำแหน่งรูป" className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm text-gray-600">ตำแหน่งรูป</span>
+                  {/* The two buttons are one row that never wraps: on a narrow phone the label may go on its own line, they stay together. */}
+                  <div className="flex gap-2">
+                    {(
+                      [
+                        ["left", "รูปอยู่ซ้าย"],
+                        ["right", "รูปอยู่ขวา"],
+                      ] as const
+                    ).map(([side, label]) => {
+                      // No imagePosition counts as "right", as the page has always drawn it.
+                      const chosen = (block.imagePosition ?? "right") === side;
+                      return (
+                        <button
+                          key={side}
+                          type="button"
+                          aria-pressed={chosen}
+                          onClick={() => onUpdateBlock(block.id, { imagePosition: side })}
+                          className={`${POSITION_BUTTON_CLASS} ${chosen ? POSITION_ON_CLASS : POSITION_OFF_CLASS}`}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+              <BlockRangeControl
+                label="↕ ระยะห่างล่าง"
+                value={block.spacingBelow ?? 16}
+                min={0}
+                max={100}
+                step={4}
+                unit="px"
+                onChange={(v) => onUpdateBlock(block.id, { spacingBelow: v })}
+              />
+            </div>
           )}
 
           {block.type === "gallery" ? (
@@ -229,15 +355,6 @@ export default function ContentBlockList({
                   >
                     🔄 เปลี่ยนรูป
                   </button>
-                  <BlockRangeControl
-                    label="🔍 ขนาดรูป"
-                    value={block.imageWidth ?? 100}
-                    min={25}
-                    max={100}
-                    step={5}
-                    unit="%"
-                    onChange={(v) => onUpdateBlock(block.id, { imageWidth: v })}
-                  />
                 </div>
               )}
             </div>
@@ -324,38 +441,14 @@ export default function ContentBlockList({
                     </div>
                   )}
                 </div>
-                {editing && (
+                {editing && block.imageUrl && (
                   <div className="mt-4 flex flex-wrap gap-2 w-full justify-center items-center">
-                    {block.imageUrl && (
-                      <button
-                        onClick={() => onPickPicture(block.id)}
-                        className="px-4 py-1.5 text-sm rounded-lg bg-orange-100 text-orange-600 hover:bg-orange-200 transition font-semibold border border-orange-300"
-                      >
-                        🔄 เปลี่ยนรูป
-                      </button>
-                    )}
-                    <SearchableDropdown
-                      searchable={false}
-                      options={IMAGE_POSITION_OPTIONS}
-                      value={block.imagePosition || "right"}
-                      onChange={(value) =>
-                        onUpdateBlock(block.id, {
-                          imagePosition: value as "left" | "right",
-                        })
-                      }
-                      className="w-40"
-                    />
-                    {block.imageUrl && (
-                      <BlockRangeControl
-                        label="🔍 ขนาดรูป"
-                        value={block.imageWidth ?? 100}
-                        min={25}
-                        max={100}
-                        step={5}
-                        unit="%"
-                        onChange={(v) => onUpdateBlock(block.id, { imageWidth: v })}
-                      />
-                    )}
+                    <button
+                      onClick={() => onPickPicture(block.id)}
+                      className="px-4 py-1.5 text-sm rounded-lg bg-orange-100 text-orange-600 hover:bg-orange-200 transition font-semibold border border-orange-300"
+                    >
+                      🔄 เปลี่ยนรูป
+                    </button>
                   </div>
                 )}
               </div>
@@ -380,23 +473,8 @@ export default function ContentBlockList({
               ) : null}
             </div>
           )}
-
-          {/* Per-block spacing control (all block types) */}
-          {editing && (
-            <div className="mt-4 pt-3 border-t border-dashed border-gray-200 flex justify-center">
-              <BlockRangeControl
-                label="↕ ระยะห่างล่าง"
-                value={block.spacingBelow ?? 16}
-                min={0}
-                max={100}
-                step={4}
-                unit="px"
-                onChange={(v) => onUpdateBlock(block.id, { spacingBelow: v })}
-              />
-            </div>
-          )}
-        </div>
-      ))}
+        </div>,
+      ])}
 
       {blocks.length === 0 &&
         (editing && emptyEditing ? (

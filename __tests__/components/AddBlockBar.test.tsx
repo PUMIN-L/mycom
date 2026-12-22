@@ -12,7 +12,7 @@ afterEach(() => {
   cleanup();
 });
 
-function bar(addingImage = false) {
+function bar(addingImage = false, beforeId?: string) {
   const handlers = {
     onAddText: vi.fn(),
     onAddImage: vi.fn(),
@@ -20,9 +20,11 @@ function bar(addingImage = false) {
     onAddGallery: vi.fn(),
     onAddYoutube: vi.fn(),
   };
-  const view = render(<AddBlockBar addingImage={addingImage} {...handlers} />);
+  const view = render(<AddBlockBar addingImage={addingImage} beforeId={beforeId} {...handlers} />);
   return { ...handlers, ...view };
 }
+
+const HANDLERS = ["onAddText", "onAddImage", "onAddTextImage", "onAddGallery", "onAddYoutube"] as const;
 
 const LABELS = [
   "📝 เพิ่มบล็อกข้อความ",
@@ -55,14 +57,38 @@ describe("AddBlockBar", () => {
     ["onAddTextImage", LABELS[2]],
     ["onAddGallery", LABELS[3]],
     ["onAddYoutube", LABELS[4]],
-  ] as const)("%s is called once, with nothing, by its own button only", (name, label) => {
+  ] as const)("%s is called once, with no place (undefined), by its own button only", (name, label) => {
     const h = bar();
     fireEvent.click(screen.getByRole("button", { name: label }));
     expect(h[name]).toHaveBeenCalledTimes(1);
-    expect(h[name]).toHaveBeenCalledWith();
-    for (const other of ["onAddText", "onAddImage", "onAddTextImage", "onAddGallery", "onAddYoutube"] as const) {
+    // The end of the page: undefined — never the click event the button was pressed with.
+    expect(h[name]).toHaveBeenCalledWith(undefined);
+    expect(h[name].mock.calls[0]).toHaveLength(1);
+    for (const other of HANDLERS) {
       if (other !== name) expect(h[other]).not.toHaveBeenCalled();
     }
+  });
+
+  it.each([
+    ["onAddText", LABELS[0]],
+    ["onAddImage", LABELS[1]],
+    ["onAddTextImage", LABELS[2]],
+    ["onAddGallery", LABELS[3]],
+    ["onAddYoutube", LABELS[4]],
+  ] as const)("with beforeId, %s is called once with that id (a string, not an event), by its own button only", (name, label) => {
+    const h = bar(false, "b2");
+    fireEvent.click(screen.getByRole("button", { name: label }));
+    expect(h[name]).toHaveBeenCalledTimes(1);
+    expect(h[name]).toHaveBeenCalledWith("b2");
+    expect(typeof h[name].mock.calls[0][0]).toBe("string");
+    for (const other of HANDLERS) {
+      if (other !== name) expect(h[other]).not.toHaveBeenCalled();
+    }
+  });
+
+  it("every button is a type=button (it may sit in a form)", () => {
+    bar();
+    for (const button of screen.getAllByRole("button")) expect(button.getAttribute("type")).toBe("button");
   });
 
   it("while a picture is uploading, its button shows the spinner and กำลังอัปโหลด..., and is off", () => {
@@ -73,6 +99,18 @@ describe("AddBlockBar", () => {
     expect(screen.queryByText("🖼️ เพิ่มรูปภาพ")).toBeNull();
     fireEvent.click(busy);
     expect(h.onAddImage).not.toHaveBeenCalled();
+  });
+
+  it("with beforeId too, the picture button spins and is off while a picture uploads", () => {
+    const h = bar(true, "b2");
+    const busy = screen.getByRole("button", { name: "กำลังอัปโหลด..." }) as HTMLButtonElement;
+    expect(busy.disabled).toBe(true);
+    expect(busy.querySelector("svg.animate-spin")).not.toBeNull();
+    fireEvent.click(busy);
+    expect(h.onAddImage).not.toHaveBeenCalled();
+    // The other four still go to the place they were asked for.
+    fireEvent.click(screen.getByRole("button", { name: LABELS[0] }));
+    expect(h.onAddText).toHaveBeenCalledWith("b2");
   });
 
   it("the other four stay on while a picture is uploading", () => {

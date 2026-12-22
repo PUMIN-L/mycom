@@ -89,6 +89,14 @@ describe("BlockStartPanel — the buttons", () => {
     }
   });
 
+  it.each(KINDS)("%s gets no place at all: the first block goes where the page puts it (the end)", (handler, name) => {
+    const h = panel();
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(name.replace(/[()]/g, "\\$&")) }));
+    // Neither an id nor the click event: the page's add handlers take an optional "before which block".
+    expect(h[handler].mock.calls[0][0]).toBeUndefined();
+    expect(h[handler].mock.calls[0]).toHaveLength(0);
+  });
+
   it("is a grid: one column on a phone, two from sm, three from lg", () => {
     panel();
     const grid = screen.getAllByRole("button")[0].parentElement as HTMLElement;

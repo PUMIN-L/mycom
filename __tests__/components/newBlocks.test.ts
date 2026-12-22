@@ -14,7 +14,9 @@ import {
   newGalleryBlock,
   newYoutubeBlock,
   newImageBlock,
+  insertBlockBefore,
 } from "@/app/components/contentBlocks/newBlocks";
+import type { ContentBlock } from "@/app/lib/types";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -97,5 +99,62 @@ describe("newBlocks — ids and shared state", () => {
     expect(JSON.stringify(all)).not.toContain("Edit this text");
     expect(newTextBlock().content).toBe("");
     expect(newTextImageBlock().content).toBe("");
+  });
+});
+
+// ─── where a block goes ──────────────────────────────────────────────────────
+
+describe("insertBlockBefore — a new block goes before the block it was added above", () => {
+  const a: ContentBlock = { id: "a", type: "text" };
+  const b: ContentBlock = { id: "b", type: "image" };
+  const c: ContentBlock = { id: "c", type: "youtube" };
+  const added: ContentBlock = { id: "new", type: "gallery" };
+  const ids = (blocks: ContentBlock[]) => blocks.map((x) => x.id);
+
+  it("no id: at the end", () => {
+    expect(ids(insertBlockBefore([a, b, c], added))).toEqual(["a", "b", "c", "new"]);
+    expect(ids(insertBlockBefore([a, b, c], added, undefined))).toEqual(["a", "b", "c", "new"]);
+  });
+
+  it("the first block's id: right before it, at the very start", () => {
+    expect(ids(insertBlockBefore([a, b, c], added, "a"))).toEqual(["new", "a", "b", "c"]);
+  });
+
+  it("a middle block's id: right before it", () => {
+    expect(ids(insertBlockBefore([a, b, c], added, "b"))).toEqual(["a", "new", "b", "c"]);
+  });
+
+  it("the last block's id: right before it, not at the end", () => {
+    expect(ids(insertBlockBefore([a, b, c], added, "c"))).toEqual(["a", "b", "new", "c"]);
+  });
+
+  it("an id no block has (it was deleted meanwhile): at the end", () => {
+    expect(ids(insertBlockBefore([a, b, c], added, "gone"))).toEqual(["a", "b", "c", "new"]);
+  });
+
+  it("an empty list: the block alone, whatever the id", () => {
+    expect(ids(insertBlockBefore([], added))).toEqual(["new"]);
+    expect(ids(insertBlockBefore([], added, "x"))).toEqual(["new"]);
+  });
+
+  it("never changes the list it was given, and returns a new one", () => {
+    const input = [a, b, c];
+    const frozen = Object.freeze([...input]) as ContentBlock[];
+    for (const beforeId of [undefined, "a", "b", "c", "gone"]) {
+      const result = insertBlockBefore(frozen, added, beforeId);
+      expect(result).not.toBe(frozen);
+      expect(frozen).toHaveLength(3);
+      expect(ids(frozen)).toEqual(["a", "b", "c"]);
+    }
+    const out = insertBlockBefore(input, added, "b");
+    expect(out).not.toBe(input);
+    expect(input).toEqual([a, b, c]);
+  });
+
+  it("keeps the very same block objects (nothing is copied or changed)", () => {
+    const out = insertBlockBefore([a, b], added, "b");
+    expect(out[0]).toBe(a);
+    expect(out[1]).toBe(added);
+    expect(out[2]).toBe(b);
   });
 });

@@ -110,7 +110,7 @@ app/
 ├── context/             Client React contexts: AuthContext, NavContext.
 ├── i18n/                LanguageContext + translations.ts (the string table).
 ├── components/          Shared client UI (see "Shared UI" below).
-│   └── contentBlocks/   The blocks of a content page: ContentBlockList, GalleryViewer, AddBlockBar, BlockStartPanel, newBlocks, deleteBlockQuestion (§11, "The content editors save in one place").
+│   └── contentBlocks/   The blocks of a content page: ContentBlockList, GalleryViewer, AddBlockBar, BlockInserter, BlockStartPanel, newBlocks, deleteBlockQuestion (§11, "The content editors save in one place").
 ├── about/ catalog/ contact/   Public pages.
 ├── create-product/ edit-product/ create-content/   Admin product/content pages.
 ├── document/            PDF document viewer/manager page.
@@ -6098,7 +6098,7 @@ rejects it with a 500).
   block type — text, image, text-image, gallery, YouTube — each block's wrapper and its
   ▲ ▼ ✕, the per-block gap control, the empty state), `GalleryViewer`, `AddBlockBar` (the
   five "add block" buttons), `columnSizes.ts` (`COLUMN_PX` + `columnSizes()`) and
-  `enlargeIcon.tsx`. They keep **no page state**: what the page decides (the blocks, edit or
+  `enlargeIcon.tsx`. They keep **no page state** (step 3.3 adds two UI bits: which block's ⚙ panel and which "+ เพิ่มตรงนี้" row is open): what the page decides (the blocks, edit or
   view, the picture's alt text, which block is uploading) comes in as props, and every
   change goes out through a callback (`onUpdateBlock`, `onBlockText`, `onMoveBlock`,
   `onDeleteBlock`, `onPickPicture`, `onPickGalleryPictures`, `onOpenPicture`; the bar:
@@ -6152,6 +6152,49 @@ rejects it with a 500).
   - Tests: `newBlocks`, `deleteBlockQuestion`, `BlockStartPanel`, `RichTextEditorCompact`,
     `ContentBlockList` (`emptyEditing`), `createContentSharedEditor` and `ShowcaseEditorStart`
     (the start panel, the question, the starting values, the compact title, the column).
+- **Block frame, settings and inserting** (editor step 3.3, 2026-12). Edit mode only: a visitor's page
+  is byte-for-byte what it was (a `ContentBlockList` test compares its HTML with and without the add handlers, and
+  pins the wrapper's class, `relative group transition-all duration-300 py-2`).
+  - **A header row in every block's frame**, in place of the ▲ ▼ ✕ that floated on its corners. Left: the
+    block's type, from the ONE constant `BLOCK_TYPE_LABELS` (`addBlockButtons.ts`: "📝 ข้อความ", "🖼️ รูปภาพ",
+    "📝🖼️ ข้อความและรูปภาพ", "🖼️🖼️ แกลลอรี่", "▶️ วิดีโอ YouTube"); it is `min-w-0 truncate`, so on a 390 px phone the
+    label gives way and the buttons never wrap. Right, in this order: ▲ ▼ ⚙ ✕, each 32×32 and `shrink-0`, all
+    `type="button"`, `aria-label` = `title`. The frame is `p-4 sm:p-6` (it was `p-6`) to leave a phone more room.
+  - **⚙ ตั้งค่า** (the block's settings) is closed to start with. It opens a panel in the flow right under the
+    header, INSIDE the frame (no portal, nothing to clip), and pressing ⚙ again closes it. The button has
+    `aria-expanded` / `aria-controls` and is orange while open; the panel's id is `settings-<block id>` (never
+    `block-…`: scripts and tests look for `[id^="block-"]`). It holds: **ขนาดรูป** (image blocks; text-image only
+    with a picture), **ตำแหน่งรูป** (text-image: two buttons, รูปอยู่ซ้าย / รูปอยู่ขวา, `aria-pressed` on the
+    chosen one, no `imagePosition` = right — this REPLACES the old `SearchableDropdown`, so `ContentBlockList` no
+    longer imports it) and **ระยะห่างล่าง** (every block). They used to sit at the foot of each block and next to
+    "🔄 เปลี่ยนรูป"; "🔄 เปลี่ยนรูป" and "+ เพิ่มรูปภาพ" stay where they were (an action, not a setting).
+    `ContentBlockList` now keeps two bits of UI state, both "the id of the one that is open" (one ⚙ panel at a
+    time, one inserter at a time, independent of each other); the blocks themselves are still props and callbacks.
+    Both start closed again when `editing` changes (state adjusted while rendering, not an effect): the showcase
+    page keeps the list mounted when edit mode ends, so a panel left open would come back open at the next แก้ไข.
+  - **"+ เพิ่มตรงนี้"** ([`BlockInserter.tsx`](./app/components/contentBlocks/BlockInserter.tsx)): a thin row above
+    EVERY block (the first too) — a dashed line with a small pill — rendered only when the page passes
+    `addBlockHandlers` to the list. It is a sibling of the `block-<id>` frame, not inside it. Pressing the pill swaps
+    it for the five add buttons (`AddBlockBar` with `beforeId`) and ยกเลิก; choosing a kind of block calls the
+    page's handler with the id of the block the row sits above and closes the row; ยกเลิก and Escape close it
+    without adding; focus goes to the first button when it opens and back to the pill on cancel.
+  - **`beforeId`**: every handler of `AddBlockHandlers` is `(beforeId?: string) => void`. `AddBlockBar` calls
+    `props[handler](props.beforeId)` (no prop = `undefined` = the end) and `BlockStartPanel` calls with no argument —
+    never `onClick={handler}`, or the click event would be taken for an id. `insertBlockBefore(blocks, block,
+    beforeId?)` (`newBlocks.ts`, pure) returns a NEW array with `block` right before the block with that id, at the
+    end for no id or an id no block has (deleted meanwhile); both pages add through it, then scroll to the new block.
+    A picture goes through a ref (`addImageBeforeRef`): `onAddImage(beforeId)` sets it and opens the file picker,
+    and `handleAddImage` / `handleImageUpload` read it ONCE at their start, before the upload's `await`, and clear
+    it. A picker closed without a file leaves the ref set, and the next press of any picture button overwrites it
+    (the bar and the start panel pass `undefined`, so their picture goes to the end). A place deleted while the
+    picture uploads sends the picture to the end.
+  - **The bar that adds to the END of the page moved from above the list to under it** (both pages; edit mode with
+    at least one block), under the grey line "เพิ่มบล็อกท้ายหน้า". Above the list it would sit next to the first
+    "+ เพิ่มตรงนี้", which adds at the START. With no block only the start panel shows. The orange note on the
+    showcase page stays at the top.
+  - Tests: `newBlocks` (`insertBlockBefore`), `AddBlockBar`, `BlockStartPanel`, `ContentBlockList` (the header, ⚙,
+    the rows, a visitor's HTML), `createContentSharedEditor` and `ShowcaseEditorInsert` (insert at a place, a
+    picture at a place, the bar under the blocks).
 - **/create-content needs a product**: a publish with none picked is refused before it
   takes its lock — no POST, a Thai toast, the picker's card scrolled into view.
   Tests: `ShowcaseEditorSave`, `ShowcaseEditorLeave`, `ShowcaseClientSaveBlocks`,

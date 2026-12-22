@@ -152,7 +152,10 @@ describe("create-content — the blocks are drawn by the shared list", () => {
     expect(within(wrapper).getByTitle("เลื่อนบล็อกขึ้น")).toBeInTheDocument();
     expect(within(wrapper).getByTitle("เลื่อนบล็อกลง")).toBeInTheDocument();
     expect(within(wrapper).getByTitle("ลบบล็อกนี้")).toBeInTheDocument();
-    // …and the spacing control of every block.
+    // …and the ⚙ settings of every block (the spacing control is in them, closed to start with).
+    expect(within(wrapper).getByTitle("ตั้งค่าบล็อกนี้")).toBeInTheDocument();
+    expect(within(wrapper).queryByText("↕ ระยะห่างล่าง")).toBeNull();
+    fireEvent.click(within(wrapper).getByTitle("ตั้งค่าบล็อกนี้"));
     await waitFor(() => expect(within(wrapper).getByText("↕ ระยะห่างล่าง")).toBeInTheDocument());
   });
 
@@ -501,6 +504,205 @@ describe("create-content — what the page keeps for itself", () => {
   it("the add-picture input adds a picture block, and the save bar tells it is unsaved", async () => {
     render(<CreateContent />);
     await uploadPicture();
+    expect(screen.getByRole("status").textContent).toBe("มีการแก้ไขที่ยังไม่ได้บันทึก");
+  });
+});
+
+// ─── adding a block at a place ───────────────────────────────────────────────
+
+describe("create-content — the add bar is under the blocks, and each block has a '+ เพิ่มตรงนี้' above it", () => {
+  const FOLLOWING = Node.DOCUMENT_POSITION_FOLLOWING;
+  const END_LABEL = "เพิ่มบล็อกท้ายหน้า";
+  const pill = (n: number) => screen.getAllByRole("button", { name: "+ เพิ่มตรงนี้" })[n];
+  /** The row a pill opened: it holds its own five buttons, so a name is searched in it, not on the page. */
+  const inserter = () => screen.getByRole("group", { name: "เพิ่มบล็อกตรงนี้" });
+  const endBar = () => screen.getByText(END_LABEL).parentElement as HTMLElement;
+  const contents = () => screen.getAllByTestId(BLOCK).map((editor) => (editor as HTMLInputElement).value);
+
+  async function publish() {
+    fireEvent.change(screen.getByTestId(TITLE), { target: { value: "หัวข้อ" } });
+    fireEvent.click(screen.getByRole("button", { name: "เผยแพร่เนื้อหา" }));
+    await waitFor(() => expect(postBodies).toHaveLength(1));
+    return postBodies[0].blocks;
+  }
+
+  it("with a block, the bar comes AFTER the last block, under the line เพิ่มบล็อกท้ายหน้า", async () => {
+    render(<CreateContent />);
+    await addText("หนึ่ง");
+    await addText("สอง");
+    const ids = blockIds();
+    const label = screen.getByText(END_LABEL);
+    expect(label.className).toContain("text-sm");
+    expect(label.className).toContain("text-gray-500");
+    expect(label.className).toContain("mb-2");
+    expect(block(ids[1]).compareDocumentPosition(label) & FOLLOWING).toBeTruthy();
+    const bar = within(endBar()).getByRole("button", { name: "📝 เพิ่มบล็อกข้อความ" });
+    expect(label.compareDocumentPosition(bar) & FOLLOWING).toBeTruthy();
+    // and not above the first block any more
+    expect(bar.compareDocumentPosition(block(ids[0])) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+    expect(within(endBar()).getAllByRole("button")).toHaveLength(5);
+  });
+
+  it("a block added from the bar goes at the END", async () => {
+    render(<CreateContent />);
+    await addText("หนึ่ง");
+    await addText("สอง");
+    const [first, second] = blockIds();
+    fireEvent.click(within(endBar()).getByRole("button", { name: "📝 เพิ่มบล็อกข้อความ" }));
+    await waitFor(() => expect(blockIds()).toHaveLength(3));
+    expect(blockIds().slice(0, 2)).toEqual([first, second]);
+    expect(contents()).toEqual(["หนึ่ง", "สอง", ""]);
+  });
+
+  it("with no block there is no bar and no line: the start panel is all there is", () => {
+    render(<CreateContent />);
+    expect(screen.queryByText(END_LABEL)).toBeNull();
+    expect(barText()).toBeNull();
+    expect(screen.queryAllByRole("button", { name: "+ เพิ่มตรงนี้" })).toHaveLength(0);
+    expect(startPanel()).not.toBeNull();
+  });
+
+  it("deleting the last block takes the bar and the line away with it", async () => {
+    render(<CreateContent />);
+    await addText();
+    expect(screen.getByText(END_LABEL)).toBeInTheDocument();
+    fireEvent.click(screen.getByTitle("ลบบล็อกนี้"));
+    expect(screen.queryByText(END_LABEL)).toBeNull();
+    expect(startPanel()).not.toBeNull();
+  });
+
+  it("each block has a '+ เพิ่มตรงนี้' above it, in the page's own order", async () => {
+    render(<CreateContent />);
+    await addText("หนึ่ง");
+    await addText("สอง");
+    await addText("สาม");
+    const ids = blockIds();
+    expect(screen.getAllByRole("button", { name: "+ เพิ่มตรงนี้" })).toHaveLength(3);
+    ids.forEach((id, i) => {
+      expect(pill(i).compareDocumentPosition(block(id)) & FOLLOWING).toBeTruthy();
+      if (i > 0) expect(block(ids[i - 1]).compareDocumentPosition(pill(i)) & FOLLOWING).toBeTruthy();
+    });
+  });
+
+  it("a text block inserted above the 2nd of 3: the page shows 1, new, 2, 3 — and publishes them in that order", async () => {
+    render(<CreateContent />);
+    await addText("หนึ่ง");
+    await addText("สอง");
+    await addText("สาม");
+    const [one, two, three] = blockIds();
+    fireEvent.click(pill(1));
+    fireEvent.click(within(inserter()).getByRole("button", { name: "📝 เพิ่มบล็อกข้อความ" }));
+    await waitFor(() => expect(blockIds()).toHaveLength(4));
+    const ids = blockIds();
+    expect(ids[0]).toBe(one);
+    expect(ids[2]).toBe(two);
+    expect(ids[3]).toBe(three);
+    expect([one, two, three]).not.toContain(ids[1]);
+    expect(contents()).toEqual(["หนึ่ง", "", "สอง", "สาม"]);
+    // the inserter closed itself
+    expect(screen.queryByRole("group", { name: "เพิ่มบล็อกตรงนี้" })).toBeNull();
+
+    const blocks = await publish();
+    expect(blocks.map((b) => b.content)).toEqual(["หนึ่ง", "", "สอง", "สาม"]);
+    expect(blocks.map((b) => b.id)).toEqual(ids);
+  });
+
+  it("a block inserted above the FIRST goes to the very top (each of the other kinds too)", async () => {
+    render(<CreateContent />);
+    await addText("หนึ่ง");
+    const [one] = blockIds();
+    const kinds = [
+      ["📝🖼️ เพิ่มข้อความและรูปภาพ", "text-image"],
+      ["🖼️🖼️ เพิ่มแกลลอรี่ (Gallery)", "gallery"],
+      ["▶️ เพิ่มลิงก์ YouTube", "youtube"],
+    ] as const;
+    for (const [name] of kinds) {
+      fireEvent.click(pill(0));
+      fireEvent.click(within(inserter()).getByRole("button", { name }));
+    }
+    await waitFor(() => expect(blockIds()).toHaveLength(4));
+    expect(blockIds()[3]).toBe(one);
+    const blocks = await publish();
+    // each went above the first block, so the last added is the very first
+    expect(blocks.map((b) => b.type)).toEqual(["youtube", "gallery", "text-image", "text"]);
+  });
+
+  it("a PICTURE inserted above block 1: the image block is first, on the page and in what is published", async () => {
+    render(<CreateContent />);
+    await addText("หนึ่ง");
+    await addText("สอง");
+    const [one, two] = blockIds();
+    const click = vi.spyOn(fileInputs()[0], "click");
+    fireEvent.click(pill(0));
+    fireEvent.click(within(inserter()).getByRole("button", { name: "🖼️ เพิ่มรูปภาพ" }));
+    expect(click).toHaveBeenCalledTimes(1); // the page's own add-picture input
+    expect(screen.queryByRole("group", { name: "เพิ่มบล็อกตรงนี้" })).toBeNull();
+    fireEvent.change(fileInputs()[0], { target: { files: [file("pic.jpg")] } });
+    await waitFor(() => expect(blockIds()).toHaveLength(3));
+    const ids = blockIds();
+    expect(ids.slice(1)).toEqual([one, two]);
+    expect(block(ids[0]).querySelector("img")).not.toBeNull();
+
+    const blocks = await publish();
+    expect(blocks.map((b) => b.type)).toEqual(["image", "text", "text"]);
+    expect(blocks[0].imageUrl).toBe(PICTURE);
+  });
+
+  it("a picture inserted above the 2nd of 3 lands between them", async () => {
+    render(<CreateContent />);
+    await addText("หนึ่ง");
+    await addText("สอง");
+    await addText("สาม");
+    const [one, two, three] = blockIds();
+    fireEvent.click(pill(1));
+    fireEvent.click(within(inserter()).getByRole("button", { name: "🖼️ เพิ่มรูปภาพ" }));
+    fireEvent.change(fileInputs()[0], { target: { files: [file("pic.jpg")] } });
+    await waitFor(() => expect(blockIds()).toHaveLength(4));
+    const ids = blockIds();
+    expect([ids[0], ids[2], ids[3]]).toEqual([one, two, three]);
+    expect(block(ids[1]).querySelector("img")).not.toBeNull();
+  });
+
+  it("a place asked for and never used (the file picker was cancelled) is not remembered: the bar's picture goes to the end", async () => {
+    render(<CreateContent />);
+    await addText("หนึ่ง");
+    await addText("สอง");
+    const [one, two] = blockIds();
+    // Above block 1 — and the picker is closed without a file: no change event at all.
+    fireEvent.click(pill(0));
+    fireEvent.click(within(inserter()).getByRole("button", { name: "🖼️ เพิ่มรูปภาพ" }));
+    // Now the bar at the end.
+    fireEvent.click(within(endBar()).getByRole("button", { name: "🖼️ เพิ่มรูปภาพ" }));
+    fireEvent.change(fileInputs()[0], { target: { files: [file("pic.jpg")] } });
+    await waitFor(() => expect(blockIds()).toHaveLength(3));
+    const ids = blockIds();
+    expect(ids.slice(0, 2)).toEqual([one, two]);
+    expect(block(ids[2]).querySelector("img")).not.toBeNull();
+  });
+
+  it("while a picture uploads, the inserter's picture button spins and is off, and the bar's too", async () => {
+    render(<CreateContent />);
+    await addText("หนึ่ง");
+    uploadGate.on = true;
+    fireEvent.click(pill(0));
+    fireEvent.click(within(inserter()).getByRole("button", { name: "🖼️ เพิ่มรูปภาพ" }));
+    fireEvent.change(fileInputs()[0], { target: { files: [file("pic.jpg")] } });
+    await waitFor(() => expect(within(endBar()).getByRole("button", { name: "กำลังอัปโหลด..." })).toBeDisabled());
+    fireEvent.click(pill(0));
+    const busy = within(inserter()).getByRole("button", { name: "กำลังอัปโหลด..." });
+    expect(busy).toBeDisabled();
+    expect(busy.querySelector("svg.animate-spin")).not.toBeNull();
+    uploadGate.on = false;
+    act(() => uploadGate.release());
+    await waitFor(() => expect(blockIds()).toHaveLength(2));
+  });
+
+  it("the page's save bar tells it is unsaved after a block is inserted", async () => {
+    render(<CreateContent />);
+    await addText();
+    fireEvent.click(pill(0));
+    fireEvent.click(within(inserter()).getByRole("button", { name: "▶️ เพิ่มลิงก์ YouTube" }));
+    await waitFor(() => expect(blockIds()).toHaveLength(2));
     expect(screen.getByRole("status").textContent).toBe("มีการแก้ไขที่ยังไม่ได้บันทึก");
   });
 });

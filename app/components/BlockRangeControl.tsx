@@ -3,8 +3,10 @@
 // Compact labeled range control used by the content-block editors
 // (create-content and showcase in-place editing) — e.g. image width (%) and
 // spacing below a block (px). A slider for coarse changes plus −/+ buttons for
-// precise step-by-step nudging. Styled to sit alongside the existing block
-// controls (เปลี่ยนรูป button, รูปซ้าย/ขวา select).
+// precise step-by-step nudging. It lives in a block's ⚙ settings panel, which is only
+// about 280 px wide on a 390 px phone (about 210 px on a 320 px one): below `sm:` it
+// fills the panel's width and wraps — the label on a line of its own, then −, the slider
+// (taking what is left), +, the value. From `sm:` up it is one content-sized row.
 export default function BlockRangeControl({
   label,
   value,
@@ -27,8 +29,8 @@ export default function BlockRangeControl({
     "w-6 h-6 shrink-0 rounded bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold leading-none disabled:opacity-40 disabled:cursor-not-allowed";
 
   return (
-    <div className="flex items-center gap-2 px-3 py-1.5 text-sm border border-gray-300 rounded-lg bg-white text-gray-600">
-      <span className="whitespace-nowrap">{label}</span>
+    <div className="flex w-full max-w-full flex-wrap items-center gap-2 px-3 py-1.5 text-sm border border-gray-300 rounded-lg bg-white text-gray-600 sm:w-auto sm:flex-nowrap">
+      <span className="basis-full whitespace-nowrap sm:basis-auto">{label}</span>
       <button
         type="button"
         aria-label="ลดขนาด"
@@ -45,7 +47,7 @@ export default function BlockRangeControl({
         step={step}
         value={value}
         onChange={(e) => onChange(Number(e.target.value))}
-        className="w-20 accent-orange-500 cursor-pointer"
+        className="min-w-0 flex-1 accent-orange-500 cursor-pointer sm:w-20 sm:flex-none"
       />
       <button
         type="button"

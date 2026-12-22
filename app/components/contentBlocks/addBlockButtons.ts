@@ -2,17 +2,23 @@
 // of buttons (AddBlockBar, once the page has a block) and the large start panel
 // (BlockStartPanel, while it has none), so the names cannot drift apart.
 
-/** What a page hands to the bar and to the panel: one handler per button. Each adds
- *  nothing itself — the page does the adding. */
+import type { ContentBlock } from "../../lib/types";
+
+/** What a page hands to the bar, to the panel and to every "+ เพิ่มตรงนี้" row: one handler per
+ *  button. Each adds nothing itself — the page does the adding.
+ *
+ *  Each handler takes the id of the block the new one goes right BEFORE; none = at the end (the bar
+ *  under the blocks and the start panel pass none). Call it with the id or with nothing, never as an
+ *  `onClick` — it would be given the click event. */
 export interface AddBlockHandlers {
-  onAddText: () => void;
+  onAddText: (beforeId?: string) => void;
   /** The picture button: the page opens its file picker, then adds an image block with the upload. */
-  onAddImage: () => void;
+  onAddImage: (beforeId?: string) => void;
   /** A picture is on its way to Cloudinary for a new image block: the picture button shows a spinner and is off. */
   addingImage: boolean;
-  onAddTextImage: () => void;
-  onAddGallery: () => void;
-  onAddYoutube: () => void;
+  onAddTextImage: (beforeId?: string) => void;
+  onAddGallery: (beforeId?: string) => void;
+  onAddYoutube: (beforeId?: string) => void;
 }
 
 /** The handlers the five buttons call, by name. */
@@ -40,3 +46,13 @@ export const ADD_BLOCK_BUTTONS: readonly AddBlockButton[] = [
 
 /** What a button says while a picture uploads (only the picture button). */
 export const UPLOADING_LABEL = "กำลังอัปโหลด...";
+
+/** The label in the header of every block's frame (edit mode): what kind of block it is. The icons are the
+ *  add buttons' own; the gallery is spelt as the rest of the editor spells it. */
+export const BLOCK_TYPE_LABELS: Record<ContentBlock["type"], { icon: string; name: string }> = {
+  text: { icon: "📝", name: "ข้อความ" },
+  image: { icon: "🖼️", name: "รูปภาพ" },
+  "text-image": { icon: "📝🖼️", name: "ข้อความและรูปภาพ" },
+  gallery: { icon: "🖼️🖼️", name: "แกลลอรี่" },
+  youtube: { icon: "▶️", name: "วิดีโอ YouTube" },
+};

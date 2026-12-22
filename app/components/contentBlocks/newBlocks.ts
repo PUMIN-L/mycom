@@ -45,3 +45,14 @@ export function newYoutubeBlock(): ContentBlock {
 export function newImageBlock(imageUrl: string): ContentBlock {
   return { id: crypto.randomUUID(), type: "image", imageUrl };
 }
+
+/**
+ * The page's blocks with `block` put right BEFORE the block whose id is `beforeId`. At the end when
+ * there is no `beforeId`, and also when no block has it (it was deleted while a picture uploaded).
+ * A NEW array — the one it was given is never changed (a state updater must not mutate its `prev`).
+ */
+export function insertBlockBefore(blocks: readonly ContentBlock[], block: ContentBlock, beforeId?: string): ContentBlock[] {
+  const index = beforeId === undefined ? -1 : blocks.findIndex((b) => b.id === beforeId);
+  if (index === -1) return [...blocks, block];
+  return [...blocks.slice(0, index), block, ...blocks.slice(index)];
+}

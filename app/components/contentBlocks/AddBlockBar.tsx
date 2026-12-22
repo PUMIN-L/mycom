@@ -1,15 +1,19 @@
 "use client";
 import { ADD_BLOCK_BUTTONS, UPLOADING_LABEL, type AddBlockHandlers } from "./addBlockButtons";
 
-export type AddBlockBarProps = AddBlockHandlers;
+export interface AddBlockBarProps extends AddBlockHandlers {
+  /** The id of the block the new one goes right before. None = at the end of the page (the bar under the blocks);
+   *  a "+ เพิ่มตรงนี้" row passes the id of the block it sits above. */
+  beforeId?: string;
+}
 
 const BUTTON_CLASS =
   "flex items-center gap-2 px-4 py-2 rounded-lg border-2 border-dashed border-gray-300 text-gray-600 hover:border-orange-400 hover:text-orange-600 hover:bg-orange-50 transition text-sm font-semibold";
 
-/** The row of buttons that add a block to the end of a content page (edit mode). It adds
- *  nothing itself — each button calls its handler and the page does the adding. Their
- *  names come from `ADD_BLOCK_BUTTONS`, which the start panel (BlockStartPanel, shown
- *  while the page has no block) reads too. */
+/** The row of buttons that add a block to a content page (edit mode): at the end of the page, or — with
+ *  `beforeId` — right before that block. It adds nothing itself — each button calls its handler (with
+ *  `beforeId`, or `undefined`; never the click event) and the page does the adding. Their names come from
+ *  `ADD_BLOCK_BUTTONS`, which the start panel (BlockStartPanel, shown while the page has no block) reads too. */
 export default function AddBlockBar(props: AddBlockBarProps) {
   return (
     <div className="flex flex-wrap gap-3">
@@ -18,7 +22,8 @@ export default function AddBlockBar(props: AddBlockBarProps) {
         return (
           <button
             key={button.handler}
-            onClick={() => props[button.handler]()}
+            type="button"
+            onClick={() => props[button.handler](props.beforeId)}
             disabled={busy}
             className={button.uploads ? `${BUTTON_CLASS} disabled:opacity-60` : BUTTON_CLASS}
           >

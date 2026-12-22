@@ -13,10 +13,12 @@ import { stripHtml } from "../lib/stripHtml";
 import { useLeaveGuard, useLinkLeaveGuard, LeaveGuardModal } from "../components/LeaveGuard";
 import EditorSaveBar from "../components/EditorSaveBar";
 import AddBlockBar from "../components/contentBlocks/AddBlockBar";
+import type { AddBlockHandlers } from "../components/contentBlocks/addBlockButtons";
 import BlockStartPanel from "../components/contentBlocks/BlockStartPanel";
 import ContentBlockList from "../components/contentBlocks/ContentBlockList";
 import { blockHasContent, deleteBlockQuestion } from "../components/contentBlocks/deleteBlockQuestion";
 import {
+  insertBlockBefore,
   newGalleryBlock,
   newImageBlock,
   newTextBlock,
@@ -54,8 +56,8 @@ interface ProductItem {
 }
 
 // PROJECT RULE — every dropdown on this page is `SearchableDropdown`, never a native
-// `<select>` (AGENTS.md / ARCHITECTURE.md §11): the product picker below. The blocks'
-// own dropdown (which side the picture is on) lives in the shared block list.
+// `<select>` (AGENTS.md / ARCHITECTURE.md §11): the product picker below. The blocks' own
+// settings (their ⚙ panel: size, which side the picture is on, the gap) live in the shared block list.
 
 // The words of the primary button, and of the sentence under the heading that points at it.
 const PUBLISH_LABEL = "เผยแพร่เนื้อหา";
@@ -84,6 +86,9 @@ function CreateContentInner() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const replaceImageInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
+  // The block the picture being added goes BEFORE: set when the picture button of a "+ เพิ่มตรงนี้" row
+  // is pressed (undefined = at the end). handleImageUpload reads it once, at its start.
+  const addImageBeforeRef = useRef<string | undefined>(undefined);
   const [replacingBlockId, setReplacingBlockId] = useState<string | null>(null);
   const [galleryUploadingId, setGalleryUploadingId] = useState<string | null>(null);
   const [isUploading, setIsUploading] = useState(false);
@@ -201,9 +206,10 @@ function CreateContentInner() {
     }, 100);
   };
 
-  /** Puts a new block at the end of the page and brings it into view. */
-  const addBlock = (newBlock: ContentBlock) => {
-    setBlocks((prev) => [...prev, newBlock]);
+  /** Puts a new block right before the block `beforeId` (at the end when there is no id, or no such block
+   *  any more) and brings it into view. */
+  const addBlock = (newBlock: ContentBlock, beforeId?: string) => {
+    setBlocks((prev) => insertBlockBefore(prev, newBlock, beforeId));
     scrollToBlock(newBlock.id);
   };
 
@@ -216,6 +222,10 @@ function CreateContentInner() {
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    // The place asked for, read NOW (before the upload's await) and used up: it is only the id of a block.
+    // If that block is deleted while the picture uploads, insertBlockBefore puts the picture at the end.
+    const beforeId = addImageBeforeRef.current;
+    addImageBeforeRef.current = undefined;
 
     setIsUploading(true);
     const formData = new FormData();
@@ -231,7 +241,7 @@ function CreateContentInner() {
       }
 
       const data = await response.json();
-      addBlock(newImageBlock(data.url));
+      addBlock(newImageBlock(data.url), beforeId);
       warnIfSmall([await sizeCheck]);
     } catch (error) {
       showToast(error instanceof UploadRefused ? error.message : UPLOAD_IMAGE_FAILED, "error");
@@ -419,15 +429,19 @@ function CreateContentInner() {
     }
   };
 
-  // What the add bar (once there is a block) and the start panel (until then) call: the
-  // same five handlers, so a block is added the same way from either.
-  const addBlockHandlers = {
-    onAddText: () => addBlock(newTextBlock()),
-    onAddImage: () => fileInputRef.current?.click(),
+  // What the add bar (once there is a block), every block's "+ เพิ่มตรงนี้" row and the start panel
+  // (until then) call: the same five handlers, so a block is added the same way from any of them. The
+  // rows pass the id of the block they sit above; the bar and the panel pass nothing (= the end).
+  const addBlockHandlers: AddBlockHandlers = {
+    onAddText: (beforeId) => addBlock(newTextBlock(), beforeId),
+    onAddImage: (beforeId) => {
+      addImageBeforeRef.current = beforeId;
+      fileInputRef.current?.click();
+    },
     addingImage: isUploading,
-    onAddTextImage: () => addBlock(newTextImageBlock()),
-    onAddGallery: () => addBlock(newGalleryBlock()),
-    onAddYoutube: () => addBlock(newYoutubeBlock()),
+    onAddTextImage: (beforeId) => addBlock(newTextImageBlock(), beforeId),
+    onAddGallery: (beforeId) => addBlock(newGalleryBlock(), beforeId),
+    onAddYoutube: (beforeId) => addBlock(newYoutubeBlock(), beforeId),
   };
 
   // The alt text of the pictures: what the page is about, as the real page will give it.
@@ -531,14 +545,6 @@ function CreateContentInner() {
           className="hidden"
         />
 
-        {/* Add block toolbar — once there is a block; until then the start panel (below,
-            in the list's empty state) says what to begin with. */}
-        {blocks.length > 0 && (
-          <div className="mb-6">
-            <AddBlockBar {...addBlockHandlers} />
-          </div>
-        )}
-
         {/* Content Blocks — the same list, with the same controls, as /showcase/[id] in edit mode. */}
         <div className="mb-8">
           <ContentBlockList
@@ -562,7 +568,18 @@ function CreateContentInner() {
             // Never called while editing: a picture only opens full screen on the visitor's page.
             onOpenPicture={() => undefined}
             emptyEditing={<BlockStartPanel {...addBlockHandlers} />}
+            addBlockHandlers={addBlockHandlers}
           />
+
+          {/* The bar that adds a block at the END of the page — under the blocks, once there is one (above
+              them it would sit next to the first "+ เพิ่มตรงนี้" row, which adds at the START). Until then
+              the start panel (in the list's empty state) says what to begin with. */}
+          {blocks.length > 0 && (
+            <div className="mt-4">
+              <p className="mb-2 text-sm text-gray-500">เพิ่มบล็อกท้ายหน้า</p>
+              <AddBlockBar {...addBlockHandlers} />
+            </div>
+          )}
         </div>
 
         {/* Back Link */}

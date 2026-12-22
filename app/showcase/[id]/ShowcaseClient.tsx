@@ -28,11 +28,13 @@ import { uploadFormData } from "../../lib/uploadClient";
 import { errorMessageOf } from "../../lib/apiErrorMessage";
 import { smallPictureSize, smallPictureWarning, type PictureSize } from "../../lib/pictureSize";
 import AddBlockBar from "../../components/contentBlocks/AddBlockBar";
+import type { AddBlockHandlers } from "../../components/contentBlocks/addBlockButtons";
 import BlockStartPanel from "../../components/contentBlocks/BlockStartPanel";
 import ContentBlockList from "../../components/contentBlocks/ContentBlockList";
 import { columnSizes } from "../../components/contentBlocks/columnSizes";
 import { blockHasContent, deleteBlockQuestion } from "../../components/contentBlocks/deleteBlockQuestion";
 import {
+  insertBlockBefore,
   newGalleryBlock,
   newImageBlock,
   newTextBlock,
@@ -292,6 +294,9 @@ export default function ShowcaseClient({
   // Image upload refs
   const fileInputRef = useRef<HTMLInputElement>(null);    // for replacing existing image
   const addImageFileRef = useRef<HTMLInputElement>(null); // for adding new image block
+  // The block the picture being added goes BEFORE: set when the picture button of a "+ เพิ่มตรงนี้" row
+  // is pressed (undefined = at the end). handleAddImage reads it once, at its start.
+  const addImageBeforeRef = useRef<string | undefined>(undefined);
   const galleryInputRef = useRef<HTMLInputElement>(null); // for gallery
   const [galleryUploadingId, setGalleryUploadingId] = useState<string | null>(null);
   const [replacingBlockId, setReplacingBlockId] = useState<string | null>(null);
@@ -598,22 +603,26 @@ export default function ShowcaseClient({
   };
 
   // ── Add new text block ────────────────────────────────────────────────────
-  function addTextBlock() {
+  function addTextBlock(beforeId?: string) {
     const newBlock = newTextBlock();
-    setEditBlocks((prev) => [...prev, newBlock]);
+    setEditBlocks((prev) => insertBlockBefore(prev, newBlock, beforeId));
     scrollToBlock(newBlock.id);
   }
 
   // ── Add new text-image block ───────────────────────────────────────────────
-  function addTextImageBlock() {
+  function addTextImageBlock(beforeId?: string) {
     const newBlock = newTextImageBlock();
-    setEditBlocks((prev) => [...prev, newBlock]);
+    setEditBlocks((prev) => insertBlockBefore(prev, newBlock, beforeId));
     scrollToBlock(newBlock.id);
   }
 
   // ── Add new image block ────────────────────────────────────────────────────
   // Uploaded at once, put on the page, saved with "บันทึก".
   async function handleAddImage(file: File) {
+    // The place asked for, read NOW (before the upload's await) and used up: it is only the id of a block.
+    // If that block is deleted while the picture uploads, insertBlockBefore puts the picture at the end.
+    const beforeId = addImageBeforeRef.current;
+    addImageBeforeRef.current = undefined;
     const session = editSession.current;
     setAddingImage(true);
     const sizeCheck = smallPictureSize(file);
@@ -628,7 +637,7 @@ export default function ShowcaseClient({
       const { url } = await uploadRes.json();
       if (session !== editSession.current) return; // that edit is over
       const newBlock = newImageBlock(url);
-      setEditBlocks((prev) => [...prev, newBlock]);
+      setEditBlocks((prev) => insertBlockBefore(prev, newBlock, beforeId));
       scrollToBlock(newBlock.id);
       showUploadedToast("เพิ่มรูปภาพแล้ว (ยังไม่ได้บันทึก)", [await sizeCheck]);
     } catch (err) {
@@ -692,25 +701,29 @@ export default function ShowcaseClient({
     }
   }
 
-  function addGalleryBlock() {
+  function addGalleryBlock(beforeId?: string) {
     const newBlock = newGalleryBlock();
-    setEditBlocks((prev) => [...prev, newBlock]);
+    setEditBlocks((prev) => insertBlockBefore(prev, newBlock, beforeId));
     scrollToBlock(newBlock.id);
   }
 
   // ── Add new YouTube block ──────────────────────────────────────────────────
-  function addYoutubeBlock() {
+  function addYoutubeBlock(beforeId?: string) {
     const newBlock = newYoutubeBlock();
-    setEditBlocks((prev) => [...prev, newBlock]);
+    setEditBlocks((prev) => insertBlockBefore(prev, newBlock, beforeId));
     scrollToBlock(newBlock.id);
   }
 
   const displayBlocks = isEditing ? editBlocks : content.blocks;
 
-  // The five "add a block" buttons: the row once the page has a block, the start panel until then.
-  const addBlockHandlers = {
+  // The five "add a block" buttons: the bar under the blocks once the page has a block (and every
+  // block's "+ เพิ่มตรงนี้" row, which passes the id of the block it sits above), the start panel until then.
+  const addBlockHandlers: AddBlockHandlers = {
     onAddText: addTextBlock,
-    onAddImage: () => addImageFileRef.current?.click(),
+    onAddImage: (beforeId) => {
+      addImageBeforeRef.current = beforeId;
+      addImageFileRef.current?.click();
+    },
     addingImage,
     onAddTextImage: addTextImageBlock,
     onAddGallery: addGalleryBlock,
@@ -952,9 +965,6 @@ export default function ShowcaseClient({
               <div className="p-3 bg-orange-50 border border-orange-200 rounded-lg text-sm text-orange-700 font-medium">
                 🖊️ โหมดแก้ไข — แก้ไขข้อความในแต่ละบล็อกได้โดยตรง กดปุ่ม ✕ เพื่อลบบล็อก การเปลี่ยนแปลงทั้งหมดจะมีผลเมื่อกดบันทึกที่แถบด้านล่าง
               </div>
-              {/* Add block toolbar — once there is a block; until then the start panel
-                  below says what to begin with. */}
-              {editBlocks.length > 0 && <AddBlockBar {...addBlockHandlers} />}
             </div>
           )}
 
@@ -978,7 +988,18 @@ export default function ShowcaseClient({
             }}
             onOpenPicture={(url) => setViewerPicture(url)}
             emptyEditing={<BlockStartPanel {...addBlockHandlers} />}
+            addBlockHandlers={addBlockHandlers}
           />
+
+          {/* The bar that adds a block at the END of the page — under the blocks, once there is one (above
+              them it would sit next to the first "+ เพิ่มตรงนี้" row, which adds at the START). Until then
+              the start panel (in the list's empty state) says what to begin with. */}
+          {isEditing && editBlocks.length > 0 && (
+            <div className="mt-4">
+              <p className="mb-2 text-sm text-gray-500">เพิ่มบล็อกท้ายหน้า</p>
+              <AddBlockBar {...addBlockHandlers} />
+            </div>
+          )}
 
 
 
