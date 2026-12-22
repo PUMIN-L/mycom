@@ -714,23 +714,40 @@ describe("ContentBlockList — edit mode", () => {
     expect(block("ti1").style.marginBottom).toBe("32px");
   });
 
+  // Editor step 3.4 changed these two. The ✕ on a thumbnail is now one of three always-visible buttons under
+  // it (named "ลบรูปที่ N"), and a click on a thumbnail only previews it: the picture a visitor sees first
+  // (selectedImageIndex) is set with "ตั้งเป็นรูปแรก". The tiles themselves are pinned in GalleryViewerEdit.test.
   it("a gallery: ✕ on a thumbnail takes that picture off the list and keeps a valid selection", async () => {
     const { onUpdateBlock } = renderList([{ ...gallery, selectedImageIndex: 1 }], { editing: true });
     await editControlsLoaded();
-    const crosses = within(block("g1")).getAllByText("✕").filter((b) => !b.getAttribute("title"));
+    const crosses = within(block("g1")).getAllByRole("button", { name: /^ลบรูปที่ \d+$/ });
     expect(crosses).toHaveLength(2);
+    // The picture a visitor sees first (SPEC, 2nd) is the one that goes: the front one is first again.
     fireEvent.click(crosses[1]);
     expect(onUpdateBlock).toHaveBeenLastCalledWith("g1", { imageUrls: [FRONT], selectedImageIndex: 0 });
+    // A picture BEFORE it goes: the first picture is still SPEC, now at 0.
     fireEvent.click(crosses[0]);
     expect(onUpdateBlock).toHaveBeenLastCalledWith("g1", { imageUrls: [SPEC], selectedImageIndex: 0 });
   });
 
-  it("a gallery: a thumbnail picks the shown picture through onUpdateBlock (nothing is kept inside)", async () => {
+  it("a gallery: a thumbnail only previews its picture — onUpdateBlock is called for nothing, selectedImageIndex stays", async () => {
     const { onUpdateBlock } = renderList([gallery], { editing: true });
     await editControlsLoaded();
     const thumbs = Array.from(block("g1").querySelectorAll("img")).filter((i) => i.getAttribute("sizes") === "96px");
     fireEvent.click(thumbs[1].closest("div[class*='cursor-pointer']")!);
-    expect(onUpdateBlock).toHaveBeenLastCalledWith("g1", { selectedImageIndex: 1 });
+    expect(onUpdateBlock).not.toHaveBeenCalled();
+    const shown = Array.from(block("g1").querySelectorAll("img")).filter(
+      (i) => i.getAttribute("sizes") !== "96px" && !i.className.includes("opacity-0")
+    );
+    expect(shown).toHaveLength(1);
+    expect(shown[0].getAttribute("src")).toContain("spec");
+  });
+
+  it("a gallery: ตั้งเป็นรูปแรก is how selectedImageIndex is changed, through onUpdateBlock", async () => {
+    const { onUpdateBlock } = renderList([gallery], { editing: true });
+    await editControlsLoaded();
+    fireEvent.click(within(block("g1")).getByRole("button", { name: "ตั้งเป็นรูปแรก" }));
+    expect(onUpdateBlock).toHaveBeenLastCalledWith("g1", { imageUrls: [SPEC, FRONT], selectedImageIndex: 0 });
   });
 
   it("a gallery: the add button shows the count and asks the page to pick pictures for THIS gallery", async () => {
@@ -1288,6 +1305,144 @@ describe("ContentBlockList — emptyEditing: what an editor shows while the page
     await editControlsLoaded();
     expect(screen.queryByTestId("start-here")).toBeNull();
     expect(screen.queryByText("ไม่มีบล็อกใดแล้ว")).toBeNull();
+  });
+});
+
+// ─── a description for every picture (editor step 3.4) ──────────────────────
+
+describe("ContentBlockList — a picture's description (imageAlt / imageAlts)", () => {
+  const HINT = "ไม่บังคับ — ช่วยให้ Google และคนที่ใช้โปรแกรมอ่านหน้าจอรู้ว่าเป็นรูปอะไร ถ้าเว้นว่างจะใช้ชื่อหน้าแทน";
+  const fieldIn = (id: string) => within(block(id)).queryByLabelText("คำอธิบายรูป") as HTMLInputElement | null;
+
+  it("an image block with a picture: a field under เปลี่ยนรูป, with its label, hint and placeholder", async () => {
+    renderList([image], { editing: true });
+    await editControlsLoaded();
+    const input = fieldIn("i1")!;
+    expect(input).not.toBeNull();
+    expect(input.getAttribute("type")).toBe("text");
+    expect(input.getAttribute("maxlength")).toBe("200");
+    expect(input.getAttribute("placeholder")).toBe("เช่น เครื่องชั่งรุ่นนี้ มองจากด้านหน้า");
+    expect(input.value).toBe("");
+    expect(within(block("i1")).getByText(HINT)).toBeInTheDocument();
+    // Under the picture's controls.
+    const change = within(block("i1")).getByText("🔄 เปลี่ยนรูป");
+    expect(change.compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("the field fits a 320 px phone: the full width, allowed to shrink", async () => {
+    renderList([image, textImage], { editing: true });
+    await editControlsLoaded();
+    for (const id of ["i1", "ti1"]) {
+      expect(fieldIn(id)!.className).toContain("w-full");
+      expect(fieldIn(id)!.className).toContain("min-w-0");
+    }
+  });
+
+  it("a text-image block with a picture has it too, under เปลี่ยนรูป", async () => {
+    renderList([textImage], { editing: true });
+    await editControlsLoaded();
+    const input = fieldIn("ti1")!;
+    expect(input).not.toBeNull();
+    expect(within(block("ti1")).getByText(HINT)).toBeInTheDocument();
+    const change = within(block("ti1")).getByText("🔄 เปลี่ยนรูป");
+    expect(change.compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("no picture yet, no field (image and text-image alike)", async () => {
+    renderList([{ ...image, imageUrl: "" }, { ...textImage, imageUrl: "" }], { editing: true });
+    await editControlsLoaded();
+    expect(fieldIn("i1")).toBeNull();
+    expect(fieldIn("ti1")).toBeNull();
+    expect(screen.queryByText(HINT)).toBeNull();
+  });
+
+  it("no field on a text block or a YouTube block", async () => {
+    renderList([text, youtube], { editing: true });
+    await editControlsLoaded();
+    expect(screen.queryByLabelText("คำอธิบายรูป")).toBeNull();
+    expect(screen.queryByText(HINT)).toBeNull();
+  });
+
+  it("the field shows the block's imageAlt, and typing goes to onUpdateBlock as { imageAlt }", async () => {
+    const { onUpdateBlock } = renderList([{ ...image, imageAlt: "เครื่องชั่งตั้งโต๊ะ" }, textImage], { editing: true });
+    await editControlsLoaded();
+    expect(fieldIn("i1")!.value).toBe("เครื่องชั่งตั้งโต๊ะ");
+    fireEvent.change(fieldIn("i1")!, { target: { value: "เครื่องชั่งตั้งโต๊ะ มองจากด้านข้าง" } });
+    expect(onUpdateBlock).toHaveBeenLastCalledWith("i1", { imageAlt: "เครื่องชั่งตั้งโต๊ะ มองจากด้านข้าง" });
+    fireEvent.change(fieldIn("ti1")!, { target: { value: "ปุ่มกด" } });
+    expect(onUpdateBlock).toHaveBeenLastCalledWith("ti1", { imageAlt: "ปุ่มกด" });
+    expect(onUpdateBlock).toHaveBeenCalledTimes(2);
+  });
+
+  it("typing is kept as it is typed: a space at the end is not cut (the server trims)", async () => {
+    const { onUpdateBlock } = renderList([image], { editing: true });
+    await editControlsLoaded();
+    fireEvent.change(fieldIn("i1")!, { target: { value: "เครื่องชั่ง " } });
+    expect(onUpdateBlock).toHaveBeenLastCalledWith("i1", { imageAlt: "เครื่องชั่ง " });
+  });
+
+  it("deleting the whole text sends imageAlt: undefined, so the page is as it was (JSON drops the key); spaces stay as typed", async () => {
+    const { onUpdateBlock } = renderList([{ ...image, imageAlt: "x" }, { ...textImage, imageAlt: "y" }], { editing: true });
+    await editControlsLoaded();
+    for (const id of ["i1", "ti1"]) {
+      fireEvent.change(fieldIn(id)!, { target: { value: "" } });
+      const [calledId, updates] = onUpdateBlock.mock.lastCall as [string, Partial<ContentBlock>];
+      expect(calledId).toBe(id);
+      expect(Object.keys(updates)).toEqual(["imageAlt"]);
+      expect(updates.imageAlt).toBeUndefined();
+    }
+    // Only the exactly-empty string clears: spaces are text until the server trims them.
+    fireEvent.change(fieldIn("i1")!, { target: { value: "  " } });
+    expect(onUpdateBlock).toHaveBeenLastCalledWith("i1", { imageAlt: "  " });
+  });
+
+  it("a gallery: ONE field for the picture being previewed, named with its number", async () => {
+    const { onUpdateBlock } = renderList([gallery], { editing: true });
+    await editControlsLoaded();
+    expect(within(block("g1")).getAllByRole("textbox")).toHaveLength(1);
+    fireEvent.change(within(block("g1")).getByLabelText("คำอธิบายรูปที่ 1"), { target: { value: "ด้านหน้า" } });
+    expect(onUpdateBlock).toHaveBeenLastCalledWith("g1", { imageAlts: ["ด้านหน้า", ""] });
+  });
+
+  it("view mode: no field and no hint on any block", () => {
+    renderList([{ ...image, imageAlt: "x" }, { ...textImage, imageAlt: "y" }, { ...gallery, imageAlts: ["z"] }]);
+    expect(screen.queryByLabelText(/คำอธิบายรูป/)).toBeNull();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByText(HINT)).toBeNull();
+  });
+
+  it("view mode: a picture's alt is its description; with none (or only spaces) it is the page's title, as before", () => {
+    renderList([
+      { ...image, imageAlt: "  เครื่องชั่งตั้งโต๊ะ  " },
+      { ...textImage, imageAlt: "ปุ่มกด" },
+      { id: "i2", type: "image", imageUrl: PHOTO, imageAlt: "   " },
+      { id: "i3", type: "image", imageUrl: PHOTO },
+    ]);
+    expect(block("i1").querySelector("img")!.getAttribute("alt")).toBe("เครื่องชั่งตั้งโต๊ะ");
+    expect(block("ti1").querySelector("img")!.getAttribute("alt")).toBe("ปุ่มกด");
+    expect(block("i2").querySelector("img")!.getAttribute("alt")).toBe(ALT);
+    expect(block("i3").querySelector("img")!.getAttribute("alt")).toBe(ALT);
+  });
+
+  it("view mode: a gallery's pictures use imageAlts[i] where there is one, else the old text", () => {
+    renderList([{ ...gallery, imageAlts: ["", "ด้านข้าง"], selectedImageIndex: 1 }]);
+    const imgs = Array.from(block("g1").querySelectorAll("img"));
+    const thumbs = imgs.filter((i) => i.getAttribute("sizes") === "96px");
+    expect(thumbs.map((i) => i.getAttribute("alt"))).toEqual([`${ALT} – รูปที่ 1`, "ด้านข้าง"]);
+    const big = imgs.filter((i) => i.getAttribute("sizes") !== "96px" && !i.className.includes("opacity-0"));
+    expect(big[0].getAttribute("alt")).toBe("ด้านข้าง");
+  });
+
+  it("view mode: a page with no descriptions at all is the same HTML as one whose descriptions are empty or missing", () => {
+    const plain = renderList([image, textImage, gallery]);
+    const html = plain.container.innerHTML;
+    cleanup();
+    const empty = renderList([
+      { ...image, imageAlt: "" },
+      { ...textImage, imageAlt: "  " },
+      { ...gallery, imageAlts: ["", " "] },
+    ]);
+    expect(empty.container.innerHTML).toBe(html);
   });
 });
 

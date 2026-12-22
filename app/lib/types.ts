@@ -81,6 +81,13 @@ export interface ContentBlock {
   spacingBelow?: number;
   /** The pasted YouTube URL for a "youtube" block (watch/youtu.be/shorts/embed — see app/lib/youtube.ts). */
   youtubeUrl?: string;
+  /** What the admin says the picture shows (image and text-image blocks) — the picture's alt text for
+   *  visitors, search engines and screen readers. Empty / absent = the page's title, as before.
+   *  Plain text, at most 200 characters (the server cuts it: contentStore.sanitizeBlocks). */
+  imageAlt?: string;
+  /** The same for a gallery: one description per picture, parallel to `imageUrls` (index i describes
+   *  picture i; shorter than `imageUrls` is fine = no description for the rest). At most 50. */
+  imageAlts?: string[];
 }
 
 export interface ContentData {

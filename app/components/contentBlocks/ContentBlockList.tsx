@@ -13,6 +13,8 @@ import BlockInserter from "./BlockInserter";
 import { columnSizes } from "./columnSizes";
 import { ENLARGE_ICON } from "./enlargeIcon";
 import GalleryViewer from "./GalleryViewer";
+import { pictureAlt } from "./pictureAlt";
+import PictureDescriptionField from "./PictureDescriptionField";
 
 // These are only ever rendered in edit mode, which stays off for every anonymous
 // visitor — loading them via next/dynamic keeps the rich-text editor (Quill), its
@@ -41,6 +43,11 @@ function blockTypeLabel(block: ContentBlock): string {
   const { icon, name } = BLOCK_TYPE_LABELS[block.type] ?? BLOCK_TYPE_LABELS.youtube;
   return `${icon} ${name}`;
 }
+
+/** What the description field hands to the block: the text as typed — spaces too, the server trims — but undefined for
+ *  the exactly-empty string. JSON drops an undefined key, so a description typed and deleted again leaves the page
+ *  as it was saved (the unsaved-changes bar compares JSON). */
+const pictureNote = (typed: string): string | undefined => (typed === "" ? undefined : typed);
 
 /** The picture's size is a setting of an image block, and of a text-image block once it has a picture. */
 const hasSizeSetting = (block: ContentBlock) =>
@@ -320,7 +327,7 @@ export default function ContentBlockList({
                         imageWidth % of the content column (COLUMN_PX). */}
                     <ResponsiveImage
                       src={block.imageUrl}
-                      alt={imageAlt}
+                      alt={pictureAlt(block.imageAlt, imageAlt)}
                       sizes={columnSizes(
                         `(max-width: 1023px) ${block.imageWidth ?? 100}vw`,
                         (column) => (column * (block.imageWidth ?? 100)) / 100
@@ -356,6 +363,13 @@ export default function ContentBlockList({
                     🔄 เปลี่ยนรูป
                   </button>
                 </div>
+              )}
+              {editing && block.imageUrl && (
+                <PictureDescriptionField
+                  label="คำอธิบายรูป"
+                  value={typeof block.imageAlt === "string" ? block.imageAlt : ""}
+                  onChange={(text) => onUpdateBlock(block.id, { imageAlt: pictureNote(text) })}
+                />
               )}
             </div>
           ) : block.type === "text-image" ? (
@@ -403,7 +417,7 @@ export default function ContentBlockList({
                       {/* Half of the content column (less the gap-8) from md. */}
                       <ResponsiveImage
                         src={block.imageUrl}
-                        alt={imageAlt}
+                        alt={pictureAlt(block.imageAlt, imageAlt)}
                         sizes={columnSizes(
                           `(max-width: 767px) ${block.imageWidth ?? 100}vw, (max-width: 1023px) ${(block.imageWidth ?? 100) / 2}vw`,
                           (column) => (((column - 32) / 2) * (block.imageWidth ?? 100)) / 100
@@ -450,6 +464,14 @@ export default function ContentBlockList({
                       🔄 เปลี่ยนรูป
                     </button>
                   </div>
+                )}
+                {editing && block.imageUrl && (
+                  <PictureDescriptionField
+                    className="mt-3"
+                    label="คำอธิบายรูป"
+                    value={typeof block.imageAlt === "string" ? block.imageAlt : ""}
+                    onChange={(text) => onUpdateBlock(block.id, { imageAlt: pictureNote(text) })}
+                  />
                 )}
               </div>
             </div>

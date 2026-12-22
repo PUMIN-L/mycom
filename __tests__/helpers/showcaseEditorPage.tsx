@@ -174,9 +174,9 @@ export function moveBlock(id: string, direction: "up" | "down") {
   fireEvent.click(within(block(id)).getByTitle(direction === "up" ? "เลื่อนบล็อกขึ้น" : "เลื่อนบล็อกลง"));
 }
 
-/** The ✕ on a gallery's thumbnail (not the block's own ✕). */
+/** The ✕ on a gallery's thumbnail ("ลบรูปที่ N", under each picture — not the block's own ✕, "ลบบล็อกนี้"). */
 export const thumbnailCrosses = (blockId: string) =>
-  within(block(blockId)).getAllByText("✕").filter((b) => !b.getAttribute("title"));
+  within(block(blockId)).getAllByRole("button", { name: /^ลบรูปที่ \d+$/ });
 
 /** Choose a file for a hidden input and wait until its picture has been put on the page. */
 export async function upload(input: 0 | 1 | 2, name = "pic.jpg") {

@@ -110,7 +110,7 @@ app/
 ├── context/             Client React contexts: AuthContext, NavContext.
 ├── i18n/                LanguageContext + translations.ts (the string table).
 ├── components/          Shared client UI (see "Shared UI" below).
-│   └── contentBlocks/   The blocks of a content page: ContentBlockList, GalleryViewer, AddBlockBar, BlockInserter, BlockStartPanel, newBlocks, deleteBlockQuestion (§11, "The content editors save in one place").
+│   └── contentBlocks/   The blocks of a content page: ContentBlockList, GalleryViewer, galleryEdits, PictureDescriptionField, pictureAlt, AddBlockBar, BlockInserter, BlockStartPanel, newBlocks, deleteBlockQuestion (§11, "The content editors save in one place").
 ├── about/ catalog/ contact/   Public pages.
 ├── create-product/ edit-product/ create-content/   Admin product/content pages.
 ├── document/            PDF document viewer/manager page.
@@ -6195,6 +6195,62 @@ rejects it with a 500).
   - Tests: `newBlocks` (`insertBlockBefore`), `AddBlockBar`, `BlockStartPanel`, `ContentBlockList` (the header, ⚙,
     the rows, a visitor's HTML), `createContentSharedEditor` and `ShowcaseEditorInsert` (insert at a place, a
     picture at a place, the bar under the blocks).
+- **Gallery controls and picture descriptions** (editor step 3.4, 2026-12). Edit mode only: a visitor's gallery
+  renders as it did (a `GalleryViewerEdit` test pins the thumbnail's classes, `relative w-16 h-16 sm:w-24 sm:h-24 …`,
+  and its wrapper, `relative group`, with nothing else inside), except that a picture's alt is its description when it has one.
+  - **A tile for every thumbnail.** The picture is `w-24 h-24` at every width (the visitor's is 64 px on a phone), and
+    under it a row of three always-visible 28 px buttons (`h-7 w-7`, `type="button"`, `aria-label` = `title`): ◀
+    "เลื่อนรูปที่ N ไปทางซ้าย", ▶ "เลื่อนรูปที่ N ไปทางขวา", ✕ "ลบรูปที่ N" (red); N is the 1-based place. ◀ is `disabled` on
+    the first picture, ▶ on the last. ◀ ▶ are written `"\u25C0\uFE0E"` / `"\u25B6\uFE0E"` (`ARROW_LEFT` / `ARROW_RIGHT` in
+    `GalleryViewer.tsx`): both characters have an emoji presentation, drawn as blue emoji boxes on Windows and phones, and U+FE0E
+    asks for the plain glyph, like the ▲ ▼ of a block's header — as escapes, so no invisible character is in the source. The old ✕ was `opacity-0 group-hover:opacity-100`, so it did not exist on a phone. The
+    tile carries `data-testid="gallery-tile"` (edit mode only).
+  - **"รูปแรก" and the preview are two different things.** The picture a visitor sees first (big) when the page opens is
+    the block's `selectedImageIndex`, read as the gallery has always read it (past the end = the last picture, none =
+    the first). Its tile has an orange badge "รูปแรก" on the picture's top-left corner, every OTHER tile a button
+    "ตั้งเป็นรูปแรก", which MOVES that picture to place 1 and sets `selectedImageIndex: 0` (so the first picture is also
+    first in the row). A click on a thumbnail in edit mode only PREVIEWS it in the big box: `GalleryViewer`'s own
+    `localIndex` state (the one a visitor's click already used), never `onUpdateBlock`; the previewed tile keeps the orange
+    border. The preview starts on "รูปแรก" and goes back to it whenever `editing` flips (state adjusted while rendering, like
+    `ContentBlockList`'s open panels — the showcase page keeps the gallery mounted through แก้ไข / บันทึก / ยกเลิก, so a pick made
+    before would carry over). After ◀ / ▶ the big box shows the picture that was moved, where it is now; after "ตั้งเป็นรูปแรก"
+    place 1; after ✕ the same picture when one before it went, else the place that is left (`previewIndexAfterRemove`).
+  - **[`galleryEdits.ts`](./app/components/contentBlocks/galleryEdits.ts)** — the order operations, pure: each takes the block and returns
+    the `Partial<ContentBlock>` for `onUpdateBlock` (`{}` for a place that is not there), and never changes its input:
+    `moveGalleryPicture(block, index, "left" | "right")`, `makeGalleryPictureFirst`, `removeGalleryPicture`,
+    `setGalleryPictureAlt`. `imageUrls`, `selectedImageIndex` and `imageAlts` are kept in step: `selectedImageIndex`
+    FOLLOWS ITS PICTURE when pictures move (the moved one, or another that went past it) and is one less when a picture
+    BEFORE it is removed — the old ✕ kept the number, so the "first" silently became another picture; it is 0 when the
+    first-shown picture itself goes, and never past the end. `imageAlts` is only in the result when the block has some
+    (a block with none gets none), padded with "" / cut to the length of `imageUrls` first, then moved or removed with its
+    pictures. "ลบรูป" still changes the screen only: Cloudinary is asked after บันทึก, when the page no longer shows the file.
+  - **A description for every picture** (the alt text). Two optional `ContentBlock` fields (`app/lib/types.ts`):
+    `imageAlt?: string` (image and text-image blocks) and `imageAlts?: string[]` (a gallery, parallel to `imageUrls`;
+    shorter is fine = no description for the rest). Edit mode shows
+    [`PictureDescriptionField`](./app/components/contentBlocks/PictureDescriptionField.tsx) (label "คำอธิบายรูป", a text input
+    `maxLength` 200, a placeholder and a grey hint that says it is optional and what an empty one means; `w-full min-w-0`, so it
+    fits a 320 px phone) under "🔄 เปลี่ยนรูป" of an image block and of a text-image block that has a picture, and ONCE under a
+    gallery's big box, for the picture being previewed (label "คำอธิบายรูปที่ N", written through `setGalleryPictureAlt`).
+    The text goes out as typed (`onUpdateBlock(id, { imageAlt })`; the server trims). A visitor's alt is
+    [`pictureAlt(description, fallback)`](./app/components/contentBlocks/pictureAlt.ts): the description when it has text after
+    trimming, else exactly what it was — the page's title, and for a gallery `"<title> – รูปที่ N"` (the title alone for the big
+    picture of a one-picture gallery); the thumbnails follow the same rule. A page with no descriptions renders the same HTML
+    as before (a `ContentBlockList` test compares it). `PictureViewer` (full screen) is not changed. **A description typed and
+    deleted again leaves the page clean:** the unsaved-changes bar compares `JSON.stringify` of the blocks, which drops a key whose
+    value is `undefined`, so an exactly-empty field sends `{ imageAlt: undefined }` (spaces stay as typed — the server trims), and
+    `setGalleryPictureAlt` returns `{ imageAlts: undefined }` once EVERY description is `""` (the block then has none, like a gallery
+    that never had any). A saved description that is deleted is still a real change.
+  - **The server** (`sanitizeBlocks` in `app/lib/contentStore.ts`): `imageAlt` that is a string goes through `sanitizePlainText`,
+    is trimmed and cut to 200 characters, and anything else is removed; `imageAlts` that is an array is cut to 50 elements and
+    each is cleaned the same way (an element that is not text becomes "", so the places stay lined up), anything else is
+    removed. It feeds `canonicalBlocksJson` too, so sending back a stored description with spaces or tags round it is not a
+    change (no revision, no new `lastmod`), while a new description or a new gallery order is. Neither API route picks block
+    fields (`POST /api/contents` and `PUT /api/contents/[id]` hand the body to the store whole), and neither page picks them
+    when it saves (`PUT` of `/showcase/[id]`, `POST` of `/create-content`), so no other list needed the two names.
+  - Tests: `galleryEdits`, `pictureAlt`, `GalleryViewerEdit` (the tiles, the badge, the preview, the field, a visitor's gallery),
+    `ContentBlockList` (the field on image / text-image blocks, the alt a visitor gets), `contentStore` (`picture descriptions`),
+    `ShowcaseEditorPictureNotes` and `createContentPictureNotes` (what บันทึก / เผยแพร่ send). The helper `thumbnailCrosses`
+    (`__tests__/helpers/showcaseEditorPage.tsx`) finds the gallery's ✕ by its name "ลบรูปที่ N", not by "no title".
 - **/create-content needs a product**: a publish with none picked is refused before it
   takes its lock — no POST, a Thai toast, the picker's card scrolled into view.
   Tests: `ShowcaseEditorSave`, `ShowcaseEditorLeave`, `ShowcaseClientSaveBlocks`,

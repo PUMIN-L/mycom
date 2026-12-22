@@ -159,6 +159,99 @@ describe('contentStore', () => {
       expect(result.blocks[0]).toEqual({ id: 'yt-1', type: 'youtube' });
     });
 
+    // A picture's description (editor step 3.4): `imageAlt` on an image / text-image block, `imageAlts` (one per
+    // picture, parallel to imageUrls) on a gallery. They become the pictures' alt text on the public page, so they
+    // are plain text a client controls: tags stripped, trimmed, 200 characters at most, and anything that is not
+    // the right shape is dropped rather than stored.
+    describe('picture descriptions', () => {
+      const PIC = 'https://res.cloudinary.com/demo/image/upload/v1/mycom/a.jpg';
+      /** Saves one block; what the INSERT stored, and what addContent returned, for it. */
+      async function save(block: ContentBlock) {
+        stubNoConflict();
+        const result = await addContent({ ...base, blocks: [block] });
+        const stored = JSON.parse(connInsertCall()[1][2] as string)[0] as Record<string, unknown>;
+        return { stored, returned: result.blocks[0] as unknown as Record<string, unknown> };
+      }
+      const asBlock = (b: Record<string, unknown>) => b as unknown as ContentBlock;
+
+      it('imageAlt: tags are stripped and the text is trimmed', async () => {
+        const { stored, returned } = await save({
+          id: 'i', type: 'image', imageUrl: PIC,
+          imageAlt: '  <b>เครื่องชั่ง</b> <script>alert(1)</script>  ',
+        });
+        expect(stored.imageAlt).toBe('เครื่องชั่ง');
+        expect(returned.imageAlt).toBe('เครื่องชั่ง');
+      });
+
+      it('imageAlt: cut to 200 characters', async () => {
+        const { stored } = await save({ id: 'i', type: 'image', imageUrl: PIC, imageAlt: 'ก'.repeat(300) });
+        expect(stored.imageAlt).toBe('ก'.repeat(200));
+      });
+
+      it('imageAlt: a text-image block has it too, and "&" stays "&" (it is shown as text)', async () => {
+        const { stored } = await save({ id: 'ti', type: 'text-image', imageUrl: PIC, imageAlt: 'A&B Co.' });
+        expect(stored.imageAlt).toBe('A&B Co.');
+      });
+
+      it('imageAlt: an empty one stays an empty string', async () => {
+        const { stored } = await save({ id: 'i', type: 'image', imageUrl: PIC, imageAlt: '   ' });
+        expect(stored.imageAlt).toBe('');
+      });
+
+      it.each([[5], [null], [true], [{ a: 1 }], [['x']]])('imageAlt: %j is not text — the field is removed', async (value) => {
+        const { stored, returned } = await save(asBlock({ id: 'i', type: 'image', imageUrl: PIC, imageAlt: value }));
+        expect(stored).not.toHaveProperty('imageAlt');
+        expect(returned).not.toHaveProperty('imageAlt');
+        expect(stored.imageUrl).toBe(PIC); // the rest of the block is untouched
+      });
+
+      it('imageAlts: every description is cleaned the same way', async () => {
+        const { stored, returned } = await save({
+          id: 'g', type: 'gallery', imageUrls: [PIC, PIC, PIC], selectedImageIndex: 1,
+          imageAlts: [' <i>ด้านหน้า</i> ', 'y'.repeat(250), '<script>evil()</script>'],
+        });
+        expect(stored.imageAlts).toEqual(['ด้านหน้า', 'y'.repeat(200), '']);
+        expect(returned.imageAlts).toEqual(['ด้านหน้า', 'y'.repeat(200), '']);
+        // The rest of the gallery is as it came.
+        expect(stored.imageUrls).toEqual([PIC, PIC, PIC]);
+        expect(stored.selectedImageIndex).toBe(1);
+      });
+
+      it('imageAlts: an element that is not text becomes an empty description (the places stay lined up)', async () => {
+        const { stored } = await save(
+          asBlock({ id: 'g', type: 'gallery', imageUrls: [PIC, PIC, PIC, PIC, PIC], imageAlts: ['a', 5, null, { x: 1 }, ['b']] })
+        );
+        expect(stored.imageAlts).toEqual(['a', '', '', '', '']);
+      });
+
+      it('imageAlts: at most 50 are kept', async () => {
+        const { stored } = await save({
+          id: 'g', type: 'gallery', imageUrls: [PIC],
+          imageAlts: Array.from({ length: 60 }, (_, i) => `รูป ${i}`),
+        });
+        expect(stored.imageAlts).toHaveLength(50);
+        expect((stored.imageAlts as string[])[49]).toBe('รูป 49');
+      });
+
+      it('imageAlts: an empty array stays an empty array', async () => {
+        const { stored } = await save({ id: 'g', type: 'gallery', imageUrls: [PIC], imageAlts: [] });
+        expect(stored.imageAlts).toEqual([]);
+      });
+
+      it.each([['text'], [5], [null], [{ 0: 'a' }], [true]])('imageAlts: %j is not an array — the field is removed', async (value) => {
+        const { stored, returned } = await save(asBlock({ id: 'g', type: 'gallery', imageUrls: [PIC], imageAlts: value }));
+        expect(stored).not.toHaveProperty('imageAlts');
+        expect(returned).not.toHaveProperty('imageAlts');
+        expect(stored.imageUrls).toEqual([PIC]);
+      });
+
+      it('a block with neither field is stored without them', async () => {
+        const { stored } = await save({ id: 'g', type: 'gallery', imageUrls: [PIC] });
+        expect(stored).not.toHaveProperty('imageAlt');
+        expect(stored).not.toHaveProperty('imageAlts');
+      });
+    });
+
     it('rejects when the product already has a DIFFERENT content linked (race-safe check)', async () => {
       conn.query.mockReset();
       conn.query.mockImplementation(async (sql: string) => {
@@ -634,6 +727,51 @@ describe('contentStore', () => {
       const params = callArgs(1)[1];
       expect(params[0]).toBe('Old');
       expect(params[1]).toBe(JSON.stringify([{ id: 'b', type: 'text', content: '<p>old</p>' }]));
+    });
+
+    // A picture's description is part of the page: adding one is an edit (a revision, a new lastmod), and sending
+    // back the one that is already stored — in whatever way the sanitizer reads the same — is not.
+    describe('a picture description', () => {
+      const PIC = 'https://res.cloudinary.com/demo/image/upload/v1/mycom/a.jpg';
+      const rowWith = (block: ContentBlock) => ({ ...existingRow, blocks: JSON.stringify([block]) });
+      const stub = (block: ContentBlock) => {
+        mockedQuery
+          .mockResolvedValueOnce([[rowWith(block)]] as never)
+          .mockResolvedValueOnce([{ affectedRows: 1 }] as never);
+      };
+
+      it('adding imageAlt to a picture is a real change: one revision', async () => {
+        stub({ id: 'i', type: 'image', imageUrl: PIC });
+        await updateContent('c-1', { blocks: [{ id: 'i', type: 'image', imageUrl: PIC, imageAlt: 'เครื่องชั่ง' }] });
+        expect(saveRevision).toHaveBeenCalledTimes(1);
+      });
+
+      it('changing a gallery description (imageAlts) is a real change: one revision', async () => {
+        stub({ id: 'g', type: 'gallery', imageUrls: [PIC, PIC], imageAlts: ['หนึ่ง', 'สอง'] });
+        await updateContent('c-1', { blocks: [{ id: 'g', type: 'gallery', imageUrls: [PIC, PIC], imageAlts: ['หนึ่ง', 'สาม'] }] });
+        expect(saveRevision).toHaveBeenCalledTimes(1);
+      });
+
+      it('changing the order of a gallery is a real change too', async () => {
+        const other = 'https://res.cloudinary.com/demo/image/upload/v1/mycom/b.jpg';
+        stub({ id: 'g', type: 'gallery', imageUrls: [PIC, other], selectedImageIndex: 0 });
+        await updateContent('c-1', { blocks: [{ id: 'g', type: 'gallery', imageUrls: [other, PIC], selectedImageIndex: 0 }] });
+        expect(saveRevision).toHaveBeenCalledTimes(1);
+      });
+
+      it('the same descriptions sent again — spaces or tags round them — change nothing: no revision', async () => {
+        stub({ id: 'g', type: 'gallery', imageUrls: [PIC, PIC], imageAlts: ['หนึ่ง', 'สอง'] });
+        await updateContent('c-1', {
+          blocks: [{ id: 'g', type: 'gallery', imageUrls: [PIC, PIC], imageAlts: ['  หนึ่ง ', '<b>สอง</b>'] }],
+        });
+        expect(saveRevision).not.toHaveBeenCalled();
+      });
+
+      it('the same imageAlt sent again changes nothing', async () => {
+        stub({ id: 'i', type: 'image', imageUrl: PIC, imageAlt: 'เครื่องชั่ง' });
+        await updateContent('c-1', { blocks: [{ id: 'i', type: 'image', imageUrl: PIC, imageAlt: ' เครื่องชั่ง ' }] });
+        expect(saveRevision).not.toHaveBeenCalled();
+      });
     });
 
     it('still snapshots a genuine re-link, and only after the FOR UPDATE conflict check has passed', async () => {

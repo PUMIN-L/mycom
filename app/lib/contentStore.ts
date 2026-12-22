@@ -27,6 +27,23 @@ export class ContentProductConflictError extends Error {
 // an iframe src attribute — see app/components/YoutubeEmbed.tsx), but it's
 // still free text a client controls, so strip any tags and cap its length
 // like every other plain-text field in this codebase.
+//
+// The pictures' descriptions (editor step 3.4) are plain text too: they become the
+// alt="" of the picture on the public page. imageAlt (image / text-image block) is
+// cleaned like the YouTube link — tags stripped, trimmed, cut to 200 characters —
+// and imageAlts (a gallery, one per picture) the same, element by element, at most 50.
+// A value of the wrong shape is not stored: imageAlt that is not text, or imageAlts that
+// is not an array, is removed; an element of imageAlts that is not text is "" (so the
+// descriptions stay lined up with the pictures).
+const PICTURE_DESCRIPTION_LIMIT = 200;
+const PICTURE_DESCRIPTIONS_LIMIT = 50;
+
+function cleanPictureDescription(value: unknown): string {
+  return typeof value === "string"
+    ? sanitizePlainText(value).trim().substring(0, PICTURE_DESCRIPTION_LIMIT)
+    : "";
+}
+
 function sanitizeBlocks(blocks: ContentBlock[]): ContentBlock[] {
   return blocks.map((b) => {
     let block = b;
@@ -35,6 +52,25 @@ function sanitizeBlocks(blocks: ContentBlock[]): ContentBlock[] {
     }
     if (block.youtubeUrl !== undefined) {
       block = { ...block, youtubeUrl: sanitizePlainText(block.youtubeUrl).substring(0, 500) };
+    }
+    if (block.imageAlt !== undefined) {
+      if (typeof block.imageAlt === "string") {
+        block = { ...block, imageAlt: cleanPictureDescription(block.imageAlt) };
+      } else {
+        block = { ...block };
+        delete block.imageAlt;
+      }
+    }
+    if (block.imageAlts !== undefined) {
+      if (Array.isArray(block.imageAlts)) {
+        block = {
+          ...block,
+          imageAlts: block.imageAlts.slice(0, PICTURE_DESCRIPTIONS_LIMIT).map(cleanPictureDescription),
+        };
+      } else {
+        block = { ...block };
+        delete block.imageAlts;
+      }
     }
     return block;
   });
