@@ -95,28 +95,39 @@ export default function TasksPage() {
   const activeTopics = topics.filter((topic) => topic.isActive !== false);
 
   return (
-    <div className="min-h-screen bg-gray-50/50">
+    // pb-32: the site-wide bell sits at the bottom left (about 90px tall) and
+    // would cover the last card.
+    <div className="min-h-screen bg-gray-50/50 pb-32">
       {toast && (
         <div className="fixed top-6 right-6 z-[100] animate-in slide-in-from-top-4 fade-in">
           <Toast message={toast.message} type={toast.type} onClose={closeToast} />
         </div>
       )}
 
+      {/* Header — laid out like /crm/alerts (icon box, title, ONE sentence on
+          the left; the way back on the right), but not sticky. The board below
+          has no title of its own: this is the only place the page says it. */}
       <div className="bg-white border-b border-gray-100">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6">
-          <div className="mb-3 flex flex-wrap items-center gap-2">
-            <NavButton href="/crm/alerts" label="กลับไปหน้าแจ้งเตือน" />
-            <AdminHomeButton />
-          </div>
-          <div className="flex items-center gap-3 mb-1">
-            <div className="w-10 h-10 bg-amber-100 text-amber-600 rounded-xl flex items-center justify-center text-xl shadow-sm">
-              📝
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4">
+          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+            <div>
+              <div className="flex items-center gap-3 mb-1">
+                <div className="w-10 h-10 bg-orange-50 text-orange-600 rounded-xl flex items-center justify-center text-xl shadow-sm">
+                  📝
+                </div>
+                <h1 className="text-2xl font-bold text-gray-900 tracking-tight">สิ่งที่ต้องทำ</h1>
+              </div>
+              <p className="text-sm text-gray-500 font-medium ml-13">
+                งานที่จดไว้เอง อยู่จนกว่าจะติ๊กว่าเสร็จ
+              </p>
             </div>
-            <h1 className="text-2xl font-bold text-gray-900 tracking-tight">สิ่งที่ต้องทำ</h1>
+            {/* flex-wrap: the buttons would otherwise push the header wider than
+                a 360px phone. */}
+            <div className="flex flex-wrap items-center gap-3">
+              <NavButton href="/crm/alerts" label="กลับไปหน้าแจ้งเตือน" />
+              <AdminHomeButton />
+            </div>
           </div>
-          <p className="text-sm text-gray-500 font-medium ml-13">
-            รายการที่คุณจดไว้เอง ไม่ใช่แจ้งเตือนอัตโนมัติของระบบ — อยู่จนกว่าคุณจะกดว่าเสร็จ
-          </p>
         </div>
       </div>
 

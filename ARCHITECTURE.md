@@ -2733,9 +2733,12 @@ Product cost lives on the **line item**, and only there:
   screen's own cost path (`applySaleCostEditTx`) is not touched.
 
 ### 8c. The manual task board (schema v35, charset fixes v36) — not an alert
-The alert feed shows only what the *system* computed. The board that shares the
-`/crm/alerts` page is the opposite: post-it notes the owner writes for himself
-("โทรหาเจ้านี้", "ทำใบเสนอราคาให้เจ้านั้น"). Nothing on it is ever created,
+The alert feed shows only what the *system* computed. The task board is the
+opposite: notes the owner writes for themselves ("โทรหาเจ้านี้", "ทำใบเสนอราคา
+ให้เจ้านั้น"). It has its own page, **`/crm/tasks`** ("สิ่งที่ต้องทำ",
+[`app/crm/tasks/page.tsx`](./app/crm/tasks/page.tsx)), not a block on the alerts
+page — `/crm/alerts` only links to it (in its header and in a card at the end of
+the feed), badged with `dueTaskCount`. Nothing on the board is ever created,
 completed or deleted by the system, it is not part of the alert tab strip, and
 it **never writes to `alert_snoozes`** — a task has no snooze. Store:
 [`app/lib/taskStore.ts`](./app/lib/taskStore.ts); UI: `TaskBoardSection` /
@@ -2804,6 +2807,29 @@ purged. Do not "fix" it into a live lookup.
 | `GET /api/admin/task-topics` | active topics (`?includeHidden=1` for the manage-topics modal) |
 | `POST /api/admin/task-topics` · `PATCH /api/admin/task-topics/[id]` | add / rename / re-emoji / recolour / hide-restore (`isActive`) |
 | `PATCH /api/admin/task-topics/reorder` | the whole new order in one transaction; unknown ids are ignored so a stale tab can't break it. The static segment wins over the sibling `[id]` route |
+
+**How the page looks and behaves.** The page header owns the title and its one
+sentence; `TaskBoardSection` adds none of its own — no second title, no
+"บันทึกเอง" stamp (every task here is written by the admin, so it says
+nothing), no frame. Its cards sit on the page's gray like the `/crm/alerts` rows
+do, and the buttons reuse `PRIMARY_BUTTON` / `SECONDARY_BUTTON` from
+[`app/crm/alerts/alertStyles.ts`](./app/crm/alerts/alertStyles.ts) (import them,
+never copy them). A topic is told by a small dot (`TOPIC_DOT`: one static class
+per colour token, an unknown token is slate), never by tinting the card; red
+means late and amber means due today, the alerts page's rule.
+- **Tick box + undo bar.** A card has a round tick box (`role="checkbox"`, a
+  40x40 tap area round a 24px circle) in front of its title instead of a green
+  "เสร็จแล้ว" button. Ticking a *pending* task PATCHes `{ status: "done" }` and
+  shows an undo bar (`role="status"`, fixed, clear of the site-wide bell) —
+  "ปิดงาน “…” แล้ว · ยกเลิก" — for 6 seconds, in place of a toast. Only the latest
+  tick has a bar: its one timer is restarted by a new tick, stopped by "ยกเลิก"
+  and cleared on unmount. "ยกเลิก" PATCHes `{ status: "pending" }` and shows the
+  usual "เปิดงานกลับมาแล้ว" toast. Ticking the box of a *done* task (in the
+  เสร็จแล้ว view) reopens it at once, with no bar; a failed save shows the error
+  toast and no bar. `onTasksChanged` still fires after every status change and
+  delete, so the bell count follows.
+- Tests: `__tests__/pages/tasksLooks.test.tsx` (the whole page) and
+  `__tests__/components/TaskBoardLooks.test.tsx` (the board alone).
 
 `GET /api/admin/alerts` gained three keys and **kept every old one**:
 `customerCallFollowUps` (capped at 100 rows for display),
