@@ -13,6 +13,8 @@ vi.mock("@/app/lib/documentStore", () => ({
 }));
 // A visitor — hidden catalogs are covered by catalogHidden.test.tsx.
 vi.mock("@/app/lib/session", () => ({ getSession: vi.fn(async () => null) }));
+// The page reads the maintenance flag (for the quote button); not the database here.
+vi.mock("@/app/lib/settingsStore", () => ({ isMaintenanceMode: vi.fn(async () => false) }));
 vi.mock("@/app/document/[id]/PdfViewerWrapper", () => ({ default: () => null }));
 
 import { getDocument } from "@/app/lib/documentStore";

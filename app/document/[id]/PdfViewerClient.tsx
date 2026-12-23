@@ -70,18 +70,20 @@ export default function PdfViewerClient({ url }: PdfViewerClientProps) {
 
   return (
     <div className="flex flex-col h-full w-full bg-gray-200">
-      {/* Viewer Toolbar */}
-      <div className="flex items-center justify-center gap-2 sm:gap-4 px-2 py-2 bg-gray-800 text-white shrink-0 shadow-md z-10 sticky top-0">
-        <span className="font-mono text-xs sm:text-sm whitespace-nowrap">
+      {/* Viewer Toolbar — the brand's navy, the normal font (no font-mono).
+          The zoom buttons are 36px at least, softly lit on navy, and ring in
+          orange when reached with a keyboard. */}
+      <div className="flex items-center justify-center gap-2 sm:gap-4 px-2 py-2 bg-[var(--brand-navy)] text-white shrink-0 shadow-md z-10 sticky top-0">
+        <span className="text-xs sm:text-sm whitespace-nowrap">
           ทั้งหมด {numPages || "?"} หน้า
         </span>
 
-        <div className="w-px h-6 bg-gray-600 mx-1 sm:mx-2" />
+        <div className="w-px h-6 bg-white/25 mx-1 sm:mx-2" />
 
         <button
           onClick={() => zoomBy(-PDF_ZOOM_STEP)}
           disabled={zoom <= PDF_ZOOM_MIN}
-          className="min-w-9 px-3 py-1 bg-gray-700 hover:bg-gray-600 rounded disabled:opacity-40"
+          className="min-w-9 min-h-9 px-3 py-1 bg-white/10 hover:bg-white/20 rounded disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand-orange)]"
           title="ซูมออก"
           aria-label="ซูมออก"
         >
@@ -90,7 +92,7 @@ export default function PdfViewerClient({ url }: PdfViewerClientProps) {
         {/* 100% = the page fills the viewer's width. Tapping it goes back there. */}
         <button
           onClick={() => setZoom(1)}
-          className="font-mono text-xs sm:text-sm min-w-14 text-center rounded hover:bg-gray-700 py-1"
+          className="text-xs sm:text-sm min-w-14 min-h-9 text-center rounded hover:bg-white/10 py-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand-orange)]"
           title="พอดีความกว้าง"
           aria-label={`ขนาด ${Math.round(zoom * 100)}% — แตะเพื่อกลับเป็นพอดีความกว้าง`}
         >
@@ -99,7 +101,7 @@ export default function PdfViewerClient({ url }: PdfViewerClientProps) {
         <button
           onClick={() => zoomBy(PDF_ZOOM_STEP)}
           disabled={zoom >= PDF_ZOOM_MAX}
-          className="min-w-9 px-3 py-1 bg-gray-700 hover:bg-gray-600 rounded disabled:opacity-40"
+          className="min-w-9 min-h-9 px-3 py-1 bg-white/10 hover:bg-white/20 rounded disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand-orange)]"
           title="ซูมเข้า"
           aria-label="ซูมเข้า"
         >
@@ -116,7 +118,7 @@ export default function PdfViewerClient({ url }: PdfViewerClientProps) {
           onLoadSuccess={onDocumentLoadSuccess}
           loading={
             <div className="flex flex-col items-center justify-center h-64 text-gray-500 gap-3 w-full">
-              <div className="w-8 h-8 border-4 border-gray-300 border-t-blue-500 rounded-full animate-spin" />
+              <div className="w-8 h-8 border-4 border-gray-300 border-t-[var(--brand-orange)] rounded-full animate-spin" />
               <p>กำลังโหลดเอกสาร...</p>
             </div>
           }

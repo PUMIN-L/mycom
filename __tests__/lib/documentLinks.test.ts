@@ -14,6 +14,8 @@ vi.mock("@/app/lib/documentStore", () => ({
   isDocumentPublic: (d: { isPublished?: boolean }) => d.isPublished !== false,
 }));
 vi.mock("@/app/lib/session", () => ({ getSession: vi.fn(async () => null) }));
+// The page reads the maintenance flag (for the quote button); not the database here.
+vi.mock("@/app/lib/settingsStore", () => ({ isMaintenanceMode: vi.fn(async () => false) }));
 vi.mock("@/app/document/[id]/PdfViewerWrapper", () => ({ default: () => null }));
 
 import { documentDownloadUrl, documentPdfUrl } from "@/app/lib/documentLinks";

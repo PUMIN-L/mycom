@@ -7434,6 +7434,30 @@ maintenance rule (`hideContact = maintenanceOn && !isLoggedIn`): the layout read
 the flag on the server and the box renders nothing for a visitor while it is on;
 the maintenance-mode removal deletes the prop with the check.
 
+**The viewer page** (`app/document/[id]/`). Same brand as `/catalog`: navy
+(`--brand-navy`) and orange (`--brand-orange`, with NAVY words, hover
+`--brand-orange-hover`), no blue anywhere. The top bar (`page.tsx`) holds, in
+order: a bordered **back pill** to `/catalog` ("แคตตาล็อกทั้งหมด" from `sm` up, the
+arrow alone in a 44x44 square on a phone; `aria-label="กลับไปหน้าแคตตาล็อก"`),
+the navy h1 (still `line-clamp-1` + `min-w-0`, so a long title gives way, not
+the buttons), then three buttons that share `BAR_BUTTON` (`min-h-11`, `shrink-0`,
+`whitespace-nowrap`, `rounded-[10px]`, an orange focus ring; the display class is
+kept OUT of the shared string because "เปิดไฟล์ PDF" is `hidden lg:inline-flex`).
+"เปิดไฟล์ PDF" is the crawler link, a navy outline shown from `lg`; the download is a
+navy outline too, the word from `sm` up and the icon alone on a phone
+(`aria-label="ดาวน์โหลด PDF"`, `rel="nofollow"`); and the **quote button**, the
+primary — orange, a `Link` to `/contact`, "ขอใบเสนอราคา" from `sm` up and the
+shorter "ขอราคา" on a phone, so back square + title + download icon + the button
+fit a 320px screen. The quote button follows the Footer's maintenance rule: the
+page reads `isMaintenanceMode()` beside the document and the session and omits
+the button when `maintenanceOn && !session` (this route is not in
+`MAINTENANCE_BLOCKED_PATHS`, so the page applies the rule itself; the
+maintenance-mode removal deletes the check). `PdfViewerClient`'s toolbar is navy
+with the normal font (no `font-mono`), the zoom buttons are at least 36px
+(`bg-white/10`) with an orange focus ring, and both loading spinners are orange.
+The drawing of the pages (`LazyPage`, `lib/pdfViewerSizing.ts`) is untouched.
+Tests: `__tests__/pages/documentViewerLooks.test.tsx`.
+
 **Hiding a catalog** (schema v48, `documents.isPublished`, default TRUE). A
 hidden catalog does not exist for a visitor: not on `/catalog`, not at
 `/document/[id]` (404, title included), not in the sitemap, not in the public
