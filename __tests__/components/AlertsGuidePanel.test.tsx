@@ -150,6 +150,16 @@ describe('AlertsGuidePanel — the date search, and what may be moved', () => {
     expect(text).toContain('ตาราง');
     expect(text).toContain('จำไว้');
   });
+
+  it('names the button that opens the search as it is on the page now', () => {
+    // The page folded the old "เปิดการค้นหา" box into one button beside the
+    // tabs; the guide must point at that one, not at a button that is gone.
+    renderGuide();
+    const text = guideText();
+    expect(text).toContain('“🔎 ค้นหาตามวันที่”');
+    expect(text).toContain('ข้างแถบหมวดด้านบน');
+    expect(text).not.toContain('เปิดการค้นหา');
+  });
 });
 
 describe('AlertsGuidePanel — the behaviours the owner asked to be spelled out', () => {

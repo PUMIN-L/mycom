@@ -81,12 +81,16 @@ describe("/crm/alerts — the board is gone, replaced by a button to /crm/tasks"
     ).toBe(false);
   });
 
+  // The header link is the short "สิ่งที่ต้องทำ" (its emoji is decoration); the
+  // card at the bottom says "ไปที่หน้าสิ่งที่ต้องทำ". Both lead to /crm/tasks.
   it("shows two badged links to /crm/tasks (header + bottom card) when there are due tasks", async () => {
     stubFetch(alertsPayload({ dueTaskCount: 4 }));
     render(<AlertsPage />);
 
-    const links = await screen.findAllByRole("link", { name: /ไปที่หน้าสิ่งที่ต้องทำ/ });
+    const links = await screen.findAllByRole("link", { name: /สิ่งที่ต้องทำ/ });
     expect(links).toHaveLength(2);
+    expect(links[0]).toHaveAccessibleName(/^สิ่งที่ต้องทำ/);
+    expect(links[1]).toHaveAccessibleName(/ไปที่หน้าสิ่งที่ต้องทำ/);
     for (const link of links) {
       expect(link).toHaveAttribute("href", "/crm/tasks");
       expect(within(link).getByText("4")).toBeInTheDocument();
@@ -97,7 +101,7 @@ describe("/crm/alerts — the board is gone, replaced by a button to /crm/tasks"
     stubFetch(alertsPayload({ dueTaskCount: 0 }));
     render(<AlertsPage />);
 
-    const links = await screen.findAllByRole("link", { name: /ไปที่หน้าสิ่งที่ต้องทำ/ });
+    const links = await screen.findAllByRole("link", { name: /สิ่งที่ต้องทำ/ });
     expect(links).toHaveLength(2);
     for (const link of links) {
       expect(link).toHaveAttribute("href", "/crm/tasks");

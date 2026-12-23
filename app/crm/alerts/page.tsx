@@ -20,13 +20,24 @@ import {
   bangkokDateAtHour,
   bangkokDateAtHourFromNow,
   addMonthsToDateString,
-  formatDisplayDate,
+  formatThaiDate,
 } from "../../lib/dateFormat";
 import { dueMarkerOf } from "../../lib/taskBoard";
 import { displayText } from "../../lib/stripHtml";
 import { resolveAlertEditRoute } from "../../lib/alertEditRoute";
 import { warrantyDaysText, calibrationDaysText } from "../../lib/alertCardText";
 import { sortAlertsByUrgency } from "../../lib/alertSort";
+import {
+  alertTone,
+  CARD_BASE,
+  CARD_BUTTON,
+  PRIMARY_BUTTON,
+  SECONDARY_BUTTON,
+  TONE_BAR,
+  TONE_CARD,
+  TONE_CHIP,
+  TONE_PILL,
+} from "./alertStyles";
 
 // Import Modals
 import EquipmentEditModal from "../../components/modals/EquipmentEditModal";
@@ -111,6 +122,27 @@ function AlertCardName({ onOpen, children }: { onOpen: () => void; children: Rea
       className={CARD_NAME_CLASS}
     >
       <span className="line-clamp-1">{children}</span>
+    </button>
+  );
+}
+
+/** The snooze button on every card: the icon AND the word (an icon alone told a
+ *  first-time admin nothing). Stops the click so the card's own handler does
+ *  not also open the details window. */
+function SnoozeButton({ onSnooze }: { onSnooze: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation();
+        onSnooze();
+      }}
+      className={`${CARD_BUTTON} ${SECONDARY_BUTTON}`}
+      title="เลื่อนแจ้งเตือน"
+      aria-label="เลื่อนแจ้งเตือน"
+    >
+      <span aria-hidden="true">{"\u23F1\uFE0F"}</span>
+      เลื่อน
     </button>
   );
 }
@@ -541,7 +573,7 @@ export default function AlertsPage() {
   // different thing from unknown.
   const countOr = (value: number) => (alerts ? value : null);
 
-  const tabOptions: { id: string; label: string; count: number | null; color: string }[] = [
+  const tabOptions: { id: string; label: string; count: number | null }[] = [
     {
       id: "all",
       label: "ทั้งหมด",
@@ -556,17 +588,16 @@ export default function AlertsPage() {
           - (alerts?.nearingCalibration?.length || 0) + calibrationTotal
           - (alerts?.billingDue?.length || 0) + billingDueTotal
       ),
-      color: "bg-gray-100 text-gray-700",
     },
-    { id: "schedule", label: "กำหนดการ", count: countOr(alerts?.upcomingSchedules?.length || 0), color: "bg-blue-50 text-blue-700 border-blue-200" },
-    // Its own tone, distinct from "กำหนดการ" blue: these calls are a different
-    // category now, not a subset of the service schedules (task 9.1).
-    { id: "customer_call", label: "นัดโทรลูกค้า", count: callFollowUpsFailed ? null : countOr(callFollowUpsTotal), color: "bg-violet-50 text-violet-700 border-violet-200" },
-    { id: "warranty", label: "ประกันใกล้หมด", count: countOr(alerts?.expiringWarranties?.length || 0), color: "bg-orange-50 text-orange-700 border-orange-200" },
-    { id: "calibration", label: "ใกล้ถึงกำหนดสอบเทียบ", count: countOr(calibrationTotal), color: "bg-cyan-50 text-cyan-700 border-cyan-200" },
-    { id: "incomplete", label: "ข้อมูลไม่ครบ", count: countOr(incompleteTotal), color: "bg-rose-50 text-rose-700 border-rose-200" },
-    { id: "missing_doc", label: "เอกสารค้าง", count: countOr(alerts?.missingDocuments?.length || 0), color: "bg-red-50 text-red-700 border-red-200" },
-    { id: "billing_due", label: "วางบิล", count: countOr(billingDueTotal), color: "bg-sky-50 text-sky-700 border-sky-200" },
+    { id: "schedule", label: "กำหนดการ", count: countOr(alerts?.upcomingSchedules?.length || 0) },
+    // These calls are a different category from the service schedules, not a
+    // subset of them (task 9.1).
+    { id: "customer_call", label: "นัดโทรลูกค้า", count: callFollowUpsFailed ? null : countOr(callFollowUpsTotal) },
+    { id: "warranty", label: "ประกันใกล้หมด", count: countOr(alerts?.expiringWarranties?.length || 0) },
+    { id: "calibration", label: "ใกล้ถึงกำหนดสอบเทียบ", count: countOr(calibrationTotal) },
+    { id: "incomplete", label: "ข้อมูลไม่ครบ", count: countOr(incompleteTotal) },
+    { id: "missing_doc", label: "เอกสารค้าง", count: countOr(alerts?.missingDocuments?.length || 0) },
+    { id: "billing_due", label: "วางบิล", count: countOr(billingDueTotal) },
   ];
 
   /** The badge on the "ไปที่หน้าสิ่งที่ต้องทำ" button below (spec:
@@ -579,7 +610,9 @@ export default function AlertsPage() {
   const dueTaskCount = alertsError ? null : (alerts?.dueTaskCount ?? null);
 
   return (
-    <div className="min-h-screen bg-gray-50/50">
+    // pb-32: the site-wide bell sits at the bottom left (about 90px tall) and
+    // would cover the last card.
+    <div className="min-h-screen bg-gray-50/50 pb-32">
       {/* Toast */}
       {toast && (
         <div className="fixed top-6 right-6 z-[100] animate-in slide-in-from-top-4 fade-in">
@@ -594,90 +627,123 @@ export default function AlertsPage() {
           board) makes the tab bar disappear once the admin scrolls into
           "สิ่งที่ต้องทำ" instead of floating over an unrelated section. */}
       <div className="relative">
-      {/* Header */}
-      <div className="bg-white border-b border-gray-100 sticky top-0 z-30">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6">
+      {/* Header. Sticky from sm up only: on a phone the bar is two rows of
+          buttons plus the tabs, and pinned there it covered a third of the
+          screen while scrolling. */}
+      <div className="bg-white border-b border-gray-100 sm:sticky sm:top-0 z-30">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4">
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
             <div>
               <div className="flex items-center gap-3 mb-1">
-                <div className="w-10 h-10 bg-rose-100 text-rose-600 rounded-xl flex items-center justify-center text-xl shadow-sm">
+                <div className="w-10 h-10 bg-orange-50 text-orange-600 rounded-xl flex items-center justify-center text-xl shadow-sm">
                   🔔
                 </div>
                 <h1 className="text-2xl font-bold text-gray-900 tracking-tight">ศูนย์แจ้งเตือน CRM</h1>
               </div>
               <p className="text-sm text-gray-500 font-medium ml-13">รวมรายการที่ต้องติดตามและอัปเดต</p>
             </div>
-            {/* flex-wrap: four buttons in this row would otherwise push the
+            {/* flex-wrap: the buttons in this row would otherwise push the
                 header wider than a 360px phone. */}
             <div className="flex flex-wrap items-center gap-3">
-              {/* ไปที่หน้าสิ่งที่ต้องทำ — ปุ่มเดียวกับการ์ดท้ายฟีดด้านล่าง
+              {/* สิ่งที่ต้องทำ — ปุ่มเดียวกับการ์ดท้ายฟีดด้านล่าง
                   (spec: move-task-board-to-own-page) ใส่ซ้ำไว้บนหัวหน้าด้วย
                   เพื่อให้ไปถึงได้โดยไม่ต้องเลื่อนผ่านฟีดทั้งหมดก่อน */}
               <Link
                 href="/crm/tasks"
-                className="px-4 py-2 bg-amber-50 border border-amber-200 text-amber-700 font-semibold rounded-xl hover:bg-amber-100 hover:border-amber-300 transition-all text-sm shadow-sm flex items-center gap-2 whitespace-nowrap"
+                className={`px-4 py-2 text-sm transition-all shadow-sm flex items-center gap-2 whitespace-nowrap ${PRIMARY_BUTTON}`}
               >
-                📝 ไปที่หน้าสิ่งที่ต้องทำ
+                <span aria-hidden="true">📝</span>
+                สิ่งที่ต้องทำ
                 {dueTaskCount !== null && dueTaskCount > 0 && (
-                  <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-amber-500 text-white">
-                    {dueTaskCount}
-                  </span>
+                  <>
+                    {" "}
+                    <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-[var(--brand-navy)] text-white">
+                      {dueTaskCount}
+                    </span>
+                  </>
                 )}
               </Link>
+              {/* The two icon buttons ride with the to-do link, so on a phone the
+                  first row is [สิ่งที่ต้องทำ 📖 ⟳] and the admin buttons take the
+                  second; from sm up `sm:order-last` puts them at the end again. */}
+              <div className="flex items-center gap-2 sm:order-last">
+                {/* คู่มือการใช้งาน — เปิดอ่านได้ตลอดโดยไม่ต้องออกจากหน้านี้ */}
+                <button
+                  onClick={() => setIsGuideOpen(true)}
+                  className={`h-10 w-10 flex items-center justify-center text-base transition-all shadow-sm ${SECONDARY_BUTTON}`}
+                  aria-label="คู่มือการใช้งาน"
+                  aria-haspopup="dialog"
+                  aria-expanded={isGuideOpen}
+                  title="อธิบายว่าแต่ละแจ้งเตือนขึ้นเพราะอะไร และทำอย่างไรถึงจะหายไป"
+                >
+                  <span aria-hidden="true">📖</span>
+                </button>
+                <button
+                  onClick={fetchAlerts}
+                  className={`h-10 w-10 flex items-center justify-center transition-all shadow-sm ${SECONDARY_BUTTON}`}
+                  aria-label="รีเฟรช"
+                  title="โหลดแจ้งเตือนใหม่"
+                >
+                  <svg aria-hidden="true" className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" /></svg>
+                </button>
+              </div>
               {/* ปุ่มกลับไประบบจัดการ — มุมขวาบน สไตล์เดียวกับหน้า admin อื่นๆ */}
               <AdminHomeButton />
-              {/* คู่มือการใช้งาน — เปิดอ่านได้ตลอดโดยไม่ต้องออกจากหน้านี้ */}
-              <button
-                onClick={() => setIsGuideOpen(true)}
-                className="px-4 py-2 bg-white border border-gray-200 text-gray-700 font-semibold rounded-xl hover:bg-gray-50 hover:border-gray-300 transition-all text-sm shadow-sm flex items-center gap-2 whitespace-nowrap"
-                aria-haspopup="dialog"
-                aria-expanded={isGuideOpen}
-                title="อธิบายว่าแต่ละแจ้งเตือนขึ้นเพราะอะไร และทำอย่างไรถึงจะหายไป"
-              >
-                📖 คู่มือการใช้งาน
-              </button>
-              <button
-                onClick={fetchAlerts}
-                className="px-4 py-2 bg-white border border-gray-200 text-gray-700 font-semibold rounded-xl hover:bg-gray-50 hover:border-gray-300 transition-all text-sm shadow-sm flex items-center gap-2"
-              >
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" /></svg>
-                รีเฟรช
-              </button>
             </div>
           </div>
 
-          {/* Tabs. Hidden while the date search is open — the search has its own
-              category filter, so leaving this strip on screen would put two
-              filters in front of the admin, only one of which affects what he
-              is looking at. */}
-          <div
-            className={`flex gap-2 mt-8 overflow-x-auto pb-2 no-scrollbar ${
-              isDateSearchOpen ? "hidden" : ""
-            }`}
-          >
-            {tabOptions.map((tab) => (
-              <button
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id)}
-                className={`flex items-center gap-2 px-4 py-2 rounded-full text-sm font-semibold whitespace-nowrap transition-all duration-200 border ${
-                  activeTab === tab.id
-                    ? "bg-indigo-600 text-white border-indigo-600 shadow-md"
-                    : `bg-white border-gray-200 text-gray-600 hover:bg-gray-50 hover:border-gray-300`
-                }`}
-              >
-                {tab.label}
-                <span
-                  className={`px-2 py-0.5 rounded-full text-xs font-bold ${
-                    activeTab === tab.id ? "bg-white/20 text-white" : tab.color
+          {/* Tabs, and beside them the date search folded into one button.
+              The whole row is hidden while the date search is open — the search
+              has its own category filter, so leaving this strip on screen would
+              put two filters in front of the admin, only one of which affects
+              what he is looking at. (`hidden` replaces `flex`, never sits next
+              to it: two display utilities fight on source order.)
+              One row at every width: the strip takes what the button leaves; on a
+              phone it scrolls sideways, from sm up it WRAPS onto a second line
+              (a cut-off last tab, with nothing to say the strip scrolls, hid
+              "วางบิล" at 1440px). The button stays on the strip's first line
+              (`self-start`, `sm:h-11` = the height of one line of tabs) and is
+              an ICON until 2xl: 40×40 on a phone, 44×44 square from sm. Its
+              words take ~150px, which at 1280 and 1440px pushed one tab alone
+              onto a second line; they show only from 2xl (`sr-only
+              2xl:not-sr-only` — always in the DOM for screen readers). */}
+          <div className={`${isDateSearchOpen ? "hidden" : "flex"} gap-2 mt-4`}>
+            <div className="flex-1 min-w-0 flex gap-1 bg-gray-100 rounded-2xl p-1 overflow-x-auto no-scrollbar sm:flex-wrap sm:overflow-visible">
+              {tabOptions.map((tab) => (
+                <button
+                  key={tab.id}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`flex items-center gap-2 px-3 py-2 rounded-xl text-sm font-semibold whitespace-nowrap transition-all duration-200 ${
+                    activeTab === tab.id
+                      ? "bg-white text-[var(--brand-orange-text)] shadow-sm"
+                      : "text-gray-600 hover:text-gray-900 hover:bg-gray-200/50"
                   }`}
-                  title={tab.count === null ? "ยังไม่ทราบจำนวน (โหลดไม่สำเร็จ)" : undefined}
                 >
-                  {/* "–" not 0: a failed or unfinished load must not claim the
-                      category is empty (task 11.16). */}
-                  {tab.count === null ? "–" : tab.count}
-                </span>
-              </button>
-            ))}
+                  {tab.label}
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-xs font-bold ${
+                      activeTab === tab.id ? "bg-orange-100 text-orange-700" : "bg-gray-200 text-gray-600"
+                    }`}
+                    title={tab.count === null ? "ยังไม่ทราบจำนวน (โหลดไม่สำเร็จ)" : undefined}
+                  >
+                    {/* "–" not 0: a failed or unfinished load must not claim the
+                        category is empty (task 11.16). */}
+                    {tab.count === null ? "–" : tab.count}
+                  </span>
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsDateSearchOpen(true)}
+              aria-expanded={isDateSearchOpen}
+              aria-controls="alert-date-search"
+              title="ค้นหาแจ้งเตือนตามวันที่"
+              className={`shrink-0 self-start py-2 text-sm transition-all shadow-sm whitespace-nowrap flex items-center justify-center gap-1.5 max-sm:w-10 max-sm:h-10 max-sm:px-0 sm:w-11 sm:h-11 sm:px-0 2xl:w-auto 2xl:px-4 ${SECONDARY_BUTTON}`}
+            >
+              <span aria-hidden="true">🔎</span>
+              <span className="sr-only 2xl:not-sr-only">ค้นหาตามวันที่</span>
+            </button>
           </div>
         </div>
       </div>
@@ -688,33 +754,9 @@ export default function AlertsPage() {
             falls on it — past as freely as future — then tick rows and move
             their dates together. It is a SEPARATE block from the feed: it does
             not add a tab, does not change the feed's windows, and does not
-            reach the task board below. */}
-        {/* Shown ONLY while the search is closed. Open it and the panel below
-            draws the one header, with ซ่อนการค้นหา inside it — this used to
-            render its own copy of the same title and summary directly above the
-            panel's identical header, which read as the section duplicated. */}
-        {!isDateSearchOpen && (
-          <div className="mb-8">
-            <button
-              type="button"
-              onClick={() => setIsDateSearchOpen(true)}
-              aria-expanded={false}
-              aria-controls="alert-date-search"
-              className="w-full flex flex-wrap items-center justify-between gap-3 bg-white border border-gray-100 rounded-2xl shadow-sm px-5 py-4 text-left hover:border-indigo-200 transition-all"
-            >
-              <span className="min-w-0">
-                <span className="block font-bold text-gray-900">🔎 ค้นหาแจ้งเตือนตามวันที่</span>
-                <span className="block text-sm text-gray-500 mt-0.5">
-                  เลือกวันเดียวหรือช่วงวัน ดูได้ทั้งอดีตและอนาคต แล้วติ๊กเลือกเพื่อเลื่อนวันพร้อมกัน
-                </span>
-              </span>
-              <span className="shrink-0 px-4 py-2 bg-indigo-600 text-white text-sm font-semibold rounded-xl">
-                เปิดการค้นหา
-              </span>
-            </button>
-          </div>
-        )}
-
+            reach the task board below. It is opened by the "ค้นหาตามวันที่"
+            button beside the tabs (header above); the panel draws its own
+            header, with ซ่อนการค้นหา inside it. */}
         <div id="alert-date-search" className={isDateSearchOpen ? undefined : "hidden"}>
           <AlertDateSearchPanel
             onToast={showToast}
@@ -774,7 +816,7 @@ export default function AlertsPage() {
             </p>
             <button
               onClick={fetchAlerts}
-              className="px-6 py-2.5 bg-indigo-600 text-white font-semibold rounded-xl hover:bg-indigo-700 transition-all text-sm shadow-sm"
+              className={`px-6 py-2.5 transition-all text-sm shadow-sm ${PRIMARY_BUTTON}`}
             >
               🔄 รีเฟรช
             </button>
@@ -784,13 +826,13 @@ export default function AlertsPage() {
           </div>
         ) : activeTab === "customer_call" && callFollowUpsFailed ? (
           /* Only THIS category is broken — the other tabs still work. */
-          <div className="bg-white rounded-3xl border border-violet-100 p-16 text-center shadow-sm">
+          <div className="bg-white rounded-3xl border border-red-100 p-16 text-center shadow-sm">
             <div className="text-6xl mb-4 opacity-60">📞</div>
             <h3 className="text-xl font-bold text-gray-800 mb-2">โหลดรายการนัดโทรลูกค้าไม่สำเร็จ</h3>
             <p className="text-gray-500 mb-6">หมวดอื่นยังแสดงผลได้ตามปกติ</p>
             <button
               onClick={fetchAlerts}
-              className="px-6 py-2.5 bg-violet-600 text-white font-semibold rounded-xl hover:bg-violet-700 transition-all text-sm shadow-sm"
+              className={`px-6 py-2.5 transition-all text-sm shadow-sm ${PRIMARY_BUTTON}`}
             >
               🔄 ลองใหม่
             </button>
@@ -802,21 +844,24 @@ export default function AlertsPage() {
             <p className="text-gray-500">ทุกอย่างอัปเดตเรียบร้อยแล้วในหมวดหมู่นี้</p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+          /* 2 wide columns from md, 3 only from xl: at lg (1024px) three columns
+             leave ~272px inside a card, too narrow for its 3 action buttons. */
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
             {filteredAlerts.map((alert, idx) => {
               if (alert.type === "schedule") {
                 const isOverdue = alert.data.overdue;
+                const tone = alertTone(alert, today, null);
                 // A visit booked for today is not overdue yet — say so in amber.
-                const isToday = !isOverdue && String(alert.data.scheduledDate ?? "").slice(0, 10) === today;
+                const isToday = tone === "today";
                 return (
-                  <div key={idx} onClick={() => setSelectedAlert(alert)} className="bg-white rounded-2xl p-5 border border-gray-100 hover:border-blue-200 hover:shadow-lg transition-all cursor-pointer group relative overflow-hidden flex flex-col">
-                    <div className="absolute top-0 left-0 w-1 h-full bg-blue-500"></div>
+                  <div key={idx} onClick={() => setSelectedAlert(alert)} className={`${CARD_BASE} ${TONE_CARD[tone]}`}>
+                    <div className={`absolute top-0 left-0 w-1 h-full ${TONE_BAR[tone]}`}></div>
                     <div className="flex justify-between items-start mb-4">
-                      <div className={`px-2.5 py-1 rounded-md text-xs font-bold flex items-center gap-1.5 ${isOverdue ? "bg-red-50 text-red-700" : "bg-blue-50 text-blue-700"}`}>
-                        {alert.data.scheduleType === "service" ? "🔧 Service" : "📞 โทรติดตาม"}
+                      <div className={`px-2.5 py-1 rounded-md text-xs font-bold flex items-center gap-1.5 ${TONE_CHIP[tone]}`}>
+                        {alert.data.scheduleType === "service" ? "🔧 เข้าบริการ" : "📞 โทรติดตาม"}
                       </div>
-                      <span className={`text-xs font-bold ${isOverdue ? "text-red-600 bg-red-50 px-2 py-0.5 rounded-full" : "text-gray-500"}`}>
-                        {formatDisplayDate(alert.data.scheduledDate)} {isOverdue && "(เลยกำหนด)"}
+                      <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${TONE_PILL[tone]}`}>
+                        {formatThaiDate(alert.data.scheduledDate)} {isOverdue && "(เลยกำหนด)"}
                         {isToday && <span className="text-amber-700">(วันนี้)</span>}
                       </span>
                     </div>
@@ -829,26 +874,19 @@ export default function AlertsPage() {
                     <div className="mt-auto pt-4 flex gap-2 w-full">
                       <button 
                         onClick={(e) => { e.stopPropagation(); handleEditClick(alert); }}
-                        className="flex-1 px-3 py-2 bg-gray-50 text-gray-700 text-sm font-semibold rounded-xl hover:bg-gray-100 transition-colors flex items-center justify-center gap-1.5"
+                        className={`flex-1 ${CARD_BUTTON} ${SECONDARY_BUTTON}`}
                       >
                          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" /></svg>
                          แก้ไข
                       </button>
                       <button 
                         onClick={(e) => { e.stopPropagation(); setCompletingId(alert.data.id); }}
-                        className="flex-1 px-3 py-2 bg-emerald-50 text-emerald-700 text-sm font-semibold rounded-xl hover:bg-emerald-100 transition-colors flex items-center justify-center gap-1.5"
+                        className={`flex-1 ${CARD_BUTTON} ${PRIMARY_BUTTON}`}
                       >
                          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5 13l4 4L19 7" /></svg>
                          เสร็จแล้ว
                       </button>
-                      <button 
-                        onClick={(e) => { e.stopPropagation(); setSnoozeAlertTarget({ type: "schedule", id: alert.data.id }); }}
-                        className="px-3 py-2 bg-amber-50 text-amber-700 text-sm font-semibold rounded-xl hover:bg-amber-100 transition-colors flex items-center justify-center gap-1.5"
-                        title="เลื่อนแจ้งเตือน"
-                        aria-label="เลื่อนแจ้งเตือน"
-                      >
-                         ⏱️
-                      </button>
+                      <SnoozeButton onSnooze={() => setSnoozeAlertTarget({ type: "schedule", id: alert.data.id })} />
                     </div>
                   </div>
                 );
@@ -858,31 +896,21 @@ export default function AlertsPage() {
                 // A follow-up call is NOT tied to a machine, so this card shows
                 // no product and no serial — there are none (task 9.3).
                 const isOverdue = alert.data.overdue;
-                // Future dates read as "อีก N วัน" in the category's own violet,
-                // never the red of something already late (task 9.4).
+                // Future dates read as "อีก N วัน" in calm gray, never the red of
+                // something already late (task 9.4).
                 const marker = dueMarkerOf(alert.data.scheduledDate, today);
-                const isToday = marker.tone === "today";
+                const tone = alertTone(alert, today, null);
+                const isToday = tone === "today";
                 return (
-                  <div key={idx} onClick={() => setSelectedAlert(alert)} className={`rounded-2xl p-5 border hover:shadow-lg transition-all cursor-pointer group relative overflow-hidden flex flex-col ${isToday ? "bg-amber-50 border-amber-300 ring-2 ring-amber-300/50" : isOverdue ? "bg-red-50/40 border-red-200" : "bg-white border-gray-100 hover:border-violet-200"}`}>
-                    <div className={`absolute top-0 left-0 w-1 h-full ${isToday ? "bg-amber-500" : isOverdue ? "bg-red-500" : "bg-violet-500"}`}></div>
+                  <div key={idx} onClick={() => setSelectedAlert(alert)} className={`${CARD_BASE} ${TONE_CARD[tone]}`}>
+                    <div className={`absolute top-0 left-0 w-1 h-full ${TONE_BAR[tone]}`}></div>
                     <div className="flex justify-between items-start mb-4 gap-2">
-                      <div className={`px-2.5 py-1 rounded-md text-xs font-bold flex items-center gap-1.5 ${isToday ? "bg-amber-100 text-amber-800" : isOverdue ? "bg-red-50 text-red-700" : "bg-violet-50 text-violet-700"}`}>
+                      <div className={`px-2.5 py-1 rounded-md text-xs font-bold flex items-center gap-1.5 ${TONE_CHIP[tone]}`}>
                         📞 นัดโทรลูกค้า
                       </div>
-                      {isToday ? (
-                        <span className="text-xs font-bold text-red-600 bg-red-100 px-2.5 py-1 rounded-full flex items-center gap-1 animate-pulse">
-                          <span className="inline-block w-2 h-2 bg-red-500 rounded-full"></span>
-                          วันนี้!
-                        </span>
-                      ) : isOverdue ? (
-                        <span className="text-xs font-bold text-red-600 bg-red-50 px-2 py-0.5 rounded-full">
-                          {marker.label}
-                        </span>
-                      ) : (
-                        <span className="text-xs font-bold whitespace-nowrap text-violet-700 bg-violet-50 px-2 py-0.5 rounded-full">
-                          {marker.label}
-                        </span>
-                      )}
+                      <span className={`text-xs font-bold whitespace-nowrap px-2 py-0.5 rounded-full ${TONE_PILL[tone]}`}>
+                        {isToday ? "วันนี้!" : marker.label}
+                      </span>
                     </div>
 
                     <h4 className="font-bold text-gray-900 mb-1">
@@ -892,7 +920,7 @@ export default function AlertsPage() {
                       <p className="text-sm text-gray-500 mb-1 line-clamp-1">{alert.data.companyName}</p>
                     )}
                     <p className={`text-xs font-semibold mb-2 ${isOverdue ? "text-red-600" : "text-gray-600"}`}>
-                      วันที่นัด: {formatDisplayDate(alert.data.scheduledDate) || "—"}
+                      วันที่นัด: {formatThaiDate(alert.data.scheduledDate) || "—"}
                       {isOverdue && <span className="ml-1 text-red-500">({marker.label})</span>}
                     </p>
                     <p className="text-sm text-gray-500 mb-4 line-clamp-2">
@@ -902,29 +930,22 @@ export default function AlertsPage() {
                     <div className="mt-auto pt-2 flex gap-2 w-full">
                       <button
                         onClick={(e) => { e.stopPropagation(); handleEditClick(alert); }}
-                        className="flex-1 px-3 py-2 bg-gray-50 text-gray-700 text-sm font-semibold rounded-xl hover:bg-gray-100 transition-colors flex items-center justify-center gap-1.5"
+                        className={`flex-1 ${CARD_BUTTON} ${SECONDARY_BUTTON}`}
                       >
                         <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" /></svg>
                         แก้ไข
                       </button>
                       <button
                         onClick={(e) => { e.stopPropagation(); setCompletingId(alert.data.id); }}
-                        className="flex-1 px-3 py-2 bg-emerald-50 text-emerald-700 text-sm font-semibold rounded-xl hover:bg-emerald-100 transition-colors flex items-center justify-center gap-1.5"
+                        className={`flex-1 ${CARD_BUTTON} ${PRIMARY_BUTTON}`}
                       >
                         <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5 13l4 4L19 7" /></svg>
                         เสร็จแล้ว
                       </button>
-                      <button
-                        // alertType stays "schedule" — the SAME value the split
-                        // query still reads, so calls snoozed before this change
-                        // are still snoozed (task 9.5).
-                        onClick={(e) => { e.stopPropagation(); setSnoozeAlertTarget({ type: "schedule", id: alert.data.id }); }}
-                        className="px-3 py-2 bg-amber-50 text-amber-700 text-sm font-semibold rounded-xl hover:bg-amber-100 transition-colors flex items-center justify-center gap-1.5"
-                        title="เลื่อนแจ้งเตือน"
-                        aria-label="เลื่อนแจ้งเตือน"
-                      >
-                        ⏱️
-                      </button>
+                      {/* alertType stays "schedule" — the SAME value the split
+                          query still reads, so calls snoozed before this change
+                          are still snoozed (task 9.5). */}
+                      <SnoozeButton onSnooze={() => setSnoozeAlertTarget({ type: "schedule", id: alert.data.id })} />
                     </div>
                   </div>
                 );
@@ -932,15 +953,15 @@ export default function AlertsPage() {
 
               if (alert.type === "warranty") {
                 const daysLeft = warrantyDaysLeft(alert.data.warrantyEndDate);
-                const isExp = daysLeft !== null && daysLeft <= 0;
+                const tone = alertTone(alert, today, daysLeft);
                 return (
-                  <div key={idx} onClick={() => setSelectedAlert(alert)} className="bg-white rounded-2xl p-5 border border-gray-100 hover:border-orange-200 hover:shadow-lg transition-all cursor-pointer group relative overflow-hidden flex flex-col">
-                    <div className={`absolute top-0 left-0 w-1 h-full ${isExp ? "bg-red-500" : "bg-orange-500"}`}></div>
+                  <div key={idx} onClick={() => setSelectedAlert(alert)} className={`${CARD_BASE} ${TONE_CARD[tone]}`}>
+                    <div className={`absolute top-0 left-0 w-1 h-full ${TONE_BAR[tone]}`}></div>
                     <div className="flex justify-between items-start mb-4">
-                      <div className={`px-2.5 py-1 rounded-md text-xs font-bold ${isExp ? "bg-red-50 text-red-700" : "bg-orange-50 text-orange-700"}`}>
-                        🛡️ {isExp ? "หมดประกันแล้ว" : "ประกันใกล้หมด"}
+                      <div className={`px-2.5 py-1 rounded-md text-xs font-bold ${TONE_CHIP[tone]}`}>
+                        🛡️ {daysLeft !== null && daysLeft < 0 ? "หมดประกันแล้ว" : daysLeft === 0 ? "หมดประกันวันนี้" : "ประกันใกล้หมด"}
                       </div>
-                      <span className={`text-xs font-bold ${isExp ? "text-red-600 bg-red-50 px-2 py-0.5 rounded-full" : "text-orange-600 bg-orange-50 px-2 py-0.5 rounded-full"}`}>
+                      <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${TONE_PILL[tone]}`}>
                         {warrantyDaysText(daysLeft)}
                       </span>
                     </div>
@@ -956,18 +977,11 @@ export default function AlertsPage() {
                       <button
                         type="button"
                         onClick={(e) => { e.stopPropagation(); setSelectedAlert(alert); }}
-                        className="flex-1 px-3 py-2 bg-gray-50 text-gray-700 text-sm font-semibold rounded-xl hover:bg-gray-100 transition-colors flex items-center justify-center gap-1.5"
+                        className={`flex-1 ${CARD_BUTTON} ${SECONDARY_BUTTON}`}
                       >
                         ดูรายละเอียด →
                       </button>
-                      <button 
-                        onClick={(e) => { e.stopPropagation(); setSnoozeAlertTarget({ type: "warranty", id: alert.data.id }); }}
-                        className="px-3 py-2 bg-amber-50 text-amber-700 text-sm font-semibold rounded-xl hover:bg-amber-100 transition-colors flex items-center justify-center gap-1.5"
-                        title="เลื่อนแจ้งเตือน"
-                        aria-label="เลื่อนแจ้งเตือน"
-                      >
-                         ⏱️
-                      </button>
+                      <SnoozeButton onSnooze={() => setSnoozeAlertTarget({ type: "warranty", id: alert.data.id })} />
                     </div>
                   </div>
                 );
@@ -975,15 +989,15 @@ export default function AlertsPage() {
 
               if (alert.type === "calibration") {
                 const daysLeft = calibrationDaysLeft(alert.data.calibrationDate);
-                const isOverdue = daysLeft !== null && daysLeft <= 0;
+                const tone = alertTone(alert, today, daysLeft);
                 return (
-                  <div key={idx} onClick={() => setSelectedAlert(alert)} className="bg-white rounded-2xl p-5 border border-gray-100 hover:border-cyan-200 hover:shadow-lg transition-all cursor-pointer group relative overflow-hidden flex flex-col">
-                    <div className={`absolute top-0 left-0 w-1 h-full ${isOverdue ? "bg-red-500" : "bg-cyan-500"}`}></div>
+                  <div key={idx} onClick={() => setSelectedAlert(alert)} className={`${CARD_BASE} ${TONE_CARD[tone]}`}>
+                    <div className={`absolute top-0 left-0 w-1 h-full ${TONE_BAR[tone]}`}></div>
                     <div className="flex justify-between items-start mb-4">
-                      <div className={`px-2.5 py-1 rounded-md text-xs font-bold ${isOverdue ? "bg-red-50 text-red-700" : "bg-cyan-50 text-cyan-700"}`}>
-                        🔧 {isOverdue ? "เลยกำหนดสอบเทียบ" : "ใกล้ถึงกำหนดสอบเทียบ"}
+                      <div className={`px-2.5 py-1 rounded-md text-xs font-bold ${TONE_CHIP[tone]}`}>
+                        🔧 {daysLeft !== null && daysLeft < 0 ? "เลยกำหนดสอบเทียบ" : daysLeft === 0 ? "ครบกำหนดสอบเทียบวันนี้" : "ใกล้ถึงกำหนดสอบเทียบ"}
                       </div>
-                      <span className={`text-xs font-bold ${isOverdue ? "text-red-600 bg-red-50 px-2 py-0.5 rounded-full" : "text-cyan-600 bg-cyan-50 px-2 py-0.5 rounded-full"}`}>
+                      <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${TONE_PILL[tone]}`}>
                         {calibrationDaysText(daysLeft)}
                       </span>
                     </div>
@@ -999,18 +1013,11 @@ export default function AlertsPage() {
                       <button
                         type="button"
                         onClick={(e) => { e.stopPropagation(); setSelectedAlert(alert); }}
-                        className="flex-1 px-3 py-2 bg-gray-50 text-gray-700 text-sm font-semibold rounded-xl hover:bg-gray-100 transition-colors flex items-center justify-center gap-1.5"
+                        className={`flex-1 ${CARD_BUTTON} ${SECONDARY_BUTTON}`}
                       >
                         ดูรายละเอียด →
                       </button>
-                      <button
-                        onClick={(e) => { e.stopPropagation(); setSnoozeAlertTarget({ type: "calibration", id: alert.data.id }); }}
-                        className="px-3 py-2 bg-amber-50 text-amber-700 text-sm font-semibold rounded-xl hover:bg-amber-100 transition-colors flex items-center justify-center gap-1.5"
-                        title="เลื่อนแจ้งเตือน"
-                        aria-label="เลื่อนแจ้งเตือน"
-                      >
-                         ⏱️
-                      </button>
+                      <SnoozeButton onSnooze={() => setSnoozeAlertTarget({ type: "calibration", id: alert.data.id })} />
                     </div>
                   </div>
                 );
@@ -1026,11 +1033,12 @@ export default function AlertsPage() {
                 const missingSerial = !alert.data.serialNumber;
                 const fromSale = !!alert.data.salesRecordId;
                 const seq = incompleteSeq.get(String(alert.data.id));
+                const tone = alertTone(alert, today, null);
                 return (
-                  <div key={idx} onClick={() => setSelectedAlert(alert)} className="bg-white rounded-2xl p-5 border border-gray-100 hover:border-rose-200 hover:shadow-lg transition-all cursor-pointer group relative overflow-hidden flex flex-col">
-                    <div className="absolute top-0 left-0 w-1 h-full bg-rose-500"></div>
+                  <div key={idx} onClick={() => setSelectedAlert(alert)} className={`${CARD_BASE} ${TONE_CARD[tone]}`}>
+                    <div className={`absolute top-0 left-0 w-1 h-full ${TONE_BAR[tone]}`}></div>
                     <div className="flex justify-between items-start mb-4 gap-2">
-                      <div className="px-2.5 py-1 rounded-md text-xs font-bold bg-rose-50 text-rose-700">
+                      <div className={`px-2.5 py-1 rounded-md text-xs font-bold ${TONE_CHIP[tone]}`}>
                         ⚠️ ข้อมูลไม่ครบ
                       </div>
                       {seq && seq.total > 1 && (
@@ -1052,8 +1060,8 @@ export default function AlertsPage() {
                     </p>
 
                     <div className="flex flex-wrap gap-1 mb-2">
-                      {missingSerial && <span className="text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-100 px-1.5 py-0.5 rounded">ยังไม่ได้ใส่ Serial Number</span>}
-                      {!alert.data.warrantyStartDate && <span className="text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-100 px-1.5 py-0.5 rounded">ยังไม่ได้ใส่วันเริ่มประกัน</span>}
+                      {missingSerial && <span className="text-[10px] font-bold bg-gray-100 text-gray-700 border border-gray-200 px-1.5 py-0.5 rounded">ยังไม่ได้ใส่ Serial Number</span>}
+                      {!alert.data.warrantyStartDate && <span className="text-[10px] font-bold bg-gray-100 text-gray-700 border border-gray-200 px-1.5 py-0.5 rounded">ยังไม่ได้ใส่วันเริ่มประกัน</span>}
                     </div>
 
                     {/* Where this machine came from — the only way to find the
@@ -1067,7 +1075,7 @@ export default function AlertsPage() {
                             : "เพิ่มไว้ในระบบเอง (ไม่ได้มาจากใบขาย)"}
                       </div>
                       {alert.data.createdAt && (
-                        <div>บันทึกเมื่อ {formatDisplayDate(alert.data.createdAt)}</div>
+                        <div>บันทึกเมื่อ {formatThaiDate(alert.data.createdAt)}</div>
                       )}
                     </div>
 
@@ -1075,19 +1083,12 @@ export default function AlertsPage() {
                       <button
                         type="button"
                         onClick={(e) => { e.stopPropagation(); setSelectedAlert(alert); }}
-                        className="flex-1 px-3 py-2 bg-rose-50 text-rose-700 text-sm font-semibold rounded-xl hover:bg-rose-100 transition-colors flex items-center justify-center gap-1.5"
+                        className={`flex-1 ${CARD_BUTTON} ${PRIMARY_BUTTON}`}
                       >
                         <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" /></svg>
                         {missingSerial ? "ใส่ Serial Number" : "เพิ่มข้อมูล"}
                       </button>
-                      <button 
-                        onClick={(e) => { e.stopPropagation(); setSnoozeAlertTarget({ type: "incomplete", id: alert.data.id }); }}
-                        className="px-3 py-2 bg-amber-50 text-amber-700 text-sm font-semibold rounded-xl hover:bg-amber-100 transition-colors flex items-center justify-center gap-1.5"
-                        title="เลื่อนแจ้งเตือน"
-                        aria-label="เลื่อนแจ้งเตือน"
-                      >
-                         ⏱️
-                      </button>
+                      <SnoozeButton onSnooze={() => setSnoozeAlertTarget({ type: "incomplete", id: alert.data.id })} />
                     </div>
                   </div>
                 );
@@ -1097,17 +1098,18 @@ export default function AlertsPage() {
                 // วางบิล (v56): the card opens the invoice; the bill itself is
                 // issued from ออกใบวางบิล, for that customer.
                 const daysLeft = daysBetweenDateStrings(today, alert.data.billingDate) ?? 0;
+                const tone = alertTone(alert, today, null);
                 return (
                   <div
                     key={idx}
                     data-testid="billing-due-card"
                     onClick={() => router.push(`/accounting/invoices/${encodeURIComponent(alert.data.id)}`)}
-                    className="bg-white rounded-2xl p-5 border border-gray-100 hover:border-sky-200 hover:shadow-lg transition-all cursor-pointer group relative overflow-hidden flex flex-col"
+                    className={`${CARD_BASE} ${TONE_CARD[tone]}`}
                   >
-                    <div className="absolute top-0 left-0 w-1 h-full bg-sky-500"></div>
+                    <div className={`absolute top-0 left-0 w-1 h-full ${TONE_BAR[tone]}`}></div>
                     <div className="flex justify-between items-start mb-4">
-                      <div className="px-2.5 py-1 rounded-md text-xs font-bold bg-sky-50 text-sky-700 flex items-center gap-1.5">📮 วางบิล</div>
-                      <span className="text-xs font-bold text-gray-400">{formatDisplayDate(alert.data.billingDate)}</span>
+                      <div className={`px-2.5 py-1 rounded-md text-xs font-bold flex items-center gap-1.5 ${TONE_CHIP[tone]}`}>📮 วางบิล</div>
+                      <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${TONE_PILL[tone]}`}>{formatThaiDate(alert.data.billingDate)}</span>
                     </div>
                     <h4 className="font-bold text-gray-900 mb-1">
                       {/* The link goes where the card goes; the stopped click keeps the
@@ -1129,33 +1131,28 @@ export default function AlertsPage() {
                       <Link
                         href={`/accounting/billing-notes/new?companyId=${encodeURIComponent(alert.data.companyId)}&buyerName=${encodeURIComponent(alert.data.buyerName)}`}
                         onClick={(e) => e.stopPropagation()}
-                        className="flex-1 px-3 py-2 bg-sky-600 text-white text-sm font-semibold rounded-xl hover:bg-sky-700 transition-colors flex items-center justify-center gap-1.5"
+                        className={`flex-1 ${CARD_BUTTON} ${PRIMARY_BUTTON}`}
                       >
                         ออกใบวางบิล
                       </Link>
-                      <button
-                        onClick={(e) => { e.stopPropagation(); setSnoozeAlertTarget({ type: "billing_date", id: alert.data.id }); }}
-                        className="px-3 py-2 bg-amber-50 text-amber-700 text-sm font-semibold rounded-xl hover:bg-amber-100 transition-colors flex items-center justify-center gap-1.5"
-                        title="เลื่อนแจ้งเตือน"
-                        aria-label="เลื่อนแจ้งเตือน"
-                      >
-                         ⏱️
-                      </button>
+                      <SnoozeButton onSnooze={() => setSnoozeAlertTarget({ type: "billing_date", id: alert.data.id })} />
                     </div>
                   </div>
                 );
               }
 
               if (alert.type === "missing_doc") {
+                // "ค้าง" by definition, so always the late look.
+                const tone = alertTone(alert, today, null);
                 return (
-                  <div key={idx} onClick={() => setSelectedAlert(alert)} className="bg-white rounded-2xl p-5 border border-gray-100 hover:border-red-200 hover:shadow-lg transition-all cursor-pointer group relative overflow-hidden flex flex-col">
-                    <div className="absolute top-0 left-0 w-1 h-full bg-red-500"></div>
+                  <div key={idx} onClick={() => setSelectedAlert(alert)} className={`${CARD_BASE} ${TONE_CARD[tone]}`}>
+                    <div className={`absolute top-0 left-0 w-1 h-full ${TONE_BAR[tone]}`}></div>
                     <div className="flex justify-between items-start mb-4">
-                      <div className="px-2.5 py-1 rounded-md text-xs font-bold bg-red-50 text-red-700 flex items-center gap-1.5">
+                      <div className={`px-2.5 py-1 rounded-md text-xs font-bold flex items-center gap-1.5 ${TONE_CHIP[tone]}`}>
                         <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
                         เอกสารค้าง
                       </div>
-                      <span className="text-xs font-bold text-gray-400">{alert.data.saleDate}</span>
+                      <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${TONE_PILL[tone]}`}>{formatThaiDate(alert.data.saleDate)}</span>
                     </div>
                     
                     <h4 className="font-bold text-gray-900 mb-1">
@@ -1172,18 +1169,11 @@ export default function AlertsPage() {
                       <button
                         type="button"
                         onClick={(e) => { e.stopPropagation(); setSelectedAlert(alert); }}
-                        className="flex-1 px-3 py-2 bg-indigo-600 text-white text-sm font-semibold rounded-xl hover:bg-indigo-700 transition-colors flex items-center justify-center gap-1.5"
+                        className={`flex-1 ${CARD_BUTTON} ${PRIMARY_BUTTON}`}
                       >
                         ตามเอกสาร →
                       </button>
-                      <button 
-                        onClick={(e) => { e.stopPropagation(); setSnoozeAlertTarget({ type: "missing_doc", id: alert.data.id }); }}
-                        className="px-3 py-2 bg-amber-50 text-amber-700 text-sm font-semibold rounded-xl hover:bg-amber-100 transition-colors flex items-center justify-center gap-1.5"
-                        title="เลื่อนแจ้งเตือน"
-                        aria-label="เลื่อนแจ้งเตือน"
-                      >
-                         ⏱️
-                      </button>
+                      <SnoozeButton onSnooze={() => setSnoozeAlertTarget({ type: "missing_doc", id: alert.data.id })} />
                     </div>
                   </div>
                 );
@@ -1219,13 +1209,12 @@ export default function AlertsPage() {
         {activeTab === "all" && callFollowUpsFailed && !isLoading && (
           <p className="text-center text-sm text-gray-500 mt-3">
             ⚠️ โหลดรายการ “นัดโทรลูกค้า” ไม่สำเร็จ จึงยังไม่แสดงในหน้านี้{" "}
-            <button onClick={fetchAlerts} className="font-semibold text-violet-700 underline underline-offset-2 hover:text-violet-800">
+            <button onClick={fetchAlerts} className="font-semibold text-[var(--brand-orange-text)] underline underline-offset-2 hover:opacity-80">
               ลองใหม่
             </button>
           </p>
         )}
         </div>
-      </div>
         {/* ── END OF THE AUTOMATIC FEED ─────────────────────────────────── */}
 
         {/* ── ไปที่หน้า "สิ่งที่ต้องทำ" ────────────────────────────────────────
@@ -1234,14 +1223,15 @@ export default function AlertsPage() {
             under a long alert feed. This stays in the same spot as a clear,
             always-visible way to reach it, badge included — deliberately
             outside the alert grid above, same as the board itself always
-            was: it is not an alert, it is not a tab. */}
+            was: it is not an alert, it is not a tab. It sits inside the same
+            max-w-7xl box as the cards, so it is exactly as wide as they are. */}
         <div className="mt-10 pt-8 border-t border-gray-200">
           <Link
             href="/crm/tasks"
-            className="flex flex-col sm:flex-row items-center justify-between gap-4 rounded-3xl border-2 border-dashed border-amber-200 bg-amber-50/70 hover:bg-amber-50 transition-colors p-6 sm:p-8"
+            className="flex flex-col sm:flex-row items-center justify-between gap-4 bg-white border border-gray-200 rounded-2xl hover:shadow-md transition-all p-6"
           >
             <div className="flex items-center gap-4 text-center sm:text-left">
-              <div className="w-12 h-12 rounded-2xl bg-amber-100 flex items-center justify-center text-2xl shrink-0">
+              <div className="w-12 h-12 rounded-2xl bg-orange-50 flex items-center justify-center text-2xl shrink-0">
                 📝
               </div>
               <div>
@@ -1249,15 +1239,16 @@ export default function AlertsPage() {
                 <p className="text-sm text-gray-500">รายการที่คุณจดไว้เอง ไม่ใช่แจ้งเตือนอัตโนมัติของระบบ</p>
               </div>
             </div>
-            <span className="shrink-0 inline-flex items-center gap-2 px-5 py-3 bg-amber-500 text-white font-bold rounded-xl shadow-sm whitespace-nowrap">
+            <span className={`shrink-0 inline-flex items-center gap-2 px-5 py-3 shadow-sm whitespace-nowrap ${PRIMARY_BUTTON}`}>
               ไปที่หน้าสิ่งที่ต้องทำ
               {dueTaskCount !== null && dueTaskCount > 0 && (
-                <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-white/25">{dueTaskCount}</span>
+                <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-[var(--brand-navy)] text-white">{dueTaskCount}</span>
               )}
               <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M14 5l7 7m0 0l-7 7m7-7H3" /></svg>
             </span>
           </Link>
         </div>
+      </div>
       </div>
 
       {/* ── Complete Schedule Modal ─────────────────────────────────────── */}
@@ -1474,13 +1465,13 @@ export default function AlertsPage() {
                         {selectedAlert.type === "customer_call"
                           ? "นัดโทรลูกค้า"
                           : selectedAlert.data.scheduleType === "service"
-                            ? "Service"
+                            ? "เข้าบริการ"
                             : "โทรติดตาม"}
                       </div>
                     </div>
                     <div>
                       <div className="text-gray-500 mb-1">กำหนดการ</div>
-                      <div className="font-semibold text-gray-800">{formatDisplayDate(selectedAlert.data.scheduledDate)}</div>
+                      <div className="font-semibold text-gray-800">{formatThaiDate(selectedAlert.data.scheduledDate)}</div>
                     </div>
                     <div>
                       <div className="text-gray-500 mb-1">สถานะ</div>
@@ -1509,7 +1500,7 @@ export default function AlertsPage() {
                     </div>
                     <div>
                       <div className="text-gray-500 mb-1">หมดประกัน</div>
-                      <div className="font-semibold text-gray-800">{selectedAlert.data.warrantyEndDate}</div>
+                      <div className="font-semibold text-gray-800">{formatThaiDate(selectedAlert.data.warrantyEndDate)}</div>
                     </div>
                   </>
                 )}
@@ -1522,12 +1513,12 @@ export default function AlertsPage() {
                     </div>
                     <div>
                       <div className="text-gray-500 mb-1">สอบเทียบล่าสุด</div>
-                      <div className="font-semibold text-gray-800">{selectedAlert.data.calibrationDate || "—"}</div>
+                      <div className="font-semibold text-gray-800">{formatThaiDate(selectedAlert.data.calibrationDate) || "—"}</div>
                     </div>
                     <div>
                       <div className="text-gray-500 mb-1">กำหนดสอบเทียบครั้งถัดไป</div>
                       <div className="font-semibold text-gray-800">
-                        {calibrationDueDate(selectedAlert.data.calibrationDate) || "—"}
+                        {formatThaiDate(calibrationDueDate(selectedAlert.data.calibrationDate)) || "—"}
                       </div>
                     </div>
                   </>
@@ -1562,7 +1553,7 @@ export default function AlertsPage() {
                     <div>
                       <div className="text-gray-500 mb-1">บันทึกเมื่อ</div>
                       <div className="font-semibold text-gray-800">
-                        {formatDisplayDate(selectedAlert.data.createdAt) || "—"}
+                        {formatThaiDate(selectedAlert.data.createdAt) || "—"}
                       </div>
                     </div>
                     <div className="col-span-2">
@@ -1583,7 +1574,7 @@ export default function AlertsPage() {
                   <>
                     <div>
                       <div className="text-gray-500 mb-1">วันที่ขาย</div>
-                      <div className="font-semibold text-gray-800">{selectedAlert.data.saleDate}</div>
+                      <div className="font-semibold text-gray-800">{formatThaiDate(selectedAlert.data.saleDate)}</div>
                     </div>
                     <div>
                       <div className="text-gray-500 mb-1">พนักงานขาย</div>
@@ -1622,7 +1613,7 @@ export default function AlertsPage() {
               </button>
               <button
                 onClick={() => handleEditClick()}
-                className="px-5 py-2.5 bg-indigo-600 text-white font-semibold rounded-xl hover:bg-indigo-700 transition-all text-sm shadow-sm flex items-center gap-2"
+                className={`px-5 py-2.5 transition-all text-sm shadow-sm flex items-center gap-2 ${PRIMARY_BUTTON}`}
               >
                 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" /></svg>
                 ไปแก้ไขข้อมูล

@@ -236,7 +236,7 @@ describe("/crm/alerts — the days-left line on the warranty and calibration car
     expect(screen.queryByText(/null/)).not.toBeInTheDocument();
   });
 
-  it("keeps the colours: ended / due warranties and calibrations stay red", async () => {
+  it("keeps the colours: ended warranties and past-due calibrations stay red", async () => {
     stubFetch(
       alertsPayload({
         expiringWarranties: [warranty({ warrantyEndDate: "2026-10-04" })],
@@ -246,8 +246,10 @@ describe("/crm/alerts — the days-left line on the warranty and calibration car
     );
     render(<AlertsPage />);
     await screen.findByText("คุณประกัน");
-    expect(screen.getByText("หมดมาแล้ว 3 วัน").className).toContain("text-red-600");
-    expect(screen.getByText("เลยมาแล้ว 5 วัน").className).toContain("text-red-600");
+    // The brand's red pill (text-red-700 on bg-red-50) — and 0 days is now amber,
+    // not red: see alertsLooks.test.tsx.
+    expect(screen.getByText("หมดมาแล้ว 3 วัน").className).toContain("text-red-700");
+    expect(screen.getByText("เลยมาแล้ว 5 วัน").className).toContain("text-red-700");
     expect(screen.getByText(/หมดประกันแล้ว/)).toBeInTheDocument();
     expect(screen.getByText(/เลยกำหนดสอบเทียบ/)).toBeInTheDocument();
   });

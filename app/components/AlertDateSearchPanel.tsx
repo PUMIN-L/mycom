@@ -28,11 +28,14 @@ import {
   addDaysToDateString,
   bangkokDateString,
   daysBetweenDateStrings,
-  formatDisplayDate,
+  formatThaiDate,
   isValidDateString,
   toLocalDateString,
 } from "../lib/dateFormat";
 import { displayText } from "../lib/stripHtml";
+// The brand's primary button (orange, navy words) — one definition for the
+// whole /crm/alerts page, this panel included. alertStyles.ts imports nothing.
+import { PRIMARY_BUTTON } from "../crm/alerts/alertStyles";
 
 /**
  * ค้นหาแจ้งเตือนตามวันที่ — the date search + bulk reschedule block on
@@ -466,7 +469,7 @@ export default function AlertDateSearchPanel({
 
     const lines: string[] = [
       bulkMode === "set"
-        ? `กำลังจะตั้งวันของ ${selectedRows.length} รายการ ให้เป็นวันที่ ${formatDisplayDate(targetDate)}`
+        ? `กำลังจะตั้งวันของ ${selectedRows.length} รายการ ให้เป็นวันที่ ${formatThaiDate(targetDate)}`
         : `กำลังจะเลื่อนวันของ ${selectedRows.length} รายการ ไป ${shiftDays > 0 ? "+" : ""}${shiftDays} วัน (ระยะห่างระหว่างรายการเท่าเดิม)`,
     ];
     if (breakdown) lines.push(`(${breakdown})`);
@@ -479,8 +482,8 @@ export default function AlertDateSearchPanel({
       const label = plain(row.title) || KIND_META[row.kind].label;
       const who = plain(row.customerName) || plain(row.companyName);
       lines.push(
-        `• ${label}${who ? ` — ${who}` : ""}: ${formatDisplayDate(row.matchedDate)} → ${
-          to ? formatDisplayDate(to) : "คำนวณวันปลายทางไม่ได้"
+        `• ${label}${who ? ` — ${who}` : ""}: ${formatThaiDate(row.matchedDate)} → ${
+          to ? formatThaiDate(to) : "คำนวณวันปลายทางไม่ได้"
         }`
       );
     }
@@ -491,7 +494,7 @@ export default function AlertDateSearchPanel({
     if (shiftSummary && shiftSummary.count > 0) {
       lines.push("");
       lines.push(
-        `ผลลัพธ์จะอยู่ระหว่าง ${formatDisplayDate(shiftSummary.earliest ?? "")} ถึง ${formatDisplayDate(shiftSummary.latest ?? "")}`
+        `ผลลัพธ์จะอยู่ระหว่าง ${formatThaiDate(shiftSummary.earliest ?? "")} ถึง ${formatThaiDate(shiftSummary.latest ?? "")}`
       );
       if (shiftSummary.beforeTodayCount > 0) {
         lines.push(`มี ${shiftSummary.beforeTodayCount} รายการที่จะย้อนไปก่อนวันนี้`);
@@ -667,7 +670,7 @@ export default function AlertDateSearchPanel({
             <button
               type="button"
               onClick={onClose}
-              className="shrink-0 px-4 py-2 bg-indigo-600 text-white text-sm font-semibold rounded-xl hover:bg-indigo-700 transition-all shadow-sm"
+              className={`shrink-0 px-4 py-2 text-sm transition-all shadow-sm ${PRIMARY_BUTTON}`}
             >
               ซ่อนการค้นหา
             </button>
@@ -742,7 +745,7 @@ export default function AlertDateSearchPanel({
           <button
             type="submit"
             disabled={isSearching}
-            className="px-6 py-2.5 bg-indigo-600 text-white font-semibold rounded-xl hover:bg-indigo-700 transition-all text-sm shadow-sm disabled:opacity-50"
+            className={`px-6 py-2.5 transition-all text-sm shadow-sm disabled:opacity-50 ${PRIMARY_BUTTON}`}
           >
             {isSearching ? "กำลังค้นหา..." : "ค้นหา"}
           </button>
@@ -752,12 +755,12 @@ export default function AlertDateSearchPanel({
           {searchMode === "single" ? (
             <>
               โหมด: <span className="text-gray-900">ค้นหาวันเดียว</span> — ดูเฉพาะวันที่{" "}
-              {formatDisplayDate(fromDate) || "ที่เลือก"}
+              {formatThaiDate(fromDate) || "ที่เลือก"}
             </>
           ) : (
             <>
               โหมด: <span className="text-gray-900">ค้นหาเป็นช่วงวัน</span> —{" "}
-              {formatDisplayDate(fromDate) || "?"} ถึง {formatDisplayDate(toDate) || "?"}
+              {formatThaiDate(fromDate) || "?"} ถึง {formatThaiDate(toDate) || "?"}
               {rangeSpan !== null && ` (รวม ${rangeSpan} วัน)`}
               {` · ค้นหาได้ครั้งละไม่เกิน ${DATE_SEARCH_MAX_RANGE_DAYS} วัน`}
             </>
@@ -803,8 +806,8 @@ export default function AlertDateSearchPanel({
             <div className="min-w-0">
               <h3 className="text-sm font-bold text-gray-900">
                 {result!.from === result!.to
-                  ? `ผลการค้นหาวันที่ ${formatDisplayDate(result!.from)}`
-                  : `ผลการค้นหาช่วง ${formatDisplayDate(result!.from)} – ${formatDisplayDate(result!.to)}`}
+                  ? `ผลการค้นหาวันที่ ${formatThaiDate(result!.from)}`
+                  : `ผลการค้นหาช่วง ${formatThaiDate(result!.from)} – ${formatThaiDate(result!.to)}`}
               </h3>
               <p className="text-xs text-gray-500 mt-0.5">
                 พบทั้งหมด {rows.length} รายการ
@@ -870,7 +873,7 @@ export default function AlertDateSearchPanel({
               <button
                 type="button"
                 onClick={handleSelectAll}
-                className="px-4 py-2 bg-indigo-600 text-white text-sm font-semibold rounded-xl hover:bg-indigo-700 transition-all shadow-sm"
+                className={`px-4 py-2 text-sm transition-all shadow-sm ${PRIMARY_BUTTON}`}
               >
                 ☑️ เลือกทั้งหมด
               </button>
@@ -1056,8 +1059,8 @@ export default function AlertDateSearchPanel({
 
               {shiftSummary && shiftSummary.count > 0 && (
                 <p className="mt-3 text-xs text-gray-200">
-                  จะได้วันใหม่ระหว่าง {formatDisplayDate(shiftSummary.earliest ?? "")} ถึง{" "}
-                  {formatDisplayDate(shiftSummary.latest ?? "")}
+                  จะได้วันใหม่ระหว่าง {formatThaiDate(shiftSummary.earliest ?? "")} ถึง{" "}
+                  {formatThaiDate(shiftSummary.latest ?? "")}
                   {shiftSummary.beforeTodayCount > 0 &&
                     ` · มี ${shiftSummary.beforeTodayCount} รายการที่ย้อนไปก่อนวันนี้`}
                 </p>
@@ -1113,7 +1116,7 @@ function StatusBadge({ row }: { row: DatedAlertRow }) {
 function DateCell({ row, today }: { row: DatedAlertRow; today: string }) {
   return (
     <span className="whitespace-nowrap">
-      <span className="font-semibold text-gray-900">{formatDisplayDate(row.matchedDate)}</span>
+      <span className="font-semibold text-gray-900">{formatThaiDate(row.matchedDate)}</span>
       {row.overdue && (
         <span className="ml-1.5 text-[11px] font-bold text-red-600 bg-red-50 px-1.5 py-0.5 rounded-full">
           เลยกำหนด
@@ -1160,7 +1163,7 @@ function RowCheckbox({
       onChange={() => onToggle(row)}
       aria-label={
         row.movable
-          ? `เลือก ${plain(row.title) || KIND_META[row.kind].label} วันที่ ${formatDisplayDate(row.matchedDate)}`
+          ? `เลือก ${plain(row.title) || KIND_META[row.kind].label} วันที่ ${formatThaiDate(row.matchedDate)}`
           : `เลื่อนวันไม่ได้: ${row.immovableReason ?? ""}`
       }
       className="w-4 h-4 rounded border-gray-300 text-gray-900 focus:ring-gray-500 disabled:opacity-40 disabled:cursor-not-allowed"
