@@ -274,6 +274,49 @@ describe("TaskBoardSection — empty, loading and saved boxes", () => {
     expect(notice.parentElement?.className).not.toContain("amber");
   });
 
+  it("a saved task that the search would hide clears the search, so the save is never invisible", async () => {
+    stubFetch([makeTask(), makeTask({ id: "t2", title: "ส่งใบเสนอราคา" })]);
+    const { rerender } = renderBoard();
+
+    fireEvent.change(await screen.findByRole("searchbox", { name: "ค้นหางาน" }), {
+      target: { value: "สมชาย" },
+    });
+    expect(screen.queryByRole("heading", { name: "ส่งใบเสนอราคา" })).not.toBeInTheDocument();
+
+    // The admin saves "ส่งใบเสนอราคา" through the create window: it does not
+    // match "สมชาย", so the box is emptied and both rows are there again.
+    rerender(
+      <TaskBoardSection
+        topics={[TOPIC]}
+        onCreateTask={vi.fn()}
+        onEditTask={vi.fn()}
+        revealTask={makeTask({ id: "t2", title: "ส่งใบเสนอราคา" })}
+      />
+    );
+    expect(await screen.findByRole("heading", { name: "ส่งใบเสนอราคา" })).toBeInTheDocument();
+    expect(screen.getByRole<HTMLInputElement>("searchbox", { name: "ค้นหางาน" }).value).toBe("");
+    expect(screen.getByText(/ไว้ใต้หัวข้อ/)).toBeInTheDocument();
+  });
+
+  it("a saved task the search DOES match leaves the search alone", async () => {
+    stubFetch([makeTask()]);
+    const { rerender } = renderBoard();
+
+    fireEvent.change(await screen.findByRole("searchbox", { name: "ค้นหางาน" }), {
+      target: { value: "สมชาย" },
+    });
+    rerender(
+      <TaskBoardSection
+        topics={[TOPIC]}
+        onCreateTask={vi.fn()}
+        onEditTask={vi.fn()}
+        revealTask={makeTask()}
+      />
+    );
+    await screen.findByText(/ไว้ใต้หัวข้อ/);
+    expect(screen.getByRole<HTMLInputElement>("searchbox", { name: "ค้นหางาน" }).value).toBe("สมชาย");
+  });
+
   it("the failed-load box keeps its retry button", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     vi.stubGlobal(

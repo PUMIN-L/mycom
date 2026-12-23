@@ -120,6 +120,59 @@ export function sortTasksByCompletion(tasks: CrmTask[]): CrmTask[] {
   });
 }
 
+// ── Dated groups for the "ที่ต้องทำ" list ────────────────────────────────────
+
+/** The heading a pending task is listed under. Finer than `DueBucket` (it tells
+ * "this week" from "later") and only used to LAY OUT the list: the order inside
+ * and between the groups is still `sortTasksForBoard`'s. */
+export type TaskGroup = "late" | "today" | "week" | "later" | "none";
+
+/** The fixed order of the headings, top to bottom. */
+export const TASK_GROUP_ORDER: readonly TaskGroup[] = ["late", "today", "week", "later", "none"];
+
+export const TASK_GROUP_LABEL: Record<TaskGroup, string> = {
+  late: "เลยกำหนด",
+  today: "วันนี้",
+  week: "ภายใน 7 วัน",
+  later: "ภายหลัง",
+  none: NO_DUE_DATE_LABEL,
+};
+
+/**
+ * Which heading a due date belongs under, given today's calendar day (the SAME
+ * Bangkok "today" the bell uses). Anything that is not a real YYYY-MM-DD is
+ * "none"; a day that has passed is "late"; today is "today"; 1 to 7 days ahead
+ * is "week" and 8 or more is "later". Whole calendar days, so a month or a year
+ * end cannot throw the count off.
+ */
+export function taskGroupOf(dueDate: string | null | undefined, today: string): TaskGroup {
+  if (!hasDueDate(dueDate)) return "none";
+  if (dueDate < today) return "late";
+  if (dueDate === today) return "today";
+  const days = daysBetweenDateStrings(today, dueDate);
+  return days !== null && days <= 7 ? "week" : "later";
+}
+
+/** Tasks split under their headings, in `TASK_GROUP_ORDER`. A heading with
+ * nothing under it is left out, and the order the tasks came in is kept inside
+ * each group (the caller hands them over already sorted). */
+export function groupTasks(
+  tasks: CrmTask[],
+  today: string
+): { group: TaskGroup; tasks: CrmTask[] }[] {
+  const buckets = new Map<TaskGroup, CrmTask[]>();
+  for (const task of tasks ?? []) {
+    const group = taskGroupOf(task?.dueDate, today);
+    const bucket = buckets.get(group);
+    if (bucket) bucket.push(task);
+    else buckets.set(group, [task]);
+  }
+  return TASK_GROUP_ORDER.filter((group) => buckets.has(group)).map((group) => ({
+    group,
+    tasks: buckets.get(group) ?? [],
+  }));
+}
+
 // ── The bell (task 4.13 / 17.4) ──────────────────────────────────────────────
 
 /**
@@ -535,4 +588,32 @@ export function resolveTaskLinks(
   index?: LinkTargetIndex | null
 ): ResolvedTaskLink[] {
   return (links ?? []).map((link) => resolveTaskLink(link, index));
+}
+
+// ── Search ───────────────────────────────────────────────────────────────────
+
+/**
+ * Does the search box find this task? The trimmed query, ignoring case, is
+ * looked for in the title, the detail, the topic's name (the one the row shows,
+ * so "ไม่ระบุหัวข้อ" is searchable too) and every link's label. A blank query
+ * finds everything.
+ *
+ * `index` is optional: given, a link's CURRENT name is searched as well as the
+ * snapshot taken at link time, which is what the chip on the row shows.
+ */
+export function matchesTaskSearch(
+  task: CrmTask,
+  query: string | null | undefined,
+  topics: Map<number, TaskTopic> | TaskTopic[] | null | undefined,
+  index?: LinkTargetIndex | null
+): boolean {
+  const needle = String(query ?? "").trim().toLowerCase();
+  if (!needle) return true;
+
+  const texts: unknown[] = [task?.title, task?.detail, resolveTaskTopic(task, topics).name];
+  for (const link of task?.links ?? []) {
+    texts.push(link?.label);
+    if (index) texts.push(resolveTaskLink(link, index).label);
+  }
+  return texts.some((text) => String(text ?? "").toLowerCase().includes(needle));
 }

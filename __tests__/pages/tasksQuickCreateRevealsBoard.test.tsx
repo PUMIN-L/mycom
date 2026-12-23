@@ -146,7 +146,15 @@ describe("สร้างสิ่งที่ต้องทำจากปุ�
     fireEvent.click(screen.getByRole("button", { name: /สร้างสิ่งที่ต้องทำ/ }));
     const dialog = await screen.findByRole("dialog", { name: "สร้างงานใหม่" });
     fireEvent.click(within(dialog).getByText("เลือกหัวข้อของงาน..."));
-    fireEvent.click(await screen.findByText("📞 โทรหาลูกค้า"));
+    // The board's own quick-add picker also says "📞 โทรหาลูกค้า" (it starts on
+    // the first topic), so the option is taken from the OPEN list: the panel
+    // the dropdown portals to <body>.
+    const panel = await waitFor(() => {
+      const open = document.querySelector<HTMLElement>("[data-dropdown-panel]");
+      expect(open).not.toBeNull();
+      return open as HTMLElement;
+    });
+    fireEvent.click(within(panel).getByText("📞 โทรหาลูกค้า"));
     fireEvent.change(within(dialog).getByPlaceholderText(/เช่น โทรหาคุณสมชาย/), {
       target: { value: "ไปส่งใบเสนอราคา" },
     });

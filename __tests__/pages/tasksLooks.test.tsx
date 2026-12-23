@@ -12,10 +12,13 @@
  *   - a round tick box instead of the green button; ticking shows an UNDO bar
  *     for 6 seconds instead of a toast
  *   - the buttons and the toggle use the same orange/navy/gray as /crm/alerts
+ *
+ * Step 5 turned the tall cards into thin rows (`li[data-testid=task-row]`),
+ * so "a card" below is a row now; what each test protects is unchanged.
  */
 import { render, screen, waitFor, fireEvent, within, act } from "@testing-library/react";
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { bangkokDateString } from "@/app/lib/dateFormat";
+import { bangkokDateString, formatDisplayDate } from "@/app/lib/dateFormat";
 import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "@/app/crm/alerts/alertStyles";
 
 const pushMock = vi.fn();
@@ -137,8 +140,8 @@ function patchesOf(fetchMock: ReturnType<typeof stubFetch>) {
     .map(([url, init]) => ({ url: String(url), body: String(init?.body) }));
 }
 
-const cardOf = (title: string) =>
-  screen.getByRole("heading", { name: title }).closest("article") as HTMLElement;
+const rowOf = (title: string) =>
+  screen.getByRole("heading", { name: title }).closest('[data-testid="task-row"]') as HTMLElement;
 
 const tickBox = (title: string) => screen.getByRole("checkbox", { name: `ติ๊กว่าเสร็จ: ${title}` });
 
@@ -296,8 +299,8 @@ describe("/crm/tasks — no frame, calm colours", () => {
     await renderLoaded();
 
     const tint = /^bg-(blue|amber|green|rose|purple|teal|slate)-50$/;
-    for (const article of screen.getAllByRole("article")) {
-      for (const el of [article, ...Array.from(article.querySelectorAll<HTMLElement>("*"))]) {
+    for (const row of screen.getAllByTestId("task-row")) {
+      for (const el of [row, ...Array.from(row.querySelectorAll<HTMLElement>("*"))]) {
         for (const cls of Array.from(el.classList)) expect(cls).not.toMatch(tint);
       }
     }
@@ -306,35 +309,37 @@ describe("/crm/tasks — no frame, calm colours", () => {
   it("a card is white with a gray border; an overdue pending one has a red border", async () => {
     await renderLoaded();
 
-    const normal = cardOf("โทรหาคุณสมชาย");
-    expect(normal).toHaveClass("bg-white", "border", "border-gray-100", "rounded-2xl", "p-4");
+    const normal = rowOf("โทรหาคุณสมชาย");
+    expect(normal).toHaveClass("bg-white", "border", "border-gray-100", "rounded-xl", "px-3", "py-2.5");
     expect(normal).toHaveClass("shadow-sm", "hover:shadow-md");
     expect(normal).not.toHaveClass("border-red-200");
 
-    const overdue = cardOf("ส่งของให้ลูกค้า");
-    expect(overdue).toHaveClass("bg-white", "border", "border-red-200", "rounded-2xl");
+    const overdue = rowOf("ส่งของให้ลูกค้า");
+    expect(overdue).toHaveClass("bg-white", "border", "border-red-200", "rounded-xl");
     expect(overdue).not.toHaveClass("border-gray-100");
 
     // Due TODAY is amber on the marker only — the card's border stays gray.
-    expect(cardOf("ทำใบเสนอราคาบริษัท ก")).toHaveClass("border-gray-100");
+    expect(rowOf("ทำใบเสนอราคาบริษัท ก")).toHaveClass("border-gray-100");
   });
 
-  it("a card's topic label is a gray pill with a dot in the topic's colour", async () => {
+  it("a row's topic label has a dot in the topic's colour and no tinted background", async () => {
     await renderLoaded();
 
-    const pill = within(cardOf("โทรหาคุณสมชาย")).getByText("โทรหาลูกค้า");
-    expect(pill).toHaveClass("bg-gray-100", "text-gray-700");
+    const pill = within(rowOf("โทรหาคุณสมชาย")).getByText("โทรหาลูกค้า");
+    // Step 5: the topic is plain words on the row's small gray line, not a pill.
+    expect(pill.closest(".text-xs")).toHaveClass("text-gray-500");
+    expect(pill.className).not.toMatch(/\bbg-/);
     expect(pill.querySelector(".bg-blue-500")).not.toBeNull();
-    expect(within(cardOf("ส่งของให้ลูกค้า")).getByText("ส่งของ").querySelector(".bg-amber-500")).not.toBeNull();
+    expect(within(rowOf("ส่งของให้ลูกค้า")).getByText("ส่งของ").querySelector(".bg-amber-500")).not.toBeNull();
     expect(
-      within(cardOf("ทำใบเสนอราคาบริษัท ก")).getByText("ทำใบเสนอราคา").querySelector(".bg-green-500")
+      within(rowOf("ทำใบเสนอราคาบริษัท ก")).getByText("ทำใบเสนอราคา").querySelector(".bg-green-500")
     ).not.toBeNull();
   });
 
   it("a hidden topic's card says (ซ่อนอยู่) and its chip keeps a dashed border", async () => {
     await renderLoaded();
 
-    expect(within(cardOf("งานในหัวข้อเก่า")).getByText("(ซ่อนอยู่)")).toBeInTheDocument();
+    expect(within(rowOf("งานในหัวข้อเก่า")).getByText("(ซ่อนอยู่)")).toBeInTheDocument();
     const chip = screen.getByRole("button", { name: /หัวข้อเก่า/ });
     expect(chip).toHaveClass("border-dashed");
     expect(chip.querySelector(".bg-rose-500")).not.toBeNull();
@@ -363,7 +368,7 @@ describe("/crm/tasks — no frame, calm colours", () => {
     await screen.findByText("งานสี1");
 
     colours.forEach(([, dot], i) => {
-      const pill = within(cardOf(`งานสี${i + 1}`)).getByText(`หัวข้อ${i + 1}`);
+      const pill = within(rowOf(`งานสี${i + 1}`)).getByText(`หัวข้อ${i + 1}`);
       expect(pill.querySelector(`.${dot}`), `card dot for ${colours[i][0]}`).not.toBeNull();
       const chip = screen.getByRole("button", { name: new RegExp(`หัวข้อ${i + 1}`) });
       expect(chip.querySelector(`.${dot}`), `chip dot for ${colours[i][0]}`).not.toBeNull();
@@ -412,17 +417,16 @@ describe("/crm/tasks — no frame, calm colours", () => {
   it("due markers: red only for late, amber for today; the date text follows", async () => {
     await renderLoaded();
 
-    const late = cardOf("ส่งของให้ลูกค้า");
+    const late = rowOf("ส่งของให้ลูกค้า");
     expect(within(late).getByText(/เลยกำหนด/)).toHaveClass("bg-red-50", "text-red-700");
-    const lateLine = within(late).getByText(/กำหนด:/);
-    expect(lateLine.querySelector("span")).toHaveClass("text-red-600");
+    expect(within(late).getByText(formatDisplayDate(LONG_AGO))).toHaveClass("text-red-600");
 
-    const today = cardOf("ทำใบเสนอราคาบริษัท ก");
+    const today = rowOf("ทำใบเสนอราคาบริษัท ก");
     expect(within(today).getByText(/ถึงกำหนดวันนี้/)).toHaveClass("bg-amber-100", "text-amber-800");
-    expect(within(today).getByText(/กำหนด:/).querySelector("span")).toHaveClass("text-amber-700");
+    expect(within(today).getByText(formatDisplayDate(TODAY))).toHaveClass("text-amber-700");
 
-    const plain = cardOf("โทรหาคุณสมชาย");
-    expect(within(plain).getByText(/กำหนด:/).querySelector("span")).toHaveClass("text-gray-700");
+    const plain = rowOf("โทรหาคุณสมชาย");
+    expect(within(plain).getByText("ไม่มีกำหนด")).toHaveClass("text-gray-700");
     // Nobody wears a marker pill when there is nothing urgent.
     expect(within(plain).queryByText(/เลยกำหนด|ถึงกำหนดวันนี้/)).not.toBeInTheDocument();
   });
@@ -462,30 +466,30 @@ describe("/crm/tasks — a tick box instead of the green button", () => {
   it("no card has a button called เสร็จแล้ว or เปิดใหม่; the toggle outside the cards stays", async () => {
     await renderLoaded();
 
-    for (const article of screen.getAllByRole("article")) {
-      expect(within(article).queryAllByRole("button", { name: /เสร็จแล้ว|เปิดใหม่/ })).toHaveLength(0);
+    for (const row of screen.getAllByTestId("task-row")) {
+      expect(within(row).queryAllByRole("button", { name: /เสร็จแล้ว|เปิดใหม่/ })).toHaveLength(0);
     }
     expect(screen.getByRole("button", { name: "เสร็จแล้ว" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "เสร็จแล้ว" }));
     await screen.findByText("โทรหาคุณวิชัยแล้ว");
-    for (const article of screen.getAllByRole("article")) {
-      expect(within(article).queryAllByRole("button", { name: /เสร็จแล้ว|เปิดใหม่/ })).toHaveLength(0);
+    for (const row of screen.getAllByTestId("task-row")) {
+      expect(within(row).queryAllByRole("button", { name: /เสร็จแล้ว|เปิดใหม่/ })).toHaveLength(0);
     }
   });
 
   it("edit and delete stay, small, with a name for screen readers", async () => {
     await renderLoaded();
 
-    const card = within(cardOf("โทรหาคุณสมชาย"));
+    const card = within(rowOf("โทรหาคุณสมชาย"));
     const edit = card.getByRole("button", { name: "แก้ไขงาน" });
     const del = card.getByRole("button", { name: "ลบงาน" });
     expect(edit).toHaveAttribute("title", "แก้ไขงาน");
     expect(del).toHaveAttribute("title", "ลบงาน");
     expect(edit).toHaveClass(...SECONDARY_BUTTON.split(" "));
     expect(del).toHaveClass(...SECONDARY_BUTTON.split(" "));
-    // At the bottom right of the card.
-    expect(edit.parentElement).toHaveClass("justify-end");
+    // On the right of the row (step 5; they used to sit at the bottom right of a card).
+    expect(edit.parentElement).toHaveClass("shrink-0", "flex", "gap-1.5");
     expect(edit.parentElement).toContainElement(del);
   });
 
@@ -496,7 +500,7 @@ describe("/crm/tasks — a tick box instead of the green button", () => {
     render(<TasksPage />);
     await screen.findByText("งานกำพร้า");
 
-    const edit = within(cardOf("งานกำพร้า")).getByRole("button", {
+    const edit = within(rowOf("งานกำพร้า")).getByRole("button", {
       name: "แก้ไขงาน / ย้ายไปหัวข้ออื่น",
     });
     expect(edit).toHaveTextContent("ย้ายหัวข้อ");
@@ -522,13 +526,15 @@ describe("/crm/tasks — ticking a task shows an undo bar, not a toast", () => {
     );
   });
 
-  it("the bar stays clear of the bell and looks like a navy snackbar", async () => {
+  it("the bar floats above the bell and the toast and looks like a navy snackbar", async () => {
     await renderLoaded();
     fireEvent.click(tickBox("โทรหาคุณสมชาย"));
     const bar = await screen.findByRole("status");
 
-    expect(bar).toHaveClass("fixed", "bottom-8", "left-24", "right-4");
-    expect(bar).toHaveClass("md:left-auto", "md:right-10", "md:bottom-10", "md:w-96");
+    // 96px up on a phone (full width), 112px up at the right from md: above the
+    // site-wide bell (top edge 88 / 96px) and above the corner toast.
+    expect(bar).toHaveClass("fixed", "bottom-24", "left-4", "right-4");
+    expect(bar).toHaveClass("md:left-auto", "md:right-6", "md:bottom-28", "md:w-96");
     expect(bar).toHaveClass("z-[95]", "bg-[var(--brand-navy)]", "text-white", "rounded-xl", "shadow-lg");
     expect(bar).toHaveClass("px-4", "py-3", "flex", "items-center", "gap-3");
     expect(within(bar).getByRole("button", { name: "ยกเลิก" })).toHaveClass(
@@ -536,6 +542,39 @@ describe("/crm/tasks — ticking a task shows an undo bar, not a toast", () => {
       "font-bold",
       "whitespace-nowrap"
     );
+  });
+
+  it("a toast that appears while the bar is up cannot cover it (bar: bottom-24 / md:bottom-28)", async () => {
+    await renderLoaded();
+    fireEvent.click(tickBox("โทรหาคุณสมชาย"));
+    const bar = await screen.findByRole("status");
+
+    // A toast now: quick-add another task while the 6 seconds are running.
+    fireEvent.change(screen.getByRole("textbox", { name: "งานใหม่" }), {
+      target: { value: "งานที่เพิ่มระหว่างรอ" },
+    });
+    fireEvent.submit(screen.getByRole("form", { name: "เพิ่มงานด่วน" }));
+    const toast = (await screen.findByText(/เพิ่มงาน “งานที่เพิ่มระหว่างรอ” แล้ว/)).parentElement as HTMLElement;
+    expect(bar).toBeInTheDocument();
+
+    // The toast is the shared corner one: 24px up, about 48px tall.
+    expect(toast).toHaveClass("fixed", "bottom-6", "right-6");
+    const TOAST_TOP_PX = 6 * 4 + 48;
+
+    // The bar sits higher on both screen sizes, so the toast never covers its ยกเลิก.
+    expect(bar).toHaveClass("bottom-24", "md:bottom-28");
+    expect(bar.className).not.toMatch(/(^|\s)(md:)?bottom-(6|8|10)(\s|$)/);
+    const offsets = (prefix: string) =>
+      Array.from(bar.classList)
+        .filter((cls) => cls.startsWith(`${prefix}bottom-`))
+        .map((cls) => Number(cls.slice(`${prefix}bottom-`.length)) * 4);
+    expect(offsets("")).toEqual([96]);
+    expect(offsets("md:")).toEqual([112]);
+    for (const px of [...offsets(""), ...offsets("md:")]) expect(px).toBeGreaterThan(TOAST_TOP_PX);
+    // It is also above the bell (top edge 88px from the bottom on a phone, 96 from md).
+    expect(offsets("")[0]).toBeGreaterThan(88);
+    expect(offsets("md:")[0]).toBeGreaterThan(96);
+    expect(within(bar).getByRole("button", { name: "ยกเลิก" })).toBeInTheDocument();
   });
 
   it("ยกเลิก PATCHes status pending for the same task and the bar goes at once", async () => {

@@ -2742,7 +2742,8 @@ the feed), badged with `dueTaskCount`. Nothing on the board is ever created,
 completed or deleted by the system, it is not part of the alert tab strip, and
 it **never writes to `alert_snoozes`** — a task has no snooze. Store:
 [`app/lib/taskStore.ts`](./app/lib/taskStore.ts); UI: `TaskBoardSection` /
-`TaskFormModal` / `TaskLinkChips` / `TaskTopicManagerModal`.
+`TaskRow` / `TaskQuickAdd` / `TaskFormModal` / `TaskLinkChips` /
+`TaskTopicManagerModal`.
 
 Three tables, **no foreign key on any of them**:
 
@@ -2811,16 +2812,66 @@ purged. Do not "fix" it into a live lookup.
 **How the page looks and behaves.** The page header owns the title and its one
 sentence; `TaskBoardSection` adds none of its own — no second title, no
 "บันทึกเอง" stamp (every task here is written by the admin, so it says
-nothing), no frame. Its cards sit on the page's gray like the `/crm/alerts` rows
+nothing), no frame. Its rows sit on the page's gray like the `/crm/alerts` rows
 do, and the buttons reuse `PRIMARY_BUTTON` / `SECONDARY_BUTTON` from
 [`app/crm/alerts/alertStyles.ts`](./app/crm/alerts/alertStyles.ts) (import them,
 never copy them). A topic is told by a small dot (`TOPIC_DOT`: one static class
-per colour token, an unknown token is slate), never by tinting the card; red
-means late and amber means due today, the alerts page's rule.
-- **Tick box + undo bar.** A card has a round tick box (`role="checkbox"`, a
+per colour token, an unknown token is slate; it lives in
+[`taskBoardStyles.ts`](./app/components/taskBoardStyles.ts) with the group dots
+and the pencil / wastebasket icons, because the board and a row both use them),
+never by tinting the row; red means late and amber means due today, the alerts
+page's rule.
+- **Rows under dated headings.** A task is one thin row
+  ([`TaskRow.tsx`](./app/components/TaskRow.tsx), `li[data-testid="task-row"]`):
+  the tick box, then the title (`h4`) with the overdue / due-today marker beside
+  it, then one small gray line — topic (dot + emoji + name), `📅` date, "· อีก N
+  วัน" for a future task, or "✅ ปิดงานเมื่อ …" for a done one — then the detail
+  cut to ONE line (`line-clamp-1`), then the link chips; edit and delete sit on
+  the right. There is no card and no grid. The *pending* view is split into
+  `<section data-testid="task-group-…">` blocks by `taskGroupOf` /
+  `groupTasks` in [`taskBoard.ts`](./app/lib/taskBoard.ts): เลยกำหนด · วันนี้ ·
+  ภายใน 7 วัน (1–7 days ahead, counted in calendar days) · ภายหลัง (8 or more) ·
+  ไม่มีกำหนด, each heading an `h3` with a dot and the number of rows under it; a
+  group with nothing in it has no heading. Grouping never re-sorts: rows keep
+  `sortTasksForBoard`'s order. The *done* view is ONE flat list, newest closed
+  first, with no headings.
+- **Quick add** ([`TaskQuickAdd.tsx`](./app/components/TaskQuickAdd.tsx),
+  pending view only, above the list). A text box ("งานใหม่", 255 characters), a
+  topic picker (`SearchableDropdown`, `searchable={false}`, the ACTIVE topics in
+  the order the page gives them) and a "เพิ่ม" button. Enter or the button
+  `POST`s `{ topicId, title }` (the title trimmed; a blank one sends nothing and
+  the button is disabled) to the same `POST /api/admin/tasks` the create window
+  uses. **Which topic:** the topic of the open chip when that is a real, active
+  topic, else the first active topic; whenever the chip moves to a real topic the
+  picker follows it, and the admin can still choose another by hand. On success
+  the box empties (and keeps the focus), a toast says `เพิ่มงาน “…” แล้ว`, the
+  list reloads, `onTasksChanged` fires, the open chip goes back to "ทั้งหมด" if
+  it is a different topic from the one the task went to, and the search box is
+  emptied if it would hide the new task. On failure the server's Thai `error` is
+  toasted and the text stays; a 401 calls `onUnauthorized`. While the topics load,
+  failed to load, or none is active the whole line is a disabled `fieldset` (with
+  no active topic the placeholder says why).
+- **Search.** `type="search"` box ("ค้นหางาน") in both views. It filters AFTER the
+  topic chip — `matchesTaskSearch` finds the trimmed, case-insensitive text in the
+  title, the detail, the topic's name or a link's label — so the chip counts stay
+  the counts of ALL the tasks, while the "N งาน" pill, the groups and their counts
+  follow the search. When it hides every row the board says `ไม่พบงานที่ตรงกับ
+  “…”` with a "ล้างคำค้นหา" button. The text lives in the board, so it survives
+  switching between ที่ต้องทำ and เสร็จแล้ว. A task the admin just saved (the
+  create window, `revealTask`, or the quick-add line) that the search would hide
+  empties the box, as it moves a chip that would hide it.
+- **On a phone.** Below `sm` the topic chips are ONE row that scrolls sideways
+  (`overflow-x-auto no-scrollbar`, a fade on the right edge, the same recipe as
+  the `/crm/alerts` tab strip; from `sm` it wraps) and the picked chip is
+  scrolled into view; "จัดการหัวข้อ" shows only its label icon (the words are `sr-only
+  sm:not-sr-only`, and the button has an `aria-label`), so the toolbar fits two
+  rows on a 390px screen.
+- **Tick box + undo bar.** A row has a round tick box (`role="checkbox"`, a
   40x40 tap area round a 24px circle) in front of its title instead of a green
   "เสร็จแล้ว" button. Ticking a *pending* task PATCHes `{ status: "done" }` and
-  shows an undo bar (`role="status"`, fixed, clear of the site-wide bell) —
+  shows an undo bar (`role="status"`, fixed, floating above the site-wide bell
+  AND the corner toast: `bottom-24` full width on a phone, `md:bottom-28` at the
+  right from md, so a toast raised while it is up cannot cover its button) —
   "ปิดงาน “…” แล้ว · ยกเลิก" — for 6 seconds, in place of a toast. Only the latest
   tick has a bar: its one timer is restarted by a new tick, stopped by "ยกเลิก"
   and cleared on unmount. "ยกเลิก" PATCHes `{ status: "pending" }` and shows the
@@ -2828,8 +2879,10 @@ means late and amber means due today, the alerts page's rule.
   เสร็จแล้ว view) reopens it at once, with no bar; a failed save shows the error
   toast and no bar. `onTasksChanged` still fires after every status change and
   delete, so the bell count follows.
-- Tests: `__tests__/pages/tasksLooks.test.tsx` (the whole page) and
-  `__tests__/components/TaskBoardLooks.test.tsx` (the board alone).
+- Tests: `__tests__/pages/tasksLooks.test.tsx` (the whole page, how it looks),
+  `__tests__/pages/tasksUse.test.tsx` (groups, rows, quick add, search, the phone
+  strip), `__tests__/components/TaskBoardLooks.test.tsx` (the board alone) and
+  `__tests__/lib/taskGroups.test.ts` (the pure rules).
 
 `GET /api/admin/alerts` gained three keys and **kept every old one**:
 `customerCallFollowUps` (capped at 100 rows for display),
