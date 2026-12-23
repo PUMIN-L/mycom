@@ -468,7 +468,7 @@ describe("the month (the tab that opens)", () => {
         expect(poRow(id)).toHaveTextContent("รอต้นทุน PO อื่นในเดือนนี้");
         expect(within(poRow(id)).queryByRole("button", { name: "จ่ายค่าคอมแล้ว" })).not.toBeInTheDocument();
       }
-      expect(poRow("P")).toHaveTextContent("จ่ายแล้ว 24 Nov 2026");
+      expect(poRow("P")).toHaveTextContent("จ่ายแล้ว 24 พ.ย. 2026");
       expect(poRow("P")).not.toHaveTextContent("รอต้นทุน PO อื่นในเดือนนี้");
       expect(within(poRow("P")).getByRole("button", { name: "ยกเลิกการบันทึกจ่าย" })).toBeInTheDocument();
     });
@@ -482,7 +482,7 @@ describe("the month (the tab that opens)", () => {
   it("a paid PO says when and the difference since; the mark is undone only with a reason", async () => {
     await monthLoaded();
     const p = poRow("P");
-    expect(p).toHaveTextContent("จ่ายแล้ว 24 Nov 2026");
+    expect(p).toHaveTextContent("จ่ายแล้ว 24 พ.ย. 2026");
     expect(p).toHaveTextContent("ส่วนต่างหลังจ่าย ฟอร์ด +100.00 · พี่ต่อ -100.00");
     expect(screen.getByTestId("paid-ford")).toHaveTextContent("3,600.00");
     expect(screen.getByTestId("difference-ford")).toHaveTextContent("+100.00");
@@ -531,7 +531,7 @@ describe("the payouts (tab สรุปการจ่าย) and the PDF", () =
     expect(screen.getByTestId("payout-tor")).toHaveTextContent("53,400.00");
     expect(screen.getByTestId("payout-both")).toHaveTextContent("90,000.00");
     const a = screen.getByTestId("payout-row-pay-A");
-    for (const text of ["24 Nov 2026", "PO-A", "ลูกค้า A", "ลูกค้าฟอร์ด", "80,000.00", "21,600.00", "18,400.00", "40,000.00"]) {
+    for (const text of ["24 พ.ย. 2026", "PO-A", "ลูกค้า A", "ลูกค้าฟอร์ด", "80,000.00", "21,600.00", "18,400.00", "40,000.00"]) {
       expect(a).toHaveTextContent(text);
     }
     expect(screen.getByTestId("payout-row-pay-T")).toHaveTextContent("ลูกค้าพี่ต่อ");

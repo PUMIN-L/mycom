@@ -178,7 +178,7 @@ describe("writing a debit note", () => {
 
     it("names the invoice, its date and customer, and what is owed — and that it is a tax document", async () => {
       await loaded();
-      expect(summary()).toHaveTextContent("เพิ่มหนี้ของใบแจ้งหนี้/ใบกำกับภาษี INV2026110001 · 1 Nov 2026 · บริษัท เอ จำกัด");
+      expect(summary()).toHaveTextContent("เพิ่มหนี้ของใบแจ้งหนี้/ใบกำกับภาษี INV2026110001 · 1 พ.ย. 2026 · บริษัท เอ จำกัด");
       expect(summary()).toHaveTextContent("ยอดรวม 2,140.00 บาท · รับชำระแล้ว 2,140.00 · ค้าง 0.00");
       expect(summary()).not.toHaveTextContent("ลดหนี้ไปแล้ว");
       expect(summary()).not.toHaveTextContent("เพิ่มหนี้แล้ว");
@@ -808,7 +808,7 @@ describe("one debit note", () => {
       const detail = (label: string) => original.getByText(label, { selector: "dt" }).nextElementSibling;
       expect(detail("ผู้ขาย")).toHaveTextContent("Pumin Lomwong");
       expect(detail("เครดิต")).toHaveTextContent("30 วัน");
-      // 30 days from 19 Nov 2026 (the debit note's date), not from the invoice's 1 Nov.
+      // 30 days from 19 พ.ย. 2026 (the debit note's date), not from the invoice's 1 Nov.
       expect(detail("ครบกำหนด")).toHaveTextContent("19/12/2026");
       expect(detail("เลขที่")).toHaveTextContent("DN2026110001");
       expect(detail("วันที่")).toHaveTextContent("19/11/2026");
@@ -1095,7 +1095,7 @@ describe("one debit note", () => {
           : undefined;
       await open();
       const note = within(aside()).getByRole("status");
-      expect(note).toHaveTextContent("ยกเลิกแล้ว · 19 Nov 2026");
+      expect(note).toHaveTextContent("ยกเลิกแล้ว · 19 พ.ย. 2026");
       expect(note).toHaveTextContent("เหตุผล: ออกผิดใบ");
       const badge = within(aside()).getByText("ยกเลิก", { selector: "span" });
       expect(badge.className).toContain("line-through");
@@ -1260,7 +1260,7 @@ describe("the debit-note list", () => {
     expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["", "วันที่", "เลขที่", "ลูกค้า", "ของใบแจ้งหนี้", "เหตุที่เพิ่มหนี้", "ยอดเพิ่มหนี้"]); // "" = the tick-box column (Q8.2)
     const rows = within(table).getAllByRole("row");
     expect(rows).toHaveLength(3);
-    expect(rows[1]).toHaveTextContent("19 Nov 2026");
+    expect(rows[1]).toHaveTextContent("19 พ.ย. 2026");
     expect(within(rows[1]).getByRole("link", { name: "DN2026110001" })).toHaveAttribute("href", "/accounting/debit-notes/dn1");
     expect(within(rows[1]).getByRole("link", { name: "INV2026110001" })).toHaveAttribute("href", "/accounting/invoices/inv1");
     expect(rows[1]).toHaveTextContent("บริษัท เอ จำกัด");

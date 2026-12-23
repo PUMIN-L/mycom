@@ -88,7 +88,7 @@ describe("recordPayout", () => {
         action: "commission.payout",
         documentId: "C",
         docNo: "PO-C",
-        detail: "บันทึกจ่ายค่าคอม วันที่ 25 Nov 2026 · ฟอร์ด 138,500.00 · พี่ต่อ 61,500.00 บาท",
+        detail: "บันทึกจ่ายค่าคอม วันที่ 25 พ.ย. 2026 · ฟอร์ด 138,500.00 · พี่ต่อ 61,500.00 บาท",
       })
     );
   });
@@ -169,7 +169,7 @@ describe("voidPayout", () => {
     expect(updates()[0][1]).toEqual([expect.any(String), "admin", "จ่ายผิดคน", "pay1"]);
     expect(writeAudit).toHaveBeenCalledWith(
       conn,
-      expect.objectContaining({ action: "commission.payout.void", documentId: "C", docNo: "PO-C", detail: "ยกเลิกการบันทึกจ่ายค่าคอม (จ่ายเมื่อ 24 Nov 2026) · เหตุผล: จ่ายผิดคน" })
+      expect.objectContaining({ action: "commission.payout.void", documentId: "C", docNo: "PO-C", detail: "ยกเลิกการบันทึกจ่ายค่าคอม (จ่ายเมื่อ 24 พ.ย. 2026) · เหตุผล: จ่ายผิดคน" })
     );
   });
 

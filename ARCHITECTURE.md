@@ -833,7 +833,7 @@ word in the customers the admin ticks (`POST /api/customers/note-replace`) and
 `customers.noteUpdatedAt` (VARCHAR ISO-8601 UTC, schema v42) is when the
 **note** last changed — not when the row was last saved. `/customers` shows it
 as "บันทึกล่าสุด" (`displayDateTimeParts`, Bangkok time, e.g.
-`05 Sep 2026 20:25`) and sorts by it, newest first, empty notes last
+`05 ก.ย. 2026 20:25`) and sorts by it, newest first, empty notes last
 (`app/lib/customerOrder.ts`). A row whose note changed in the last 12 hours
 (`isNoteRecentlyUpdated`, `NOTE_RECENT_WINDOW_MS`) gets a pastel green
 background (`bg-green-100`); the page's `now` ticks once a minute so the
@@ -1103,9 +1103,9 @@ lists and which window is open; the windows live beside it.
   and "อยู่ในประกัน" (it used to say "หมดแล้ว" beside "Active"); expired is
   past the end date or marked `Expired`; no end date is "ไม่ระบุวันหมด", not
   a claimed "Active". Status, filter labels ("ประกัน: …") and the export's
-  สถานะ column are Thai; end dates read in Thai with the Buddhist year
-  (`formatThaiDate`, "The looks" below — they were `formatDisplayDate`'s English
-  ones). Headers sort (customer, product, S/N, end date —
+  สถานะ column are Thai; end dates read in Thai with the Christian year
+  (`formatDisplayDate`, "The looks" below and "Dates" in the shared-code notes
+  — one helper for every date a person reads). Headers sort (customer, product, S/N, end date —
   blanks last). The list keeps its rows through a reload, only the latest
   load is applied, a list that never loaded says so with ลองใหม่, the pager
   takes the view back to the tab's top, and the delete dialog is `z-100`.
@@ -1157,21 +1157,22 @@ lists and which window is open; the windows live beside it.
   บันทึกข้อมูล (`FormModal`) all use it, and the open tab's words are
   `--brand-orange-text`. Red (delete) and white buttons are as they were; a test
   scans `app/customers/*.tsx` so no orange-filled button gets white words back.
-  *Thai dates, on these screens only:* `formatThaiDate` ("2026-12-22" →
-  "22 ธ.ค. 2569"; day without a leading zero, Thai short month, year + 543) and
-  `thaiDateTimeParts` (the same Bangkok shift as `displayDateTimeParts`, so the
-  day stays zero-padded) in [`lib/dateFormat.ts`](./app/lib/dateFormat.ts) —
+  *Thai dates:* (first built here as `formatThaiDate` / `thaiDateTimeParts` with
+  the Buddhist year; since 2026-12-23 they are gone and `formatDisplayDate` /
+  `displayDateTimeParts` write the same Thai month with the CHRISTIAN year —
+  "2026-12-22" → "22 ธ.ค. 2026"; day without a leading zero, the parts' day
+  zero-padded) in [`lib/dateFormat.ts`](./app/lib/dateFormat.ts) —
   `NoteUpdatedAt` (its month box is `w-[2em]` = 32 px at 16 px: measured in the
   cell's font, the widest Thai short month, "เม.ย.", is about 1.92 em and the
   others 1.56 to 1.71 em, so every month fits and the years line up — a wider
   box, 2.8 em, left 14 to 20 px of empty space before the year) and the
   equipment tab's หมดประกัน cell.
-  `formatDisplayDate` / `displayDateTimeParts` are NOT changed: 59 files use them,
-  Excel files, e-mails, error messages and a printed paper among them, and those
-  keep writing English months and Christian years — so the Excel exports of this
-  page are unchanged (a test pins the stored values), and the windows
-  (`CustomerDetailsModal`, `EquipmentDetailsModal`, `CustomerCallScheduleSection`,
-  shared with the /crm pages) are still English until they get their own step.
+  (History: until 2026-12-23 `formatDisplayDate` / `displayDateTimeParts` still
+  wrote English months for the 59 files that use them — Excel files, e-mails,
+  error messages, a printed paper, and the windows `CustomerDetailsModal`,
+  `EquipmentDetailsModal`, `CustomerCallScheduleSection` shared with the /crm
+  pages. The owner then decided on ONE date shape for the whole site, so all of
+  those now read "7 ธ.ค. 2026" too; the stored values did not change.)
   *"Expired" is said once:* under the หมดประกัน date the small line is left out
   when the warranty has ended (the สถานะ badge says "หมดประกัน"); "หมดวันนี้" and
   "เหลือ N วัน" stay. `warrantyLeftText` itself is unchanged — the cell decides.
@@ -1282,7 +1283,7 @@ lists and which window is open; the windows live beside it.
   (company window; `crmStore.listCompanyEquipments`, `WHERE c.companyId = ?`, the
   same joined SELECT and newest-first order; both ids together, or `count=1` with
   `companyId`, are a Thai 400) — and lists product, S/N, "ประกันถึง" date
-  (`formatThaiDate`), the state badge (`WARRANTY_STATE_LABEL`: green / red / gray)
+  (`formatDisplayDate`), the state badge (`WARRANTY_STATE_LABEL`: green / red / gray)
   and an amber "หมดวันนี้" / "เหลือ N วัน" for an active warranty of 30 days or
   fewer. States: "กำลังโหลด…", "ยังไม่มีเครื่อง", failed with ลองใหม่ (no number in
   the heading then), 401 → `onUnauthorized` (the page sends the admin to the
@@ -6433,6 +6434,32 @@ get yesterday's). `isValidDateString` is the one validator for a
 Date()` rolls it over into March instead of failing, and a DATE column then
 rejects it with a 500).
 
+**How a date is WRITTEN for a person** (owner's decision, 2026-12-23): ONE
+shape for the whole site — screens, Excel exports, e-mails, error messages and
+printed papers — **day + Thai short month + CHRISTIAN year**, "7 ธ.ค. 2026".
+No Buddhist year (พ.ศ.) and no English month anywhere (the old English
+`DISPLAY_MONTHS`, `formatThaiDate`, `thaiDateTimeParts` and
+`BUDDHIST_ERA_OFFSET` are deleted). Display only: stored values stay
+`YYYY-MM-DD` / ISO-UTC, and document numbers (already Christian) are untouched.
+- `formatDisplayDate(value)` — "2026-06-12" → "12 มิ.ย. 2026" (day without a
+  leading zero). A full instant is read on BANGKOK's calendar
+  ("2026-12-31T18:00:00Z" → "1 ม.ค. 2027"); nothing → ""; anything unparseable,
+  or a month that does not exist, comes back unchanged.
+- `formatDisplayDateTime(value)` / `displayDateTimeParts(value)` —
+  "24 ก.ย. 2026 14:30" in Bangkok time; the day IS zero-padded here ("05 ก.ย.")
+  so a column lines up; the parts are `{ day, month, year, time }` for a table
+  that lays them out itself (`NoteUpdatedAt`). "" / null when unparseable.
+- `THAI_SHORT_MONTHS` — the one month list (exported; January first).
+- `formatSlashDate(value)` — "07/12/2026", Christian year, for the accounting
+  papers only; unchanged by the decision above.
+Do not add a second month list, a `+ 543`, or `toLocaleDateString("en-GB" / "th-TH")`
+for a date a person reads — call these. (Step 2 of the date work moves the
+remaining screens that still format their own dates: the dashboard
+(`fmtThaiDate` in `app/dashboard/types.ts`, `dashboardPeriod.ts`,
+`orderChart.ts`), the task board, the PO saved-list filter and draft
+(`poThaiDate`), the quotation page's own `thaiDate`, and the month labels in
+`exportRules.ts`; until then those still show a Buddhist year.)
+
 **The content editors save in one place** (`/showcase/[id]` in edit mode and
 `/create-content`; 2026-12). Nothing is lost, nothing is published by mistake:
 - **Showcase edit mode has ONE write: "บันทึก" (`handleSaveEdit` → one PUT).**
@@ -7644,7 +7671,7 @@ Tackle in small, verifiable steps — the test suite is now a safety net for the
 - The due date shown to admins (`calibrationDueDate()` helper in `app/crm/alerts/page.tsx`) is `calibrationDate + CALIBRATION_VALIDITY_MONTHS` (12 months, via `addMonthsToDateString()` in `app/lib/dateFormat.ts`) — this is the true due date the customer sees, not the 10-month alert-trigger point. Don't conflate the two when touching this UI.
 - Related but separate: `declineWarrantyRenewal()` in `crmStore.ts` is a warranty-only flow (flips equipment `status` to `Expired` + appends a note) triggered from the warranty alert card in `app/crm/alerts/page.tsx`. It has no calibration equivalent — a calibration alert can only be cleared by entering a new `calibrationDate`.
 - **The alert cards on `/crm/alerts` (card fixes, 2026-12-23).** The days-left line comes from `warrantyDaysText()` / `calibrationDaysText()` (`app/lib/alertCardText.ts`): "เหลือ N วัน", "หมดวันนี้" / "ครบกำหนดวันนี้" on day 0, "หมดมาแล้ว N วัน" / "เลยมาแล้ว N วัน" once past, and a "not set" text for a null — never "เหลือ -3 วัน". The card order is `sortAlertsByUrgency()` (`app/lib/alertSort.ts`, pure — the page passes `today` and the days-left numbers in): tier 0 overdue visit/call, 1 visit/call due today, 2 `missing_doc` and a `billing_due` whose day has come, 3 warranty/calibration with 0 or fewer days left, 4 the rest; tiers 0 and 1 go oldest first, every other tier keeps the server's order (stable sort — the date compare is deliberately NOT applied in tier 4, where it would only order some pairs). The warranty and calibration action rows are always visible (they were `opacity-0 group-hover:opacity-100`, so a phone could never reach the snooze button). The card is a `<div onClick>` for the mouse and must not get `role="button"` (buttons inside a button); the keyboard reaches a card through its name line instead — `AlertCardName` (a real `<button>` that stops the click and opens the details window), or a `<Link>` to the invoice on a วางบิล card — and the inner "ดูรายละเอียด →" / "ใส่ Serial Number" / "ตามเอกสาร →" buttons set the details window themselves rather than relying on the click bubbling up. Every ⏱️ snooze button carries `aria-label="เลื่อนแจ้งเตือน"`.
-- **How `/crm/alerts` looks (looks, 2026-12-23).** `app/crm/alerts/alertStyles.ts` (a Next page may export only its page component, so the styles sit beside it, like `app/customers/listStyles.ts`) holds `alertTone()` — pure: it takes the alert, `today` (Bangkok's day) and the days-left number the page already computes, and returns `"late" | "today" | "normal"` — and the class maps every card takes from that one word (`TONE_BAR`, `TONE_CARD`, `TONE_CHIP`, `TONE_PILL`, with `CARD_BASE` / `CARD_BUTTON` for the shared layout), plus `PRIMARY_BUTTON` (brand orange with NAVY words) and `SECONDARY_BUTTON` (white, gray border). **Red means late and nothing else**; there is no per-type colour any more — the type is said by the chip's emoji and words. The rules: late = a visit/call with `overdue`, a warranty/calibration with days left < 0, a bill whose `billingDate` is before today, every missing-document card; today = a visit/call dated today (not overdue), 0 days left, a bill dated today; everything else (incomplete cards included) is normal. The warranty/calibration chip words follow the same days-left number: หมดประกันแล้ว / หมดประกันวันนี้ / ประกันใกล้หมด and เลยกำหนดสอบเทียบ / ครบกำหนดสอบเทียบวันนี้ / ใกล้ถึงกำหนดสอบเทียบ. Every date on the page and in `AlertDateSearchPanel` is `formatThaiDate` ("23 ธ.ค. 2569"; `saleDate` and the details window too); `formatDisplayDate` stays for Excel, e-mails and printed papers. The visit chip and the details window say "เข้าบริการ", not "Service". The header is `py-4`: the to-do link is the primary button "สิ่งที่ต้องทำ" with a navy count chip (the strip at the bottom keeps "ไปที่หน้าสิ่งที่ต้องทำ"), and the guide and refresh are 40×40 icon buttons named by `aria-label`, wrapped in one `sm:order-last` group straight after the to-do link (a phone's first row is [สิ่งที่ต้องทำ 📖 ⟳], the Dashboard / back buttons take the second). The bar is `sm:sticky` — sticky from `sm` up only, because on a phone it is two button rows plus the tabs and pinned there it covered a third of the screen. The tab strip sits on a gray rounded box, the selected tab white with `--brand-orange-text` (like `/customers`); the date search is one "ค้นหาตามวันที่" button after the strip on the SAME row at every width (the row never wraps; the strip is `flex-1 min-w-0` — on a phone it scrolls sideways, from `sm` up it WRAPS onto a second line (`sm:flex-wrap sm:overflow-visible`, tabs `px-3`) because a cut-off last tab with nothing saying the strip scrolls hid "วางบิล" at 1440px — and the button is `self-start` on its first line; the button is an ICON until `2xl` — 40×40 below `sm`, 44×44 square from `sm` — because its words took ~150px and pushed one tab alone onto a second line at 1280 and 1440px; the words sit in an `sr-only 2xl:not-sr-only` span, so they show from `2xl` and its accessible name stays "ค้นหาตามวันที่" at every width. The cards are 2 columns from `md` and 3 only from `xl` (at `lg` three columns left ~272px inside a card and "เสร็จแล้ว" broke onto two lines); `CARD_BUTTON` is `whitespace-nowrap px-2.5`) — while the panel is open the row gets `hidden` INSTEAD of `flex` (two display utilities fight on source order), and the panel stays mounted. The three indigo buttons inside the panel are `PRIMARY_BUTTON` (imported from `alertStyles.ts`, which imports nothing, so no cycle). The snooze button is one `SnoozeButton` (icon + the word "เลื่อน", `aria-label="เลื่อนแจ้งเตือน"`). The bottom "สิ่งที่ต้องทำ" strip is inside the page's `max-w-7xl` box (it used to sit outside, wider than the cards), and the page root has `pb-32` so the site-wide bell (bottom left, about 90px tall) never covers the last card. Tests: `__tests__/pages/alertTone.test.ts` (the rules and class maps) and `alertsLooks.test.tsx` (dates, words, tones, no old colours, tabs, buttons, header, the date-search button, the strip).
+- **How `/crm/alerts` looks (looks, 2026-12-23).** `app/crm/alerts/alertStyles.ts` (a Next page may export only its page component, so the styles sit beside it, like `app/customers/listStyles.ts`) holds `alertTone()` — pure: it takes the alert, `today` (Bangkok's day) and the days-left number the page already computes, and returns `"late" | "today" | "normal"` — and the class maps every card takes from that one word (`TONE_BAR`, `TONE_CARD`, `TONE_CHIP`, `TONE_PILL`, with `CARD_BASE` / `CARD_BUTTON` for the shared layout), plus `PRIMARY_BUTTON` (brand orange with NAVY words) and `SECONDARY_BUTTON` (white, gray border). **Red means late and nothing else**; there is no per-type colour any more — the type is said by the chip's emoji and words. The rules: late = a visit/call with `overdue`, a warranty/calibration with days left < 0, a bill whose `billingDate` is before today, every missing-document card; today = a visit/call dated today (not overdue), 0 days left, a bill dated today; everything else (incomplete cards included) is normal. The warranty/calibration chip words follow the same days-left number: หมดประกันแล้ว / หมดประกันวันนี้ / ประกันใกล้หมด and เลยกำหนดสอบเทียบ / ครบกำหนดสอบเทียบวันนี้ / ใกล้ถึงกำหนดสอบเทียบ. Every date on the page and in `AlertDateSearchPanel` is `formatDisplayDate` ("23 ธ.ค. 2026"; `saleDate` and the details window too) — the site's one date helper, the same for Excel, e-mails and printed papers. The visit chip and the details window say "เข้าบริการ", not "Service". The header is `py-4`: the to-do link is the primary button "สิ่งที่ต้องทำ" with a navy count chip (the strip at the bottom keeps "ไปที่หน้าสิ่งที่ต้องทำ"), and the guide and refresh are 40×40 icon buttons named by `aria-label`, wrapped in one `sm:order-last` group straight after the to-do link (a phone's first row is [สิ่งที่ต้องทำ 📖 ⟳], the Dashboard / back buttons take the second). The bar is `sm:sticky` — sticky from `sm` up only, because on a phone it is two button rows plus the tabs and pinned there it covered a third of the screen. The tab strip sits on a gray rounded box, the selected tab white with `--brand-orange-text` (like `/customers`); the date search is one "ค้นหาตามวันที่" button after the strip on the SAME row at every width (the row never wraps; the strip is `flex-1 min-w-0` — on a phone it scrolls sideways, from `sm` up it WRAPS onto a second line (`sm:flex-wrap sm:overflow-visible`, tabs `px-3`) because a cut-off last tab with nothing saying the strip scrolls hid "วางบิล" at 1440px — and the button is `self-start` on its first line; the button is an ICON until `2xl` — 40×40 below `sm`, 44×44 square from `sm` — because its words took ~150px and pushed one tab alone onto a second line at 1280 and 1440px; the words sit in an `sr-only 2xl:not-sr-only` span, so they show from `2xl` and its accessible name stays "ค้นหาตามวันที่" at every width. The cards are 2 columns from `md` and 3 only from `xl` (at `lg` three columns left ~272px inside a card and "เสร็จแล้ว" broke onto two lines); `CARD_BUTTON` is `whitespace-nowrap px-2.5`) — while the panel is open the row gets `hidden` INSTEAD of `flex` (two display utilities fight on source order), and the panel stays mounted. The three indigo buttons inside the panel are `PRIMARY_BUTTON` (imported from `alertStyles.ts`, which imports nothing, so no cycle). The snooze button is one `SnoozeButton` (icon + the word "เลื่อน", `aria-label="เลื่อนแจ้งเตือน"`). The bottom "สิ่งที่ต้องทำ" strip is inside the page's `max-w-7xl` box (it used to sit outside, wider than the cards), and the page root has `pb-32` so the site-wide bell (bottom left, about 90px tall) never covers the last card. Tests: `__tests__/pages/alertTone.test.ts` (the rules and class maps) and `alertsLooks.test.tsx` (dates, words, tones, no old colours, tabs, buttons, header, the date-search button, the strip).
 
 **2. The schedule alert is now TWO categories, split by scope**
 `getAlerts()` runs the same joined SELECT (`SCHEDULE_ALERT_SELECT`) twice; the

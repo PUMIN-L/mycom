@@ -213,8 +213,8 @@ describe("the small things on the paper", () => {
   });
 
   it("the payment range, and the file name carrying it", () => {
-    expect(payoutRangeLabel("2026-11-01", "2026-11-30")).toBe("1 Nov 2026 – 30 Nov 2026");
-    expect(payoutRangeLabel("2026-11-24", "2026-11-24")).toBe("24 Nov 2026");
+    expect(payoutRangeLabel("2026-11-01", "2026-11-30")).toBe("1 พ.ย. 2026 – 30 พ.ย. 2026");
+    expect(payoutRangeLabel("2026-11-24", "2026-11-24")).toBe("24 พ.ย. 2026");
     expect(payoutPdfFilename("2026-11-01", "2026-11-30")).toBe("commission-payout_2026-11-01_2026-11-30.pdf");
   });
 });

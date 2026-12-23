@@ -439,7 +439,7 @@ describe("updateSalesOrderSchedule", () => {
     const update = conn.query.mock.calls.find(([sql]) => String(sql).startsWith("UPDATE"))!;
     expect(update[0]).toBe("UPDATE acc_documents SET expectedDeliveryDate = ?, externalNote = ?, note = ?, updatedAt = ? WHERE id = ?");
     expect(update[1]).toEqual(["2026-12-15", "ตู้ 2", "ลูกค้าขอเลื่อน", expect.any(String), "so1"]);
-    expect(writeAudit).toHaveBeenCalledWith(conn, expect.objectContaining({ action: "doc.update", docNo: "PO-6611", detail: "เลื่อนกำหนดส่ง 30 Nov 2026 → 15 Dec 2026" }));
+    expect(writeAudit).toHaveBeenCalledWith(conn, expect.objectContaining({ action: "doc.update", docNo: "PO-6611", detail: "เลื่อนกำหนดส่ง 30 พ.ย. 2026 → 15 ธ.ค. 2026" }));
   });
 
   it("clears the date when none is given; notes alone say so", async () => {
@@ -447,7 +447,7 @@ describe("updateSalesOrderSchedule", () => {
     vi.mocked(query).mockImplementation(router(stored()) as never);
     await updateSalesOrderSchedule("so1", { ...change, expectedDeliveryDate: "" }, actor);
     expect(conn.query.mock.calls.find(([sql]) => String(sql).startsWith("UPDATE"))![1]).toEqual([null, "ตู้ 2", "ลูกค้าขอเลื่อน", expect.any(String), "so1"]);
-    expect(writeAudit).toHaveBeenCalledWith(conn, expect.objectContaining({ detail: "เลื่อนกำหนดส่ง 30 Nov 2026 → —" }));
+    expect(writeAudit).toHaveBeenCalledWith(conn, expect.objectContaining({ detail: "เลื่อนกำหนดส่ง 30 พ.ย. 2026 → —" }));
 
     lockedDb();
     await updateSalesOrderSchedule("so1", { ...change, expectedDeliveryDate: "2026-11-30" }, actor);

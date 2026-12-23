@@ -145,7 +145,7 @@ export function rateSetLines(set: PayoutRateSet): { title: string; ladder: strin
   };
 }
 
-/** "1 Nov 2026 – 30 Nov 2026"; one day alone. */
+/** "1 พ.ย. 2026 – 30 พ.ย. 2026"; one day alone. */
 export function payoutRangeLabel(from: string, to: string): string {
   return from === to ? formatDisplayDate(from) : `${formatDisplayDate(from)} – ${formatDisplayDate(to)}`;
 }

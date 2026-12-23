@@ -37,7 +37,7 @@ const SETTINGS = {
   bankAccounts: [] as unknown[],
 };
 
-// "today" is 15 Dec 2026, so today + 30 days is 14 Jan 2027.
+// "today" is 15 ธ.ค. 2026, so today + 30 days is 14 ม.ค. 2027.
 const RUNNING = {
   paused: false,
   pausedAt: null as string | null,
@@ -109,9 +109,9 @@ describe("the card, running", () => {
     ).toBeInTheDocument();
     expect(card().getByText("เปิดอยู่ — ระบบลบเอกสารที่ครบ 6 ปีให้อัตโนมัติ")).toBeInTheDocument();
     expect(card().getByText("เอกสารบัญชีทั้งหมด 12 ใบ (5 ชุด)")).toBeInTheDocument();
-    expect(card().getByText("ชุดแรกครบ 6 ปีวันที่ 1 Jan 2033")).toBeInTheDocument();
+    expect(card().getByText("ชุดแรกครบ 6 ปีวันที่ 1 ม.ค. 2033")).toBeInTheDocument();
     expect(card().getByText("รอบถัดไป 3 ใบ (2 ชุด) · แจ้งทางอีเมลแล้ว 1 จาก 2 ชุด")).toBeInTheDocument();
-    expect(card().getByText("ลบได้เร็วที่สุดวันที่ 31 Jan 2033")).toBeInTheDocument();
+    expect(card().getByText("ลบได้เร็วที่สุดวันที่ 31 ม.ค. 2033")).toBeInTheDocument();
     expect(card().queryByText(/หยุดอยู่/)).toBeNull();
     expect(card().getByRole("button", { name: "หยุดลบอัตโนมัติ" })).toBeInTheDocument();
     expect(card().queryByRole("button", { name: "เปิดลบอัตโนมัติอีกครั้ง" })).toBeNull();
@@ -129,19 +129,19 @@ describe("the card, running", () => {
   it("says a due date that has passed is overdue — and a future one is not", async () => {
     current = status({ nextDueDate: "2026-12-01" });
     await loaded();
-    expect(card().getByText("ชุดแรกครบ 6 ปีวันที่ 1 Dec 2026 (เลยกำหนดแล้ว)")).toBeInTheDocument();
+    expect(card().getByText("ชุดแรกครบ 6 ปีวันที่ 1 ธ.ค. 2026 (เลยกำหนดแล้ว)")).toBeInTheDocument();
   });
 
   it("counts a due date that is today as overdue too", async () => {
     current = status({ nextDueDate: "2026-12-15" });
     await loaded();
-    expect(card().getByText("ชุดแรกครบ 6 ปีวันที่ 15 Dec 2026 (เลยกำหนดแล้ว)")).toBeInTheDocument();
+    expect(card().getByText("ชุดแรกครบ 6 ปีวันที่ 15 ธ.ค. 2026 (เลยกำหนดแล้ว)")).toBeInTheDocument();
   });
 
   it("does not say overdue for a due date in the future", async () => {
     current = status({ nextDueDate: "2026-12-16" });
     await loaded();
-    expect(card().getByText("ชุดแรกครบ 6 ปีวันที่ 16 Dec 2026")).toBeInTheDocument();
+    expect(card().getByText("ชุดแรกครบ 6 ปีวันที่ 16 ธ.ค. 2026")).toBeInTheDocument();
     expect(card().queryByText(/เลยกำหนดแล้ว/)).toBeNull();
   });
 
@@ -185,28 +185,28 @@ describe("the card, paused", () => {
   it("shows who paused it and when, that nothing is sent or deleted, the resume button — and when it could go if turned on today", async () => {
     current = PAUSED;
     await loaded();
-    expect(card().getByText("หยุดอยู่ ตั้งแต่ 10 Dec 2026 10:30 โดย admin")).toBeInTheDocument();
+    expect(card().getByText("หยุดอยู่ ตั้งแต่ 10 ธ.ค. 2026 10:30 โดย admin")).toBeInTheDocument();
     expect(card().getByText("ระหว่างนี้ระบบไม่ส่งอีเมลแจ้งและไม่ลบเอกสารใดเลย จนกว่าจะเปิดอีกครั้ง")).toBeInTheDocument();
     expect(card().queryByText(/เปิดอยู่/)).toBeNull();
     expect(card().getByRole("button", { name: "เปิดลบอัตโนมัติอีกครั้ง" })).toBeInTheDocument();
     expect(card().queryByRole("button", { name: "หยุดลบอัตโนมัติ" })).toBeNull();
     // The stored earliest day (20 Dec) has passed while paused: it is not shown as if it were live.
     expect(card().queryByText(/ลบได้เร็วที่สุด/)).toBeNull();
-    expect(card().queryByText(/20 Dec 2026/)).toBeNull();
-    expect(card().getByText("ถ้าเปิดอีกครั้งวันนี้ จะลบได้ไม่ก่อนวันที่ 14 Jan 2027")).toBeInTheDocument();
+    expect(card().queryByText(/20 ธ.ค. 2026/)).toBeNull();
+    expect(card().getByText("ถ้าเปิดอีกครั้งวันนี้ จะลบได้ไม่ก่อนวันที่ 14 ม.ค. 2027")).toBeInTheDocument();
   });
 
   it("shows the stored earliest day when it is later than today + 30 days", async () => {
     current = { ...PAUSED, earliestDeleteOn: "2027-03-01" };
     await loaded();
-    expect(card().getByText("ถ้าเปิดอีกครั้งวันนี้ จะลบได้ไม่ก่อนวันที่ 1 Mar 2027")).toBeInTheDocument();
+    expect(card().getByText("ถ้าเปิดอีกครั้งวันนี้ จะลบได้ไม่ก่อนวันที่ 1 มี.ค. 2027")).toBeInTheDocument();
     expect(card().queryByText(/ลบได้เร็วที่สุด/)).toBeNull();
   });
 
   it("shows today + 30 days when the round has no earliest day at all", async () => {
     current = { ...PAUSED, earliestDeleteOn: null };
     await loaded();
-    expect(card().getByText("ถ้าเปิดอีกครั้งวันนี้ จะลบได้ไม่ก่อนวันที่ 14 Jan 2027")).toBeInTheDocument();
+    expect(card().getByText("ถ้าเปิดอีกครั้งวันนี้ จะลบได้ไม่ก่อนวันที่ 14 ม.ค. 2027")).toBeInTheDocument();
   });
 
   it("shows no date line when paused with an empty round", async () => {
@@ -259,7 +259,7 @@ describe("pausing and resuming", () => {
     expect(init.headers).toEqual({ "Content-Type": "application/json" });
     expect(JSON.parse(String(init.body))).toEqual({ paused: true, password: "secret" });
     // The card follows the PUT's answer, not a second GET.
-    expect(card().getByText("หยุดอยู่ ตั้งแต่ 10 Dec 2026 10:30 โดย owner")).toBeInTheDocument();
+    expect(card().getByText("หยุดอยู่ ตั้งแต่ 10 ธ.ค. 2026 10:30 โดย owner")).toBeInTheDocument();
     expect(card().getByRole("button", { name: "เปิดลบอัตโนมัติอีกครั้ง" })).toBeInTheDocument();
     expect(calls("/api/accounting/retention")).toHaveLength(1);
   });
@@ -328,7 +328,7 @@ describe("pausing and resuming", () => {
     fireEvent.click(card().getByRole("button", { name: "เปิดลบอัตโนมัติอีกครั้ง" }));
 
     const dialog = screen.getByRole("dialog", { name: "เปิดลบเอกสารบัญชีอัตโนมัติอีกครั้ง" });
-    expect(within(dialog).getByText("ชุดที่แจ้งทางอีเมลไว้แล้วจะลบได้ไม่ก่อนวันที่ 14 Jan 2027 (30 วันหลังจากเปิด)")).toBeInTheDocument();
+    expect(within(dialog).getByText("ชุดที่แจ้งทางอีเมลไว้แล้วจะลบได้ไม่ก่อนวันที่ 14 ม.ค. 2027 (30 วันหลังจากเปิด)")).toBeInTheDocument();
     expect(within(dialog).getByText("ชุดที่ยังไม่ได้แจ้ง ระบบจะส่งอีเมลพร้อมไฟล์ Excel แจ้งก่อน 30 วันเหมือนเดิม")).toBeInTheDocument();
     typePassword(dialog, "secret");
     fireEvent.click(within(dialog).getByRole("button", { name: "เปิดอีกครั้ง" }));
@@ -339,7 +339,7 @@ describe("pausing and resuming", () => {
     expect(puts).toHaveLength(1);
     expect(JSON.parse(String((puts[0][1] as RequestInit).body))).toEqual({ paused: false, password: "secret" });
     expect(card().getByText("เปิดอยู่ — ระบบลบเอกสารที่ครบ 6 ปีให้อัตโนมัติ")).toBeInTheDocument();
-    expect(card().getByText("ลบได้เร็วที่สุดวันที่ 14 Jan 2027")).toBeInTheDocument();
+    expect(card().getByText("ลบได้เร็วที่สุดวันที่ 14 ม.ค. 2027")).toBeInTheDocument();
     expect(card().getByRole("button", { name: "หยุดลบอัตโนมัติ" })).toBeInTheDocument();
   });
 });

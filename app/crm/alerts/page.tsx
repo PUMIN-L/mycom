@@ -20,7 +20,7 @@ import {
   bangkokDateAtHour,
   bangkokDateAtHourFromNow,
   addMonthsToDateString,
-  formatThaiDate,
+  formatDisplayDate,
 } from "../../lib/dateFormat";
 import { dueMarkerOf } from "../../lib/taskBoard";
 import { displayText } from "../../lib/stripHtml";
@@ -861,7 +861,7 @@ export default function AlertsPage() {
                         {alert.data.scheduleType === "service" ? "🔧 เข้าบริการ" : "📞 โทรติดตาม"}
                       </div>
                       <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${TONE_PILL[tone]}`}>
-                        {formatThaiDate(alert.data.scheduledDate)} {isOverdue && "(เลยกำหนด)"}
+                        {formatDisplayDate(alert.data.scheduledDate)} {isOverdue && "(เลยกำหนด)"}
                         {isToday && <span className="text-amber-700">(วันนี้)</span>}
                       </span>
                     </div>
@@ -920,7 +920,7 @@ export default function AlertsPage() {
                       <p className="text-sm text-gray-500 mb-1 line-clamp-1">{alert.data.companyName}</p>
                     )}
                     <p className={`text-xs font-semibold mb-2 ${isOverdue ? "text-red-600" : "text-gray-600"}`}>
-                      วันที่นัด: {formatThaiDate(alert.data.scheduledDate) || "—"}
+                      วันที่นัด: {formatDisplayDate(alert.data.scheduledDate) || "—"}
                       {isOverdue && <span className="ml-1 text-red-500">({marker.label})</span>}
                     </p>
                     <p className="text-sm text-gray-500 mb-4 line-clamp-2">
@@ -1075,7 +1075,7 @@ export default function AlertsPage() {
                             : "เพิ่มไว้ในระบบเอง (ไม่ได้มาจากใบขาย)"}
                       </div>
                       {alert.data.createdAt && (
-                        <div>บันทึกเมื่อ {formatThaiDate(alert.data.createdAt)}</div>
+                        <div>บันทึกเมื่อ {formatDisplayDate(alert.data.createdAt)}</div>
                       )}
                     </div>
 
@@ -1109,7 +1109,7 @@ export default function AlertsPage() {
                     <div className={`absolute top-0 left-0 w-1 h-full ${TONE_BAR[tone]}`}></div>
                     <div className="flex justify-between items-start mb-4">
                       <div className={`px-2.5 py-1 rounded-md text-xs font-bold flex items-center gap-1.5 ${TONE_CHIP[tone]}`}>📮 วางบิล</div>
-                      <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${TONE_PILL[tone]}`}>{formatThaiDate(alert.data.billingDate)}</span>
+                      <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${TONE_PILL[tone]}`}>{formatDisplayDate(alert.data.billingDate)}</span>
                     </div>
                     <h4 className="font-bold text-gray-900 mb-1">
                       {/* The link goes where the card goes; the stopped click keeps the
@@ -1152,7 +1152,7 @@ export default function AlertsPage() {
                         <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
                         เอกสารค้าง
                       </div>
-                      <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${TONE_PILL[tone]}`}>{formatThaiDate(alert.data.saleDate)}</span>
+                      <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${TONE_PILL[tone]}`}>{formatDisplayDate(alert.data.saleDate)}</span>
                     </div>
                     
                     <h4 className="font-bold text-gray-900 mb-1">
@@ -1471,7 +1471,7 @@ export default function AlertsPage() {
                     </div>
                     <div>
                       <div className="text-gray-500 mb-1">กำหนดการ</div>
-                      <div className="font-semibold text-gray-800">{formatThaiDate(selectedAlert.data.scheduledDate)}</div>
+                      <div className="font-semibold text-gray-800">{formatDisplayDate(selectedAlert.data.scheduledDate)}</div>
                     </div>
                     <div>
                       <div className="text-gray-500 mb-1">สถานะ</div>
@@ -1500,7 +1500,7 @@ export default function AlertsPage() {
                     </div>
                     <div>
                       <div className="text-gray-500 mb-1">หมดประกัน</div>
-                      <div className="font-semibold text-gray-800">{formatThaiDate(selectedAlert.data.warrantyEndDate)}</div>
+                      <div className="font-semibold text-gray-800">{formatDisplayDate(selectedAlert.data.warrantyEndDate)}</div>
                     </div>
                   </>
                 )}
@@ -1513,12 +1513,12 @@ export default function AlertsPage() {
                     </div>
                     <div>
                       <div className="text-gray-500 mb-1">สอบเทียบล่าสุด</div>
-                      <div className="font-semibold text-gray-800">{formatThaiDate(selectedAlert.data.calibrationDate) || "—"}</div>
+                      <div className="font-semibold text-gray-800">{formatDisplayDate(selectedAlert.data.calibrationDate) || "—"}</div>
                     </div>
                     <div>
                       <div className="text-gray-500 mb-1">กำหนดสอบเทียบครั้งถัดไป</div>
                       <div className="font-semibold text-gray-800">
-                        {formatThaiDate(calibrationDueDate(selectedAlert.data.calibrationDate)) || "—"}
+                        {formatDisplayDate(calibrationDueDate(selectedAlert.data.calibrationDate)) || "—"}
                       </div>
                     </div>
                   </>
@@ -1553,7 +1553,7 @@ export default function AlertsPage() {
                     <div>
                       <div className="text-gray-500 mb-1">บันทึกเมื่อ</div>
                       <div className="font-semibold text-gray-800">
-                        {formatThaiDate(selectedAlert.data.createdAt) || "—"}
+                        {formatDisplayDate(selectedAlert.data.createdAt) || "—"}
                       </div>
                     </div>
                     <div className="col-span-2">
@@ -1574,7 +1574,7 @@ export default function AlertsPage() {
                   <>
                     <div>
                       <div className="text-gray-500 mb-1">วันที่ขาย</div>
-                      <div className="font-semibold text-gray-800">{formatThaiDate(selectedAlert.data.saleDate)}</div>
+                      <div className="font-semibold text-gray-800">{formatDisplayDate(selectedAlert.data.saleDate)}</div>
                     </div>
                     <div>
                       <div className="text-gray-500 mb-1">พนักงานขาย</div>

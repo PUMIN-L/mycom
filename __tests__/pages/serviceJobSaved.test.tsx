@@ -81,8 +81,8 @@ describe('ใบ Job ที่ออกแล้ว', () => {
 
   it('shows the stored YYYY-MM-DD date through formatDisplayDate', async () => {
     render(<SavedServiceJobsPage />);
-    // Stored "2026-09-05" (lexically sortable), READ as "5 Sep 2026".
-    expect(await screen.findByText('5 Sep 2026')).toBeInTheDocument();
+    // Stored "2026-09-05" (lexically sortable), READ as "5 ก.ย. 2026".
+    expect(await screen.findByText('5 ก.ย. 2026')).toBeInTheDocument();
     expect(screen.queryByText('2026-09-05')).not.toBeInTheDocument();
   });
 
@@ -90,7 +90,7 @@ describe('ใบ Job ที่ออกแล้ว', () => {
     // 20:00 UTC on 7 Sep = 03:00 on 8 Sep in Bangkok.
     listResponse = [{ ...OPEN_JOB, status: 'completed', completedAt: '2026-09-07T20:00:00.000Z' }];
     render(<SavedServiceJobsPage />);
-    expect(await screen.findByText(/ปิดงาน 8 Sep 2026/)).toBeInTheDocument();
+    expect(await screen.findByText(/ปิดงาน 8 ก.ย. 2026/)).toBeInTheDocument();
   });
 
   it('names an unnamed technician as one to be written on the paper', async () => {

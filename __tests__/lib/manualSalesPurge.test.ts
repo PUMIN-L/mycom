@@ -260,7 +260,7 @@ describe("purgeManualSales", () => {
       action: "sales.purge",
       documentId: null,
       docNo: null,
-      detail: "ลบยอดขายที่กรอกเองบน Dashboard 2 รายการ รวม 4,000.50 บาท (วันที่ 5 Jan 2026–20 Mar 2026) · เครื่องของลูกค้า 3 เครื่องเก็บไว้",
+      detail: "ลบยอดขายที่กรอกเองบน Dashboard 2 รายการ รวม 4,000.50 บาท (วันที่ 5 ม.ค. 2026–20 มี.ค. 2026) · เครื่องของลูกค้า 3 เครื่องเก็บไว้",
     });
     // …after every delete.
     const lastWrite = Math.max(...vi.mocked(conn.query).mock.invocationCallOrder);

@@ -1,6 +1,6 @@
 /**
  * /crm/alerts — how the page LOOKS (the owner approved all of it):
- *  1. every date the admin reads is Thai, Buddhist era ("7 ต.ค. 2569");
+ *  1. every date the admin reads is Thai month + Christian year ("7 ต.ค. 2026");
  *  2. Thai words ("เข้าบริการ", not "Service");
  *  3. brand colours — a card takes its look from one tone (late = red, today =
  *     amber, the rest calm gray), buttons are the brand orange (primary) or
@@ -199,16 +199,16 @@ const ISO_DATE = /\d{4}-\d{2}-\d{2}/;
 const OLD_COLOURS = /\b(indigo|violet|cyan|sky|rose|blue|emerald)-\d/;
 
 // ── 1. Thai dates ─────────────────────────────────────────────────────────────
-describe("/crm/alerts — every date is Thai (Buddhist era)", () => {
+describe("/crm/alerts — every date is Thai month + Christian year", () => {
   it("the visit, call, incomplete, bill and missing-document cards print Thai dates", async () => {
     stubFetch(everyCard());
     render(<AlertsPage />);
     await screen.findByText("คุณนัดบริการ");
-    expect(cardOf("คุณนัดบริการ").textContent).toContain("10 ต.ค. 2569");
-    expect(cardOf("คุณนัดโทร").textContent).toContain("วันที่นัด: 12 ต.ค. 2569");
-    expect(cardOf("คุณข้อมูลขาด").textContent).toContain("บันทึกเมื่อ 1 ต.ค. 2569");
-    expect(cardOf("บริษัท บิล จำกัด").textContent).toContain("14 ต.ค. 2569");
-    expect(cardOf("คุณเอกสารค้าง").textContent).toContain("1 ก.ย. 2569");
+    expect(cardOf("คุณนัดบริการ").textContent).toContain("10 ต.ค. 2026");
+    expect(cardOf("คุณนัดโทร").textContent).toContain("วันที่นัด: 12 ต.ค. 2026");
+    expect(cardOf("คุณข้อมูลขาด").textContent).toContain("บันทึกเมื่อ 1 ต.ค. 2026");
+    expect(cardOf("บริษัท บิล จำกัด").textContent).toContain("14 ต.ค. 2026");
+    expect(cardOf("คุณเอกสารค้าง").textContent).toContain("1 ก.ย. 2026");
   });
 
   it("no English month and no ISO date anywhere in the feed", async () => {
@@ -226,18 +226,18 @@ describe("/crm/alerts — every date is Thai (Buddhist era)", () => {
     await screen.findByText("คุณนัดบริการ");
     fireEvent.click(cardOf("คุณนัดบริการ"));
     const text = detailsWindow().textContent ?? "";
-    expect(text).toContain("10 ต.ค. 2569");
+    expect(text).toContain("10 ต.ค. 2026");
     expect(text).not.toMatch(ENGLISH_MONTH);
     expect(text).not.toMatch(ISO_DATE);
   });
 
   // The window of every card type: none of them prints a raw or English date.
   const WINDOWS: { type: string; name: string; thai: string[] }[] = [
-    { type: "customer_call", name: "คุณนัดโทร", thai: ["12 ต.ค. 2569"] },
-    { type: "warranty", name: "คุณประกัน", thai: ["20 ต.ค. 2569"] },
-    { type: "calibration", name: "คุณสอบเทียบ", thai: ["1 ก.พ. 2569", "1 ก.พ. 2570"] },
-    { type: "incomplete", name: "คุณข้อมูลขาด", thai: ["1 ต.ค. 2569"] },
-    { type: "missing_doc", name: "คุณเอกสารค้าง", thai: ["1 ก.ย. 2569"] },
+    { type: "customer_call", name: "คุณนัดโทร", thai: ["12 ต.ค. 2026"] },
+    { type: "warranty", name: "คุณประกัน", thai: ["20 ต.ค. 2026"] },
+    { type: "calibration", name: "คุณสอบเทียบ", thai: ["1 ก.พ. 2026", "1 ก.พ. 2027"] },
+    { type: "incomplete", name: "คุณข้อมูลขาด", thai: ["1 ต.ค. 2026"] },
+    { type: "missing_doc", name: "คุณเอกสารค้าง", thai: ["1 ก.ย. 2026"] },
   ];
   it.each(WINDOWS)("$type: the details window dates are Thai", async ({ name, thai }) => {
     stubFetch(everyCard());
@@ -359,9 +359,9 @@ describe("/crm/alerts — a card takes its look from its tone", () => {
     render(<AlertsPage />);
     await screen.findByText("บริการเลย");
     for (const [name, tone, date] of [
-      ["บริการเลย", "late", "3 ต.ค. 2569"],
-      ["บริการวันนี้", "today", "7 ต.ค. 2569"],
-      ["บริการพรุ่งนี้", "normal", "9 ต.ค. 2569"],
+      ["บริการเลย", "late", "3 ต.ค. 2026"],
+      ["บริการวันนี้", "today", "7 ต.ค. 2026"],
+      ["บริการพรุ่งนี้", "normal", "9 ต.ค. 2026"],
     ] as const) {
       const card = cardOf(name);
       expectTone(card, tone, within(card).getByText("🔧 เข้าบริการ"), within(card).getByText(new RegExp(date)));
@@ -429,9 +429,9 @@ describe("/crm/alerts — a card takes its look from its tone", () => {
     render(<AlertsPage />);
     await screen.findByText("INV-1");
     for (const [name, tone, date] of [
-      ["บิลเลย", "late", "3 ต.ค. 2569"],
-      ["บิลวันนี้", "today", "7 ต.ค. 2569"],
-      ["บิลล่วงหน้า", "normal", "10 ต.ค. 2569"],
+      ["บิลเลย", "late", "3 ต.ค. 2026"],
+      ["บิลวันนี้", "today", "7 ต.ค. 2026"],
+      ["บิลล่วงหน้า", "normal", "10 ต.ค. 2026"],
     ] as const) {
       const card = cardOf(name);
       expectTone(card, tone, within(card).getByText("📮 วางบิล"), within(card).getByText(date));
@@ -443,7 +443,7 @@ describe("/crm/alerts — a card takes its look from its tone", () => {
     render(<AlertsPage />);
     await screen.findByText("คุณเอกสารค้าง");
     const card = cardOf("คุณเอกสารค้าง");
-    expectTone(card, "late", within(card).getByText("เอกสารค้าง"), within(card).getByText("1 ก.ย. 2569"));
+    expectTone(card, "late", within(card).getByText("เอกสารค้าง"), within(card).getByText("1 ก.ย. 2026"));
   });
 
   it("an incomplete card is calm gray", async () => {

@@ -148,7 +148,7 @@ describe("setDocumentSignature — picking", () => {
     locked();
     await setDocumentSignature("d3", { signerId: "sp1", signDate: "2026-12-16" }, actor);
     expect(updates()[0][1]).toEqual(["sp1", "สมชาย ใจดี", PIC, "2026-12-16", "d3"]);
-    expect(writeAudit).toHaveBeenCalledWith(conn, expect.objectContaining({ detail: "ลายเซ็น — → สมชาย ใจดี · วันที่ข้างลายเซ็น — → 16 Dec 2026" }));
+    expect(writeAudit).toHaveBeenCalledWith(conn, expect.objectContaining({ detail: "ลายเซ็น — → สมชาย ใจดี · วันที่ข้างลายเซ็น — → 16 ธ.ค. 2026" }));
   });
 
   it("a date only: no person, the signature columns stay NULL", async () => {
@@ -156,21 +156,21 @@ describe("setDocumentSignature — picking", () => {
     await setDocumentSignature("d3", { signerId: null, signDate: "2026-12-16" }, actor);
     expect(updates()).toHaveLength(1);
     expect(updates()[0][1]).toEqual([null, null, null, "2026-12-16", "d3"]);
-    expect(writeAudit).toHaveBeenCalledWith(conn, expect.objectContaining({ detail: "วันที่ข้างลายเซ็น — → 16 Dec 2026" }));
+    expect(writeAudit).toHaveBeenCalledWith(conn, expect.objectContaining({ detail: "วันที่ข้างลายเซ็น — → 16 ธ.ค. 2026" }));
   });
 
   it("moves the date to any day — before the document's own date or years away is fine", async () => {
     locked({ ...SIGNED, signDate: "2026-12-16" });
     await setDocumentSignature("d3", { signerId: "sp1", signDate: "2020-01-02" }, actor);
     expect(updates()[0][1]).toEqual(["sp1", "สมชาย ใจดี", PIC, "2020-01-02", "d3"]);
-    expect(writeAudit).toHaveBeenLastCalledWith(conn, expect.objectContaining({ detail: "วันที่ข้างลายเซ็น 16 Dec 2026 → 2 Jan 2020" }));
+    expect(writeAudit).toHaveBeenLastCalledWith(conn, expect.objectContaining({ detail: "วันที่ข้างลายเซ็น 16 ธ.ค. 2026 → 2 ม.ค. 2020" }));
   });
 
   it("clears the date and keeps the person: only the date is in the history", async () => {
     locked({ ...SIGNED, signDate: "2026-12-16" });
     await setDocumentSignature("d3", { signerId: "sp1", signDate: null }, actor);
     expect(updates()[0][1]).toEqual(["sp1", "สมชาย ใจดี", PIC, null, "d3"]);
-    expect(writeAudit).toHaveBeenLastCalledWith(conn, expect.objectContaining({ detail: "วันที่ข้างลายเซ็น 16 Dec 2026 → —" }));
+    expect(writeAudit).toHaveBeenLastCalledWith(conn, expect.objectContaining({ detail: "วันที่ข้างลายเซ็น 16 ธ.ค. 2026 → —" }));
   });
 
   it("another person replaces the first: from whom to whom", async () => {
@@ -208,7 +208,7 @@ describe("setDocumentSignature — taking it off", () => {
     await setDocumentSignature("d3", { signerId: null, signDate: null }, actor);
     expect(writeAudit).toHaveBeenLastCalledWith(
       conn,
-      expect.objectContaining({ detail: "ลายเซ็น สมชาย ใจดี → — · วันที่ข้างลายเซ็น 16 Dec 2026 → —" })
+      expect.objectContaining({ detail: "ลายเซ็น สมชาย ใจดี → — · วันที่ข้างลายเซ็น 16 ธ.ค. 2026 → —" })
     );
   });
 
@@ -257,7 +257,7 @@ describe("setDocumentSignature — nothing changes, nothing is written", () => {
     expect(updates()).toHaveLength(1);
     expect(writeAudit).toHaveBeenLastCalledWith(
       conn,
-      expect.objectContaining({ detail: "ลายเซ็น สมชาย ใจดี (รูปใหม่) · วันที่ข้างลายเซ็น — → 16 Dec 2026" })
+      expect.objectContaining({ detail: "ลายเซ็น สมชาย ใจดี (รูปใหม่) · วันที่ข้างลายเซ็น — → 16 ธ.ค. 2026" })
     );
   });
 });
@@ -271,7 +271,7 @@ describe("setDocumentSignature — the document's own signer who can no longer b
     await setDocumentSignature("d3", { signerId: "sp1", signDate: "2026-12-17" }, actor);
     expect(updates()).toHaveLength(1);
     expect(updates()[0][1]).toEqual(["sp1", "สมชาย ใจดี", PIC, "2026-12-17", "d3"]);
-    expect(writeAudit).toHaveBeenLastCalledWith(conn, expect.objectContaining({ detail: "วันที่ข้างลายเซ็น 16 Dec 2026 → 17 Dec 2026" }));
+    expect(writeAudit).toHaveBeenLastCalledWith(conn, expect.objectContaining({ detail: "วันที่ข้างลายเซ็น 16 ธ.ค. 2026 → 17 ธ.ค. 2026" }));
   });
 
   it("a salesperson who has lost their picture (or has one that is not ours): the same", async () => {
@@ -282,7 +282,7 @@ describe("setDocumentSignature — the document's own signer who can no longer b
       await setDocumentSignature("d3", { signerId: "sp1", signDate: null }, actor);
       expect(updates(), String(signatureUrl)).toHaveLength(1);
       expect(updates()[0][1]).toEqual(["sp1", "สมชาย ใจดี", PIC, null, "d3"]);
-      expect(writeAudit).toHaveBeenLastCalledWith(conn, expect.objectContaining({ detail: "วันที่ข้างลายเซ็น 16 Dec 2026 → —" }));
+      expect(writeAudit).toHaveBeenLastCalledWith(conn, expect.objectContaining({ detail: "วันที่ข้างลายเซ็น 16 ธ.ค. 2026 → —" }));
     }
   });
 

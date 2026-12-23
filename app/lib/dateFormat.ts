@@ -14,18 +14,28 @@ export function toLocalDateString(date: Date): string {
   return `${y}-${m}-${d}`;
 }
 
-const DISPLAY_MONTHS = [
-  "Jan", "Feb", "Mar", "Apr", "May", "Jun",
-  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+/**
+ * The Thai short month names, January first. The ONE month list for every date
+ * a person reads: "7 ธ.ค. 2026" is the site's date, whether it is on a screen,
+ * in an Excel export, in an e-mail, in an error message or on a printed paper.
+ */
+export const THAI_SHORT_MONTHS = [
+  "ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.",
+  "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค.",
 ];
 
 /**
- * "2026-06-12" -> "12 Jun 2026", for dates the user READS (appointments,
- * warranty dates). Stored values stay "YYYY-MM-DD" — that shape is what the
+ * "2026-06-12" -> "12 มิ.ย. 2026": day (no leading zero), Thai short month,
+ * CHRISTIAN year — the one way every date a person READS is written (screens,
+ * Excel exports, e-mails, error messages, printed papers; the Buddhist era is
+ * not used anywhere). Stored values stay "YYYY-MM-DD" — that shape is what the
  * VARCHAR date columns sort lexically on, so this is display-only.
  *
- * Anything unparseable is returned unchanged rather than becoming
+ * A full timestamp is read on BANGKOK's calendar (see the comment inside), so
+ * "2026-12-31T18:00:00Z" is "1 ม.ค. 2027". Anything unparseable (or with a
+ * month that does not exist) is returned unchanged rather than becoming
  * "Invalid Date": a stray value should look odd, not erase the row's date.
+ * Nothing at all gives "".
  */
 export function formatDisplayDate(value?: string | null): string {
   if (!value) return "";
@@ -36,15 +46,16 @@ export function formatDisplayDate(value?: string | null): string {
   if (!m) return raw;
   const monthIndex = Number(m[2]) - 1;
   if (monthIndex < 0 || monthIndex > 11) return raw;
-  return `${Number(m[3])} ${DISPLAY_MONTHS[monthIndex]} ${m[1]}`;
+  return `${Number(m[3])} ${THAI_SHORT_MONTHS[monthIndex]} ${m[1]}`;
 }
 
 /**
  * "2026-12-07" -> "07/12/2026": day/month/Christian year, what a printed
- * accounting paper writes (the owner's sample — not "7 Dec 2026", not a
- * Buddhist year). Display-only, like formatDisplayDate: a timestamp is read on
- * Bangkok's calendar, nothing gives "", and a value that is not a date comes
- * back unchanged rather than as "Invalid Date".
+ * accounting paper writes (the owner's sample — not the "7 ธ.ค. 2026" of
+ * formatDisplayDate, and never a Buddhist year). Display-only, like
+ * formatDisplayDate: a timestamp is read on Bangkok's calendar, nothing gives
+ * "", and a value that is not a date comes back unchanged rather than as
+ * "Invalid Date".
  */
 export function formatSlashDate(value?: string | null): string {
   if (!value) return "";
@@ -58,7 +69,9 @@ export function formatSlashDate(value?: string | null): string {
 export interface DisplayDateTimeParts {
   /** Zero-padded ("05"), so a column of these lines up. */
   day: string;
+  /** Thai short month, "ก.ย.". */
   month: string;
+  /** Christian year, "2026". */
   year: string;
   /** "HH:MM", 24-hour. */
   time: string;
@@ -66,9 +79,10 @@ export interface DisplayDateTimeParts {
 
 /**
  * An ISO-8601 instant split into the Asia/Bangkok parts formatDisplayDateTime
- * prints, whatever timezone the viewer's device is set to — for a table that
- * lays the parts out itself to keep rows aligned. null for a missing or
- * unparseable value.
+ * prints ("05", "ก.ย.", "2026", "20:25" — Thai short month, Christian year),
+ * whatever timezone the viewer's device is set to — for a table that lays the
+ * parts out itself to keep rows aligned. null for a missing or unparseable
+ * value.
  */
 export function displayDateTimeParts(value?: string | null): DisplayDateTimeParts | null {
   if (!value) return null;
@@ -77,17 +91,18 @@ export function displayDateTimeParts(value?: string | null): DisplayDateTimePart
   const shifted = new Date(t + BANGKOK_OFFSET_HOURS * 60 * 60 * 1000);
   return {
     day: String(shifted.getUTCDate()).padStart(2, "0"),
-    month: DISPLAY_MONTHS[shifted.getUTCMonth()],
+    month: THAI_SHORT_MONTHS[shifted.getUTCMonth()],
     year: String(shifted.getUTCFullYear()),
     time: `${String(shifted.getUTCHours()).padStart(2, "0")}:${String(shifted.getUTCMinutes()).padStart(2, "0")}`,
   };
 }
 
 /**
- * An ISO-8601 instant -> "24 Sep 2026 14:30" in Asia/Bangkok time — for
- * timestamps the user reads (e.g. when a customer's note was last updated).
- * Stored values stay ISO UTC. The day is zero-padded ("05 Sep") so that one-
- * and two-digit days are the same width in a column.
+ * An ISO-8601 instant -> "24 ก.ย. 2026 14:30" in Asia/Bangkok time (Thai short
+ * month, Christian year) — for timestamps the user reads (e.g. when a
+ * customer's note was last updated). Stored values stay ISO UTC. The day is
+ * zero-padded ("05 ก.ย.") so that one- and two-digit days are the same width
+ * in a column.
  *
  * Returns "" for a missing or unparseable value, so the caller decides what an
  * absent timestamp looks like.
@@ -95,50 +110,6 @@ export function displayDateTimeParts(value?: string | null): DisplayDateTimePart
 export function formatDisplayDateTime(value?: string | null): string {
   const p = displayDateTimeParts(value);
   return p ? `${p.day} ${p.month} ${p.year} ${p.time}` : "";
-}
-
-const THAI_SHORT_MONTHS = [
-  "ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.",
-  "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค.",
-];
-
-/** The Thai Buddhist era (พ.ศ.) runs 543 years ahead of the Christian one. */
-const BUDDHIST_ERA_OFFSET = 543;
-
-/**
- * "2026-12-22" -> "22 ธ.ค. 2569": day, Thai short month, Buddhist year — for the
- * lists a Thai admin reads on screen (the /customers tables). SCREENS ONLY: the
- * English formatDisplayDate stays what Excel exports, e-mails, error messages
- * and a printed paper use, so those keep writing what they always wrote.
- *
- * The same input rules as formatDisplayDate: a timestamp is read on Bangkok's
- * calendar, nothing gives "", and a value that is not a date (or has a month
- * that does not exist) comes back unchanged rather than as "Invalid Date".
- */
-export function formatThaiDate(value?: string | null): string {
-  if (!value) return "";
-  const raw = String(value).trim();
-  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(INSTANT.test(raw) ? (bangkokDayOf(raw) ?? raw) : raw);
-  if (!m) return raw;
-  const monthIndex = Number(m[2]) - 1;
-  if (monthIndex < 0 || monthIndex > 11) return raw;
-  return `${Number(m[3])} ${THAI_SHORT_MONTHS[monthIndex]} ${Number(m[1]) + BUDDHIST_ERA_OFFSET}`;
-}
-
-/**
- * displayDateTimeParts with the Thai short month and the Buddhist year ("22",
- * "ธ.ค.", "2569", "07:30"), for a table that lays the parts out itself. The
- * Bangkok shift is displayDateTimeParts' own (the day is zero-padded the same
- * way, so a column lines up); null for a missing or unparseable value.
- */
-export function thaiDateTimeParts(value?: string | null): DisplayDateTimeParts | null {
-  const p = displayDateTimeParts(value);
-  if (!p) return null;
-  return {
-    ...p,
-    month: THAI_SHORT_MONTHS[DISPLAY_MONTHS.indexOf(p.month)],
-    year: String(Number(p.year) + BUDDHIST_ERA_OFFSET),
-  };
 }
 
 /**

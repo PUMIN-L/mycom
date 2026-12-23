@@ -189,8 +189,8 @@ describe("/customers — the customers table fits", () => {
     expect(time.parentElement).toBe(cell);
     expect(time.textContent).toBe("07:00");
     // The cell as a whole still reads date, then time — both there, in that order.
-    expect(cell.textContent).toBe("01 ม.ค. 2569 07:00");
-    expect(cell.textContent?.indexOf("01 ม.ค. 2569")).toBeLessThan(cell.textContent?.indexOf("07:00") ?? -1);
+    expect(cell.textContent).toBe("01 ม.ค. 2026 07:00");
+    expect(cell.textContent?.indexOf("01 ม.ค. 2026")).toBeLessThan(cell.textContent?.indexOf("07:00") ?? -1);
     // The fixed-width month box that lines the dates up stays.
     expect(cell.querySelector("span.inline-block")?.className).toMatch(/w-\[/);
     // The cell keeps its test id, its digits and its sort header.

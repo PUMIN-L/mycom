@@ -13,8 +13,8 @@ interface CustomerCallScheduleSectionProps {
  *  `toLocalDateString` above.
  *
  *  `new Date("2026-09-05")` is parsed as UTC MIDNIGHT, so on any machine west
- *  of Greenwich the picker opens on the 4th: the card says 5 Sep, the edit
- *  modal highlights 4 Sep, and clicking the highlighted day writes 2026-09-04
+ *  of Greenwich the picker opens on the 4th: the card says 5 ก.ย., the edit
+ *  modal highlights 4 ก.ย., and clicking the highlighted day writes 2026-09-04
  *  back — the appointment silently moves a day earlier just for being opened.
  *
  *  This is the fourth copy of this function (AlertDateSearchPanel.tsx,

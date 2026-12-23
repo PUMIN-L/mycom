@@ -1306,7 +1306,7 @@ describe("an issued invoice — วันวางบิล", () => {
     fireEvent.change(screen.getByPlaceholderText("เลือกวันวางบิล"), { target: { value: "2026-11-30" } });
     fireEvent.click(screen.getByRole("button", { name: "บันทึกวันวางบิล" }));
     await waitFor(() => expect(sent()).toEqual([{ billingDate: "2026-11-30" }]));
-    await waitFor(() => expect(box()).toHaveTextContent("30 Nov 2026"));
+    await waitFor(() => expect(box()).toHaveTextContent("30 พ.ย. 2026"));
     expect(screen.getByRole("button", { name: "เปลี่ยนวันวางบิล" })).toBeInTheDocument();
   });
 
@@ -1321,7 +1321,7 @@ describe("an issued invoice — วันวางบิล", () => {
   it("clears it", async () => {
     saved = "2026-11-30";
     render(<InvoiceDocumentPage />);
-    await waitFor(() => expect(box()).toHaveTextContent("30 Nov 2026"));
+    await waitFor(() => expect(box()).toHaveTextContent("30 พ.ย. 2026"));
     fireEvent.click(screen.getByRole("button", { name: "ล้างวันวางบิล" }));
     await waitFor(() => expect(sent()).toEqual([{ billingDate: null }]));
     await waitFor(() => expect(box()).toHaveTextContent("ยังไม่ได้กำหนด"));
@@ -1341,7 +1341,7 @@ describe("an issued invoice — วันวางบิล", () => {
     saved = "2026-11-30";
     status = "void";
     render(<InvoiceDocumentPage />);
-    await waitFor(() => expect(box()).toHaveTextContent("30 Nov 2026"));
+    await waitFor(() => expect(box()).toHaveTextContent("30 พ.ย. 2026"));
     expect(within(box()).queryByRole("button")).toBeNull();
   });
 });

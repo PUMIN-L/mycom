@@ -109,7 +109,7 @@ describe("/quotation/saved — the list", () => {
     const row = screen.getByText("QT-2609-010").closest("tr")!;
     expect(row.textContent).toContain("ห้างขอไข่");
     expect(row.textContent).toContain("50,000.00");
-    expect(row.textContent).toContain("10 Sep 2026");
+    expect(row.textContent).toContain("10 ก.ย. 2026");
     // Says how long a save keeps — the constant the nightly purge uses.
     expect(screen.getByText(/เก็บไว้ 2 ปี นับจากการบันทึกครั้งล่าสุด/)).toBeInTheDocument();
   });
@@ -302,7 +302,7 @@ describe("/quotation/saved — เลือกหลายใบแล้วล�
 
     // The confirmation names the count and the range, so a wrong month shows before ลบ.
     expect(screen.getByText(/กำลังจะลบใบเสนอราคา 2 ใบ/)).toBeInTheDocument();
-    expect(screen.getByText(/ช่วงวันที่: 10 Sep 2026 ถึง 15 Sep 2026/)).toBeInTheDocument();
+    expect(screen.getByText(/ช่วงวันที่: 10 ก.ย. 2026 ถึง 15 ก.ย. 2026/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "ลบ 2 ใบ" }));
     await waitFor(() => expect(deleteCalls(fetchMock)).toHaveLength(2));

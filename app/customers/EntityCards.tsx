@@ -2,7 +2,7 @@
 
 import RowActions from "../components/RowActions";
 import { customerNoteActivityAt, isNoteRecentlyUpdated } from "../lib/customerOrder";
-import { thaiDateTimeParts } from "../lib/dateFormat";
+import { displayDateTimeParts } from "../lib/dateFormat";
 import type { Customer } from "../lib/types";
 import { DefaultApproverPill, SignaturePill } from "./DefaultApproverPicker";
 import { CallLink, CardFooter, CardList, ListCard, MailLink } from "./ListCards";
@@ -17,9 +17,9 @@ import type { Company, Salesperson } from "./types";
 /** "จังหวัด · เซลล์ผู้ดูแล": the parts that exist, with no stray separator. */
 const joinLine = (...parts: (string | undefined | null)[]) => parts.filter(Boolean).join(" · ");
 
-/** A note's date for a card: "10 มี.ค. 2569 12:00", the day without a leading zero. Null when there is none. */
+/** A note's date for a card: "10 มี.ค. 2026 12:00", the day without a leading zero. Null when there is none. */
 function noteDateText(c: Customer): string | null {
-  const p = thaiDateTimeParts(customerNoteActivityAt(c));
+  const p = displayDateTimeParts(customerNoteActivityAt(c));
   return p ? `${Number(p.day)} ${p.month} ${p.year} ${p.time}` : null;
 }
 

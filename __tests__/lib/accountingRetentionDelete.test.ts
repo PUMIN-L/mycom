@@ -50,7 +50,7 @@ interface Tx {
 }
 
 const TODAY = "2033-01-01"; // a set whose newest date is in 2026 is due on 2033-01-01
-const NOTICED_AT = "2032-12-02T03:00:00.000Z"; // 10:00 on 2 Dec 2032 in Bangkok
+const NOTICED_AT = "2032-12-02T03:00:00.000Z"; // 10:00 on 2 ธ.ค. 2032 in Bangkok
 const SYSTEM_NAME = "ระบบ (ลบอัตโนมัติ ครบ 6 ปี)";
 
 let docs: Map<string, Row>;
@@ -485,11 +485,11 @@ describe("runRetentionDeletes: deleting a set", () => {
       expect(p[2]).toBe("system");
       expect(p[3]).toBe(SYSTEM_NAME);
       expect(p[4]).toBe("doc.retention.delete");
-      expect(String(p[7])).toMatch(/^ลบอัตโนมัติ \(เก็บครบ 6 ปี\) · .+ · .+ · .+ บาท · แจ้งเจ้าของล่วงหน้าเมื่อ 2 Dec 2032$/);
+      expect(String(p[7])).toMatch(/^ลบอัตโนมัติ \(เก็บครบ 6 ปี\) · .+ · .+ · .+ บาท · แจ้งเจ้าของล่วงหน้าเมื่อ 2 ธ.ค. 2032$/);
     }
     const inv = byDoc.get("inv1")!;
     expect(inv[6]).toBe("INV2026030001");
-    expect(inv[7]).toBe("ลบอัตโนมัติ (เก็บครบ 6 ปี) · ใบแจ้งหนี้/ใบกำกับภาษี INV2026030001 · บริษัท ก · 1,070.00 บาท · แจ้งเจ้าของล่วงหน้าเมื่อ 2 Dec 2032");
+    expect(inv[7]).toBe("ลบอัตโนมัติ (เก็บครบ 6 ปี) · ใบแจ้งหนี้/ใบกำกับภาษี INV2026030001 · บริษัท ก · 1,070.00 บาท · แจ้งเจ้าของล่วงหน้าเมื่อ 2 ธ.ค. 2032");
     expect(byDoc.get("cn1")![7]).toContain("ใบลดหนี้ CN2026030001");
     expect(byDoc.get("bn1")![7]).toContain("ใบวางบิล BN2026030001");
     // A customer PO has no number of ours — the customer's names it (as in the single delete's line).
@@ -921,7 +921,7 @@ describe("runRetentionDeletes: the summary e-mail", () => {
     expect(to).toBe(PASSWORD_OTP_EMAIL);
     expect(subject).toBe("[ลบแล้ว] เอกสารบัญชีครบ 6 ปี 6 ใบ (2 ชุด)");
     expect(html).toContain("ลบเอกสารบัญชีที่เก็บครบ 6 ปีแล้ว");
-    expect(text).toContain("ลบเมื่อ: 02 Jan 2033 03:30");
+    expect(text).toContain("ลบเมื่อ: 02 ม.ค. 2033 03:30");
     expect(text).toContain("จำนวนชุด: 2 ชุด");
     expect(text).toContain("จำนวนเอกสาร: 6 ใบ");
     // The invoices only: inv1 (1,070.00) + z1 (1,000.00) — the receipt, credit note, billing note and PO are the same money again.
@@ -994,7 +994,7 @@ describe("retentionDeletedEmail", () => {
     const documentIds = documents.map((d) => d.id).sort();
     return { key: documentIds[0], documentIds, documents, newestDate: "2026-03-05", dueDate: "2033-01-01" };
   };
-  const AT = "2033-01-01T20:30:00.000Z"; // 02 Jan 2033 03:30 in Bangkok
+  const AT = "2033-01-01T20:30:00.000Z"; // 02 ม.ค. 2033 03:30 in Bangkok
 
   it("the subject, the title, the intro and the facts", () => {
     const sets = [mkSet([ruleDoc("a1"), ruleDoc("a2", { docType: "RE", docNo: "RE-a2" })]), mkSet([ruleDoc("b1")])];
@@ -1005,7 +1005,7 @@ describe("retentionDeletedEmail", () => {
     expect(text).toContain("30 วัน");
     expect(text).toContain("ไฟล์ Excel");
     expect(text).toContain("เครื่อง");
-    expect(text).toContain("ลบเมื่อ: 02 Jan 2033 03:30");
+    expect(text).toContain("ลบเมื่อ: 02 ม.ค. 2033 03:30");
     expect(text).toContain("จำนวนชุด: 2 ชุด");
     expect(text).toContain("จำนวนเอกสาร: 3 ใบ");
     // The invoices a1 and b1 only (the receipt is the same money again).
@@ -1093,7 +1093,7 @@ describe("the audit line stays short", () => {
     for (const l of lines) {
       const detail = String(l.params[7]);
       expect(detail.length).toBeLessThanOrEqual(AUDIT_DETAIL_MAX);
-      expect(detail).toContain("แจ้งเจ้าของล่วงหน้าเมื่อ 2 Dec 2032");
+      expect(detail).toContain("แจ้งเจ้าของล่วงหน้าเมื่อ 2 ธ.ค. 2032");
       expect(detail.startsWith("ลบอัตโนมัติ (เก็บครบ 6 ปี)")).toBe(true);
       // The audit table's docNo column holds 60 characters: a longer one would make the insert fail and keep the set.
       expect(String(l.params[6]).length).toBeLessThanOrEqual(60);

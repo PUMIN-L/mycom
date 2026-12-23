@@ -379,7 +379,7 @@ export default function SavedServiceJobsPage() {
                       </Link>
                     </td>
                     {/* Every date the user READS goes through formatDisplayDate
-                        ("12 Jun 2026"); the stored value stays YYYY-MM-DD. */}
+                        ("12 มิ.ย. 2026"); the stored value stays YYYY-MM-DD. */}
                     <td className="p-4 text-sm text-gray-700">
                       {formatDisplayDate(job.jobDate) || "—"}
                       {job.status === "completed" && job.completedAt && (

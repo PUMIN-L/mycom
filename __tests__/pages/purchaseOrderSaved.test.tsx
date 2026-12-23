@@ -526,7 +526,7 @@ describe("/purchase-order/saved — เลือกหลายใบแล้�
     // The question names the count, WHAT is about to go (a PO still in use is the one to notice) and the range, so a wrong month shows before ลบ.
     expect(screen.getByText(/กำลังจะลบใบสั่งซื้อ 2 ใบ/)).toBeInTheDocument();
     expect(screen.getByText(/ยกเลิกแล้ว 1 ใบ · ออกใบใหม่แทนแล้ว 1 ใบ/)).toBeInTheDocument();
-    expect(screen.getByText(/ช่วงวันที่: 10 Dec 2026 ถึง 15 Dec 2026/)).toBeInTheDocument();
+    expect(screen.getByText(/ช่วงวันที่: 10 ธ.ค. 2026 ถึง 15 ธ.ค. 2026/)).toBeInTheDocument();
     expect(deleteCalls(fetchMock)).toEqual([]);
 
     fireEvent.click(screen.getByRole("button", { name: "ลบ 2 ใบ" }));

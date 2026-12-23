@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { CustomerEquipment } from "../lib/types";
-import { formatThaiDate } from "../lib/dateFormat";
+import { formatDisplayDate } from "../lib/dateFormat";
 import { displayText } from "../lib/stripHtml";
 import { WARRANTY_STATE_LABEL, warrantyDaysLeft, warrantyLeftText, warrantyState } from "./equipmentHelpers";
 
@@ -113,7 +113,7 @@ export default function MachineList({
                     S/N <span className="font-mono text-gray-700 break-all">{m.serialNumber || "—"}</span>
                   </p>
                   {m.warrantyEndDate && (
-                    <p className="text-xs text-gray-500 tabular-nums">ประกันถึง {formatThaiDate(m.warrantyEndDate)}</p>
+                    <p className="text-xs text-gray-500 tabular-nums">ประกันถึง {formatDisplayDate(m.warrantyEndDate)}</p>
                   )}
                 </div>
                 <div className="flex shrink-0 flex-col items-end gap-1">

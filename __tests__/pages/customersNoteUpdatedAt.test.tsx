@@ -101,7 +101,7 @@ describe("/customers — อัปเดตล่าสุด", () => {
     await screen.findByText("โทรวันนี้");
 
     const cells = screen.getAllByTestId("customer-note-updated-at").map((c) => c.textContent);
-    expect(cells).toEqual(["24 ก.ย. 2569 14:30", "16 ก.ย. 2569 10:00", "-"]);
+    expect(cells).toEqual(["24 ก.ย. 2026 14:30", "16 ก.ย. 2026 10:00", "-"]);
   });
 
   it("lays the date out so one- and two-digit days line up", async () => {
@@ -113,7 +113,7 @@ describe("/customers — อัปเดตล่าสุด", () => {
     await screen.findByText("วันที่ห้า");
 
     const cells = screen.getAllByTestId("customer-note-updated-at");
-    expect(cells.map((c) => c.textContent)).toEqual(["24 ก.ย. 2569 14:30", "05 ก.ย. 2569 20:25"]);
+    expect(cells.map((c) => c.textContent)).toEqual(["24 ก.ย. 2026 14:30", "05 ก.ย. 2026 20:25"]);
     for (const cell of cells) {
       expect(cell.className).toContain("tabular-nums");
       const month = cell.querySelector("span.inline-block");
@@ -160,7 +160,7 @@ describe("/customers — อัปเดตล่าสุด", () => {
     await waitFor(() =>
       expect(customerOrder()).toEqual(["ไม่มีบันทึก", "โทรวันนี้", "โทรสัปดาห์ก่อน"])
     );
-    expect(screen.getAllByTestId("customer-note-updated-at")[0].textContent).toBe("24 ก.ย. 2569 16:00");
+    expect(screen.getAllByTestId("customer-note-updated-at")[0].textContent).toBe("24 ก.ย. 2026 16:00");
     // Moved without a refetch — the stamp came from the PUT response.
     expect(fetchMock.mock.calls.filter(([u]) => String(u) === "/api/customers")).toHaveLength(1);
   });

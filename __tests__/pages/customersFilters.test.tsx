@@ -14,7 +14,7 @@ import { render, screen, fireEvent, within, waitFor } from "@testing-library/rea
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import Customers from "@/app/customers/page";
 import { downloadExcel } from "@/app/lib/xlsxExport";
-import { formatThaiDate, toLocalDateString } from "@/app/lib/dateFormat";
+import { formatDisplayDate, toLocalDateString } from "@/app/lib/dateFormat";
 
 const { replaceMock } = vi.hoisted(() => ({ replaceMock: vi.fn() }));
 vi.mock("next/navigation", () => ({
@@ -789,7 +789,7 @@ describe("/customers — the customer window lists their machines", () => {
     // The catalog title is rich text: shown as text, not as markup.
     expect(rows[0]).not.toHaveTextContent("<p>");
     expect(within(rows[0]).getByText("SN-100")).toHaveClass("font-mono");
-    expect(rows[0]).toHaveTextContent(`ประกันถึง ${formatThaiDate(day(90))}`);
+    expect(rows[0]).toHaveTextContent(`ประกันถึง ${formatDisplayDate(day(90))}`);
     // No date: nothing claimed about one.
     expect(rows[1]).not.toHaveTextContent("ประกันถึง");
   });

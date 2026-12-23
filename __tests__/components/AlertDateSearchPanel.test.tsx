@@ -249,7 +249,7 @@ describe("AlertDateSearchPanel — วันเดียว vs ช่วงว�
     expect(searchUrls(fetchMock)).toEqual([
       `/api/admin/alerts/search?from=${TODAY}&to=${TODAY}`,
     ]);
-    expect(screen.getByText(/ผลการค้นหาวันที่ 12 มิ.ย. 2569/)).toBeInTheDocument();
+    expect(screen.getByText(/ผลการค้นหาวันที่ 12 มิ.ย. 2026/)).toBeInTheDocument();
   });
 
   it("shows a second date field in range mode, so a range never looks like a day", () => {
@@ -263,7 +263,7 @@ describe("AlertDateSearchPanel — วันเดียว vs ช่วงว�
     expect(screen.getByPlaceholderText("วันที่สิ้นสุด")).toBeInTheDocument();
     expect(screen.getByText(/ค้นหาเป็นช่วงวัน/)).toBeInTheDocument();
     // Switching modes must never leave "ถึง" empty behind a range label.
-    expect(screen.getByText(/12 มิ.ย. 2569 ถึง 12 มิ.ย. 2569/)).toBeInTheDocument();
+    expect(screen.getByText(/12 มิ.ย. 2026 ถึง 12 มิ.ย. 2026/)).toBeInTheDocument();
   });
 
   it("reaches into the PAST, which the automatic feed cannot", async () => {
@@ -276,7 +276,7 @@ describe("AlertDateSearchPanel — วันเดียว vs ช่วงว�
         "/api/admin/alerts/search?from=2026-05-13&to=2026-06-12",
       ])
     );
-    expect(screen.getByText(/ผลการค้นหาช่วง 13 พ.ค. 2569 – 12 มิ.ย. 2569/)).toBeInTheDocument();
+    expect(screen.getByText(/ผลการค้นหาช่วง 13 พ.ค. 2026 – 12 มิ.ย. 2026/)).toBeInTheDocument();
   });
 
   it("reaches into the future with the same control", async () => {
@@ -472,8 +472,8 @@ describe("AlertDateSearchPanel — เลื่อนวันหลายรา
 
     const dialogText = screen.getByText(/กำลังจะเลื่อนวันของ 2 รายการ/).textContent!;
     expect(dialogText).toContain("+7 วัน");
-    expect(dialogText).toContain("12 มิ.ย. 2569 → 19 มิ.ย. 2569");
-    expect(dialogText).toContain("14 มิ.ย. 2569 → 21 มิ.ย. 2569");
+    expect(dialogText).toContain("12 มิ.ย. 2026 → 19 มิ.ย. 2026");
+    expect(dialogText).toContain("14 มิ.ย. 2026 → 21 มิ.ย. 2026");
     // Nothing has been written at the point the dialog is on screen.
     expect(
       fetchMock.mock.calls.filter((c) => String(c[0]).includes("/reschedule"))
@@ -513,7 +513,7 @@ describe("AlertDateSearchPanel — เลื่อนวันหลายรา
     // off-screen task's own before → after.
     expect(dialogText).toContain("กำหนดการ 1");
     expect(dialogText).toContain("สิ่งที่ต้องทำ 1");
-    expect(dialogText).toContain("14 มิ.ย. 2569 → 21 มิ.ย. 2569");
+    expect(dialogText).toContain("14 มิ.ย. 2026 → 21 มิ.ย. 2026");
     expect(
       fetchMock.mock.calls.filter((c) => String(c[0]).includes("/reschedule"))
     ).toHaveLength(0);
@@ -578,7 +578,7 @@ describe("AlertDateSearchPanel — เลื่อนวันหลายรา
     });
     fireEvent.click(screen.getByRole("button", { name: "ตรวจสอบและเลื่อนวัน" }));
     expect(
-      screen.getByText(/กำลังจะตั้งวันของ 1 รายการ ให้เป็นวันที่ 1 ก.ค. 2569/)
+      screen.getByText(/กำลังจะตั้งวันของ 1 รายการ ให้เป็นวันที่ 1 ก.ค. 2026/)
     ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "เลื่อนวัน 1 รายการ" }));
@@ -759,9 +759,9 @@ describe("AlertDateSearchPanel — reading a result", () => {
         .slice(1)
         .map((tr) => within(tr).getAllByRole("cell")[1].textContent!.trim());
 
-    expect(datesOf()[0]).toContain("12 มิ.ย. 2569");
+    expect(datesOf()[0]).toContain("12 มิ.ย. 2026");
     fireEvent.click(screen.getByRole("button", { name: /^วันที่ [▲▼]$/ }));
-    expect(datesOf()[0]).toContain("14 มิ.ย. 2569");
+    expect(datesOf()[0]).toContain("14 มิ.ย. 2026");
   });
 
   it("says how many rows are over the per-category cap", async () => {

@@ -243,7 +243,7 @@ describe("createBillingNote", () => {
     const items = conn.query.mock.calls.find(([sql]) => String(sql).startsWith("INSERT INTO acc_billing_items"))!;
     expect((items[1] as unknown[]).filter((_, i) => i % 5 >= 2)).toEqual(["A", 0, 107000, "B", 1, 50000]);
     expect(writeAudit).toHaveBeenCalledWith(conn, expect.objectContaining({ action: "doc.issue", docNo: "BN2026110001", detail: expect.stringContaining("2 ใบแจ้งหนี้") }));
-    expect(writeAudit).toHaveBeenCalledWith(conn, expect.objectContaining({ detail: expect.stringContaining("เครดิต 11 วัน · ครบกำหนด 30 Nov 2026") }));
+    expect(writeAudit).toHaveBeenCalledWith(conn, expect.objectContaining({ detail: expect.stringContaining("เครดิต 11 วัน · ครบกำหนด 30 พ.ย. 2026") }));
   });
 
   it("the due date is the issue date plus the credit days — the browser's own sum is never stored", async () => {
@@ -808,7 +808,7 @@ describe("updateBillingNote — everything until money is received, then only �
     expect(u.where).toBe("bn1");
     expect(u.get("issueDate")).toBe("2026-11-20");
     expect(u.get("creditDays")).toBe(45);
-    // 20 Nov 2026 + 45 days
+    // 20 พ.ย. 2026 + 45 days
     expect(u.get("dueDate")).toBe("2027-01-04");
     expect(u.get("salespersonId")).toBe("sp9");
     expect(u.get("note")).toBe("เปลี่ยนนัด");
@@ -823,7 +823,7 @@ describe("updateBillingNote — everything until money is received, then only �
     expect(statements().some((s) => s.includes("acc_billing_items") && /^(DELETE|INSERT)/.test(s))).toBe(false);
     expect(writeAudit).toHaveBeenCalledTimes(1);
     expect(writeAudit).toHaveBeenCalledWith(conn, expect.objectContaining({ ...actor, action: "doc.update", documentId: "bn1", docNo: "BN2026110001" }));
-    expect(auditDetail()).toBe("แก้ไขใบวางบิล · วันที่ 19 Nov 2026 → 20 Nov 2026 · เครดิต 30 → 45 วัน · ผู้ขาย Pumin Lomwong → สมหญิง ขายเก่ง · แก้หมายเหตุ");
+    expect(auditDetail()).toBe("แก้ไขใบวางบิล · วันที่ 19 พ.ย. 2026 → 20 พ.ย. 2026 · เครดิต 30 → 45 วัน · ผู้ขาย Pumin Lomwong → สมหญิง ขายเก่ง · แก้หมายเหตุ");
   });
 
   it("the history says only what changed — '–' for no ผู้ขาย", async () => {
@@ -1125,7 +1125,7 @@ describe("a note of typed items", () => {
       expect([note("subtotalSatang"), note("discountSatang"), note("depositSatang"), note("vatBaseSatang"), note("vatSatang"), note("totalSatang"), note("vatRate"), note("priceMode")]).toEqual([
         250000, 0, 0, 250000, 17500, 267500, 7, "exclusive",
       ]);
-      // The credit is the form's; the due date is the server's own sum: 8 Dec 2026 + 30 days.
+      // The credit is the form's; the due date is the server's own sum: 8 ธ.ค. 2026 + 30 days.
       expect([note("creditDays"), note("dueDate"), note("issueDate")]).toEqual([30, "2027-01-07", "2026-12-08"]);
       expect([note("companyId"), note("customerId"), note("buyerName"), note("buyerAddress"), note("buyerTaxId"), note("buyerBranch"), note("note")]).toEqual([
         "co1", "c1", "บริษัท เอ จำกัด", "1 ถนนงามวงศ์วาน", "0107537000114", "00000", "นัดรับเช็ค",
@@ -1257,7 +1257,7 @@ describe("a note of typed items", () => {
       expect(writeAudit).toHaveBeenCalledTimes(1);
       expect(writeAudit).toHaveBeenCalledWith(conn, {
         ...actor, action: "doc.issue", documentId: inserts("acc_documents")[0]("id"), docNo: "BN2026110001",
-        detail: "ออกใบวางบิล (พิมพ์รายการเอง) · บริษัท เอ จำกัด · 2 รายการ · 2,675.00 บาท · เครดิต 30 วัน · ครบกำหนด 7 Jan 2027 · ผู้ขาย Pumin Lomwong",
+        detail: "ออกใบวางบิล (พิมพ์รายการเอง) · บริษัท เอ จำกัด · 2 รายการ · 2,675.00 บาท · เครดิต 30 วัน · ครบกำหนด 7 ม.ค. 2027 · ผู้ขาย Pumin Lomwong",
       });
     });
 
@@ -1395,7 +1395,7 @@ describe("a note of typed items", () => {
       expect(statements().some((s) => s.includes("acc_document_lines") && /^(DELETE|INSERT)/.test(s))).toBe(false);
       expect(writeAudit).toHaveBeenCalledTimes(1);
       expect(writeAudit).toHaveBeenCalledWith(conn, expect.objectContaining({ ...actor, action: "doc.update", documentId: "bn1", docNo: "BN2026120001" }));
-      expect(auditDetail()).toBe("แก้ไขใบวางบิล · วันที่ 8 Dec 2026 → 10 Dec 2026 · เครดิต 30 → 45 วัน · ผู้ขาย Pumin Lomwong → สมหญิง ขายเก่ง · แก้หมายเหตุ");
+      expect(auditDetail()).toBe("แก้ไขใบวางบิล · วันที่ 8 ธ.ค. 2026 → 10 ธ.ค. 2026 · เครดิต 30 → 45 วัน · ผู้ขาย Pumin Lomwong → สมหญิง ขายเก่ง · แก้หมายเหตุ");
     });
 
     it("the items changed: they are rewritten whole, in order, after the note's row — the total before → after in the history", async () => {

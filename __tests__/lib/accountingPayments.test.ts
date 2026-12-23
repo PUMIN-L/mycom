@@ -165,7 +165,7 @@ describe("recordPayment", () => {
     expect(writeAudit).toHaveBeenCalledWith(conn, expect.objectContaining({ action: "doc.issue", docNo: "RE2026110001" }));
     expect(writeAudit).toHaveBeenCalledWith(conn, expect.objectContaining({ action: "payment.create", documentId: "inv1", detail: expect.stringContaining("หัก ณ ที่จ่าย 3% 570.00") }));
     // Dates in the history read as the pages print them.
-    expect(writeAudit).toHaveBeenCalledWith(conn, expect.objectContaining({ action: "payment.create", detail: expect.stringContaining("(โอนเงิน 18 Nov 2026)") }));
+    expect(writeAudit).toHaveBeenCalledWith(conn, expect.objectContaining({ action: "payment.create", detail: expect.stringContaining("(โอนเงิน 18 พ.ย. 2026)") }));
   });
 
   it("a goods invoice was the tax invoice already — its receipt is a plain one", async () => {

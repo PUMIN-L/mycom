@@ -228,7 +228,7 @@ describe("sendRetentionNotices: the notice", () => {
     expect(subject).toContain("[แจ้งล่วงหน้า]");
     expect(subject).toContain("2 ใบ");
     expect(html).toContain("เอกสารบัญชีที่จะถูกลบอัตโนมัติ");
-    expect(text).toContain("1 Jan 2033");
+    expect(text).toContain("1 ม.ค. 2033");
     expect(attachments).toEqual([{ filename: retentionFileName("2033-01-01"), content: Buffer.from("xlsx-bytes"), contentType: XLSX_TYPE }]);
 
     const rows = noticeRows();
@@ -460,7 +460,7 @@ describe("retentionNoticeEmail", () => {
 
   it("the subject says how many documents and the day", () => {
     const { subject } = retentionNoticeEmail({ sets: manySets(3), deleteOn: "2033-01-01" });
-    expect(subject).toBe("[แจ้งล่วงหน้า] เอกสารบัญชีครบ 6 ปี 3 ใบ จะถูกลบวันที่ 1 Jan 2033");
+    expect(subject).toBe("[แจ้งล่วงหน้า] เอกสารบัญชีครบ 6 ปี 3 ใบ จะถูกลบวันที่ 1 ม.ค. 2033");
   });
 
   it("the facts: the day, how many sets, how many documents, and the value of the invoices not void", () => {
@@ -474,7 +474,7 @@ describe("retentionNoticeEmail", () => {
     for (const body of [html, text]) {
       expect(body).toContain("เอกสารบัญชีที่จะถูกลบอัตโนมัติ");
       expect(body).toContain("วันที่จะลบ");
-      expect(body).toContain("1 Jan 2033");
+      expect(body).toContain("1 ม.ค. 2033");
       expect(body).toContain("จำนวนชุด");
       expect(body).toContain("จำนวนเอกสาร");
       expect(body).toContain("มูลค่าใบแจ้งหนี้รวม (ไม่นับที่ยกเลิก)");
@@ -496,7 +496,7 @@ describe("retentionNoticeEmail", () => {
     expect(text).toContain("มูลค่าใบแจ้งหนี้รวม (ไม่นับที่ยกเลิก): 1,000.00 บาท");
     expect(text).not.toContain("2,000.00 บาท");
     // The receipt's own row still shows its own total: one row is one document.
-    expect(text).toContain("1 | ใบเสร็จรับเงิน RE-rec | 5 Mar 2026 | ลูกค้า rec | 1,000.00");
+    expect(text).toContain("1 | ใบเสร็จรับเงิน RE-rec | 5 มี.ค. 2026 | ลูกค้า rec | 1,000.00");
   });
 
   it("a voided invoice is not counted", () => {
@@ -573,7 +573,7 @@ describe("retentionNoticeEmail", () => {
       deleteOn: "2033-01-01",
     });
     expect(text).toContain("ชุดที่ | เอกสาร | วันที่ | ลูกค้า | ยอดรวม");
-    expect(text).toContain("1 | ใบแจ้งหนี้ INV2026030001 | 5 Mar 2026 | บริษัท <เอ> จำกัด | 1,070.00");
+    expect(text).toContain("1 | ใบแจ้งหนี้ INV2026030001 | 5 มี.ค. 2026 | บริษัท <เอ> จำกัด | 1,070.00");
     // Escaped in the HTML: a customer's name is typed by people.
     expect(html).toContain("บริษัท &lt;เอ&gt; จำกัด");
     expect(html).not.toContain("<เอ>");

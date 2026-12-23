@@ -9,7 +9,7 @@
 import { render, screen, fireEvent, within, waitFor, act } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import Customers from "@/app/customers/page";
-import { formatThaiDate, toLocalDateString } from "@/app/lib/dateFormat";
+import { formatDisplayDate, toLocalDateString } from "@/app/lib/dateFormat";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), prefetch: vi.fn(), back: vi.fn() }),
@@ -80,7 +80,7 @@ function customer(over: Record<string, unknown>) {
 }
 // Default order (the newest note first): c1, c2, c4, c3. By name ก → ฮ: c3, c1, c2, c4.
 const CUSTOMERS = [
-  // 05:00 UTC = 12:00 in Bangkok, 10 March 2026 = 10 มี.ค. 2569.
+  // 05:00 UTC = 12:00 in Bangkok, 10 March 2026 = 10 มี.ค. 2026.
   customer({ id: "c1", companyId: "co1", companyName: "บริษัท ก", name: "คุณสมชาย", department: "แล็บ", phone: "0812345678", email: "somchai@example.com", note: "โทรกลับ", noteUpdatedAt: "2026-03-10T05:00:00.000Z" }),
   customer({ id: "c2", companyId: "co1", companyName: "บริษัท ก", name: "คุณสมหญิง", note: "นัดแล้ว", noteUpdatedAt: "2026-03-09T05:00:00.000Z" }),
   // No company, a phone that is words, an e-mail that is not one, no note.
@@ -337,8 +337,8 @@ describe("/customers cards — a customer", () => {
     expect(within(card).getByText("กรุงเทพมหานคร · คุณวิชัย")).toHaveClass("text-gray-500");
     // The company's province and caretaker, as the table's columns show them; the Thai date, with the time.
     expect(card.textContent).toContain("บันทึกล่าสุด");
-    expect(card.textContent).toContain("10 มี.ค. 2569 12:00");
-    expect(card.textContent).not.toMatch(/2026|Mar/);
+    expect(card.textContent).toContain("10 มี.ค. 2026 12:00");
+    expect(card.textContent).not.toMatch(/Mar|2569/);
   });
 
   it("leaves out what is missing instead of printing a lone '-'", async () => {
@@ -651,7 +651,7 @@ describe("/customers cards — a machine", () => {
     expect(within(card).getByText("บริษัท ก")).toBeInTheDocument();
     expect(within(card).getByText(/เราขายเอง/)).toBeInTheDocument();
     expect(card.textContent).toContain("1 ปี");
-    expect(card.textContent).toContain(formatThaiDate(day(10)));
+    expect(card.textContent).toContain(formatDisplayDate(day(10)));
     expect(within(card).getByTestId("warranty-left")).toHaveTextContent("เหลือ 10 วัน");
     // No 🔕 chip: the alert is on.
     expect(within(card).queryByText(/ปิดเตือนประกัน/)).not.toBeInTheDocument();
@@ -665,7 +665,7 @@ describe("/customers cards — a machine", () => {
     expect(within(card).getByTestId("warranty-status")).toHaveTextContent("หมดประกัน");
     expect(within(card).queryByTestId("warranty-left")).not.toBeInTheDocument();
     expect(within(card).queryByText("หมดแล้ว")).not.toBeInTheDocument();
-    expect(card.textContent).toContain(formatThaiDate(day(-5)));
+    expect(card.textContent).toContain(formatDisplayDate(day(-5)));
     // Bought elsewhere, kept by us: the other origin badge.
     expect(within(card).getByText(/ลูกค้าซื้อมาเอง เราดูแลให้/)).toBeInTheDocument();
     expect(within(card).getByText("คุณสมหญิง")).toBeInTheDocument();

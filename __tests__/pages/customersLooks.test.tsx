@@ -3,8 +3,8 @@
  *
  *  A. a filled orange button is --brand-orange with NAVY words (white on that
  *     orange is too faint), and the open tab's words are --brand-orange-text;
- *  B. dates on the lists are Thai (22 ธ.ค. 2569) — on the screens only: the
- *     Excel files keep the dates they always wrote;
+ *  B. dates on the lists are Thai month + Christian year (22 ธ.ค. 2026), the
+ *     same as every other date on the site; the Excel files keep the stored dates;
  *  C. "expired" is said once on the equipment tab (the สถานะ badge), not again
  *     under the date;
  *  D. the อุปกรณ์ที่ขาย tab has a count like the other three, from a cheap
@@ -278,25 +278,25 @@ describe("/customers looks — A. the open tab's words are readable orange", () 
 // ── B. Thai dates ────────────────────────────────────────────────────────────
 
 describe("/customers looks — B. Thai dates on the lists", () => {
-  it("บันทึกล่าสุด reads '22 ธ.ค. 2569' with the time on its own small line", async () => {
+  it("บันทึกล่าสุด reads '22 ธ.ค. 2026' with the time on its own small line", async () => {
     mockFetch();
     render(<Customers />);
     await loaded();
     const cell = noteCell("คุณสมชาย");
-    expect(cell.textContent).toBe("22 ธ.ค. 2569 07:30");
+    expect(cell.textContent).toBe("22 ธ.ค. 2026 07:30");
     const time = within(cell).getByText("07:30");
     expect(time).toHaveClass("block", "text-xs", "text-gray-400");
     expect(time.parentElement).toBe(cell);
-    // No English month and no Christian year left in the cell.
+    // No English month and no Buddhist year in the cell.
     expect(cell.textContent).not.toMatch(/[A-Za-z]/);
-    expect(cell.textContent).not.toContain("2026");
+    expect(cell.textContent).not.toContain("2569");
   });
 
   it("an instant before Bangkok's midnight in UTC is already the next Thai day", async () => {
     mockFetch();
     render(<Customers />);
     await loaded();
-    expect(noteCell("คุณสมหญิง").textContent).toBe("22 ธ.ค. 2569 00:05");
+    expect(noteCell("คุณสมหญิง").textContent).toBe("22 ธ.ค. 2026 00:05");
   });
 
   it("a customer with no note activity still shows just '-'", async () => {
@@ -324,10 +324,10 @@ describe("/customers looks — B. Thai dates on the lists", () => {
     render(<Customers />);
     await screen.findByText("มีนา");
     const expected: Record<string, string> = {
-      "มีนา": "10 มี.ค. 2569 12:00",
-      "เมษา": "04 เม.ย. 2569 12:00",
-      "มิถุนา": "25 มิ.ย. 2569 12:00",
-      "พฤษภา": "01 พ.ค. 2569 12:00",
+      "มีนา": "10 มี.ค. 2026 12:00",
+      "เมษา": "04 เม.ย. 2026 12:00",
+      "มิถุนา": "25 มิ.ย. 2026 12:00",
+      "พฤษภา": "01 พ.ค. 2026 12:00",
     };
     const widths = new Set<string>();
     for (const [name, text] of Object.entries(expected)) {
@@ -347,8 +347,9 @@ describe("/customers looks — B. Thai dates on the lists", () => {
     render(<Customers />);
     await openEquipmentTab("SN-a");
     const row = rowOf("a");
-    expect(within(row).getByText("5 มี.ค. 2574")).toBeInTheDocument();
+    expect(within(row).getByText("5 มี.ค. 2031")).toBeInTheDocument();
     expect(within(row).queryByText("5 Mar 2031")).not.toBeInTheDocument();
+    expect(within(row).queryByText("5 มี.ค. 2574")).not.toBeInTheDocument();
     expect(within(row).queryByText("2031-03-05")).not.toBeInTheDocument();
   });
 
@@ -414,7 +415,7 @@ describe("/customers looks — C. an expired warranty is said once", () => {
     expect(within(past).queryByText("หมดแล้ว")).not.toBeInTheDocument();
     expect(within(past).getByTestId("warranty-status")).toHaveTextContent("หมดประกัน");
     // The date itself is still there.
-    expect(within(past).getByText(/^\d{1,2} \S+ 25\d\d$/)).toBeInTheDocument();
+    expect(within(past).getByText(/^\d{1,2} \S+ 20\d\d$/)).toBeInTheDocument();
   });
 
   it("a machine ending today still says หมดวันนี้", async () => {

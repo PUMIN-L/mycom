@@ -220,11 +220,11 @@ describe("making a note of typed items", () => {
     expect(screen.getByRole("heading", { level: 2, name: "ใบวางบิล" })).toBeInTheDocument();
     expect(screen.getByLabelText(/วันที่วางบิล/)).toHaveValue("2026-11-19");
     expect(screen.queryByLabelText(/วันที่ออกเอกสาร/)).not.toBeInTheDocument();
-    // The accounting settings' credit (30 days): 19 Nov 2026 + 30.
+    // The accounting settings' credit (30 days): 19 พ.ย. 2026 + 30.
     expect(screen.getByLabelText("เครดิต (วัน)")).toHaveValue("30");
-    expect(screen.getByText("ครบกำหนด 19 Dec 2026")).toBeInTheDocument();
+    expect(screen.getByText("ครบกำหนด 19 ธ.ค. 2026")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("เครดิต (วัน)"), { target: { value: "45" } });
-    expect(screen.getByText("ครบกำหนด 3 Jan 2027")).toBeInTheDocument();
+    expect(screen.getByText("ครบกำหนด 3 ม.ค. 2027")).toBeInTheDocument();
     expect(screen.getByLabelText("ผู้ขาย")).toBeInTheDocument();
     expect(screen.getByLabelText("ชื่อรายการที่ 1")).toBeInTheDocument();
     expect(screen.getByLabelText("หมายเหตุ (พิมพ์ในเอกสาร)")).toBeInTheDocument();

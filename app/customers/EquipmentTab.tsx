@@ -1,5 +1,5 @@
 "use client";
-import { formatThaiDate, toLocalDateString } from "../lib/dateFormat";
+import { formatDisplayDate, toLocalDateString } from "../lib/dateFormat";
 import { downloadExcel } from "../lib/xlsxExport";
 import SearchBox from "../components/SearchBox";
 import SortableTh from "../components/SortableTh";
@@ -843,7 +843,7 @@ export default function EquipmentTab({ showToast, onCountChange, initialSearch }
                       <p>
                         หมดประกัน{" "}
                         {eq.warrantyEndDate ? (
-                          <span className="tabular-nums text-gray-700">{formatThaiDate(eq.warrantyEndDate)}</span>
+                          <span className="tabular-nums text-gray-700">{formatDisplayDate(eq.warrantyEndDate)}</span>
                         ) : (
                           <span className="text-gray-300">—</span>
                         )}
@@ -961,7 +961,7 @@ export default function EquipmentTab({ showToast, onCountChange, initialSearch }
                     <td className="px-4 py-3">
                       {eq.warrantyEndDate ? (
                         <div>
-                          <div className="text-sm text-gray-700 whitespace-nowrap tabular-nums">{formatThaiDate(eq.warrantyEndDate)}</div>
+                          <div className="text-sm text-gray-700 whitespace-nowrap tabular-nums">{formatDisplayDate(eq.warrantyEndDate)}</div>
                           {/* "Expired" is said once, by the สถานะ badge: no second
                               "หมดแล้ว" under the date. Today and days left stay. */}
                           {left && left.tone !== "expired" && (

@@ -8,7 +8,7 @@ import { render, screen, fireEvent, within, act, waitFor } from "@testing-librar
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import EquipmentTab from "@/app/customers/EquipmentTab";
 import { downloadExcel } from "@/app/lib/xlsxExport";
-import { formatDisplayDate, formatThaiDate, toLocalDateString } from "@/app/lib/dateFormat";
+import { formatDisplayDate, toLocalDateString } from "@/app/lib/dateFormat";
 
 vi.mock("@/app/components/modals/EquipmentDetailsModal", () => ({
   default: ({ equipment, onClose }: { equipment: { id: string }; onClose: () => void }) => (
@@ -97,10 +97,13 @@ describe("อุปกรณ์ที่ขาย — the warranty, said once an
     expect(screen.queryByText("Expired")).not.toBeInTheDocument();
   });
 
-  it("shows the end date in Thai, with the Buddhist year", async () => {
+  it("shows the end date in Thai, with the Christian year", async () => {
     await renderTab();
-    expect(within(rowOf("later")).getByText(formatThaiDate(day(90)))).toBeInTheDocument();
-    expect(within(rowOf("later")).queryByText(formatDisplayDate(day(90)))).not.toBeInTheDocument();
+    const shown = formatDisplayDate(day(90));
+    // "12 มิ.ย. 2026": day, Thai short month, Christian year — the site's one date shape.
+    expect(shown).toMatch(/^\d{1,2} \S+ 20\d{2}$/);
+    expect(shown).not.toMatch(/[A-Za-z]/);
+    expect(within(rowOf("later")).getByText(shown)).toBeInTheDocument();
     expect(screen.queryByText(day(90))).not.toBeInTheDocument();
   });
 

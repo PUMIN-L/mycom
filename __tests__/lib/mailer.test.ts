@@ -270,7 +270,7 @@ describe('mailer', () => {
       expect(mail.to).toEqual({ name: '', address: 'owner@site.com' });
       expect(mail.subject).toBe('แจ้งเตือน: มีการเข้าสู่ระบบจากอุปกรณ์ใหม่');
       expect(mail.text).toContain('บัญชีผู้ดูแลระบบ "admin" เข้าสู่ระบบจากอุปกรณ์ที่ระบบไม่รู้จัก');
-      expect(mail.text).toContain('เวลา: 04 Nov 2026 14:00 (เวลาไทย)');
+      expect(mail.text).toContain('เวลา: 04 พ.ย. 2026 14:00 (เวลาไทย)');
       expect(mail.text).toContain('อุปกรณ์: Chrome บน Windows');
       expect(mail.text).toContain('IP: 203.0.113.9');
       expect(mail.text).toContain('ตำแหน่งโดยประมาณ: Bangkok, TH');

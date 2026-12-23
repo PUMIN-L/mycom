@@ -51,7 +51,7 @@ describe("setInvoiceBillingDate", () => {
     expect(updates()[0][1]).toEqual(["2026-11-30", "d3"]);
     expect(writeAudit).toHaveBeenCalledWith(
       conn,
-      expect.objectContaining({ action: "doc.update", documentId: "d3", docNo: "INV2026110033", detail: "วันวางบิล — → 30 Nov 2026" })
+      expect.objectContaining({ action: "doc.update", documentId: "d3", docNo: "INV2026110033", detail: "วันวางบิล — → 30 พ.ย. 2026" })
     );
     expect(doc.billingDate).toBe("2026-11-30");
   });
@@ -65,11 +65,11 @@ describe("setInvoiceBillingDate", () => {
   it("moves it, and clears it (null)", async () => {
     locked({ billingDate: "2026-11-30" });
     await setInvoiceBillingDate("d3", "2026-12-05", actor);
-    expect(writeAudit).toHaveBeenLastCalledWith(conn, expect.objectContaining({ detail: "วันวางบิล 30 Nov 2026 → 5 Dec 2026" }));
+    expect(writeAudit).toHaveBeenLastCalledWith(conn, expect.objectContaining({ detail: "วันวางบิล 30 พ.ย. 2026 → 5 ธ.ค. 2026" }));
     locked({ billingDate: "2026-12-05" });
     await setInvoiceBillingDate("d3", null, actor);
     expect(updates().at(-1)![1]).toEqual([null, "d3"]);
-    expect(writeAudit).toHaveBeenLastCalledWith(conn, expect.objectContaining({ detail: "วันวางบิล 5 Dec 2026 → —" }));
+    expect(writeAudit).toHaveBeenLastCalledWith(conn, expect.objectContaining({ detail: "วันวางบิล 5 ธ.ค. 2026 → —" }));
   });
 
   it("writes nothing when it is already that day", async () => {

@@ -54,9 +54,9 @@ describe("commissionOwnerChangedEmail", () => {
     expect(email.html).toMatch(/ลูกค้าฟอร์ด[\s\S]*→[\s\S]*ลูกค้าพี่ต่อ/);
     expect(email.html).toContain("PO-6611");
     expect(email.html).toContain("บริษัท &lt;เอ&gt; จำกัด");
-    expect(email.html).toContain("10 Nov 2026");
+    expect(email.html).toContain("10 พ.ย. 2026");
     expect(email.html).toContain("admin");
-    expect(email.html).toContain("25 Nov 2026");
+    expect(email.html).toContain("25 พ.ย. 2026");
     expect(email.html).toContain("ถ้าไม่ใช่คุณเป็นคนเปลี่ยน");
     // No money in it — the screen shows the figures.
     expect(email.html).not.toMatch(/บาท|฿/);

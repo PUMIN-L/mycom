@@ -86,7 +86,7 @@ describe("หน้าแจ้งเตือน — วางบิล", () =>
     const c = await theCard();
     expect(c.textContent).toContain("บริษัท เอ จำกัด");
     expect(c.textContent).toContain("20,330.00");
-    expect(c.textContent).toContain("25 พ.ย. 2569");
+    expect(c.textContent).toContain("25 พ.ย. 2026");
     expect(c.textContent).toContain("อีก 2 วันถึงวันวางบิล");
   });
 

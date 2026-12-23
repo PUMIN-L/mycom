@@ -77,7 +77,7 @@ describe("retentionSheets: the three sheets", () => {
       expect(s.title, s.name).toBeDefined();
       const heading = (s.title ?? []).join("\n");
       expect(heading, s.name).toContain(subjects[i]);
-      expect(heading, s.name).toContain("1 Jan 2033");
+      expect(heading, s.name).toContain("1 ม.ค. 2033");
     });
   });
 
@@ -112,7 +112,7 @@ describe("retentionSheets: เอกสาร", () => {
       [1, "RE-B2"],
       [2, "INV-A1"],
     ]);
-    expect(rows.every((r) => r["วันที่จะลบ"] === "1 Jan 2033")).toBe(true);
+    expect(rows.every((r) => r["วันที่จะลบ"] === "1 ม.ค. 2033")).toBe(true);
   });
 
   it("writes money as baht NUMBERS (satang / 100), never as text", () => {
@@ -193,7 +193,7 @@ describe("retentionSheets: เอกสาร", () => {
     expect(row["สาขา"]).toBe("สาขาที่ 00001");
     expect(row["โปรเจค"]).toBe("งานโรงงาน 2");
     expect(row["PO ลูกค้า"]).toBe("PO-7");
-    expect(row["วันที่เอกสาร"]).toBe("31 Dec 2026");
+    expect(row["วันที่เอกสาร"]).toBe("31 ธ.ค. 2026");
   });
 
   it("a document whose full row could not be read is still listed, from what the rules know — never dropped", () => {
@@ -278,11 +278,11 @@ describe("retentionSheets: รับชำระ", () => {
     const rows = sheets[2].rows;
     expect(rows).toHaveLength(2);
     expect(rows[0]).toEqual({
-      "ชุดที่": 1, "เอกสาร": "INV-1", "ใบเสร็จ": "", "ใบวางบิล": "", "วันที่รับ": "1 Apr 2026", "วิธีรับ": "โอนเงิน",
+      "ชุดที่": 1, "เอกสาร": "INV-1", "ใบเสร็จ": "", "ใบวางบิล": "", "วันที่รับ": "1 เม.ย. 2026", "วิธีรับ": "โอนเงิน",
       "จำนวนเงิน": 570, "หัก ณ ที่จ่าย": 0, "ค่าธรรมเนียม": 0, "หมายเหตุ": "งวดแรก", "สถานะ": "",
     });
     expect(rows[1]).toEqual({
-      "ชุดที่": 1, "เอกสาร": "INV-1", "ใบเสร็จ": "RE-1", "ใบวางบิล": "BN-1", "วันที่รับ": "10 May 2026", "วิธีรับ": "เงินสด",
+      "ชุดที่": 1, "เอกสาร": "INV-1", "ใบเสร็จ": "RE-1", "ใบวางบิล": "BN-1", "วันที่รับ": "10 พ.ค. 2026", "วิธีรับ": "เงินสด",
       "จำนวนเงิน": 500, "หัก ณ ที่จ่าย": 15, "ค่าธรรมเนียม": 0.3, "หมายเหตุ": "งวดสอง", "สถานะ": "",
     });
   });

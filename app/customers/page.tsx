@@ -30,7 +30,7 @@ import {
   customerNoteActivityAt,
   isNoteRecentlyUpdated,
 } from "../lib/customerOrder";
-import { bangkokDateString, thaiDateTimeParts } from "../lib/dateFormat";
+import { bangkokDateString, displayDateTimeParts } from "../lib/dateFormat";
 import {
   DEFAULT_CUSTOMER_SORT,
   FILTER_ALL,
@@ -112,22 +112,22 @@ const CUSTOMER_EMPTY_ICON = <svg className="w-12 h-12 text-gray-300" fill="none"
 const SALESPERSON_EMPTY_ICON = <svg className="w-12 h-12 text-gray-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z"></path></svg>;
 
 /**
- * "อัปเดตล่าสุด" cell, in Thai ("22 ธ.ค. 2569" — the Buddhist year; screens
- * only, the Excel files keep their own dates). Laid out in parts so every row's
+ * "อัปเดตล่าสุด" cell, in Thai ("22 ธ.ค. 2026" — Thai month, Christian year, like
+ * every date the site shows; the Excel files write the same). Laid out in parts so every row's
  * date lines up: the day is zero-padded and the digits are tabular (the cell
  * sets `tabular-nums`; Inter supports it), and the month — the one part whose
  * LETTERS differ in width, "ม.ค." vs "เม.ย." — sits in a fixed-width box, so the
  * year starts at the same x on every row. The box is 2 em: measured in the
  * cell's font (16 px), the widest Thai short month, "เม.ย.", is about 1.92 em
  * (30.7 px) and the others 24.9 to 27.4 px, so 2 em (32 px) fits them all.
- * (2.8 em left 14 to 20 px of empty space, and "22 ธ.ค.      2569" read as two
+ * (2.8 em left 14 to 20 px of empty space, and "22 ธ.ค.      2026" read as two
  * separate values.) The time is a small gray second line under
  * the date: date and time on one line made this column wide, and at 1,024 px
  * the table was 24 px wider than its box. (The space before the block keeps
- * the cell's text reading "24 ก.ย. 2569 14:30".)
+ * the cell's text reading "24 ก.ย. 2026 14:30".)
  */
 function NoteUpdatedAt({ value }: { value: string | null }) {
-  const p = thaiDateTimeParts(value);
+  const p = displayDateTimeParts(value);
   if (!p) return <>-</>;
   return (
     <>
