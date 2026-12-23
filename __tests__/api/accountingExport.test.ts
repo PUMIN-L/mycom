@@ -77,6 +77,6 @@ describe("POST /api/accounting/export", () => {
     const body = await res.json();
     expect(body.filename).toBe("accounting-2026-11.xlsx");
     expect(body.sheets.map((s: { name: string }) => s.name)).toEqual(["ภาษีขาย", "ทะเบียนเอกสาร", "รับชำระ", "หัก ณ ที่จ่าย", "ลูกหนี้คงค้าง", "มัดจำคงเหลือ"]);
-    expect(writeAudit).toHaveBeenCalledWith(null, { userId: "admin-001", username: "admin", action: "data.export", detail: "ส่งออก Excel สำหรับนักบัญชี เดือน พฤศจิกายน 2569" });
+    expect(writeAudit).toHaveBeenCalledWith(null, { userId: "admin-001", username: "admin", action: "data.export", detail: "ส่งออก Excel สำหรับนักบัญชี เดือน พฤศจิกายน 2026" });
   });
 });

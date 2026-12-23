@@ -43,7 +43,7 @@ const DASHBOARD = {
     currentPeriod: { revenue: 1, cost: 0, profit: 1, deals: 1, newCustomers: 0, quotations: 0 },
     previousPeriod: { revenue: 1, cost: 0, profit: 1, deals: 1, newCustomers: 0, quotations: 0 },
     expiringWarranties: 0,
-    periodLabel: "ปี 2569",
+    periodLabel: "ปี 2026",
   },
   revenueMonthly: [],
   revenueQuarterly: [],
@@ -81,7 +81,7 @@ afterEach(() => {
 
 async function renderLoaded() {
   render(<DashboardPage />);
-  await waitFor(() => expect(document.getElementById("sales-records-section")?.querySelector("h2")?.textContent).toBe("รายการขาย ปี 2569 (2)"));
+  await waitFor(() => expect(document.getElementById("sales-records-section")?.querySelector("h2")?.textContent).toBe("รายการขาย ปี 2026 (2)"));
 }
 const menuButton = () => screen.getByRole("button", { name: "หน้าอื่น" });
 async function openMenu() {
@@ -205,7 +205,7 @@ describe("dashboard header — the open menu", () => {
       return json([]) as Response;
     });
     render(<DashboardPage />);
-    await waitFor(() => expect(document.getElementById("sales-records-section")?.querySelector("h2")?.textContent).toBe("รายการขาย ปี 2569 (0)"));
+    await waitFor(() => expect(document.getElementById("sales-records-section")?.querySelector("h2")?.textContent).toBe("รายการขาย ปี 2026 (0)"));
     fireEvent.click(menuButton());
     expect(screen.getByRole("menuitem", { name: "รายการขาย" })).toBeTruthy();
     expect(document.querySelector("[data-records-count]")).toBeNull();

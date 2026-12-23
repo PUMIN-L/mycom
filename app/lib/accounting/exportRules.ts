@@ -26,12 +26,12 @@ export function monthRange(month: string): { from: string; to: string; last: str
   return { from: `${m[1]}-${m[2]}-01`, to: `${next}-01`, last: `${m[1]}-${m[2]}-${String(lastDay).padStart(2, "0")}` };
 }
 
-/** "2026-11" → "พฤศจิกายน 2569" — the tax month as the Revenue Department writes it. */
+/** "2026-11" → "พฤศจิกายน 2026" — the month in full, Thai name and the Christian year (the Excel's month line, the month pickers). */
 export function monthLabel(month: string): string {
   const range = monthRange(month);
   if (!range) return month;
   const [y, m] = month.split("-").map(Number);
-  return `${THAI_MONTHS[m - 1]} ${y + 543}`;
+  return `${THAI_MONTHS[m - 1]} ${y}`;
 }
 
 /** Satang → baht, a number with two decimals for a cell to add up. */

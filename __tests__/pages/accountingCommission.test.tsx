@@ -499,7 +499,7 @@ describe("the month (the tab that opens)", () => {
 
   it("another month is read when picked", async () => {
     await monthLoaded();
-    choose("commission-month", "ตุลาคม 2569");
+    choose("commission-month", "ตุลาคม 2026");
     await waitFor(() => expect(calls("/api/accounting/commission").some(([u]) => String(u).includes("month=2026-10"))).toBe(true));
   });
 
@@ -599,7 +599,7 @@ describe("the tables in force", () => {
     rates = { sets: [FIRST, LATER], history: [] };
     await loaded();
     const set = screen.getByTestId("rate-set-2029-04");
-    expect(within(set).getByText("ตั้งแต่เดือนเมษายน 2572")).toBeInTheDocument();
+    expect(within(set).getByText("ตั้งแต่เดือนเมษายน 2029")).toBeInTheDocument();
     expect(within(set).getByRole("button", { name: "ลบชุดนี้" })).toBeInTheDocument();
   });
 });
@@ -683,7 +683,7 @@ describe("a new set, and removing one", () => {
     await loaded();
     fireEvent.click(screen.getByRole("button", { name: "เพิ่มชุดใหม่" }));
     const editor = screen.getByRole("region", { name: "เพิ่มตารางอัตราชุดใหม่" });
-    choose("rates-month", "มกราคม 2570");
+    choose("rates-month", "มกราคม 2027");
     fireEvent.change(within(editor).getByLabelText("ขั้นที่ 1 % ฟอร์ด"), { target: { value: "30" } });
     fireEvent.change(within(editor).getByLabelText("ขั้นที่ 1 % พี่ต่อ"), { target: { value: "20" } });
     fireEvent.click(within(editor).getByRole("button", { name: "บันทึก — ส่งรหัสยืนยันทางอีเมล" }));

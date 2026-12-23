@@ -1,11 +1,10 @@
 // @vitest-environment node
 /**
- * The dashboard's period — read, named in พ.ศ., stepped and compared one way
+ * The dashboard's period — read, named in the Christian year, stepped and compared one way
  * for the server and the page.
  */
 import { describe, it, expect } from "vitest";
 import {
-  buddhistYear,
   comparePeriods,
   currentPeriodName,
   currentPeriodValue,
@@ -25,22 +24,32 @@ import {
 /** 19 Oct 2026 (Bangkok): month index 9, Q4. */
 const NOW = { year: 2026, month: 9 };
 
-describe("periodLabel — names in พ.ศ., like every other date in the system", () => {
+describe("periodLabel — names in the Christian year, like every other date in the system", () => {
   it("names a year, a quarter and a month", () => {
-    expect(periodLabel("year", "2026", NOW)).toBe("ปี 2569");
-    expect(periodLabel("quarter", "2026-Q4", NOW)).toBe("ไตรมาส 4 ปี 2569");
-    expect(periodLabel("month", "2026-10", NOW)).toBe("เดือน ต.ค. 2569");
-    expect(periodLabel("month", "2025-01", NOW)).toBe("เดือน ม.ค. 2568");
+    expect(periodLabel("year", "2026", NOW)).toBe("ปี 2026");
+    expect(periodLabel("quarter", "2026-Q4", NOW)).toBe("ไตรมาส 4 ปี 2026");
+    expect(periodLabel("month", "2026-10", NOW)).toBe("เดือน ต.ค. 2026");
+    expect(periodLabel("month", "2025-01", NOW)).toBe("เดือน ม.ค. 2025");
   });
 
   it("names the current period when no value is given", () => {
-    expect(periodLabel("year", undefined, NOW)).toBe("ปี 2569");
-    expect(periodLabel("quarter", undefined, NOW)).toBe("ไตรมาส 4 ปี 2569");
-    expect(periodLabel("month", undefined, NOW)).toBe("เดือน ต.ค. 2569");
+    expect(periodLabel("year", undefined, NOW)).toBe("ปี 2026");
+    expect(periodLabel("quarter", undefined, NOW)).toBe("ไตรมาส 4 ปี 2026");
+    expect(periodLabel("month", undefined, NOW)).toBe("เดือน ต.ค. 2026");
   });
 
-  it("buddhistYear adds 543", () => {
-    expect(buddhistYear(2026)).toBe(2569);
+  it("never adds 543: the year is the one the period holds, in every name", () => {
+    for (const [type, value] of [["year", "2026"], ["quarter", "2026-Q4"], ["month", "2026-10"], ["month", "2027-01"]] as const) {
+      const label = periodLabel(type, value, NOW);
+      expect(label).toContain(value.slice(0, 4));
+      expect(label).not.toMatch(/25[6-9]\d/);
+    }
+    expect(periodLabel("month", "2027-01", NOW)).toBe("เดือน ม.ค. 2027");
+  });
+
+  it("no longer exports a Buddhist-year helper", async () => {
+    const mod = (await import("@/app/lib/dashboardPeriod")) as Record<string, unknown>;
+    expect(mod.buddhistYear).toBeUndefined();
   });
 });
 

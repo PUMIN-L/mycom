@@ -82,7 +82,7 @@ const DASHBOARD = {
     previousPeriod: figures(100000, 40000, 15000),
     sameLastYear: figures(125000, 70000, 40000) as ReturnType<typeof figures> | null,
     expiringWarranties: 0,
-    periodLabel: "ปี 2569",
+    periodLabel: "ปี 2026",
   },
   revenueMonthly: TREND,
   revenueQuarterly: [],
@@ -183,7 +183,7 @@ describe("dashboard address — reading it on arrival", () => {
     renderAt("?period=month&value=2026-11");
     await loaded();
     expect(dashboardCalls).toEqual([["month", "2026-11"]]);
-    expect(screen.getByText("ภาพรวมเดือน พ.ย. 2569")).toBeTruthy();
+    expect(screen.getByText("ภาพรวมเดือน พ.ย. 2026")).toBeTruthy();
     // Nothing was changed, so nothing is written: the address is left as it was.
     expect(replaceSpy).not.toHaveBeenCalled();
     expect(window.location.search).toBe("?period=month&value=2026-11");
@@ -193,14 +193,14 @@ describe("dashboard address — reading it on arrival", () => {
     const quarter = renderAt("?period=quarter&value=2026-Q3");
     await loaded();
     expect(dashboardCalls).toEqual([["quarter", "2026-Q3"]]);
-    expect(screen.getByText("ภาพรวมไตรมาส 3 ปี 2569")).toBeTruthy();
+    expect(screen.getByText("ภาพรวมไตรมาส 3 ปี 2026")).toBeTruthy();
     quarter.unmount();
 
     dashboardCalls = [];
     renderAt("?period=year&value=2025");
     await loaded();
     expect(dashboardCalls).toEqual([["year", "2025"]]);
-    expect(screen.getByText("ภาพรวมปี 2568")).toBeTruthy();
+    expect(screen.getByText("ภาพรวมปี 2025")).toBeTruthy();
   });
 
   it("opens the tab the address names", async () => {
@@ -258,7 +258,7 @@ describe("dashboard address — reading it on arrival", () => {
     window.history.replaceState(null, "", "/dashboard?period=month&value=2026-11&tab=records");
     // What the server sends: it has no address, so this is the default view…
     const html = renderToString(<DashboardPage />);
-    expect(html).toContain("ปี 2569");
+    expect(html).toContain("ปี 2026");
     expect(html).not.toContain("พ.ย.");
     expect(dashboardCalls).toEqual([]);
     const container = document.body.appendChild(document.createElement("div"));
@@ -276,7 +276,7 @@ describe("dashboard address — reading it on arrival", () => {
     expect(dashboardCalls).toEqual([["month", "2026-11"]]);
     // The customer-POs chart waits for the address too: no request for the default year first.
     expect(orderCalls).toEqual(["2026-11-01"]);
-    expect(screen.getByText("ภาพรวมเดือน พ.ย. 2569")).toBeTruthy();
+    expect(screen.getByText("ภาพรวมเดือน พ.ย. 2026")).toBeTruthy();
     expect(tab(/^รายการขาย/).getAttribute("aria-selected")).toBe("true");
     expect(replaceSpy).not.toHaveBeenCalled();
   });
@@ -303,7 +303,7 @@ describe("dashboard address — reading it on arrival", () => {
     // One request, and it is for the address the link named — never the default year.
     expect(dashboardCalls).toEqual([["month", "2026-09"]]);
     expect(orderCalls).toEqual(["2026-09-01"]);
-    expect(screen.getByText("ภาพรวมเดือน ก.ย. 2569")).toBeTruthy();
+    expect(screen.getByText("ภาพรวมเดือน ก.ย. 2026")).toBeTruthy();
     expect(tab(/^รายการขาย/).getAttribute("aria-selected")).toBe("true");
   });
 
@@ -428,7 +428,7 @@ describe("dashboard sales table — sorting by its headers", () => {
   async function renderTable() {
     renderAt("?tab=records");
     await loaded();
-    await waitFor(() => expect(heading()).toBe("รายการขาย ปี 2569 (12)"));
+    await waitFor(() => expect(heading()).toBe("รายการขาย ปี 2026 (12)"));
   }
   const section = () => within(document.getElementById("sales-records-section") as HTMLElement);
   const heading = () => document.getElementById("sales-records-section")?.querySelector("h2")?.textContent;
@@ -549,7 +549,7 @@ describe("dashboard sales table — sorting by its headers", () => {
     await renderTable();
     sortBy("ยอดรวม");
     fireEvent.change(screen.getByRole("textbox", { name: "ค้นหารายการขาย" }), { target: { value: "P-F" } });
-    await waitFor(() => expect(heading()).toBe("รายการขาย ปี 2569 (7)"));
+    await waitFor(() => expect(heading()).toBe("รายการขาย ปี 2026 (7)"));
     expect(header("ยอดรวม").getAttribute("aria-sort")).toBe("descending");
     expect(listed()).toEqual(["F7", "F6", "F5", "F4", "F3", "F2", "F1"]);
   });
@@ -638,9 +638,9 @@ describe("dashboard big cards — the six-month trend line", () => {
       expect(card.querySelector("svg")!.getAttribute("aria-hidden")).toBe("true");
     }
     // Hidden from the accessibility tree, so the button is still named by its label, figure and foot.
-    const salesButton = screen.getByRole("button", { name: /^ยอดขาย ปี 2569/ });
+    const salesButton = screen.getByRole("button", { name: /^ยอดขาย ปี 2026/ });
     expect(salesButton.getAttribute("data-big-card")).toBe("sales");
-    expect(screen.getByRole("button", { name: /^ยอดขาย ปี 2569.*ดูรายการขาย ›$/ })).toBe(salesButton);
+    expect(screen.getByRole("button", { name: /^ยอดขาย ปี 2026.*ดูรายการขาย ›$/ })).toBe(salesButton);
   });
 
   it("each line is drawn from its own figure over the six months: ยอดขาย, รายรับ, กำไร", async () => {

@@ -11,7 +11,7 @@
  * Spec: openspec/changes/add-crm-task-board (tasks 4.2, 11.4-11.15, 17.1-17.4).
  */
 
-import { isValidDateString, daysBetweenDateStrings } from "./dateFormat";
+import { isValidDateString, daysBetweenDateStrings, formatDisplayDate } from "./dateFormat";
 import type { CrmTask, TaskLink, TaskLinkTarget, TaskTopic } from "./types";
 
 // ── Labels ───────────────────────────────────────────────────────────────────
@@ -143,23 +143,15 @@ export function countDueTasks(tasks: CrmTask[], today: string): number {
 
 // ── Due-date display (task 11.5) ─────────────────────────────────────────────
 
-const THAI_SHORT_MONTHS = [
-  "ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.",
-  "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค.",
-];
-
 /**
- * "2026-09-05" → "5 ก.ย. 2569". Formatted from the string's own parts (no
- * `new Date().toLocaleDateString`), so it cannot drift by a day in another
- * timezone and cannot print "Invalid Date": anything unparseable — including
- * null — comes back as "ไม่มีกำหนด".
+ * "2026-09-05" → "5 ก.ย. 2026" (`formatDisplayDate`: Thai short month, Christian
+ * year). Formatted from the string's own parts, so it cannot drift by a day in
+ * another timezone and cannot print "Invalid Date": anything unparseable —
+ * including null — comes back as "ไม่มีกำหนด".
  */
 export function formatDueDate(dueDate: string | null | undefined): string {
   if (!hasDueDate(dueDate)) return NO_DUE_DATE_LABEL;
-  const [year, month, day] = dueDate.split("-").map(Number);
-  const monthName = THAI_SHORT_MONTHS[month - 1];
-  if (!monthName) return NO_DUE_DATE_LABEL;
-  return `${day} ${monthName} ${year + 543}`;
+  return formatDisplayDate(dueDate) || NO_DUE_DATE_LABEL;
 }
 
 export type DueTone = "overdue" | "today" | "future" | "none";

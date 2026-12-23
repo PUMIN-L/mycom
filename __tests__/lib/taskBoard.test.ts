@@ -236,9 +236,10 @@ describe("countDueTasks (the bell)", () => {
 // ── Due-date display ─────────────────────────────────────────────────────────
 
 describe("formatDueDate", () => {
-  it("renders a Thai short date with a Buddhist year", () => {
-    expect(formatDueDate("2026-09-05")).toBe("5 ก.ย. 2569");
-    expect(formatDueDate("2026-01-31")).toBe("31 ม.ค. 2569");
+  it("renders a Thai short date with the Christian year", () => {
+    expect(formatDueDate("2026-09-05")).toBe("5 ก.ย. 2026");
+    expect(formatDueDate("2026-01-31")).toBe("31 ม.ค. 2026");
+    expect(formatDueDate("2027-12-01")).toBe("1 ธ.ค. 2027");
   });
 
   it('never returns an empty string or "Invalid Date"', () => {

@@ -1,4 +1,4 @@
-import { isValidDateString } from "../lib/dateFormat";
+import { formatDisplayDate, isValidDateString } from "../lib/dateFormat";
 import { BULK_DELETE_MAX_ITEMS, savedOnBangkokDate, selectAllPlan, type SelectAllPlan } from "../lib/savedDocFilter";
 
 // The pure rules behind /purchase-order/saved (the list of saved purchase orders), in the shape of lib/savedDocFilter.ts — the quotation's list — so the
@@ -166,14 +166,11 @@ export function toSavedPos(list: unknown): SavedPo[] | null {
   return rows;
 }
 
-const THAI_MONTHS = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
-
-/** "2026-12-17" → "17 ธ.ค. 2569": the short Thai date in the Buddhist year the old list printed. Nothing → "-"; a value that is not a date is left as it is. */
+/** "2026-12-17" → "17 ธ.ค. 2026": the short Thai date, Christian year (`formatDisplayDate`). Nothing → "-"; a value that is not a date is left as it is. */
 export function poThaiDate(value: string | null | undefined): string {
   if (!value) return "-";
   if (!isValidDateString(value)) return value;
-  const [y, m, d] = value.split("-").map(Number);
-  return `${d} ${THAI_MONTHS[m - 1]} ${y + 543}`;
+  return formatDisplayDate(value);
 }
 
 /** What "เลือกทั้งหมด" will do over the rows on screen — `selectAllPlan`, the quotation list's rule and its cap (`BULK_DELETE_MAX_ITEMS`). */

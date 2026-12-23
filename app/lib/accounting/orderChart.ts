@@ -27,9 +27,9 @@ export interface OrderBucket {
   /** "YYYY-MM-DD" by day or week (the week's first day), "YYYY-MM" by month,
    *  "YYYY-Qn" by quarter, "YYYY" by year. */
   key: string;
-  /** Under the bar: "14", "16 พ.ย.", "พ.ย.", "ไตรมาส 4", "2569". */
+  /** Under the bar: "14", "16 พ.ย.", "พ.ย.", "ไตรมาส 4", "2026". */
   name: string;
-  /** In full, for the tooltip: "16–22 พ.ย. 2569", "ไตรมาส 4/2569", "ปี 2569". */
+  /** In full, for the tooltip: "16–22 พ.ย. 2026", "ไตรมาส 4/2026", "ปี 2026". */
   title: string;
   count: number;
   exVatSatang: number;
@@ -71,18 +71,19 @@ export function orderChartRange(range: { start: string; end: string }, grain: Or
   return { start: `${year - ORDER_CHART_YEARS + 1}-01-01`, end: `${year + 1}-01-01` };
 }
 
-const be = (date: string) => Number(date.slice(0, 4)) + 543;
+/** The Christian year of a "YYYY-MM-DD". */
+const yearOf = (date: string) => Number(date.slice(0, 4));
 const dayOf = (date: string) => Number(date.slice(8, 10));
 const monthOf = (date: string) => MONTHS_TH[Number(date.slice(5, 7)) - 1];
 /** Monday 0 … Sunday 6. */
 const weekday = (date: string) => (new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7;
 
-/** "16–22 พ.ย. 2569", "30 มี.ค. – 5 เม.ย. 2569", or one day: "1 ก.พ. 2569". */
+/** "16–22 พ.ย. 2026", "30 มี.ค. – 5 เม.ย. 2026", or one day: "1 ก.พ. 2026". */
 function spanTitle(first: string, last: string): string {
-  if (first === last) return `${dayOf(first)} ${monthOf(first)} ${be(first)}`;
-  if (first.slice(0, 7) === last.slice(0, 7)) return `${dayOf(first)}–${dayOf(last)} ${monthOf(first)} ${be(first)}`;
-  if (first.slice(0, 4) === last.slice(0, 4)) return `${dayOf(first)} ${monthOf(first)} – ${dayOf(last)} ${monthOf(last)} ${be(first)}`;
-  return `${dayOf(first)} ${monthOf(first)} ${be(first)} – ${dayOf(last)} ${monthOf(last)} ${be(last)}`;
+  if (first === last) return `${dayOf(first)} ${monthOf(first)} ${yearOf(first)}`;
+  if (first.slice(0, 7) === last.slice(0, 7)) return `${dayOf(first)}–${dayOf(last)} ${monthOf(first)} ${yearOf(first)}`;
+  if (first.slice(0, 4) === last.slice(0, 4)) return `${dayOf(first)} ${monthOf(first)} – ${dayOf(last)} ${monthOf(last)} ${yearOf(first)}`;
+  return `${dayOf(first)} ${monthOf(first)} ${yearOf(first)} – ${dayOf(last)} ${monthOf(last)} ${yearOf(last)}`;
 }
 
 /**
@@ -120,7 +121,7 @@ export function bucketOrders(days: readonly OrderDay[], range: { start: string; 
     while (buckets.length < MAX_BUCKETS) {
       const key = `${year}-${String(month + 1).padStart(2, "0")}`;
       if (`${key}-01` >= end) break;
-      add(key, MONTHS_TH[month], `${MONTHS_TH[month]} ${year + 543}`);
+      add(key, MONTHS_TH[month], `${MONTHS_TH[month]} ${year}`);
       month += 1;
       if (month === 12) {
         month = 0;
@@ -133,7 +134,7 @@ export function bucketOrders(days: readonly OrderDay[], range: { start: string; 
     const spansYears = start.slice(0, 4) !== addDaysToDateString(end, -1).slice(0, 4);
     while (buckets.length < MAX_BUCKETS) {
       if (`${year}-${String((quarter - 1) * 3 + 1).padStart(2, "0")}-01` >= end) break;
-      add(`${year}-Q${quarter}`, spansYears ? `ไตรมาส ${quarter}/${String(year + 543).slice(2)}` : `ไตรมาส ${quarter}`, `ไตรมาส ${quarter}/${year + 543}`);
+      add(`${year}-Q${quarter}`, spansYears ? `ไตรมาส ${quarter}/${String(year).slice(2)}` : `ไตรมาส ${quarter}`, `ไตรมาส ${quarter}/${year}`);
       quarter += 1;
       if (quarter === 5) {
         quarter = 1;
@@ -142,7 +143,7 @@ export function bucketOrders(days: readonly OrderDay[], range: { start: string; 
     }
   } else {
     for (let year = Number(start.slice(0, 4)); `${year}-01-01` < end && buckets.length < MAX_BUCKETS; year++) {
-      add(String(year), String(year + 543), `ปี ${year + 543}`);
+      add(String(year), String(year), `ปี ${year}`);
     }
   }
 

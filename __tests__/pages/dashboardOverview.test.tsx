@@ -2,7 +2,7 @@
  * The sales dashboard's header and overview, through the real page:
  *
  *  • the badge names the period on screen (it said ประจำปี for a month too);
- *  • period names are in พ.ศ.; ◀ ▶ step the period, the "now" button jumps
+ *  • period names are in the Christian year; ◀ ▶ step the period, the "now" button jumps
  *    back, and neither goes past the current period or the oldest year;
  *  • the overview cards sit in two full rows, say what each change is
  *    measured against, colour a COST going up red, and move rates in points;
@@ -138,15 +138,23 @@ const rgb = (hex: string) => {
 async function renderLoaded() {
   render(<DashboardPage />);
   await waitFor(() => expect(document.querySelector("[data-overview-cards]")).toBeTruthy());
-  expect(overview().getByText("ยอดขาย ปี 2569")).toBeTruthy();
+  expect(overview().getByText("ยอดขาย ปี 2026")).toBeTruthy();
 }
 
 describe("dashboard — the period", () => {
-  it("names the period on screen, in พ.ศ., in the badge and the year picker", async () => {
+  it("names the period on screen, in the Christian year, in the badge and the year picker", async () => {
     await renderLoaded();
-    expect(badge().textContent).toBe("ภาพรวมปี 2569");
-    expect(screen.getByRole("button", { name: "ปี 2569" })).toBeTruthy();
+    expect(badge().textContent).toBe("ภาพรวมปี 2026");
+    expect(screen.getByRole("button", { name: "ปี 2026" })).toBeTruthy();
     expect(screen.queryByText("ภาพรวมธุรกิจประจำปี")).toBeNull();
+  });
+
+  it("offers the last five years in the year picker, every one in the Christian year", async () => {
+    await renderLoaded();
+    fireEvent.click(screen.getByRole("button", { name: "ปี 2026" }));
+    for (const year of [2022, 2023, 2024, 2025]) expect(screen.getByRole("button", { name: `ปี ${year}` })).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "ปี 2026" }).length).toBeGreaterThan(1);
+    expect(document.body.textContent).not.toMatch(/ปี 25[6-9]\d/);
   });
 
   it("steps back a year with ◀, forward with ▶, and jumps back with ปีนี้ — never past now", async () => {
@@ -159,7 +167,7 @@ describe("dashboard — the period", () => {
 
     fireEvent.click(back);
     await waitFor(() => expect(lastCall()).toEqual(["year", "2025"]));
-    expect(badge().textContent).toBe("ภาพรวมปี 2568");
+    expect(badge().textContent).toBe("ภาพรวมปี 2025");
     expect(forward).not.toBeDisabled();
     expect(now).not.toBeDisabled();
 
@@ -176,7 +184,7 @@ describe("dashboard — the period", () => {
     await waitFor(() => expect(lastCall()).toEqual(["year", "2025"]));
     fireEvent.click(screen.getByRole("button", { name: "ปีนี้" }));
     await waitFor(() => expect(lastCall()).toEqual(["year", "2027"]));
-    expect(screen.getByRole("button", { name: "ปี 2570" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "ปี 2027" })).toBeTruthy();
   });
 
   it("keeps the period on screen when the type already shown is picked again", async () => {
@@ -187,7 +195,7 @@ describe("dashboard — the period", () => {
     fireEvent.click(screen.getByRole("button", { name: "รายปี" }));
     const options = screen.getAllByRole("button", { name: "รายปี" });
     fireEvent.click(options[options.length - 1]);
-    expect(badge().textContent).toBe("ภาพรวมปี 2568");
+    expect(badge().textContent).toBe("ภาพรวมปี 2025");
     expect(dashboardCalls.length).toBe(calls);
   });
 
@@ -199,17 +207,17 @@ describe("dashboard — the period", () => {
     expect(back).toBeDisabled();
   });
 
-  it("switches to months: the current month, named in พ.ศ., stepping month by month", async () => {
+  it("switches to months: the current month, named in the Christian year, stepping month by month", async () => {
     await renderLoaded();
     fireEvent.click(screen.getByRole("button", { name: "รายปี" }));
     // The period-type panel portals to <body>, after the chart toggle of the same name.
     const options = screen.getAllByRole("button", { name: "รายเดือน" });
     fireEvent.click(options[options.length - 1]);
     await waitFor(() => expect(lastCall()).toEqual(["month", "2026-10"]));
-    expect(badge().textContent).toBe("ภาพรวมเดือน ต.ค. 2569");
+    expect(badge().textContent).toBe("ภาพรวมเดือน ต.ค. 2026");
     fireEvent.click(stepButton("ช่วงก่อนหน้า"));
     await waitFor(() => expect(lastCall()).toEqual(["month", "2026-09"]));
-    expect(badge().textContent).toBe("ภาพรวมเดือน ก.ย. 2569");
+    expect(badge().textContent).toBe("ภาพรวมเดือน ก.ย. 2026");
     await waitFor(() => expect(screen.getAllByText("จากเดือนก่อน").length).toBeGreaterThan(0));
   });
 
@@ -222,12 +230,12 @@ describe("dashboard — the period", () => {
     await waitFor(() => expect(dashboardCalls).toEqual([["year", "2026"]]));
 
     fireEvent.click(stepButton("ช่วงก่อนหน้า"));
-    await waitFor(() => expect(overview().getByText("ยอดขาย ปี 2568")).toBeTruthy());
+    await waitFor(() => expect(overview().getByText("ยอดขาย ปี 2025")).toBeTruthy());
 
     await act(async () => { releaseFirst(); });
     // The 2026 answer arrived late; the 2025 figures stay.
-    expect(overview().getByText("ยอดขาย ปี 2568")).toBeTruthy();
-    expect(overview().queryByText("ยอดขาย ปี 2569")).toBeNull();
+    expect(overview().getByText("ยอดขาย ปี 2025")).toBeTruthy();
+    expect(overview().queryByText("ยอดขาย ปี 2026")).toBeNull();
     expect(overview().getByText("฿120,000")).toBeTruthy();
   });
 });
@@ -237,7 +245,7 @@ describe("dashboard — while loading and on failure", () => {
     await renderLoaded();
     gate = () => new Promise<void>(() => {}); // the next period never answers
     fireEvent.click(stepButton("ช่วงก่อนหน้า"));
-    expect(await screen.findByRole("heading", { name: "ยอดขายและต้นทุน ปี 2568" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "ยอดขายและต้นทุน ปี 2025" })).toBeTruthy();
   });
 
   it("shows no figures — not the previous period's — when a period fails to load", async () => {
@@ -315,7 +323,7 @@ describe("dashboard — the overview cards", () => {
 
   it("says what each change is measured against, in one ink, without a hover lift", async () => {
     await renderLoaded();
-    const sales = card("ยอดขาย ปี 2569");
+    const sales = card("ยอดขาย ปี 2026");
     expect(within(sales).getByText("฿150,000").className).toContain("text-gray-900");
     expect(within(sales).getByText("↑50%").className).toContain("text-emerald-600");
     expect(within(sales).getByText("จากปีก่อน")).toBeTruthy();
@@ -407,7 +415,7 @@ describe("dashboard — lists and chart", () => {
     fireEvent.click(screen.getByRole("button", { name: "รายปี" }));
     const options = screen.getAllByRole("button", { name: "รายเดือน" });
     fireEvent.click(options[options.length - 1]);
-    await waitFor(() => expect(badge().textContent).toBe("ภาพรวมเดือน ต.ค. 2569"));
+    await waitFor(() => expect(badge().textContent).toBe("ภาพรวมเดือน ต.ค. 2026"));
     // No toggle for a month — and its days, not one quarter bar, even though "by quarter" was picked on the year.
     await waitFor(() => expect(screen.getAllByText("วันนี้").length).toBeGreaterThan(0));
     expect(screen.queryByRole("group", { name: "แบ่งแท่งกราฟ" })).toBeNull();

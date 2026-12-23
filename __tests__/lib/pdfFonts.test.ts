@@ -421,7 +421,7 @@ describe("wrapThai — breaks where the preview breaks", () => {
   const ruler: TextMeasurer = { widthOfTextAtSize: (t, size) => t.length * size };
 
   it("keeps a date whole — no break after a slash between numbers", () => {
-    expect(wrapThai("ab 16/10/2569", ruler, 1, 11)).toEqual(["ab", "16/10/2569"]);
+    expect(wrapThai("ab 16/10/2026", ruler, 1, 11)).toEqual(["ab", "16/10/2026"]);
   });
 
   it("keeps a model number whole — no break after a dash before a digit", () => {

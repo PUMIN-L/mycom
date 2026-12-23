@@ -81,8 +81,8 @@ describe("monthRange / monthLabel / bahtOf / docTypeLabel", () => {
   });
 
   it("names the tax month as the Revenue Department writes it", () => {
-    expect(monthLabel("2026-11")).toBe("พฤศจิกายน 2569");
-    expect(monthLabel("2027-01")).toBe("มกราคม 2570");
+    expect(monthLabel("2026-11")).toBe("พฤศจิกายน 2026");
+    expect(monthLabel("2027-01")).toBe("มกราคม 2027");
     expect(monthLabel("nope")).toBe("nope");
   });
 
@@ -378,7 +378,7 @@ describe("accountantWorkbook", () => {
     expect(wb.sheets.map((s) => s.name)).toEqual(["ภาษีขาย", "ทะเบียนเอกสาร", "รับชำระ", "หัก ณ ที่จ่าย", "ลูกหนี้คงค้าง", "มัดจำคงเหลือ"]);
     expect(wb.sheets[0].title).toEqual([
       "รายงานภาษีขาย",
-      "เดือนภาษี พฤศจิกายน 2569",
+      "เดือนภาษี พฤศจิกายน 2026",
       "ชื่อผู้ประกอบการ: บริษัท โปรฟิน แล็บ จำกัด",
       `เลขประจำตัวผู้เสียภาษีอากร: ${formatTaxId(TAX_ID)} · สำนักงานใหญ่`,
     ]);

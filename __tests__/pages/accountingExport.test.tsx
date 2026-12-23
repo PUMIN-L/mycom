@@ -52,14 +52,14 @@ afterEach(() => {
 describe("the accountant's Excel", () => {
   it("opens on last month — the one filed — and says what the file holds", async () => {
     render(<AccountingExportPage />);
-    expect(await screen.findByRole("button", { name: "ดาวน์โหลด Excel เดือนตุลาคม 2569" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "ดาวน์โหลด Excel เดือนตุลาคม 2026" })).toBeInTheDocument();
     expect(within(screen.getByTestId("export-sheets")).getAllByRole("listitem")).toHaveLength(6);
     expect(screen.getByRole("link", { name: "Excel นักบัญชี" })).toHaveAttribute("href", "/accounting/export");
   });
 
   it("says the sales-tax sheet takes credit notes off and adds debit notes: ใบลดหนี้เป็นยอดติดลบ ใบเพิ่มหนี้เป็นยอดบวก", async () => {
     render(<AccountingExportPage />);
-    await screen.findByRole("button", { name: "ดาวน์โหลด Excel เดือนตุลาคม 2569" });
+    await screen.findByRole("button", { name: "ดาวน์โหลด Excel เดือนตุลาคม 2026" });
     const item = within(screen.getByTestId("export-sheets")).getAllByRole("listitem")[0];
     expect(item).toHaveTextContent("ภาษีขาย");
     expect(item).toHaveTextContent("ใบลดหนี้เป็นยอดติดลบ ใบเพิ่มหนี้เป็นยอดบวก รวมใบกำกับภาษีที่ออกจากที่อื่น");
@@ -67,10 +67,10 @@ describe("the accountant's Excel", () => {
 
   it("asks the password again, then writes the file the server built for the month picked", async () => {
     render(<AccountingExportPage />);
-    await screen.findByRole("button", { name: "ดาวน์โหลด Excel เดือนตุลาคม 2569" });
-    choose("export-month", "พฤศจิกายน 2569");
-    fireEvent.click(screen.getByRole("button", { name: "ดาวน์โหลด Excel เดือนพฤศจิกายน 2569" }));
-    const dialog = screen.getByRole("dialog", { name: "ดาวน์โหลด Excel เดือนพฤศจิกายน 2569?" });
+    await screen.findByRole("button", { name: "ดาวน์โหลด Excel เดือนตุลาคม 2026" });
+    choose("export-month", "พฤศจิกายน 2026");
+    fireEvent.click(screen.getByRole("button", { name: "ดาวน์โหลด Excel เดือนพฤศจิกายน 2026" }));
+    const dialog = screen.getByRole("dialog", { name: "ดาวน์โหลด Excel เดือนพฤศจิกายน 2026?" });
     fireEvent.change(within(dialog).getByLabelText(/รหัสผ่าน/), { target: { value: "pw" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "ดาวน์โหลด" }));
     expect(await screen.findByRole("status")).toHaveTextContent("ดาวน์โหลดแล้ว — ไฟล์ accounting-2026-11.xlsx");
@@ -82,7 +82,7 @@ describe("the accountant's Excel", () => {
   it("a wrong password says so in the dialog — no file", async () => {
     override = (path, init) => (path === "/api/accounting/export" && init?.method === "POST" ? json({ error: "รหัสผ่านปัจจุบันไม่ถูกต้อง" }, 403) : undefined);
     render(<AccountingExportPage />);
-    fireEvent.click(await screen.findByRole("button", { name: "ดาวน์โหลด Excel เดือนตุลาคม 2569" }));
+    fireEvent.click(await screen.findByRole("button", { name: "ดาวน์โหลด Excel เดือนตุลาคม 2026" }));
     const dialog = screen.getByRole("dialog");
     fireEvent.change(within(dialog).getByLabelText(/รหัสผ่าน/), { target: { value: "wrong" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "ดาวน์โหลด" }));
@@ -93,7 +93,7 @@ describe("the accountant's Excel", () => {
   it("says the file could not be made when writing it fails — the dialog stays to try again", async () => {
     vi.mocked(downloadExcel).mockRejectedValueOnce(new Error("quota"));
     render(<AccountingExportPage />);
-    fireEvent.click(await screen.findByRole("button", { name: "ดาวน์โหลด Excel เดือนตุลาคม 2569" }));
+    fireEvent.click(await screen.findByRole("button", { name: "ดาวน์โหลด Excel เดือนตุลาคม 2026" }));
     const dialog = screen.getByRole("dialog");
     fireEvent.change(within(dialog).getByLabelText(/รหัสผ่าน/), { target: { value: "pw" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "ดาวน์โหลด" }));

@@ -230,9 +230,9 @@ describe("3 · the date", () => {
     expect(document.querySelector('.quote-form input[type="date"]')).toBeNull();
     const date = field("วันที่ (Date)") as HTMLInputElement;
     expect(date.value).toBe("2026-11-03");
-    expect(screen.getByTestId("quote-date-thai").textContent).toBe("3 พ.ย. 2569");
+    expect(screen.getByTestId("quote-date-thai").textContent).toBe("3 พ.ย. 2026");
     fireEvent.change(date, { target: { value: "2026-12-25" } });
-    await waitFor(() => expect(screen.getByTestId("quote-date-thai").textContent).toBe("25 ธ.ค. 2569"));
+    await waitFor(() => expect(screen.getByTestId("quote-date-thai").textContent).toBe("25 ธ.ค. 2026"));
     expect(detail("วันที่")).toBe("25/12/2026");
   });
 });
@@ -254,6 +254,20 @@ describe("4 · unsaved work is kept as a draft and offered back", () => {
     expect(screen.queryByTestId("draft-offer")).toBeNull();
     // Still unsaved — leaving still asks.
     expect(status()).toBe("ยังไม่ได้บันทึก");
+  });
+
+  it("says when the draft was kept in the Christian year, in Bangkok time", async () => {
+    // Only the clock is held still (a draft older than 14 days is dropped); timers keep running.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-18T05:00:00.000Z"));
+    // 03:32 UTC is 10:32 in Bangkok, whatever timezone the machine is set to.
+    window.localStorage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify({
+      new: { savedAt: "2026-12-17T03:32:00.000Z", state: { items: [], docNo: "QT171226-01", customerContact: "คุณร่าง" } },
+    }));
+    await openNew();
+    const offer = screen.getByTestId("draft-offer");
+    expect(offer.textContent).toContain("แก้ไขล่าสุด 17 ธ.ค. 2026 10:32");
+    expect(offer.textContent).not.toMatch(/25[6-9]\d/);
   });
 
   it("ทิ้ง forgets it", async () => {

@@ -114,7 +114,7 @@ describe("the window", () => {
     expect(summary).toContain("จำนวน 3 รายการ");
     expect(summary).toContain("ยอดขายรวม ฿4,000.50");
     expect(summary).toContain("ต้นทุนรวม ฿1,200.25");
-    expect(summary).toContain("วันที่ 5 ม.ค. 2569 – 20 มี.ค. 2569");
+    expect(summary).toContain("วันที่ 5 ม.ค. 2026 – 20 มี.ค. 2026");
   });
 
   it("lists every sale that would go: day, product, customer / company, sales, cost, machines", async () => {
@@ -126,9 +126,9 @@ describe("the window", () => {
     const rows = within(table).getAllByRole("row").slice(1);
     expect(rows).toHaveLength(3);
     const cells = (i: number) => within(rows[i]).getAllByRole("cell").map((c) => c.textContent);
-    expect(cells(0)).toEqual(["20 มี.ค. 2569", "เครื่องวัดความดัน", "คุณสมชาย / บริษัท ก จำกัด", "1,500.00", "900.00", "2"]);
-    expect(cells(1)).toEqual(["5 ม.ค. 2569", "ค่าบริการ", "—", "2,500.50", "0.00", "0"]);
-    expect(cells(2)).toEqual(["11 ก.พ. 2569", "เครื่องชั่ง", "คุณสมหญิง", "0.00", "300.25", "1"]);
+    expect(cells(0)).toEqual(["20 มี.ค. 2026", "เครื่องวัดความดัน", "คุณสมชาย / บริษัท ก จำกัด", "1,500.00", "900.00", "2"]);
+    expect(cells(1)).toEqual(["5 ม.ค. 2026", "ค่าบริการ", "—", "2,500.50", "0.00", "0"]);
+    expect(cells(2)).toEqual(["11 ก.พ. 2026", "เครื่องชั่ง", "คุณสมหญิง", "0.00", "300.25", "1"]);
   });
 
   it("a product name that carries HTML or entities (a catalog title) reads as plain text", async () => {

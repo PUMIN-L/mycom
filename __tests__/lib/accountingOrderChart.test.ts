@@ -76,7 +76,7 @@ describe("bucketOrders — by month", () => {
       YEAR,
       "month"
     );
-    expect(buckets[10]).toEqual({ key: "2026-11", name: "พ.ย.", title: "พ.ย. 2569", count: 3, exVatSatang: 15050000 });
+    expect(buckets[10]).toEqual({ key: "2026-11", name: "พ.ย.", title: "พ.ย. 2026", count: 3, exVatSatang: 15050000 });
     expect(buckets[11]).toMatchObject({ key: "2026-12", count: 1, exVatSatang: 100 });
   });
 
@@ -104,8 +104,8 @@ describe("bucketOrders — by day", () => {
       "day"
     );
     expect(buckets).toHaveLength(28);
-    expect(buckets[0]).toEqual({ key: "2026-02-01", name: "1", title: "1 ก.พ. 2569", count: 1, exVatSatang: 100 });
-    expect(buckets[27]).toEqual({ key: "2026-02-28", name: "28", title: "28 ก.พ. 2569", count: 2, exVatSatang: 300 });
+    expect(buckets[0]).toEqual({ key: "2026-02-01", name: "1", title: "1 ก.พ. 2026", count: 1, exVatSatang: 100 });
+    expect(buckets[27]).toEqual({ key: "2026-02-28", name: "28", title: "28 ก.พ. 2026", count: 2, exVatSatang: 300 });
   });
 
   it("never runs away on a range it should not have been given", () => {
@@ -127,15 +127,15 @@ describe("bucketOrders — by week (Monday to Sunday)", () => {
     const buckets = bucketOrders([], YEAR, "week");
     // 1 Jan 2026 is a Thursday; the Mondays run 5 Jan … 28 Dec (52 of them).
     expect(buckets).toHaveLength(53);
-    expect(buckets[0]).toMatchObject({ key: "2026-01-01", name: "1 ม.ค.", title: "1–4 ม.ค. 2569" });
-    expect(buckets[1]).toMatchObject({ key: "2026-01-05", name: "5 ม.ค.", title: "5–11 ม.ค. 2569" });
+    expect(buckets[0]).toMatchObject({ key: "2026-01-01", name: "1 ม.ค.", title: "1–4 ม.ค. 2026" });
+    expect(buckets[1]).toMatchObject({ key: "2026-01-05", name: "5 ม.ค.", title: "5–11 ม.ค. 2026" });
     // The last week is cut at the year's end.
-    expect(buckets[52]).toMatchObject({ key: "2026-12-28", title: "28–31 ธ.ค. 2569" });
+    expect(buckets[52]).toMatchObject({ key: "2026-12-28", title: "28–31 ธ.ค. 2026" });
   });
 
   it("a week that runs into the next month says both", () => {
     const buckets = bucketOrders([], YEAR, "week");
-    expect(buckets.find((b) => b.key === "2026-03-30")!.title).toBe("30 มี.ค. – 5 เม.ย. 2569");
+    expect(buckets.find((b) => b.key === "2026-03-30")!.title).toBe("30 มี.ค. – 5 เม.ย. 2026");
   });
 
   it("puts each PO in the week of its PO date — Monday to Sunday", () => {
@@ -150,8 +150,8 @@ describe("bucketOrders — by week (Monday to Sunday)", () => {
     // 1 Feb 2026 is a Sunday: a one-day first bar, then Mondays 2, 9, 16, 23.
     const buckets = bucketOrders([{ date: "2026-02-01", count: 1, exVatSatang: 9 }], { start: "2026-02-01", end: "2026-03-01" }, "week");
     expect(buckets.map((b) => b.key)).toEqual(["2026-02-01", "2026-02-02", "2026-02-09", "2026-02-16", "2026-02-23"]);
-    expect(buckets[0]).toMatchObject({ title: "1 ก.พ. 2569", count: 1, exVatSatang: 9 });
-    expect(buckets[4].title).toBe("23–28 ก.พ. 2569");
+    expect(buckets[0]).toMatchObject({ title: "1 ก.พ. 2026", count: 1, exVatSatang: 9 });
+    expect(buckets[4].title).toBe("23–28 ก.พ. 2026");
   });
 });
 
@@ -166,13 +166,33 @@ describe("bucketOrders — by quarter", () => {
       "quarter"
     );
     expect(buckets.map((b) => b.name)).toEqual(["ไตรมาส 1", "ไตรมาส 2", "ไตรมาส 3", "ไตรมาส 4"]);
-    expect(buckets[0]).toEqual({ key: "2026-Q1", name: "ไตรมาส 1", title: "ไตรมาส 1/2569", count: 1, exVatSatang: 5 });
+    expect(buckets[0]).toEqual({ key: "2026-Q1", name: "ไตรมาส 1", title: "ไตรมาส 1/2026", count: 1, exVatSatang: 5 });
     expect(buckets[3]).toMatchObject({ key: "2026-Q4", count: 1, exVatSatang: 10000000 });
   });
 });
 
+describe("bucketOrders — every year a bar or tooltip prints is the Christian year", () => {
+  it("a quarter over a range that crosses a year says which year in two digits (the Christian year), its tooltip in full", () => {
+    const buckets = bucketOrders([], { start: "2025-07-01", end: "2026-07-01" }, "quarter");
+    expect(buckets.map((b) => b.name)).toEqual(["ไตรมาส 3/25", "ไตรมาส 4/25", "ไตรมาส 1/26", "ไตรมาส 2/26"]);
+    expect(buckets.map((b) => b.title)).toEqual(["ไตรมาส 3/2025", "ไตรมาส 4/2025", "ไตรมาส 1/2026", "ไตรมาส 2/2026"]);
+  });
+
+  it("a week or a day that crosses a New Year says both Christian years", () => {
+    const buckets = bucketOrders([], { start: "2026-12-28", end: "2027-01-05" }, "week");
+    expect(buckets[0].title).toBe("28 ธ.ค. 2026 – 3 ม.ค. 2027");
+    expect(buckets.map((b) => b.title).join("|")).not.toMatch(/25[6-9]\d/);
+  });
+
+  it("the month bars of a December are named ธ.ค. 2026", () => {
+    const buckets = bucketOrders([], YEAR, "month");
+    expect(buckets[11]).toMatchObject({ key: "2026-12", name: "ธ.ค.", title: "ธ.ค. 2026" });
+    expect(buckets.map((b) => b.title).join("|")).not.toMatch(/25[6-9]\d/);
+  });
+});
+
 describe("bucketOrders — by year", () => {
-  it("five years, named in the Buddhist era, each PO in the year of its PO date", () => {
+  it("five years, named in the Christian year, each PO in the year of its PO date", () => {
     const buckets = bucketOrders(
       [
         { date: "2026-11-03", count: 2, exVatSatang: 300 },
@@ -182,8 +202,8 @@ describe("bucketOrders — by year", () => {
       orderChartRange(YEAR, "year"),
       "year"
     );
-    expect(buckets.map((b) => b.name)).toEqual(["2565", "2566", "2567", "2568", "2569"]);
-    expect(buckets[4]).toEqual({ key: "2026", name: "2569", title: "ปี 2569", count: 2, exVatSatang: 300 });
+    expect(buckets.map((b) => b.name)).toEqual(["2022", "2023", "2024", "2025", "2026"]);
+    expect(buckets[4]).toEqual({ key: "2026", name: "2026", title: "ปี 2026", count: 2, exVatSatang: 300 });
     expect(buckets[1]).toMatchObject({ key: "2023", count: 1, exVatSatang: 40 });
     expect(buckets.reduce((s, b) => s + b.count, 0)).toBe(3);
   });

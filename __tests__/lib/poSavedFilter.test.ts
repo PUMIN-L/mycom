@@ -316,9 +316,10 @@ describe("toSavedPos — the list as the server answers it", () => {
 });
 
 describe("poThaiDate", () => {
-  it("is the short Thai date, in the Buddhist year, as the old list printed it", () => {
-    expect(poThaiDate("2026-12-17")).toBe("17 ธ.ค. 2569");
-    expect(poThaiDate("2026-01-05")).toBe("5 ม.ค. 2569");
+  it("is the short Thai date, in the Christian year", () => {
+    expect(poThaiDate("2026-12-17")).toBe("17 ธ.ค. 2026");
+    expect(poThaiDate("2026-01-05")).toBe("5 ม.ค. 2026");
+    expect(poThaiDate("2027-02-28")).toBe("28 ก.พ. 2027");
   });
 
   it("is a dash for nothing, and leaves a value that is not a date as it is", () => {

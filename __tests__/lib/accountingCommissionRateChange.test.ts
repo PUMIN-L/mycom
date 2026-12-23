@@ -32,7 +32,7 @@ describe("months", () => {
   });
   it("reads as Thai", () => {
     expect(effectiveMonthLabel(FIRST_EFFECTIVE_MONTH)).toBe("ตั้งแต่เริ่มต้น");
-    expect(effectiveMonthLabel("2029-04")).toBe("ตั้งแต่เดือนเมษายน 2572");
+    expect(effectiveMonthLabel("2029-04")).toBe("ตั้งแต่เดือนเมษายน 2029");
   });
 });
 
@@ -161,7 +161,7 @@ describe("rateChangeTable — before → after, what changed standing out", () =
   it("a new set: compared with what applied to that month before; a step added or taken away shows", () => {
     const rules: RateRules = { ladder: [{ upToSatang: 20_000_000, fordBp: 3000, torBp: 2000 }, { upToSatang: null, fordBp: 3500, torBp: 1500 }], torFlat: { fordBp: 1500, torBp: 3500 } };
     const t = rateChangeTable({ kind: "save", effectiveMonth: "2029-04", rules }, [FIRST]);
-    expect(t.title).toBe("ตั้งแต่เดือนเมษายน 2572 — เพิ่มชุดใหม่");
+    expect(t.title).toBe("ตั้งแต่เดือนเมษายน 2029 — เพิ่มชุดใหม่");
     expect(t.rows[0][0]).toEqual({ text: "0 – 200,000 (เดิม 0 – 100,000)", highlight: true });
     expect(t.rows[1][0]).toEqual({ text: "เกิน 200,000 (เดิม 100,001 – 300,000)", highlight: true });
     // The old table's steps 3 and 4 are gone.
@@ -173,7 +173,7 @@ describe("rateChangeTable — before → after, what changed standing out", () =
   it("a removal: the set that goes, as it was", () => {
     const later: RateSet = { id: "r1", effectiveMonth: "2029-04", rules: copy() };
     const t = rateChangeTable({ kind: "remove", effectiveMonth: "2029-04" }, [FIRST, later]);
-    expect(t.title).toBe("ตั้งแต่เดือนเมษายน 2572 — ลบชุดนี้");
+    expect(t.title).toBe("ตั้งแต่เดือนเมษายน 2029 — ลบชุดนี้");
     expect(t.rows[0]).toEqual(["0 – 100,000", "27%", "23%", "50%"]);
   });
 });

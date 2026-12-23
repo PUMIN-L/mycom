@@ -6,7 +6,8 @@ import { useModalEscape } from "../components/useModalEscape";
 import Spinner from "../components/Spinner";
 import { displayText } from "../lib/stripHtml";
 import type { ManualSaleRow, ManualSalesList } from "../lib/manualSalesPurge";
-import { fmtDec, fmtThaiDate } from "./types";
+import { fmtDec } from "./types";
+import { formatDisplayDate } from "../lib/dateFormat";
 
 const ENDPOINT = "/api/accounting/manual-sales";
 
@@ -170,7 +171,7 @@ export default function ManualSalesCleanup({
             <div className="space-y-4 overflow-y-auto p-6">
               <p data-testid="manual-sales-summary" className="text-sm font-semibold text-gray-700">
                 จำนวน {n} รายการ · ยอดขายรวม ฿{fmtDec(summary.totalAmount)} · ต้นทุนรวม ฿{fmtDec(summary.costAmount)} · วันที่{" "}
-                {fmtThaiDate(summary.firstDate)} – {fmtThaiDate(summary.lastDate)}
+                {formatDisplayDate(summary.firstDate)} – {formatDisplayDate(summary.lastDate)}
               </p>
 
               <div className="max-h-64 overflow-auto rounded-xl border border-gray-200">
@@ -188,7 +189,7 @@ export default function ManualSalesCleanup({
                   <tbody>
                     {rows.map((r) => (
                       <tr key={r.id} className="border-t border-gray-100">
-                        <td className="px-3 py-2 whitespace-nowrap text-gray-700">{fmtThaiDate(r.saleDate)}</td>
+                        <td className="px-3 py-2 whitespace-nowrap text-gray-700">{formatDisplayDate(r.saleDate)}</td>
                         <td className="px-3 py-2 text-gray-800">{displayText(r.productName)}</td>
                         <td className="px-3 py-2 text-gray-700">{partiesOf(r)}</td>
                         <td className="px-3 py-2 text-right tabular-nums text-gray-800">{fmtDec(r.totalAmount)}</td>

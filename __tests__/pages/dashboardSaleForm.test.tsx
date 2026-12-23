@@ -32,7 +32,7 @@ const DASHBOARD = {
     currentPeriod: { revenue: 0, cost: 0, profit: 0, deals: 0, newCustomers: 0, quotations: 0 },
     previousPeriod: { revenue: 0, cost: 0, profit: 0, deals: 0, newCustomers: 0, quotations: 0 },
     expiringWarranties: 0,
-    periodLabel: "ปี 2569",
+    periodLabel: "ปี 2026",
   },
   revenueMonthly: [],
   revenueQuarterly: [],

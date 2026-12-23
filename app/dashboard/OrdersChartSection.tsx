@@ -130,7 +130,7 @@ export default function OrdersChartSection({
 
   if (state.status === "hidden") return null;
   const current = (state.status === "ok" || state.status === "error") && state.for === key ? state : null;
-  const heading = grain === "year" ? `ปี ${Number(start.slice(0, 4)) + 543}–${Number(end.slice(0, 4)) - 1 + 543}` : label;
+  const heading = grain === "year" ? `ปี ${Number(start.slice(0, 4))}–${Number(end.slice(0, 4)) - 1}` : label;
 
   return (
     <section className="bg-white rounded-2xl p-6 shadow-sm border border-orange-100 mb-8" aria-labelledby="orders-chart-title" data-testid="orders-chart-section">

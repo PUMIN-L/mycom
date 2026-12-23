@@ -14,7 +14,7 @@ import {
   quotationDocNoPrefixes,
   splitDocNoVersion,
 } from "../lib/quotationNumber";
-import { displayDateTimeParts, toLocalDateString } from "../lib/dateFormat";
+import { displayDateTimeParts, formatDisplayDate, formatDisplayDateTime, toLocalDateString } from "../lib/dateFormat";
 import {
   computeQuoteTotals,
   CURRENT_TOTALS_VERSION,
@@ -447,11 +447,9 @@ function parseIsoDate(iso: string): Date | null {
   return y && m && d ? new Date(y, m - 1, d) : null;
 }
 
-/** When a draft was last kept, as the offer says it ("3 พ.ย. 2569 10:32"). */
+/** When a draft was last kept, as the offer says it ("03 พ.ย. 2026 10:32", Bangkok time, Christian year). */
 function draftTimeLabel(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "-";
-  return d.toLocaleString("th-TH", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  return formatDisplayDateTime(iso) || "-";
 }
 
 /** How many problems the "ยังขาดข้อมูลบางอย่าง" dialog spells out — it has no
@@ -485,13 +483,8 @@ function incompleteMessage(problems: QuoteProblem[], action: "ดาวน์โ
   return `ใบเสนอราคานี้ยังขาด ${problems.length} อย่าง\n${lines.join("\n")}\n\nจะ${action}ต่อเลยก็ได้ หรือกลับไปแก้ก่อน`;
 }
 
-const thaiDate = (iso: string) => {
-  if (!iso) return "-";
-  const [y, m, d] = iso.split("-").map(Number);
-  if (!y || !m || !d) return iso;
-  const months = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
-  return `${d} ${months[m - 1]} ${y + 543}`;
-};
+/** "2026-11-03" → "3 พ.ย. 2026" (Thai month, Christian year); "-" for nothing, and a value that is not a date as it is. */
+const thaiDate = (iso: string) => (iso ? formatDisplayDate(iso) : "-");
 
 function formatAddress(comp: any) {
   const parts = [];
@@ -2749,7 +2742,7 @@ export default function QuotationPage() {
                 {/* The shared date picker (yyyy-mm-dd, Thai months) — the
                     browser's own date box showed "11/03/2026" (month first,
                     from the browser's language) beside a paper reading
-                    "3 พ.ย. 2569". The paper's own date is dd/mm/yyyy; the Thai
+                    "3 พ.ย. 2026". The paper's own date is dd/mm/yyyy; the Thai
                     reading is repeated under the box. */}
                 <DatePicker
                   id="quote-date"

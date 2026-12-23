@@ -117,11 +117,19 @@ describe("matchesSearch", () => {
   });
 
   // Item 8 — every document number on the sale, and its date as the table shows it.
-  it("finds a sale by its PO, delivery note, invoice or receipt number, and by its date in พ.ศ.", () => {
+  it("finds a sale by its PO, delivery note, invoice or receipt number, and by its date in the Christian year", () => {
     const bill = sale({ poRef: "PO-6611", deliveryRef: "DO-77", invoiceRef: "INV2026100003", receiptRef: "RE-9" });
-    for (const q of ["po-6611", "DO-77", "inv2026100003", "re-9", "5 ต.ค. 2569", "ต.ค. 2569"]) {
+    for (const q of ["po-6611", "DO-77", "inv2026100003", "re-9", "5 ต.ค. 2026", "ต.ค. 2026"]) {
       expect(matchesSearch(bill, q)).toBe(true);
     }
+  });
+
+  it("matches the date as it is shown, in the Christian year — a Buddhist year finds nothing", () => {
+    const bill = sale({ saleDate: "2026-12-07" });
+    expect(matchesSearch(bill, "7 ธ.ค. 2026")).toBe(true);
+    expect(matchesSearch(bill, "ธ.ค. 2026")).toBe(true);
+    expect(matchesSearch(bill, "7 ธ.ค. 2569")).toBe(false);
+    expect(matchesSearch(bill, "2569")).toBe(false);
   });
 
   it("finds any product on the bill, and reads a rich name as text", () => {

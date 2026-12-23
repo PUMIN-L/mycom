@@ -137,14 +137,14 @@ describe("/purchase-order/saved — the list", () => {
     const row = screen.getByText("PO151226-02").closest("tr")!;
     expect(row.textContent).toContain("ห้างขอไข่");
     expect(row.textContent).toContain("5,350.00");
-    // The PO's own date, short, in the Buddhist year (not the day it was saved: the 16th).
-    expect(row.textContent).toContain("15 ธ.ค. 2569");
+    // The PO's own date, short, in the Christian year (not the day it was saved: the 16th).
+    expect(row.textContent).toContain("15 ธ.ค. 2026");
     expect(screen.getByRole("heading", { level: 1 }).textContent).toContain("ใบสั่งซื้อที่บันทึกไว้");
   });
 
   it("a PO saved with no date shows the day it was saved instead of a dash — the day its range is read on", async () => {
     await renderPage();
-    expect(screen.getByText("PO011226-01").closest("tr")!.textContent).toContain("1 ธ.ค. 2569");
+    expect(screen.getByText("PO011226-01").closest("tr")!.textContent).toContain("1 ธ.ค. 2026");
   });
 
   it("each PO has its status chip, in the colours the old list used", async () => {

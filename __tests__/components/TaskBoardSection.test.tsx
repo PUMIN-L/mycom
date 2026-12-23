@@ -141,3 +141,20 @@ describe("TaskBoardSection — chip click targets", () => {
     expect(onOpenCustomer).not.toHaveBeenCalled();
   });
 });
+
+describe("TaskBoardSection — when a task was closed", () => {
+  it("is written as a Thai date with the Christian year, in Bangkok time", async () => {
+    // 03:32 UTC is 10:32 in Bangkok, whatever timezone the machine is set to.
+    const DONE = { ...TASK, status: "done" as const, completedAt: "2026-12-17T03:32:00.000Z", links: [] };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({ ok: true, status: 200, json: async () => [DONE] }) as unknown as Response)
+    );
+    render(<TaskBoardSection topics={[TOPIC]} onCreateTask={vi.fn()} onEditTask={vi.fn()} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "เสร็จแล้ว" }));
+    const line = await screen.findByText(/ปิดงานเมื่อ/);
+    expect(line.textContent).toContain("17 ธ.ค. 2026 10:32");
+    expect(line.textContent).not.toMatch(/25[6-9]\d/);
+  });
+});

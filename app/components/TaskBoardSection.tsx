@@ -49,7 +49,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import Toast, { useToastMessage } from "./Toast";
 import ConfirmDialog from "./ConfirmDialog";
-import { bangkokDateString } from "../lib/dateFormat";
+import { bangkokDateString, formatDisplayDateTime } from "../lib/dateFormat";
 import type { CrmTask, TaskStatus, TaskTopic } from "../lib/types";
 import {
   ALL_CHIP_KEY,
@@ -762,7 +762,7 @@ export default function TaskBoardSection({
 
                 {isDone && task.completedAt && (
                   <p className="text-xs font-semibold text-green-700 mb-2">
-                    ✅ ปิดงานเมื่อ {new Date(task.completedAt).toLocaleString("th-TH")}
+                    ✅ ปิดงานเมื่อ {formatDisplayDateTime(task.completedAt)}
                   </p>
                 )}
 

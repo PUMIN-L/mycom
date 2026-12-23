@@ -209,7 +209,7 @@ describe("the small things on the paper", () => {
       ],
       tor: "ฟอร์ด 15% · พี่ต่อ 35% · บริษัท 50%",
     });
-    expect(rateSetLines({ id: "r2", effectiveMonth: "2027-01", rules: DEFAULT_COMMISSION_RULES }).title).toBe("ตั้งแต่เดือนมกราคม 2570");
+    expect(rateSetLines({ id: "r2", effectiveMonth: "2027-01", rules: DEFAULT_COMMISSION_RULES }).title).toBe("ตั้งแต่เดือนมกราคม 2027");
   });
 
   it("the payment range, and the file name carrying it", () => {

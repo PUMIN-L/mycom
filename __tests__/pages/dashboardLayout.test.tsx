@@ -77,7 +77,7 @@ const DASHBOARD = {
     currentPeriod: { revenue: 150000, cost: 60000, profit: 30000, deals: 3, newCustomers: 2, quotations: 6 },
     previousPeriod: { revenue: 100000, cost: 40000, profit: 15000, deals: 2, newCustomers: 4, quotations: 5 },
     expiringWarranties: 0,
-    periodLabel: "ปี 2569",
+    periodLabel: "ปี 2026",
   },
   // 12 months of 400 collected: เงินเข้าจริง = 4,800
   revenueMonthly: Array.from({ length: 12 }, (_, i) => ({
@@ -167,7 +167,7 @@ const lastScrollTop = () => (scrollTo.mock.calls[scrollTo.mock.calls.length - 1]
 async function renderLoaded() {
   render(<DashboardPage />);
   await waitFor(() => expect(document.querySelector("[data-overview-cards]")).toBeTruthy());
-  await waitFor(() => expect(tableHeading()).toBe("รายการขาย ปี 2569 (3)"));
+  await waitFor(() => expect(tableHeading()).toBe("รายการขาย ปี 2026 (3)"));
   await waitFor(() => expect(document.querySelector("[data-backlog-loading]")).toBeNull());
 }
 
@@ -219,13 +219,13 @@ describe("dashboard layout — the tabs", () => {
     expect(tab("อันดับ").tabIndex).toBe(0);
     expect(tab("ภาพรวม").tabIndex).toBe(-1);
     expect(screen.getByRole("heading", { name: "สินค้าขายดี 10 อันดับแรก" })).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: "ยอดขายและต้นทุน ปี 2569" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "ยอดขายและต้นทุน ปี 2026" })).toBeNull();
     // Hidden, not removed: a role query skips the cards, the document still holds them.
-    expect(screen.queryAllByRole("button", { name: /^ยอดขาย ปี 2569/ })).toHaveLength(0);
+    expect(screen.queryAllByRole("button", { name: /^ยอดขาย ปี 2026/ })).toHaveLength(0);
     expect(document.querySelector("[data-testid='big-cards']")).toBeTruthy();
 
     fireEvent.click(tab("ภาพรวม"));
-    expect(screen.getByRole("heading", { name: "ยอดขายและต้นทุน ปี 2569" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "ยอดขายและต้นทุน ปี 2026" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "สินค้าขายดี 10 อันดับแรก" })).toBeNull();
   });
 
@@ -267,7 +267,7 @@ describe("dashboard layout — the tabs", () => {
       return json([]) as Response;
     });
     render(<DashboardPage />);
-    await waitFor(() => expect(tableHeading()).toBe("รายการขาย ปี 2569 (0)"));
+    await waitFor(() => expect(tableHeading()).toBe("รายการขาย ปี 2026 (0)"));
     expect(screen.getByRole("tab", { name: "รายการขาย" }).querySelector("[data-tab-count]")).toBeNull();
   });
 
@@ -359,7 +359,7 @@ describe("dashboard layout — every way to the table picks รายการ�
       expect(lastScrollTop()).toBeGreaterThan(910);
       expect(lastScrollTop()).toBeLessThan(930);
       expect(document.querySelector("[data-sales-focus]")).toBeNull(); // …and the card brings back the period's list
-      expect(tableHeading()).toBe("รายการขาย ปี 2569 (3)");
+      expect(tableHeading()).toBe("รายการขาย ปี 2026 (3)");
     }
   });
 
@@ -430,14 +430,14 @@ describe("dashboard layout — the four big cards", () => {
     expect(grid.className).toContain("lg:grid-cols-4");
 
     const sales = within(bigCard("sales"));
-    expect(sales.getByText("ยอดขาย ปี 2569")).toBeTruthy();
+    expect(sales.getByText("ยอดขาย ปี 2026")).toBeTruthy();
     expect(sales.getByText("฿150,000").className).toContain("tabular-nums");
     expect(sales.getByText("↑50%").className).toContain("text-emerald-600");
     expect(sales.getByText("จากปีก่อน")).toBeTruthy();
     expect(sales.getByText("ดูรายการขาย ›")).toBeTruthy();
 
     const profit = within(bigCard("profit"));
-    expect(profit.getByText("กำไร ปี 2569")).toBeTruthy();
+    expect(profit.getByText("กำไร ปี 2026")).toBeTruthy();
     expect(profit.getByText("฿30,000")).toBeTruthy();
     expect(profit.getByText("↑100%")).toBeTruthy();
     expect(profit.getByText("ดูรายการขาย ›")).toBeTruthy();
@@ -696,7 +696,7 @@ describe("dashboard layout — the money chart and its switch", () => {
     const buttons = within(group).getAllByRole("button");
     expect(buttons.map((b) => b.textContent)).toEqual(["ยอดขาย & ต้นทุน", "รายรับ & รายจ่าย"]);
     expect(buttons.map((b) => b.getAttribute("aria-pressed"))).toEqual(["true", "false"]);
-    expect(within(chartCard()).getByRole("heading", { name: "ยอดขายและต้นทุน ปี 2569" })).toBeTruthy();
+    expect(within(chartCard()).getByRole("heading", { name: "ยอดขายและต้นทุน ปี 2026" })).toBeTruthy();
     expect(dataKeys()).toEqual(new Set(["cost", "revenue"]));
     const fills = Object.fromEntries(chartProbe.bars.map((b) => [String(b.dataKey), b.fill]));
     expect(fills).toEqual({ cost: COST, revenue: MONEY_IN });
@@ -717,8 +717,8 @@ describe("dashboard layout — the money chart and its switch", () => {
     fireEvent.click(within(chartCard()).getByRole("button", { name: "รายรับ & รายจ่าย" }));
     const group = within(chartCard()).getByRole("group", { name: "มุมมองกราฟ" });
     expect(within(group).getAllByRole("button").map((b) => b.getAttribute("aria-pressed"))).toEqual(["false", "true"]);
-    expect(within(chartCard()).getByRole("heading", { name: "รายรับและรายจ่าย ปี 2569" })).toBeTruthy();
-    expect(within(chartCard()).queryByRole("heading", { name: "ยอดขายและต้นทุน ปี 2569" })).toBeNull();
+    expect(within(chartCard()).getByRole("heading", { name: "รายรับและรายจ่าย ปี 2026" })).toBeTruthy();
+    expect(within(chartCard()).queryByRole("heading", { name: "ยอดขายและต้นทุน ปี 2026" })).toBeNull();
     expect(chartCard().querySelectorAll(".recharts-wrapper")).toHaveLength(1);
     expect(dataKeys()).toEqual(new Set(["expense", "received"]));
     const fills = Object.fromEntries(chartProbe.bars.map((b) => [String(b.dataKey), b.fill]));
@@ -738,7 +738,7 @@ describe("dashboard layout — the money chart and its switch", () => {
     expect(within(chartCard()).getByRole("group", { name: "แบ่งแท่งกราฟ" })).toBeTruthy();
     fireEvent.click(within(chartCard()).getByRole("button", { name: "รายรับ & รายจ่าย" }));
     fireEvent.click(stepButton("ช่วงก่อนหน้า"));
-    await waitFor(() => expect(within(chartCard()).getByRole("heading", { name: "รายรับและรายจ่าย ปี 2568" })).toBeTruthy());
+    await waitFor(() => expect(within(chartCard()).getByRole("heading", { name: "รายรับและรายจ่าย ปี 2025" })).toBeTruthy());
     expect(within(chartCard()).getByRole("button", { name: "รายรับ & รายจ่าย" }).getAttribute("aria-pressed")).toBe("true");
   });
 
@@ -791,7 +791,7 @@ describe("dashboard layout — the sticky period bar", () => {
     const inside = within(bar());
     expect(inside.getAllByRole("button", { name: "รายปี" })).toHaveLength(1);
     expect(inside.getAllByRole("button", { name: "ปีนี้" })).toHaveLength(1);
-    expect(inside.getAllByRole("button", { name: "ปี 2569" })).toHaveLength(1);
+    expect(inside.getAllByRole("button", { name: "ปี 2026" })).toHaveLength(1);
     expect(inside.getAllByRole("tablist")).toHaveLength(1);
     expect(strip().contains(inside.getByRole("tablist"))).toBe(true);
     expect(screen.getAllByRole("button", { name: "รายปี" })).toHaveLength(1);
@@ -809,7 +809,7 @@ describe("dashboard layout — the sticky period bar", () => {
     const line = compactBack.parentElement as HTMLElement;
     expect(line.className).toContain("sm:hidden");
     expect(line.contains(compactNext)).toBe(true);
-    expect(within(line).getByText("ปี 2569")).toBeTruthy();
+    expect(within(line).getByText("ปี 2026")).toBeTruthy();
     // Same disabled rules: nothing after the current period.
     expect(compactNext.disabled).toBe(true);
     expect(compactBack.disabled).toBe(false);
@@ -817,13 +817,13 @@ describe("dashboard layout — the sticky period bar", () => {
 
     fireEvent.click(compactBack);
     await waitFor(() => expect(dashboardCalls[dashboardCalls.length - 1]).toEqual(["year", "2025"]));
-    expect(within(line).getByText("ปี 2568")).toBeTruthy();
-    expect(screen.getByText(/^ภาพรวมปี 2568/)).toBeTruthy();
+    expect(within(line).getByText("ปี 2025")).toBeTruthy();
+    expect(screen.getByText(/^ภาพรวมปี 2025/)).toBeTruthy();
     expect(compactNext.disabled).toBe(false);
     expect(stepButton("ช่วงถัดไป")).not.toBeDisabled();
     fireEvent.click(compactNext);
     await waitFor(() => expect(dashboardCalls[dashboardCalls.length - 1]).toEqual(["year", "2026"]));
-    expect(within(line).getByText("ปี 2569")).toBeTruthy();
+    expect(within(line).getByText("ปี 2026")).toBeTruthy();
     expect(compactNext.disabled).toBe(true);
   });
 
@@ -875,7 +875,7 @@ describe("dashboard layout — the sticky period bar", () => {
     const pickers = () => Array.from(card.children).filter((c) => c.className.split(/\s+/).includes("max-sm:order-4")) as HTMLElement[];
     expect(pickers()).toHaveLength(1);
     expect(pickers()[0].className.split(/\s+/)).toContain("max-sm:col-span-2");
-    expect(within(pickers()[0]).getByRole("button", { name: "ปี 2569" })).toBeTruthy();
+    expect(within(pickers()[0]).getByRole("button", { name: "ปี 2026" })).toBeTruthy();
 
     for (const [typeName, optionName, expectedCall] of [
       ["รายปี", "รายเดือน", ["month", "2026-10"]],
@@ -905,7 +905,7 @@ describe("dashboard layout — the sticky period bar", () => {
     fireEvent.click(options[options.length - 1]);
     await waitFor(() => expect(dashboardCalls[dashboardCalls.length - 1]).toEqual(["month", "2026-10"]));
     const compactBack = strip().querySelector("[data-compact-step][aria-label='ช่วงก่อนหน้า']") as HTMLElement;
-    expect(within(compactBack.parentElement as HTMLElement).getByText("เดือน ต.ค. 2569")).toBeTruthy();
+    expect(within(compactBack.parentElement as HTMLElement).getByText("เดือน ต.ค. 2026")).toBeTruthy();
   });
 });
 

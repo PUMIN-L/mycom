@@ -73,18 +73,18 @@ const DECORATIVE = /\b(?:indigo|sky|violet|purple|blue|yellow)-\d/;
 describe("ยอดตาม PO ลูกค้า — in the site's colours", () => {
   it("draws its bars in the one orange of money coming in", async () => {
     stub(200, { from: YEAR.start, to: YEAR.end, days: DAYS });
-    render(<OrdersChartSection periodType="year" range={YEAR} label="ปี 2569" />);
+    render(<OrdersChartSection periodType="year" range={YEAR} label="ปี 2026" />);
     await screen.findByText(/รวม 2 PO/);
     expect(probe.bars.find((b) => b.dataKey === "baht")?.fill).toBe(MONEY_IN);
   });
 
   it("prints the tooltip line in ink beside a swatch of that orange", async () => {
     stub(200, { from: YEAR.start, to: YEAR.end, days: DAYS });
-    render(<OrdersChartSection periodType="year" range={YEAR} label="ปี 2569" />);
+    render(<OrdersChartSection periodType="year" range={YEAR} label="ปี 2026" />);
     await screen.findByText(/รวม 2 PO/);
     const content = probe.tooltips.find((t) => isValidElement(t)) as ReactElement | undefined;
     expect(content).toBeDefined();
-    const row = { name: "พ.ย.", title: "พฤศจิกายน 2569", satang: 10000000, baht: 100000, count: 1 };
+    const row = { name: "พ.ย.", title: "พฤศจิกายน 2026", satang: 10000000, baht: 100000, count: 1 };
     const { container } = render(cloneElement(content!, { active: true, payload: [{ payload: row }] } as never));
     const words = within(container).getByText(/^฿100,000\.00 · 1 PO$/);
     const line = words.closest("div") as HTMLElement;
@@ -99,7 +99,7 @@ describe("ยอดตาม PO ลูกค้า — in the site's colours", (
 
   it("has orange links, an orange active toggle and an orange frame — no sky", async () => {
     stub(200, { from: YEAR.start, to: YEAR.end, days: DAYS });
-    render(<OrdersChartSection periodType="year" range={YEAR} label="ปี 2569" />);
+    render(<OrdersChartSection periodType="year" range={YEAR} label="ปี 2026" />);
     await screen.findByText(/รวม 2 PO/);
     const section = screen.getByTestId("orders-chart-section");
     expect(section.innerHTML).not.toMatch(DECORATIVE);
@@ -111,14 +111,14 @@ describe("ยอดตาม PO ลูกค้า — in the site's colours", (
 
   it("has the empty state's button and the failed state's retry in orange too", async () => {
     stub(200, { from: YEAR.start, to: YEAR.end, days: [] });
-    const { unmount } = render(<OrdersChartSection periodType="year" range={YEAR} label="ปี 2569" />);
+    const { unmount } = render(<OrdersChartSection periodType="year" range={YEAR} label="ปี 2026" />);
     const add = await screen.findByRole("link", { name: /รับ PO ลูกค้า/ });
     expect(add.className).toContain("text-[var(--brand-orange-text)]");
     expect(add.className).toContain("border-orange-300");
     unmount();
 
     stub(500, { error: "โหลดยอดตาม PO ลูกค้าไม่สำเร็จ" });
-    render(<OrdersChartSection periodType="year" range={YEAR} label="ปี 2569" />);
+    render(<OrdersChartSection periodType="year" range={YEAR} label="ปี 2026" />);
     expect((await screen.findByRole("button", { name: "ลองใหม่" })).className).toContain("text-[var(--brand-orange-text)]");
   });
 });

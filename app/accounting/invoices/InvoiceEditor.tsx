@@ -862,7 +862,7 @@ export default function InvoiceEditor({
             </div>
             <div>
               <label htmlFor="inv-externalNote" className={LABEL}>เก็บต้นฉบับไว้ที่ <span className="text-red-500">*</span></label>
-              <input id="inv-externalNote" list="inv-externalNote-options" placeholder="เช่น แฟ้มใบกำกับ 2569 ตู้ 2"
+              <input id="inv-externalNote" list="inv-externalNote-options" placeholder="เช่น แฟ้มใบกำกับ 2026 ตู้ 2"
                 className={inputClass(!!shownExternal.externalNote)} maxLength={EXTERNAL_LIMITS.externalNote}
                 aria-invalid={!!shownExternal.externalNote || undefined} value={draft.externalNote} onChange={(e) => set({ externalNote: e.target.value })} />
               <datalist id="inv-externalNote-options">
@@ -1023,7 +1023,7 @@ export default function InvoiceEditor({
             <div>
               <label htmlFor="inv-storageNote" className={LABEL}>เก็บ PO ตัวจริงไว้ที่ (ไม่ต้องแนบไฟล์)</label>
               <input id="inv-storageNote" className={inputClass(!!shown.fields.storageNote)} maxLength={ORDER_LIMITS.storageNote}
-                placeholder="เช่น อีเมลลูกค้า 18 พ.ย. / แฟ้ม PO ลูกค้า 2569" aria-invalid={!!shown.fields.storageNote || undefined}
+                placeholder="เช่น อีเมลลูกค้า 18 พ.ย. / แฟ้ม PO ลูกค้า 2026" aria-invalid={!!shown.fields.storageNote || undefined}
                 value={draft.storageNote} onChange={(e) => set({ storageNote: e.target.value })} />
               <Problem id="inv-storageNote-error">{shown.fields.storageNote}</Problem>
             </div>

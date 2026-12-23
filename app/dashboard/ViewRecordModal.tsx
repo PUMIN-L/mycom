@@ -4,7 +4,7 @@ import Link from "next/link";
 import type { SalesRecord } from "../lib/types";
 import { accountingDocHref, accountingDocLabel, isCreditNoteSale } from "../lib/saleAccountingLock";
 import { useModalEscape } from "../components/useModalEscape";
-import { fmtThaiDate } from "./types";
+import { formatDisplayDate } from "../lib/dateFormat";
 
 interface ViewRecordModalProps {
   record: SalesRecord;
@@ -48,7 +48,7 @@ export default function ViewRecordModal({ record, onClose, onEdit }: ViewRecordM
           <div className="grid grid-cols-2 gap-y-4 gap-x-6 text-sm">
             <div>
               <div className="text-gray-500 mb-1">วันที่ขาย</div>
-              <div className="font-semibold text-gray-800">{fmtThaiDate(record.saleDate)}</div>
+              <div className="font-semibold text-gray-800">{formatDisplayDate(record.saleDate)}</div>
             </div>
             <div>
               <div className="text-gray-500 mb-1">ประเภทการขาย</div>

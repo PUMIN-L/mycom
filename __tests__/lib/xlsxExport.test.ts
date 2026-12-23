@@ -119,7 +119,7 @@ describe('downloadExcel — headings and money (with the real xlsx)', () => {
     await freshDownloadExcel('accounting-2026-11.xlsx', [
       {
         name: 'ภาษีขาย',
-        title: ['รายงานภาษีขาย', 'เดือนภาษี พฤศจิกายน 2569', '=HYPERLINK("x")'],
+        title: ['รายงานภาษีขาย', 'เดือนภาษี พฤศจิกายน 2026', '=HYPERLINK("x")'],
         rows: [
           { 'เลขที่': 'INV2026110001', 'มูลค่า': 1070, 'หมายเหตุ': '' },
           { 'เลขที่': '', 'มูลค่า': 1070.5, 'หมายเหตุ': 'รวม' },
@@ -131,7 +131,7 @@ describe('downloadExcel — headings and money (with the real xlsx)', () => {
     expect(filename).toBe('accounting-2026-11.xlsx');
     const ws = wb.Sheets['ภาษีขาย'];
     expect(ws.A1.v).toBe('รายงานภาษีขาย');
-    expect(ws.A2.v).toBe('เดือนภาษี พฤศจิกายน 2569');
+    expect(ws.A2.v).toBe('เดือนภาษี พฤศจิกายน 2026');
     // A heading is admin-entered text too — never a formula.
     expect(ws.A3.v).toBe('\'=HYPERLINK("x")');
     expect(ws.A4).toBeUndefined();

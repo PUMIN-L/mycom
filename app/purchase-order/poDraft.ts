@@ -5,6 +5,7 @@
 // live under `PO_DRAFTS_STORAGE_KEY`, so they never meet the quotation's), and asks before the page is left with work in it (useLeaveGuard). Both need the
 // same answers — which document is this, and has the admin changed it — and they are here.
 
+import { formatDisplayDateTime } from "../lib/dateFormat";
 import type { PoState } from "./poTypes";
 
 /** The storage key the purchase order's drafts live under — the quotation's is `DRAFTS_STORAGE_KEY` (quoteDraft.ts). Cleared on logout (AuthContext). */
@@ -70,9 +71,7 @@ export function isUsablePoDraftState(s: unknown): s is PoState {
   return true;
 }
 
-/** When a draft was last kept, as the offer says it ("17 ธ.ค. 2569 10:32"); a dash for a time that cannot be read. */
+/** When a draft was last kept, as the offer says it ("17 ธ.ค. 2026 10:32", Bangkok time, Christian year); a dash for a time that cannot be read. */
 export function poDraftTimeLabel(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "-";
-  return d.toLocaleString("th-TH", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  return formatDisplayDateTime(iso) || "-";
 }

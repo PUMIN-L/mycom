@@ -2,9 +2,11 @@
 // or a year ("2026") — read, named, stepped and compared one way for both the
 // server (salesDashboardStore.getPeriodDateRange) and the page. Pure.
 //
-// Values stay Gregorian (they are what the API and the dates in the database
-// use); every NAME a person reads is in พ.ศ., like every other date in the
-// system — the dashboard alone used to say "ปี 2026" beside "16 ต.ค. 2569".
+// Values are Gregorian (they are what the API and the dates in the database
+// use) and so is every NAME a person reads: "ปี 2026", "ไตรมาส 4 ปี 2026",
+// "เดือน ต.ค. 2026" — the Christian year, like every other date on the site.
+
+import { THAI_SHORT_MONTHS } from "./dateFormat";
 
 export type PeriodType = "month" | "quarter" | "year";
 
@@ -23,12 +25,8 @@ export interface PeriodParts {
   month: number;
 }
 
-export const MONTHS_TH = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
-
-/** A Gregorian year as Thai readers write it. */
-export function buddhistYear(year: number): number {
-  return year + 543;
-}
+/** The Thai short month names, January first — the site's one list (lib/dateFormat.ts). */
+export const MONTHS_TH = THAI_SHORT_MONTHS;
 
 function intIn(raw: string | undefined, min: number, max: number): number | null {
   if (raw === undefined || !/^\d+$/.test(raw)) return null;
@@ -66,13 +64,12 @@ export function formatPeriodValue(type: PeriodType, parts: PeriodParts): string 
   return `${parts.year}-${String(parts.month + 1).padStart(2, "0")}`;
 }
 
-/** The period's name, in พ.ศ.: "ปี 2569", "ไตรมาส 4 ปี 2569", "เดือน ต.ค. 2569". */
+/** The period's name, in the Christian year: "ปี 2026", "ไตรมาส 4 ปี 2026", "เดือน ต.ค. 2026". */
 export function periodLabel(type: PeriodType, value: string | undefined, now: PeriodNow): string {
   const { year, quarter, month } = parsePeriod(type, value, now);
-  const be = buddhistYear(year);
-  if (type === "year") return `ปี ${be}`;
-  if (type === "quarter") return `ไตรมาส ${quarter} ปี ${be}`;
-  return `เดือน ${MONTHS_TH[month]} ${be}`;
+  if (type === "year") return `ปี ${year}`;
+  if (type === "quarter") return `ไตรมาส ${quarter} ปี ${year}`;
+  return `เดือน ${MONTHS_TH[month]} ${year}`;
 }
 
 /** A running count of periods of `type`, so two can be compared or stepped. */

@@ -56,7 +56,7 @@ const ITEMS_BODY = {
 
 /** The props a table needs besides its records and handlers. */
 const FILTER_PROPS = {
-  periodLabel: 'ปี 2569',
+  periodLabel: 'ปี 2026',
   scope: 'period' as const,
   onScopeChange: vi.fn(),
   focus: null,
@@ -355,7 +355,7 @@ describe('SalesTable — product names', () => {
 describe('SalesTable — which sales it lists', () => {
   it('says the period in its heading, or ทุกช่วงเวลา', () => {
     const { rerender } = renderTable();
-    expect(screen.getByRole('heading', { name: 'รายการขาย ปี 2569 (1)' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'รายการขาย ปี 2026 (1)' })).toBeTruthy();
     rerender(
       <SalesTable records={[]} {...FILTER_PROPS} scope="all" onView={vi.fn()} onEdit={vi.fn()} onDelete={vi.fn()} />
     );
@@ -381,17 +381,17 @@ describe('SalesTable — which sales it lists', () => {
 
   it('says why the list is empty', () => {
     const { rerender } = renderTable({ records: [] });
-    expect(screen.getByText('ยังไม่มีรายการขายในปี 2569')).toBeTruthy();
+    expect(screen.getByText('ยังไม่มีรายการขายในปี 2026')).toBeTruthy();
 
     rerender(
       <SalesTable records={[]} {...FILTER_PROPS} recordSearch=" ตู้ " onView={vi.fn()} onEdit={vi.fn()} onDelete={vi.fn()} />
     );
-    expect(screen.getByText('ไม่พบรายการขายที่ตรงกับ «ตู้» ในปี 2569')).toBeTruthy();
+    expect(screen.getByText('ไม่พบรายการขายที่ตรงกับ «ตู้» ในปี 2026')).toBeTruthy();
 
     rerender(
       <SalesTable records={[]} {...FILTER_PROPS} focus={{ kind: 'company', id: 'co-9', name: 'บริษัท บี' }} onView={vi.fn()} onEdit={vi.fn()} onDelete={vi.fn()} />
     );
-    expect(screen.getByText('ไม่มีรายการขายของบริษัท «บริษัท บี» ในปี 2569')).toBeTruthy();
+    expect(screen.getByText('ไม่มีรายการขายของบริษัท «บริษัท บี» ในปี 2026')).toBeTruthy();
   });
 
   it('goes back to the first page when it is handed a new list', () => {
@@ -420,7 +420,7 @@ describe('SalesTable — a sale with no cost yet', () => {
   });
 });
 
-// Item 8 — the table says what a click does, reads in พ.ศ., marks a loss, and works from the keyboard.
+// Item 8 — the table says what a click does, reads in the Christian year, marks a loss, and works from the keyboard.
 describe('SalesTable — reading and using it', () => {
   it('says a row click opens the sale (แก้ไข edits), and offers no way to hide the table', () => {
     renderTable();
@@ -428,9 +428,9 @@ describe('SalesTable — reading and using it', () => {
     expect(screen.queryByText(/ซ่อนตาราง/)).toBeNull();
   });
 
-  it('dates a sale in พ.ศ., as every name on the dashboard is', () => {
+  it('dates a sale in the Christian year, as every name on the dashboard is', () => {
     renderTable({ records: [makeRecord({ saleDate: '2026-03-10' })] });
-    expect(screen.getByText('10 มี.ค. 2569')).toBeTruthy();
+    expect(screen.getByText('10 มี.ค. 2026')).toBeTruthy();
     expect(screen.queryByText('2026-03-10')).toBeNull();
   });
 
@@ -447,7 +447,7 @@ describe('SalesTable — reading and using it', () => {
 
   it('opens a sale from the keyboard: Tab to its row, Enter — a key on a button inside stays the button\'s', () => {
     const { onView } = renderTable();
-    const row = screen.getByRole('row', { name: /^ดูรายการขาย .* วันที่ 10 มี.ค. 2569$/ });
+    const row = screen.getByRole('row', { name: /^ดูรายการขาย .* วันที่ 10 มี.ค. 2026$/ });
     expect(row.tabIndex).toBe(0);
     fireEvent.keyDown(row, { key: 'Enter' });
     expect(onView).toHaveBeenCalledTimes(1);

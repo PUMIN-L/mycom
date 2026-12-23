@@ -325,7 +325,7 @@ export default function PaymentDialog({
                   <div>
                     <label htmlFor="pay-cert50Note" className={LABEL}>เก็บ 50 ทวิ ไว้ที่</label>
                     <input id="pay-cert50Note" className={inputClass(!!shown.cert50Note)} maxLength={PAYMENT_LIMITS.cert50Note} aria-invalid={invalid("cert50Note")}
-                      value={cert50Note} onChange={(e) => setCert50Note(e.target.value)} placeholder="เช่น แฟ้ม 50 ทวิ ปี 2569" />
+                      value={cert50Note} onChange={(e) => setCert50Note(e.target.value)} placeholder="เช่น แฟ้ม 50 ทวิ ปี 2026" />
                     <Problem id="pay-cert50Note-error">{shown.cert50Note}</Problem>
                   </div>
                 )}

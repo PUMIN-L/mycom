@@ -100,13 +100,13 @@ describe("the rate table's two emails", () => {
     expect(email.html).toContain("32% → 33%");
     expect(email.html).toContain("ตารางที่ใช้อยู่ตอนนี้");
     expect(email.html).toContain("ตั้งแต่เริ่มต้น");
-    expect(email.html).toContain("ตั้งแต่เดือนเมษายน 2572");
+    expect(email.html).toContain("ตั้งแต่เดือนเมษายน 2029");
     expect(email.html).toContain("เกิน 500,000");
     expect(email.html).toContain("ดีลลูกค้าพี่ต่อ");
     expect(email.html).toContain("ยอดค่าคอมที่บันทึกว่าจ่ายแล้ว ไม่เปลี่ยนตามตารางใหม่");
     expect(email.html).toContain("ถ้าไม่ใช่คุณเป็นคนเปลี่ยน");
     expect(email.text).toContain("แก้โดย: admin");
-    expect(email.text).toContain("ตั้งแต่เดือนเมษายน 2572");
+    expect(email.text).toContain("ตั้งแต่เดือนเมษายน 2029");
   });
 });
 

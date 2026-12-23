@@ -124,11 +124,11 @@ describe("isUsablePoDraftState", () => {
 });
 
 describe("poDraftTimeLabel", () => {
-  it("says when a draft was kept, in Thai with the Buddhist year", () => {
-    const label = poDraftTimeLabel(new Date(2026, 11, 17, 10, 32).toISOString());
-    expect(label).toContain("2569");
-    expect(label).toContain("17");
-    expect(label).toMatch(/10[:.]32/);
+  it("says when a draft was kept, in Thai with the Christian year, in Bangkok time", () => {
+    // 03:32 UTC is 10:32 in Bangkok, whatever timezone the machine is set to.
+    expect(poDraftTimeLabel("2026-12-17T03:32:00.000Z")).toBe("17 ธ.ค. 2026 10:32");
+    expect(poDraftTimeLabel("2026-09-05T20:25:00Z")).toBe("06 ก.ย. 2026 03:25");
+    expect(poDraftTimeLabel("2026-12-17T03:32:00.000Z")).not.toContain("2569");
   });
 
   it("is a dash for a time that cannot be read", () => {

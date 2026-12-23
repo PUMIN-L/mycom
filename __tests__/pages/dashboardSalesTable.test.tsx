@@ -57,7 +57,7 @@ const DASHBOARD = {
     currentPeriod: { revenue: 1, cost: 0, profit: 1, deals: 1, newCustomers: 0, quotations: 0 },
     previousPeriod: { revenue: 1, cost: 0, profit: 1, deals: 1, newCustomers: 0, quotations: 0 },
     expiringWarranties: 0,
-    periodLabel: "ปี 2569",
+    periodLabel: "ปี 2026",
   },
   revenueMonthly: [],
   revenueQuarterly: [],
@@ -116,13 +116,13 @@ const listedDates = () =>
 
 async function renderLoaded() {
   render(<DashboardPage />);
-  await waitFor(() => expect(heading()).toBe("รายการขาย ปี 2569 (3)"));
+  await waitFor(() => expect(heading()).toBe("รายการขาย ปี 2026 (3)"));
 }
 
 describe("dashboard sales table — the period", () => {
   it("lists the sales of the period on screen, not every sale", async () => {
     await renderLoaded();
-    expect(listedDates()).toEqual(["15 ต.ค. 2569", "5 ต.ค. 2569", "10 ก.ย. 2569"]);
+    expect(listedDates()).toEqual(["15 ต.ค. 2026", "5 ต.ค. 2026", "10 ก.ย. 2026"]);
     // The header's รายการขาย button counts the same sales, not every year's 4.
     expect(recordsCount()).toBe("3");
   });
@@ -130,8 +130,8 @@ describe("dashboard sales table — the period", () => {
   it("follows ◀ to the year before", async () => {
     await renderLoaded();
     fireEvent.click(stepButton("ช่วงก่อนหน้า"));
-    await waitFor(() => expect(heading()).toBe("รายการขาย ปี 2568 (1)"));
-    expect(listedDates()).toEqual(["20 ธ.ค. 2568"]);
+    await waitFor(() => expect(heading()).toBe("รายการขาย ปี 2025 (1)"));
+    expect(listedDates()).toEqual(["20 ธ.ค. 2025"]);
     expect(recordsCount()).toBe("1");
   });
 
@@ -149,21 +149,21 @@ describe("dashboard sales table — a Top 10 row", () => {
     await renderLoaded();
     showRankings();
     fireEvent.click(screen.getByRole("button", { name: /Scale B/ }));
-    await waitFor(() => expect(heading()).toBe("รายการขาย ปี 2569 (2)"));
-    expect(listedDates()).toEqual(["15 ต.ค. 2569", "5 ต.ค. 2569"]);
+    await waitFor(() => expect(heading()).toBe("รายการขาย ปี 2026 (2)"));
+    expect(listedDates()).toEqual(["15 ต.ค. 2026", "5 ต.ค. 2026"]);
     expect(document.querySelector("[data-sales-focus]")!.textContent).toContain("เฉพาะสินค้า «Scale B»");
     // Why the first bill is listed: its other product is named under it.
     expect(document.querySelector("[data-other-products]")!.textContent).toBe("+ Scale B");
 
     fireEvent.click(table().getByRole("button", { name: "เลิกกรองเฉพาะสินค้า «Scale B»" }));
-    expect(heading()).toBe("รายการขาย ปี 2569 (3)");
+    expect(heading()).toBe("รายการขาย ปี 2026 (3)");
   });
 
   it("narrows the table to a company's bills in the period", async () => {
     await renderLoaded();
     showRankings();
     fireEvent.click(screen.getByRole("button", { name: /บริษัท เอ/ }));
-    await waitFor(() => expect(heading()).toBe("รายการขาย ปี 2569 (2)"));
+    await waitFor(() => expect(heading()).toBe("รายการขาย ปี 2026 (2)"));
     expect(document.querySelector("[data-sales-focus]")!.textContent).toContain("เฉพาะบริษัท «บริษัท เอ»");
   });
 
@@ -182,7 +182,7 @@ describe("dashboard sales table — a Top 10 row", () => {
     fireEvent.click(screen.getByRole("button", { name: "ทุกช่วงเวลา" }));
     showRankings();
     fireEvent.click(screen.getByRole("button", { name: /Scale B/ }));
-    await waitFor(() => expect(heading()).toBe("รายการขาย ปี 2569 (2)"));
+    await waitFor(() => expect(heading()).toBe("รายการขาย ปี 2026 (2)"));
   });
 
   it("a salesperson row lets go of a product the table was narrowed to", async () => {
@@ -207,7 +207,7 @@ describe("dashboard sales table — Export", () => {
     await waitFor(() => expect(downloadExcel).toHaveBeenCalledTimes(1));
     const [filename, sheets] = vi.mocked(downloadExcel).mock.calls[0];
     expect(filename).toBe("sales-report-2026.xlsx");
-    expect(sheets[0].name).toBe("ยอดขาย ปี 2569");
+    expect(sheets[0].name).toBe("ยอดขาย ปี 2026");
     const rows = sheets[0].rows as Record<string, unknown>[];
     expect(rows.map((r) => r["วันที่"])).toEqual(["2026-10-05", "2026-10-15", "2026-09-10"]);
     expect(rows[0]["ยอดรวม"]).toBe(3000);
@@ -224,7 +224,7 @@ describe("dashboard sales table — Export", () => {
     await renderLoaded();
     showRankings();
     fireEvent.click(screen.getByRole("button", { name: /บริษัท เอ/ }));
-    await waitFor(() => expect(heading()).toBe("รายการขาย ปี 2569 (2)"));
+    await waitFor(() => expect(heading()).toBe("รายการขาย ปี 2026 (2)"));
     fireEvent.click(exportButton());
     await waitFor(() => expect(downloadExcel).toHaveBeenCalledTimes(1));
     const rows = vi.mocked(downloadExcel).mock.calls[0][1][0].rows as Record<string, unknown>[];
@@ -307,16 +307,16 @@ describe("dashboard sales table — a leaderboard row", () => {
       return json([]);
     }));
     render(<DashboardPage />);
-    await waitFor(() => expect(heading()).toBe("รายการขาย ปี 2569 (5)"));
+    await waitFor(() => expect(heading()).toBe("รายการขาย ปี 2026 (5)"));
 
     showRankings();
     fireEvent.click(screen.getByRole("row", { name: "ดูประวัติการขายของ ไม่ระบุเซลล์" }));
-    await waitFor(() => expect(listedDates()).toEqual(["20 ต.ค. 2569"]));
+    await waitFor(() => expect(listedDates()).toEqual(["20 ต.ค. 2026"]));
 
     showRankings(); // the click above took the page to the table
     fireEvent.click(screen.getByRole("row", { name: "ดูประวัติการขายของ สมชาย" }));
     // สมชาย's own three — not the sale to a customer called สมชาย.
-    await waitFor(() => expect(listedDates()).toEqual(["15 ต.ค. 2569", "5 ต.ค. 2569", "10 ก.ย. 2569"]));
+    await waitFor(() => expect(listedDates()).toEqual(["15 ต.ค. 2026", "5 ต.ค. 2026", "10 ก.ย. 2026"]));
   });
 });
 
@@ -363,7 +363,7 @@ describe("dashboard sales table — a list cut at its limit", () => {
     cutAt(4);
     await renderLoaded();
     fireEvent.click(stepButton("ช่วงก่อนหน้า"));
-    await waitFor(() => expect(listedDates()).toEqual(["20 ธ.ค. 2568"]));
+    await waitFor(() => expect(listedDates()).toEqual(["20 ธ.ค. 2025"]));
     expect(screen.queryByTestId("sales-cut-off")).toBeNull();
   });
 });
@@ -386,7 +386,7 @@ describe("dashboard sales table — sales an accounting document made", () => {
       return json([]);
     }));
     render(<DashboardPage />);
-    await waitFor(() => expect(heading()).toBe("รายการขาย ปี 2569 (3)"));
+    await waitFor(() => expect(heading()).toBe("รายการขาย ปี 2026 (3)"));
     showTable();
 
     const inv = rowOf(/Scale INV/);

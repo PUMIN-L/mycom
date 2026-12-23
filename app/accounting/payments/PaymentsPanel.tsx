@@ -314,7 +314,7 @@ export function Cert50Dialog({
               maxLength={PAYMENT_LIMITS.cert50Note}
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              placeholder="เช่น แฟ้ม 50 ทวิ ปี 2569"
+              placeholder="เช่น แฟ้ม 50 ทวิ ปี 2026"
             />
           </div>
         )}

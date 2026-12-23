@@ -315,7 +315,7 @@ export function externalProblems(fields: ExternalFields, computedVatSatang: numb
   else if (INTERNAL_NUMBER.test(fields.docNo)) {
     problems.docNo = "เลขนี้มีรูปแบบเดียวกับเลขที่ระบบออกเอง (เช่น INV2026110001) — เอกสารจากที่อื่นต้องใช้เลขคนละรูปแบบ ไม่อย่างนั้นเลขจะชนกัน";
   }
-  if (!fields.externalNote) problems.externalNote = "กรุณาบอกว่าเก็บต้นฉบับไว้ที่ไหน เช่น แฟ้มใบกำกับ 2569 ตู้ 2";
+  if (!fields.externalNote) problems.externalNote = "กรุณาบอกว่าเก็บต้นฉบับไว้ที่ไหน เช่น แฟ้มใบกำกับ 2026 ตู้ 2";
   else if (fields.externalNote.length > EXTERNAL_LIMITS.externalNote) problems.externalNote = `ยาวเกิน ${EXTERNAL_LIMITS.externalNote} ตัวอักษร`;
   if (fields.vatSatangOverride !== null) {
     if (fields.vatSatangOverride < 0) problems.vatSatangOverride = "กรุณากรอก VAT เป็นตัวเลข";

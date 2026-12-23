@@ -250,7 +250,7 @@ const THAI_CHAR = /[\u0E00-\u0E7F]/;
  * Whether a line may break between two adjacent word segments — where the
  * editor's preview (CSS line breaking, Unicode UAX #14) would break: at
  * whitespace, between two Thai words, and after a dash not followed by a
- * digit. Nowhere else: CSS keeps "www.example.com/a", "16/10/2569",
+ * digit. Nowhere else: CSS keeps "www.example.com/a", "16/10/2026",
  * "ราคา(รวม)" and "PX-3000" whole. Breaking between EVERY word segment split a
  * URL after "https://" in the PDF while the preview broke it elsewhere.
  */

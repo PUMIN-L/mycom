@@ -3156,8 +3156,8 @@ the product forms that link suppliers said ผู้ผลิต.
   ref turns a second click — on any row — away until the first is open.
 - **The table reads and works as it says**: a row opens the sale's view (the
   hint used to say it edits) and is reachable from the keyboard (`tabIndex`,
-  Enter / Space on the row itself); dates are in พ.ศ. (`fmtThaiDate`, types.ts
-  — the Excel keeps ISO dates); the search is the shared `SearchBox` (it
+  Enter / Space on the row itself); dates are in the Christian year (`formatDisplayDate`,
+  "5 ต.ค. 2026" — the Excel keeps ISO dates); the search is the shared `SearchBox` (it
   wraps on a phone) and finds every document number on a sale — PO, delivery
   note, invoice, receipt — and the date as shown; a sale at a loss has its own
   badge and a red profit; the table can no longer be hidden (since round 2,
@@ -5710,7 +5710,7 @@ prop that differs, and the service job sheet uses it too, §13) and
       while no range is set and out once one is (the quotation list's rule); the status is "all" or exactly one.
     - `statusCounts(rows)` — the page counts the rows the search and the range leave (**not** the status choice), so each number is what choosing it would show.
     - `toSavedPos(json)` makes the server's answer safe (null = not a list; an entry with no id or that is no object is dropped; a total that is not a number is 0);
-      `poThaiDate` is the short Thai date in the Buddhist year ("17 ธ.ค. 2569"); `summarisePoStatuses` is the bulk question's status line; `poSelectAllPlan` and
+      `poThaiDate` is the short Thai date in the Christian year (`formatDisplayDate`, "17 ธ.ค. 2026"); `summarisePoStatuses` is the bulk question's status line; `poSelectAllPlan` and
       `visiblePoSelection` are what เลือกทั้งหมด and ลบที่เลือก reach.
 - **The form like the quotation's (step P.5, 2026-12-17; the owner: the last step of the PO redesign).** Six things, all in `page.tsx` (with the two pure modules beside it):
   - *Numbered sections.* The form is six cards on the quotation's `SECTION` / `SectionHeading` (a round orange badge, `data-testid="section-badge"`, `aria-hidden`), with the
@@ -6453,12 +6453,45 @@ No Buddhist year (พ.ศ.) and no English month anywhere (the old English
 - `formatSlashDate(value)` — "07/12/2026", Christian year, for the accounting
   papers only; unchanged by the decision above.
 Do not add a second month list, a `+ 543`, or `toLocaleDateString("en-GB" / "th-TH")`
-for a date a person reads — call these. (Step 2 of the date work moves the
-remaining screens that still format their own dates: the dashboard
-(`fmtThaiDate` in `app/dashboard/types.ts`, `dashboardPeriod.ts`,
-`orderChart.ts`), the task board, the PO saved-list filter and draft
-(`poThaiDate`), the quotation page's own `thaiDate`, and the month labels in
-`exportRules.ts`; until then those still show a Buddhist year.)
+for a date a person reads — call these.
+
+**No screen, paper or file shows a Buddhist year** (finished 2026-12-23, step 2
+of the date work). Every spot that used to add 543 itself now writes the
+Christian year, and a **guard test**
+([`__tests__/lib/noBuddhistYear.test.ts`](./__tests__/lib/noBuddhistYear.test.ts))
+keeps it so: it reads every `.ts` / `.tsx` under `app/` and fails on `+ 543`
+(also `+543`, `- 543`), `BUDDHIST`, `buddhistYear`, `toLocaleDateString(`,
+`toLocaleTimeString(`, `new Date(…).toLocaleString(`, and a `toLocaleString(` /
+`Intl.DateTimeFormat(` whose options name `day`, `month`, `year`… (a NUMBER's
+`toLocaleString("th-TH", { minimumFractionDigits: 2 })` is fine). The `th-TH`
+locale is the trap: its default calendar IS the Buddhist one, so
+`toLocaleDateString("th-TH")` prints "23/12/2569". What the spots write now:
+- **Dashboard** — period names ([`dashboardPeriod.ts`](./app/lib/dashboardPeriod.ts)
+  `periodLabel`): "ปี 2026", "ไตรมาส 4 ปี 2026", "เดือน ต.ค. 2026"; the year picker's
+  options ("ปี 2026"), the PO chart's year heading ("ปี 2022–2026"), the sales
+  table's dates and the sale window (`formatDisplayDate`), and the table search
+  (`salesFilters.matchesSearch`: it matches the date as shown, "7 ธ.ค. 2026" — a
+  Buddhist year finds nothing). `buddhistYear()` and `fmtThaiDate()` are gone;
+  `MONTHS_TH` (dashboardPeriod.ts and dashboard/types.ts) is now an alias of
+  `THAI_SHORT_MONTHS`.
+- **PO chart bars** ([`orderChart.ts`](./app/lib/accounting/orderChart.ts)): "ธ.ค. 2026",
+  "ไตรมาส 4/2026" (the bar's own label across years is "ไตรมาส 4/26", the last two
+  digits of the CHRISTIAN year), "2026", "ปี 2026".
+- **Excel / month pickers** — `monthLabel()` ([`exportRules.ts`](./app/lib/accounting/exportRules.ts)):
+  "พฤศจิกายน 2026" (the tax month line, the commission month pickers and
+  e-mails, the audit line of an export).
+- **Task board** — `formatDueDate` ("5 ก.ย. 2026") and the closed-at line
+  ("ปิดงานเมื่อ 17 ธ.ค. 2026 10:32", `formatDisplayDateTime`, Bangkok time).
+- **PO list / draft** — `poThaiDate` ("17 ธ.ค. 2026") and `poDraftTimeLabel`
+  ("17 ธ.ค. 2026 10:32", "-" for a time that cannot be read).
+- **Quotation** — the paper's Thai date under the date box (`thaiDate`, testid
+  `quote-date-thai`: "3 พ.ย. 2026"), the draft offer's "แก้ไขล่าสุด …" time, and the
+  sale form's quotation picker ("ออกเมื่อ 23 ธ.ค. 2026").
+- Free-text examples (the placeholders "เช่น แฟ้ม 50 ทวิ ปี 2026") say 2026 too.
+
+Not changed on purpose: stored values (`YYYY-MM-DD` / ISO UTC), API answers and
+document numbers (a number someone typed from a paper, e.g. an external
+"IV-2569/0042", is data, not a date the system writes).
 
 **The content editors save in one place** (`/showcase/[id]` in edit mode and
 `/create-content`; 2026-12). Nothing is lost, nothing is published by mistake:

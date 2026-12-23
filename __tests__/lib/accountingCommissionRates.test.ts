@@ -248,6 +248,6 @@ describe("confirmRatesChange — typing the code", () => {
     await confirmRatesChange("123456", actor);
     const params = inserts()[0][1] as unknown[];
     expect([params[1], params[3]]).toEqual(["2029-04", 1]);
-    expect(writeAudit).toHaveBeenCalledWith(conn, expect.objectContaining({ detail: "ลบตารางอัตราค่าคอม ตั้งแต่เดือนเมษายน 2572" }));
+    expect(writeAudit).toHaveBeenCalledWith(conn, expect.objectContaining({ detail: "ลบตารางอัตราค่าคอม ตั้งแต่เดือนเมษายน 2029" }));
   });
 });

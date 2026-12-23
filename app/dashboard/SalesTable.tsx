@@ -7,7 +7,8 @@ import SearchableDropdown from "../components/SearchableDropdown";
 import Spinner from "../components/Spinner";
 import SearchBox from "../components/SearchBox";
 import SortableTh from "../components/SortableTh";
-import { fmtDec, fmtThaiDate, safeImageUrl } from "./types";
+import { fmtDec, safeImageUrl } from "./types";
+import { formatDisplayDate } from "../lib/dateFormat";
 import { displayText } from "../lib/stripHtml";
 import type { SalesFocus } from "./salesFilters";
 import {
@@ -297,7 +298,7 @@ interface SalesTableProps {
   /** The sales to list — already kept to the scope, the focus and the search
    * (dashboard/salesFilters.ts), the same list the page exports. */
   records: SalesRecord[];
-  /** The period picked at the top of the page, e.g. "ปี 2569". */
+  /** The period picked at the top of the page, e.g. "ปี 2026". */
   periodLabel: string;
   scope: RecordScope;
   onScopeChange: (scope: RecordScope) => void;
@@ -466,7 +467,7 @@ export default function SalesTable({
           {/* The period comes from the picker at the top of the page — the
               figures above are counted over it — and the heading names it.
               "ทุกช่วงเวลา" is the way to look further back without changing
-              them. Not labelled with the period itself: a second "ปี 2569"
+              them. Not labelled with the period itself: a second "ปี 2026"
               button beside the picker's own read as the same control. */}
           <SearchableDropdown
             value={scope}
@@ -547,7 +548,7 @@ export default function SalesTable({
                 <React.Fragment key={r.id}>
                 <tr
                   aria-busy={openingId === r.id || undefined}
-                  aria-label={`ดูรายการขาย ${displayText(r.productName) || "ไม่ระบุสินค้า"} วันที่ ${fmtThaiDate(r.saleDate)}`}
+                  aria-label={`ดูรายการขาย ${displayText(r.productName) || "ไม่ระบุสินค้า"} วันที่ ${formatDisplayDate(r.saleDate)}`}
                   tabIndex={0}
                   className={`border-t border-gray-50 hover:bg-orange-50/60 cursor-pointer transition-colors group outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-orange-400 ${openingId === r.id ? "bg-orange-50" : ""}`}
                   onClick={() => onView(r)}
@@ -571,7 +572,7 @@ export default function SalesTable({
                       <svg className={`w-4 h-4 transition-transform ${isExpanded ? "rotate-90" : ""}`} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5l7 7-7 7" /></svg>
                     </button>
                   </td>
-                  <td className="py-3 pr-3 text-sm text-gray-600 whitespace-nowrap">{fmtThaiDate(r.saleDate)}</td>
+                  <td className="py-3 pr-3 text-sm text-gray-600 whitespace-nowrap">{formatDisplayDate(r.saleDate)}</td>
                   <td className="py-3 pr-3 text-sm font-medium text-gray-800">
                     {displayText(r.productName)}
                     {safeImageUrl(r.productImage) && (

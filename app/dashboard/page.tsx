@@ -65,7 +65,6 @@ import {
 import { displayText } from "../lib/stripHtml";
 import { bangkokParts } from "../lib/dateFormat";
 import {
-  buddhistYear,
   comparePeriods,
   currentPeriodName,
   currentPeriodValue,
@@ -646,15 +645,15 @@ export default function DashboardPage() {
     salespeople.map((s) => ({ value: s.id, label: s.name })),
     [salespeople]
   );
-  // Values stay Gregorian (what the API takes); the labels are พ.ศ., like the
-  // rest of the system. Keyed on the current year, not built once: a page left
+  // Values and labels are both the Christian year ("ปี 2026"), like every other
+  // date on the site. Keyed on the current year, not built once: a page left
   // open over New Year would otherwise jump to the new year with ปีนี้ while
   // its pickers lacked it.
   const thisYear = bangkokNow().year;
   const yearOptions: SearchableDropdownOption[] = useMemo(() =>
     Array.from({ length: PERIOD_YEARS_BACK + 1 }, (_, i) => {
       const y = thisYear - i;
-      return { value: String(y), label: `ปี ${buddhistYear(y)}` };
+      return { value: String(y), label: `ปี ${y}` };
     }),
     [thisYear]
   );
@@ -1508,8 +1507,8 @@ export default function DashboardPage() {
               <svg aria-hidden="true" className="mx-auto h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 19l-7-7 7-7" /></svg>
             </button>
             {/* Month and year as two pickers, like the quarter's: the
-                browser's own month input showed the year in ค.ศ. and let a
-                future month be picked. */}
+                browser's own month input wrote the month in the browser's
+                language and let a future month be picked. */}
             {periodType === "month" && (
               <div className="flex gap-1 shrink-0 max-sm:order-4 max-sm:col-span-2 max-sm:min-w-0">
                 <SearchableDropdown

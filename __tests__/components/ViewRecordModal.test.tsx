@@ -1,7 +1,7 @@
 /**
  * The sale's view window (app/dashboard/ViewRecordModal.tsx), item 8: a real
  * dialog drawn over the admin bell (z-90) — it used to open under it — that
- * Esc closes, with the sale's date in พ.ศ.
+ * Esc closes, with the sale's date in the Christian year
  */
 import { render, screen, fireEvent } from "@testing-library/react";
 import { describe, it, expect, vi } from "vitest";
@@ -14,11 +14,11 @@ const RECORD = {
 } as unknown as SalesRecord;
 
 describe("ViewRecordModal", () => {
-  it("is a dialog over the admin bell, dated in พ.ศ.", () => {
+  it("is a dialog over the admin bell, dated in the Christian year", () => {
     render(<ViewRecordModal record={RECORD} onClose={vi.fn()} onEdit={vi.fn()} />);
     const dialog = screen.getByRole("dialog", { name: "รายละเอียดยอดขาย" });
     expect(dialog.parentElement!.className).toContain("z-[100]");
-    expect(screen.getByText("5 ต.ค. 2569")).toBeTruthy();
+    expect(screen.getByText("5 ต.ค. 2026")).toBeTruthy();
   });
 
   it("closes on Esc, and on its ✕", () => {

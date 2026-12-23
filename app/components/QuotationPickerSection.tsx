@@ -54,6 +54,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import SearchableDropdown from "./SearchableDropdown";
 import type { SearchableDropdownOption } from "./SearchableDropdown";
 import ConfirmDialog from "./ConfirmDialog";
+import { formatDisplayDate } from "../lib/dateFormat";
 import {
   AUTOFILL_MARKER,
   buildLineDrafts,
@@ -159,11 +160,11 @@ const STATUS_OPTION_VALUE = "__quotation-list-status__";
 const fmtMoney = (n: unknown) =>
   Number(n || 0).toLocaleString("th-TH", { maximumFractionDigits: 0 });
 
+/** "23 ธ.ค. 2026" (Thai month, Christian year, Bangkok's calendar); "" for nothing or a value that is not a date. */
 function fmtDate(value: unknown): string {
   const raw = String(value ?? "").trim();
   if (!raw) return "";
-  const d = new Date(raw);
-  return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString("th-TH");
+  return Number.isNaN(Date.parse(raw)) ? "" : formatDisplayDate(raw);
 }
 
 /** `fetch` + JSON, throwing on any non-2xx so callers only handle one failure

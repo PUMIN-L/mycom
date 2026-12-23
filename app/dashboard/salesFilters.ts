@@ -1,6 +1,6 @@
 import type { SalesRecord } from "../lib/types";
 import { displayText } from "../lib/stripHtml";
-import { fmtThaiDate } from "./types";
+import { formatDisplayDate } from "../lib/dateFormat";
 
 // Which sales /dashboard's table shows — and therefore which it exports. Pure.
 //
@@ -58,7 +58,7 @@ export function matchesFocus(r: SalesRecord, focus: SalesFocus): boolean {
 
 /**
  * Free-text search: any product on the bill, the customer, company,
- * salesperson, the date (as stored and as shown, in พ.ศ.), and every document
+ * salesperson, the date (as stored and as shown — "5 ต.ค. 2026"), and every document
  * number on it — quotation, PO, delivery note, invoice, receipt.
  */
 export function matchesSearch(r: SalesRecord, search: string): boolean {
@@ -71,7 +71,7 @@ export function matchesSearch(r: SalesRecord, search: string): boolean {
     r.companyName,
     r.salespersonName,
     r.saleDate,
-    fmtThaiDate(r.saleDate),
+    formatDisplayDate(r.saleDate),
     r.quotationRef,
     r.poRef,
     r.deliveryRef,
