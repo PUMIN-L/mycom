@@ -317,6 +317,15 @@ export const translations = {
       zh: "目前没有可用的目录。",
     },
     viewPdf: { th: "เปิดดู", en: "View PDF", zh: "查看 PDF" },
+    download: { th: "ดาวน์โหลด PDF", en: "Download PDF", zh: "下载 PDF" },
+    // The closing box under the list: a price or advice, asked from a catalog.
+    contactTitle: { th: "ต้องการราคาหรือคำแนะนำ?", en: "Need a price or advice?", zh: "需要报价或建议？" },
+    contactText: {
+      th: "ส่งชื่อรุ่นที่สนใจจากแคตตาล็อกมาได้เลย ทีมงานช่วยแนะนำและทำใบเสนอราคาให้",
+      en: "Send us the models you found in a catalog. Our team will advise you and prepare a quotation.",
+      zh: "把目录中感兴趣的型号发给我们，我们的团队会为您推荐并提供报价。",
+    },
+    orCall: { th: "หรือโทร", en: "Or call", zh: "或致电" },
   },
 
   // Product pages: /products, /products/[category], and the "related" links

@@ -80,6 +80,7 @@ app/
 │   ├── productStore.ts   Product/category queries (re-exports types).
 │   ├── contentStore.ts   Showcase-content queries (re-exports types); getContentImageIndex (image sitemap) and getContentTextIndex (the search's texts) are the cached JSON_EXTRACT reads.
 │   ├── documentStore.ts  PDF-document queries.
+│   ├── documentLinks.ts  documentPdfUrl() / documentDownloadUrl() — the two /api/documents/proxy links to a catalog's PDF (`name` = the title; the download copy adds `download=1`), written once for /catalog's cards and /document/[id].
 │   ├── quotationStore.ts Quotations + docNo ledger + image-safe delete/purge.
 │   ├── quotationTotals.ts ⭐ Money math (subtotal/discount/VAT) — shared by UI + list.
 │   ├── quotationNumber.ts docNo running-number helpers (DOCNO_START=22, nextDocNo).
@@ -7405,6 +7406,33 @@ NULL = fall back to `createdAt`. It is also the Article's `dateModified`.
 stays disallowed) so the catalogs' text can be indexed; `/document/[id]` links
 the PDF plainly for crawlers, and the `download=1` copy sends
 `X-Robots-Tag: noindex` (same file, second URL).
+
+**The /catalog page** (`app/catalog/`). One centred column, `mx-auto max-w-5xl`,
+holds the breadcrumb, the header (navy h1 and intro in the look of `/products`)
+and the list, so they share a left edge. The list is a `ul` of
+`flex flex-wrap justify-center gap-8` and each card an `li` a third of the row
+from `lg`, a half from `sm`, the whole row on a phone (the widths are
+`calc`s that count the gaps) — three to a row, and an incomplete last row is
+centred. A cover is a portrait, so it is shown **whole**: an `aspect-[4/5]` box
+on a soft ground, the picture inside an inset box with `object-contain` and a
+`drop-shadow` filter (not `shadow-*`: the image box is bigger than the picture),
+and a `sizes` so a phone does not fetch a full-width picture. The card is ONE
+link: the title (an h2) holds a `Link` stretched over the card with
+`after:absolute after:inset-0`, opening `/document/[id]` in the **same tab** (the
+viewer has a back arrow to `/catalog`; no `target="_blank"`). The two buttons
+"เปิดดู" and "ดาวน์โหลด PDF" are always visible (there is no hover-only hint, so a
+phone sees them) and sit above the stretched link (`relative z-10`); the
+download is `documentDownloadUrl` from `lib/documentLinks.ts` with
+`rel="nofollow"`. The admin's hide/show button and the "ซ่อนอยู่" badge are
+`z-20`, beside every link and never inside one (no `<a>` in an `<a>` anywhere).
+`loading.tsx` mirrors this layout. Under the list, `catalog/layout.tsx` renders
+**`CatalogContact`** after `{children}`: a peach box "ต้องการราคาหรือคำแนะนำ?" with
+the quotation link (`/contact`), the LINE button (`useLineContact` +
+`LineQrModal`, as the home page's last call) and the company phone through
+`PhoneText` (no phone line when the setting is empty). It follows the Footer's
+maintenance rule (`hideContact = maintenanceOn && !isLoggedIn`): the layout reads
+the flag on the server and the box renders nothing for a visitor while it is on;
+the maintenance-mode removal deletes the prop with the check.
 
 **Hiding a catalog** (schema v48, `documents.isPublished`, default TRUE). A
 hidden catalog does not exist for a visitor: not on `/catalog`, not at

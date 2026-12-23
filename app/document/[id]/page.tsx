@@ -5,6 +5,7 @@ import { getSession } from "../../lib/session";
 import { SITE_NAME, SITE_URL } from "../../lib/site";
 import { jsonLdHtml } from "../../lib/jsonLd";
 import { pageMetadata } from "../../lib/pageMetadata";
+import { documentDownloadUrl, documentPdfUrl } from "../../lib/documentLinks";
 import Link from "next/link";
 import PdfViewerWrapper from "./PdfViewerWrapper";
 
@@ -41,8 +42,8 @@ export default async function DocumentPreviewPage({ params }: { params: Promise<
   }
 
   // `name` makes the saved file carry the document's title, not "document.pdf".
-  const proxyUrl = `/api/documents/proxy?url=${encodeURIComponent(doc.pdfUrl)}&name=${encodeURIComponent(doc.title)}`;
-  const downloadUrl = `${proxyUrl}&download=1`;
+  const proxyUrl = documentPdfUrl(doc);
+  const downloadUrl = documentDownloadUrl(doc);
 
   const breadcrumbLd = {
     "@context": "https://schema.org",
