@@ -1,10 +1,12 @@
 // How /crm/alerts looks, in one place (a Next page may export nothing but its
 // page component, so what the page needs lives here — like customers/listStyles.ts).
 //
-// Every card takes its look from ONE word, its tone, the same for every type:
+// Every row takes its look from ONE word, its tone, the same for every type:
 // red means "this is late", amber means "this is due today", everything else is
 // calm gray. The per-type colours (blue visits, violet calls, cyan
 // calibrations, …) are gone — the type is said by the chip's emoji and words.
+
+import type { AlertGroup } from "../../lib/alertGroups";
 
 export type AlertTone = "late" | "today" | "normal";
 
@@ -62,18 +64,30 @@ export function alertTone(alert: ToneAlert, today: string, daysLeft: number | nu
   }
 }
 
-/** What every card shares; the tone adds its colours (TONE_CARD). */
-export const CARD_BASE =
-  "rounded-2xl p-5 border transition-all cursor-pointer group relative overflow-hidden flex flex-col";
+/** What every row shares; the tone adds its colours (TONE_CARD). A row is ONE
+ *  alert in a thin band, not a tall card: tight padding (`pl-5` leaves room for
+ *  the TONE_BAR). On a phone it is a 3-column GRID (AlertRow places the pieces
+ *  on three short lines); from md it is one `flex` row. */
+export const ROW_BASE =
+  "rounded-2xl pl-5 pr-4 py-2 md:py-3 border transition-all cursor-pointer group relative overflow-hidden grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1.5 md:flex md:gap-4";
 
-/** The thin bar down the left side of a card. */
+/** The thin bar down the left side of a row. */
 export const TONE_BAR: Record<AlertTone, string> = {
   late: "bg-red-500",
   today: "bg-amber-400",
   normal: "bg-gray-200",
 };
 
-/** The card itself. One hover for every type — no per-type hover border. */
+/** The little dot before a group's heading (เลยกำหนด / วันนี้ / ภายใน 7 วัน /
+ *  ภายหลัง): the tone's own red and amber for the first two, plain gray after. */
+export const GROUP_DOT: Record<AlertGroup, string> = {
+  late: TONE_BAR.late,
+  today: TONE_BAR.today,
+  week: "bg-gray-400",
+  later: "bg-gray-300",
+};
+
+/** The row itself. One hover for every type — no per-type hover border. */
 export const TONE_CARD: Record<AlertTone, string> = {
   late: "bg-white border-red-200 hover:shadow-md",
   today: "bg-amber-50/60 border-amber-200 hover:shadow-md",
@@ -102,8 +116,8 @@ export const PRIMARY_BUTTON =
 export const SECONDARY_BUTTON =
   "bg-white border border-gray-200 text-gray-700 hover:bg-gray-50 font-semibold rounded-xl";
 
-/** Size and layout of a button in a card's action row (colours: the two above).
- *  `whitespace-nowrap` + `px-2.5`: three buttons share a card that is only
- *  ~272px wide inside at 1024px, and "เสร็จแล้ว" used to break into two lines. */
+/** Size and layout of a button in a row's actions (colours: the two above).
+ *  `whitespace-nowrap` + `px-2.5`: three buttons share a row, and "เสร็จแล้ว"
+ *  used to break into two lines when they were squeezed into a ~272px card. */
 export const CARD_BUTTON =
   "px-2.5 py-2 text-sm whitespace-nowrap transition-colors flex items-center justify-center gap-1.5";

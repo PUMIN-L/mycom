@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect, useCallback, type ReactNode } from "react";
+import { useState, useEffect, useCallback, useRef, type ReactNode } from "react";
 import AdminHomeButton from "../../components/AdminHomeButton";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -27,17 +27,15 @@ import { displayText } from "../../lib/stripHtml";
 import { resolveAlertEditRoute } from "../../lib/alertEditRoute";
 import { warrantyDaysText, calibrationDaysText } from "../../lib/alertCardText";
 import { sortAlertsByUrgency } from "../../lib/alertSort";
+import { ALERT_GROUP_LABEL, alertGroupOf, groupAlerts } from "../../lib/alertGroups";
 import {
   alertTone,
-  CARD_BASE,
   CARD_BUTTON,
+  GROUP_DOT,
   PRIMARY_BUTTON,
   SECONDARY_BUTTON,
-  TONE_BAR,
-  TONE_CARD,
-  TONE_CHIP,
-  TONE_PILL,
 } from "./alertStyles";
+import AlertRow from "./AlertRow";
 
 // Import Modals
 import EquipmentEditModal from "../../components/modals/EquipmentEditModal";
@@ -79,7 +77,7 @@ const SNOOZE_DAY_OPTIONS: SearchableDropdownOption[] = [
 ];
 
 /** How many rows `getAlerts()` sends for the capped categories. The overflow
- *  line under the grid quotes it, so it is not retyped in prose — and it is now
+ *  line under the list quotes it, so it is not retyped in prose — and it is now
  *  the SAME constant the query and the guide panel read (tasks.md 18.14). */
 const ALERT_ROW_CAP = ALERT_LIST_DISPLAY_LIMIT;
 
@@ -103,14 +101,23 @@ interface ScheduleEditState {
   customerName: string;
 }
 
-/** The look of the customer name on a card: the h4's own font and colour, left
+/** The look of the customer name on a row: the h4's own font and colour, left
  *  aligned, underlined on hover, with a visible ring when the keyboard is on it. */
 const CARD_NAME_CLASS =
   "block w-full text-left rounded hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400";
 
-/** The name line of an alert card. The card is a `<div onClick>` for the mouse;
+/** The pencil and the tick on the row buttons. Decoration only: the words next
+ *  to them ("แก้ไข", "เสร็จแล้ว") are what names the button. */
+const EDIT_ICON = (
+  <svg aria-hidden="true" className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" /></svg>
+);
+const CHECK_ICON = (
+  <svg aria-hidden="true" className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5 13l4 4L19 7" /></svg>
+);
+
+/** The name line of an alert row. The row is a `<li onClick>` for the mouse;
  *  this is the real button the keyboard can reach to open the same thing. It
- *  stops the click so the card's own handler does not run a second time. */
+ *  stops the click so the row's own handler does not run a second time. */
 function AlertCardName({ onOpen, children }: { onOpen: () => void; children: ReactNode }) {
   return (
     <button
@@ -126,8 +133,8 @@ function AlertCardName({ onOpen, children }: { onOpen: () => void; children: Rea
   );
 }
 
-/** The snooze button on every card: the icon AND the word (an icon alone told a
- *  first-time admin nothing). Stops the click so the card's own handler does
+/** The snooze button on every row: the icon AND the word (an icon alone told a
+ *  first-time admin nothing). Stops the click so the row's own handler does
  *  not also open the details window. */
 function SnoozeButton({ onSnooze }: { onSnooze: () => void }) {
   return (
@@ -171,6 +178,9 @@ export default function AlertsPage() {
    *  MOUNTED (hidden with a class, not unmounted), so collapsing it to glance at
    *  the feed does not throw away a search result and a half-made selection. */
   const [isDateSearchOpen, setIsDateSearchOpen] = useState(false);
+  /** The tab strip, which scrolls sideways on a phone: whichever tab is picked
+   *  is brought back into view (the effect below). */
+  const tabStripRef = useRef<HTMLDivElement>(null);
 
   // Snooze state
   const [snoozeAlertTarget, setSnoozeAlertTarget] = useState<{ type: string; id: string } | null>(null);
@@ -209,6 +219,17 @@ export default function AlertsPage() {
   useEffect(() => {
     if (!authLoading && !isLoggedIn) router.replace(LOGIN_PATH);
   }, [isLoggedIn, authLoading, router]);
+
+  // On a phone the tab strip is wider than the screen and scrolls sideways, so
+  // a tab picked at the far end (or one reached by the fade's hint) must be
+  // brought into view. `nearest` moves it only as far as needed, on both axes.
+  // jsdom has no scrollIntoView, hence the typeof check.
+  useEffect(() => {
+    const tab = tabStripRef.current?.querySelector<HTMLElement>("[data-active='true']");
+    if (tab && typeof tab.scrollIntoView === "function") {
+      tab.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  }, [activeTab]);
 
   const handleUnauthorized = useCallback(() => {
     router.replace(LOGIN_PATH);
@@ -493,17 +514,45 @@ export default function AlertsPage() {
       ]
     : [];
 
+  type FeedAlert = (typeof allAlerts)[number];
+
+  /** Days left on a warranty or a calibration (negative once past, null with no
+   *  date); null for every other type. Feeds the order, the tone and the group. */
+  const daysLeftOf = (a: FeedAlert): number | null =>
+    a.type === "warranty"
+      ? warrantyDaysLeft(a.data.warrantyEndDate)
+      : a.type === "calibration"
+        ? calibrationDaysLeft(a.data.calibrationDate)
+        : null;
+
   // Most urgent first — overdue, then today's, then the rest (lib/alertSort.ts).
   const filteredAlerts = sortAlertsByUrgency(
     allAlerts.filter((a) => (activeTab === "all" ? true : a.type === activeTab)),
     today,
-    (a) =>
-      a.type === "warranty"
-        ? warrantyDaysLeft(a.data.warrantyEndDate)
-        : a.type === "calibration"
-          ? calibrationDaysLeft(a.data.calibrationDate)
-          : null
+    daysLeftOf
   );
+
+  /** Days from today to an alert's own date, which (with its tone) says which
+   *  group it is in: a visit or call → its day, a warranty or calibration → the
+   *  days left, a bill → its billing day. An incomplete machine and a missing
+   *  document have no date (null → ภายหลัง unless the tone says late). */
+  const daysAheadOf = (a: FeedAlert): number | null => {
+    switch (a.type) {
+      case "schedule":
+      case "customer_call":
+        return daysBetweenDateStrings(today, String(a.data.scheduledDate ?? "").slice(0, 10));
+      case "warranty":
+      case "calibration":
+        return daysLeftOf(a);
+      case "billing_due":
+        return daysBetweenDateStrings(today, String(a.data.billingDate ?? "").slice(0, 10));
+      default:
+        return null;
+    }
+  };
+
+  /** The group an alert goes under — เลยกำหนด / วันนี้ / ภายใน 7 วัน / ภายหลัง. */
+  const groupOfAlert = (a: FeedAlert) => alertGroupOf(alertTone(a, today, daysLeftOf(a)), daysAheadOf(a));
 
   // วางบิล: the TRUE count, not the capped list.
   const billingDueTotal = alerts?.billingDueTotal ?? alerts?.billingDue?.length ?? 0;
@@ -578,7 +627,7 @@ export default function AlertsPage() {
       id: "all",
       label: "ทั้งหมด",
       // Built from the TRUE totals of EVERY capped category, so that
-      // (cards on screen) + (the "และอีก N รายการ" lines under the grid) adds
+      // (rows on screen) + (the "และอีก N รายการ" lines under the list) adds
       // up to exactly this number — nothing is hidden without being counted.
       // A category that gains a LIMIT must gain a line here in the same commit.
       count: countOr(
@@ -609,9 +658,357 @@ export default function AlertsPage() {
    *  fact from "โหลดไม่ได้" (same rule as the tab counts above). */
   const dueTaskCount = alertsError ? null : (alerts?.dueTaskCount ?? null);
 
+  /**
+   * One alert as one row. Every type fills the same AlertRow slots (chip, pill,
+   * name, grey facts, amount, buttons); what each type says and every button,
+   * handler and `stopPropagation()` is what its card had — only condensed.
+   */
+  const renderAlertRow = (alert: FeedAlert, key: string) => {
+    if (alert.type === "schedule") {
+      const isOverdue = alert.data.overdue;
+      const tone = alertTone(alert, today, null);
+      // A visit booked for today is not overdue yet — say so in amber.
+      const isToday = tone === "today";
+      return (
+        <AlertRow
+          key={key}
+          tone={tone}
+          onClick={() => setSelectedAlert(alert)}
+          chip={alert.data.scheduleType === "service" ? "🔧 เข้าบริการ" : "📞 โทรติดตาม"}
+          pill={
+            <>
+              {formatDisplayDate(alert.data.scheduledDate)} {isOverdue && "(เลยกำหนด)"}
+              {isToday && <span className="text-amber-700">(วันนี้)</span>}
+            </>
+          }
+          name={
+            <AlertCardName onOpen={() => setSelectedAlert(alert)}>
+              {alert.data.customerName || "ลูกค้าทั่วไป"}
+            </AlertCardName>
+          }
+          sub={[displayText(alert.data.productName) || "ไม่ระบุสินค้า"]}
+          actions={
+            <>
+              <button
+                onClick={(e) => { e.stopPropagation(); handleEditClick(alert); }}
+                className={`max-md:flex-1 ${CARD_BUTTON} ${SECONDARY_BUTTON}`}
+              >
+                {EDIT_ICON}
+                แก้ไข
+              </button>
+              <button
+                onClick={(e) => { e.stopPropagation(); setCompletingId(alert.data.id); }}
+                className={`max-md:flex-1 ${CARD_BUTTON} ${PRIMARY_BUTTON}`}
+              >
+                {CHECK_ICON}
+                เสร็จแล้ว
+              </button>
+              <SnoozeButton onSnooze={() => setSnoozeAlertTarget({ type: "schedule", id: alert.data.id })} />
+            </>
+          }
+        />
+      );
+    }
+
+    if (alert.type === "customer_call") {
+      // A follow-up call is NOT tied to a machine, so this row shows no product
+      // and no serial — there are none (task 9.3).
+      const isOverdue = alert.data.overdue;
+      // Future dates read as "อีก N วัน" in calm gray, never the red of
+      // something already late (task 9.4).
+      const marker = dueMarkerOf(alert.data.scheduledDate, today);
+      const tone = alertTone(alert, today, null);
+      const isToday = tone === "today";
+      return (
+        <AlertRow
+          key={key}
+          tone={tone}
+          onClick={() => setSelectedAlert(alert)}
+          chip="📞 นัดโทรลูกค้า"
+          pill={isToday ? "วันนี้!" : marker.label}
+          name={
+            <AlertCardName onOpen={() => setSelectedAlert(alert)}>
+              {alert.data.customerName || "ลูกค้าทั่วไป"}
+            </AlertCardName>
+          }
+          // The date first, then who, then the note: on a phone the line is
+          // clipped from the right, and the date is what matters most.
+          sub={[
+            <span key="date" className={`font-semibold ${isOverdue ? "text-red-600" : "text-gray-600"}`}>
+              วันที่นัด: {formatDisplayDate(alert.data.scheduledDate) || "—"}
+              {isOverdue && <span className="ml-1 text-red-500">({marker.label})</span>}
+            </span>,
+            alert.data.companyName,
+            alert.data.notes || "ไม่มีโน้ต",
+          ]}
+          actions={
+            <>
+              <button
+                onClick={(e) => { e.stopPropagation(); handleEditClick(alert); }}
+                className={`max-md:flex-1 ${CARD_BUTTON} ${SECONDARY_BUTTON}`}
+              >
+                {EDIT_ICON}
+                แก้ไข
+              </button>
+              <button
+                onClick={(e) => { e.stopPropagation(); setCompletingId(alert.data.id); }}
+                className={`max-md:flex-1 ${CARD_BUTTON} ${PRIMARY_BUTTON}`}
+              >
+                {CHECK_ICON}
+                เสร็จแล้ว
+              </button>
+              {/* alertType stays "schedule" — the SAME value the split
+                  query still reads, so calls snoozed before this change
+                  are still snoozed (task 9.5). */}
+              <SnoozeButton onSnooze={() => setSnoozeAlertTarget({ type: "schedule", id: alert.data.id })} />
+            </>
+          }
+        />
+      );
+    }
+
+    if (alert.type === "warranty") {
+      const daysLeft = warrantyDaysLeft(alert.data.warrantyEndDate);
+      const tone = alertTone(alert, today, daysLeft);
+      return (
+        <AlertRow
+          key={key}
+          tone={tone}
+          onClick={() => setSelectedAlert(alert)}
+          chip={`🛡️ ${daysLeft !== null && daysLeft < 0 ? "หมดประกันแล้ว" : daysLeft === 0 ? "หมดประกันวันนี้" : "ประกันใกล้หมด"}`}
+          pill={warrantyDaysText(daysLeft)}
+          name={
+            <AlertCardName onOpen={() => setSelectedAlert(alert)}>
+              {alert.data.customerName || "ลูกค้าทั่วไป"}
+            </AlertCardName>
+          }
+          sub={[
+            displayText(alert.data.productName) || "ไม่ระบุสินค้า",
+            <span key="sn" className="font-mono text-xs">S/N: {alert.data.serialNumber || "—"}</span>,
+          ]}
+          /* Always visible: a phone has no hover to reveal them. */
+          actions={
+            <>
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); setSelectedAlert(alert); }}
+                className={`max-md:flex-1 ${CARD_BUTTON} ${SECONDARY_BUTTON}`}
+              >
+                ดูรายละเอียด →
+              </button>
+              <SnoozeButton onSnooze={() => setSnoozeAlertTarget({ type: "warranty", id: alert.data.id })} />
+            </>
+          }
+        />
+      );
+    }
+
+    if (alert.type === "calibration") {
+      const daysLeft = calibrationDaysLeft(alert.data.calibrationDate);
+      const tone = alertTone(alert, today, daysLeft);
+      return (
+        <AlertRow
+          key={key}
+          tone={tone}
+          onClick={() => setSelectedAlert(alert)}
+          chip={`🔧 ${daysLeft !== null && daysLeft < 0 ? "เลยกำหนดสอบเทียบ" : daysLeft === 0 ? "ครบกำหนดสอบเทียบวันนี้" : "ใกล้ถึงกำหนดสอบเทียบ"}`}
+          pill={calibrationDaysText(daysLeft)}
+          name={
+            <AlertCardName onOpen={() => setSelectedAlert(alert)}>
+              {alert.data.customerName || "ลูกค้าทั่วไป"}
+            </AlertCardName>
+          }
+          sub={[
+            displayText(alert.data.productName) || "ไม่ระบุสินค้า",
+            <span key="sn" className="font-mono text-xs">S/N: {alert.data.serialNumber || "—"}</span>,
+          ]}
+          /* Always visible: a phone has no hover to reveal them. */
+          actions={
+            <>
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); setSelectedAlert(alert); }}
+                className={`max-md:flex-1 ${CARD_BUTTON} ${SECONDARY_BUTTON}`}
+              >
+                ดูรายละเอียด →
+              </button>
+              <SnoozeButton onSnooze={() => setSnoozeAlertTarget({ type: "calibration", id: alert.data.id })} />
+            </>
+          }
+        />
+      );
+    }
+
+    if (alert.type === "incomplete") {
+      // Report 7 — a sale can now be saved with the serial left blank, so this
+      // row has to answer "WHICH machine, from WHICH bill?" on its own:
+      // customer + company, the model, where the row came from (ใบเสนอราคา / a
+      // recorded sale), when it was written, and — when one bill dropped
+      // several identical machines in here — its position among them.
+      const missingSerial = !alert.data.serialNumber;
+      const fromSale = !!alert.data.salesRecordId;
+      const seq = incompleteSeq.get(String(alert.data.id));
+      const tone = alertTone(alert, today, null);
+      return (
+        <AlertRow
+          key={key}
+          tone={tone}
+          onClick={() => setSelectedAlert(alert)}
+          chip="⚠️ ข้อมูลไม่ครบ"
+          pill={seq && seq.total > 1 ? `${seq.index}/${seq.total} ในใบขายเดียวกัน` : undefined}
+          pillTitle={
+            seq && seq.total > 1
+              ? `ใบขายใบเดียวกันนี้มี ${seq.total} เครื่องที่ข้อมูลยังไม่ครบ — นี่คือเครื่องที่ ${seq.index} เรียงตามลำดับที่บันทึก`
+              : undefined
+          }
+          name={
+            <AlertCardName onOpen={() => setSelectedAlert(alert)}>
+              {alert.data.customerName || "ลูกค้าทั่วไป"}
+            </AlertCardName>
+          }
+          sub={[
+            alert.data.companyName,
+            displayText(alert.data.productName) || "ไม่ระบุสินค้า",
+            <span key="sn" className="font-mono text-xs">S/N: {alert.data.serialNumber || "— ยังไม่ได้ใส่"}</span>,
+          ]}
+          // What is missing, where this machine came from (the only way to find
+          // the right physical unit when it has no serial to look up), and when.
+          detail={[
+            missingSerial && <span key="s" className="font-semibold text-gray-600">ยังไม่ได้ใส่ Serial Number</span>,
+            !alert.data.warrantyStartDate && (
+              <span key="w" className="font-semibold text-gray-600">ยังไม่ได้ใส่วันเริ่มประกัน</span>
+            ),
+            alert.data.quotationNumber
+              ? `จากใบเสนอราคา ${alert.data.quotationNumber}`
+              : fromSale
+                ? "จากการบันทึกรายการขาย"
+                : "เพิ่มไว้ในระบบเอง (ไม่ได้มาจากใบขาย)",
+            alert.data.createdAt && `บันทึกเมื่อ ${formatDisplayDate(alert.data.createdAt)}`,
+          ]}
+          actions={
+            <>
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); setSelectedAlert(alert); }}
+                className={`max-md:flex-1 ${CARD_BUTTON} ${PRIMARY_BUTTON}`}
+              >
+                {EDIT_ICON}
+                {missingSerial ? "ใส่ Serial Number" : "เพิ่มข้อมูล"}
+              </button>
+              <SnoozeButton onSnooze={() => setSnoozeAlertTarget({ type: "incomplete", id: alert.data.id })} />
+            </>
+          }
+        />
+      );
+    }
+
+    if (alert.type === "billing_due") {
+      // วางบิล (v56): the row opens the invoice; the bill itself is issued from
+      // ออกใบวางบิล, for that customer.
+      const daysLeft = daysBetweenDateStrings(today, alert.data.billingDate) ?? 0;
+      const tone = alertTone(alert, today, null);
+      return (
+        <AlertRow
+          key={key}
+          testId="billing-due-card"
+          tone={tone}
+          onClick={() => router.push(`/accounting/invoices/${encodeURIComponent(alert.data.id)}`)}
+          chip="📮 วางบิล"
+          pill={formatDisplayDate(alert.data.billingDate)}
+          // The link goes where the row goes; the stopped click keeps the row's
+          // own router.push from running as well.
+          name={
+            <Link
+              href={`/accounting/invoices/${encodeURIComponent(alert.data.id)}`}
+              onClick={(e) => e.stopPropagation()}
+              className={CARD_NAME_CLASS}
+            >
+              <span className="line-clamp-1">{alert.data.buyerName || "ลูกค้า"}</span>
+            </Link>
+          }
+          // How far the billing day is comes first and the document number last:
+          // on a phone this line is clipped from the right.
+          sub={[
+            <span
+              key="days"
+              className={`font-semibold ${daysLeft < 0 ? "text-red-600" : daysLeft === 0 ? "text-amber-700" : "text-gray-500"}`}
+            >
+              {daysLeft > 0 ? `อีก ${daysLeft} วันถึงวันวางบิล` : daysLeft === 0 ? "วางบิลวันนี้" : `เลยวันวางบิลมา ${-daysLeft} วัน`}
+            </span>,
+            alert.data.docNo,
+          ]}
+          extra={
+            <p className="text-base md:text-lg font-bold text-gray-900 leading-none tabular-nums whitespace-nowrap">
+              ฿{formatSatang(alert.data.owedSatang)}
+            </p>
+          }
+          actions={
+            <>
+              <Link
+                href={`/accounting/billing-notes/new?companyId=${encodeURIComponent(alert.data.companyId)}&buyerName=${encodeURIComponent(alert.data.buyerName)}`}
+                onClick={(e) => e.stopPropagation()}
+                className={`max-md:flex-1 ${CARD_BUTTON} ${PRIMARY_BUTTON}`}
+              >
+                ออกใบวางบิล
+              </Link>
+              <SnoozeButton onSnooze={() => setSnoozeAlertTarget({ type: "billing_date", id: alert.data.id })} />
+            </>
+          }
+        />
+      );
+    }
+
+    if (alert.type === "missing_doc") {
+      // "ค้าง" by definition, so always the late look.
+      const tone = alertTone(alert, today, null);
+      return (
+        <AlertRow
+          key={key}
+          tone={tone}
+          onClick={() => setSelectedAlert(alert)}
+          chip={
+            <>
+              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
+              เอกสารค้าง
+            </>
+          }
+          pill={formatDisplayDate(alert.data.saleDate)}
+          name={
+            <AlertCardName onOpen={() => setSelectedAlert(alert)}>
+              {alert.data.customerName || "ลูกค้าทั่วไป"}
+            </AlertCardName>
+          }
+          sub={[displayText(alert.data.productName) || "ไม่ระบุสินค้า"]}
+          detail={[
+            !alert.data.deliveryRef && (
+              <span key="d"><span className="text-red-500">❌</span> ขาดใบส่งสินค้า (เกิน 20 วัน)</span>
+            ),
+            alert.data.invoiceRef && !alert.data.receiptRef && (
+              <span key="r"><span className="text-orange-500">⚠️</span> ขาดใบเสร็จ (เกิน 30 วัน)</span>
+            ),
+          ]}
+          actions={
+            <>
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); setSelectedAlert(alert); }}
+                className={`max-md:flex-1 ${CARD_BUTTON} ${PRIMARY_BUTTON}`}
+              >
+                ตามเอกสาร →
+              </button>
+              <SnoozeButton onSnooze={() => setSnoozeAlertTarget({ type: "missing_doc", id: alert.data.id })} />
+            </>
+          }
+        />
+      );
+    }
+
+    return null;
+  };
+
   return (
     // pb-32: the site-wide bell sits at the bottom left (about 90px tall) and
-    // would cover the last card.
+    // would cover the last row.
     <div className="min-h-screen bg-gray-50/50 pb-32">
       {/* Toast */}
       {toast && (
@@ -699,7 +1096,11 @@ export default function AlertsPage() {
               what he is looking at. (`hidden` replaces `flex`, never sits next
               to it: two display utilities fight on source order.)
               One row at every width: the strip takes what the button leaves; on a
-              phone it scrolls sideways, from sm up it WRAPS onto a second line
+              phone it scrolls sideways — a soft fade on its right edge
+              (`max-sm:` mask-image, with `max-sm:pr-8` so the last tab clears
+              it when scrolled to the end) says there is more, and the tab
+              picked is scrolled into view (effect above) — from sm up it WRAPS
+              onto a second line
               (a cut-off last tab, with nothing to say the strip scrolls, hid
               "วางบิล" at 1440px). The button stays on the strip's first line
               (`self-start`, `sm:h-11` = the height of one line of tabs) and is
@@ -708,10 +1109,14 @@ export default function AlertsPage() {
               onto a second line; they show only from 2xl (`sr-only
               2xl:not-sr-only` — always in the DOM for screen readers). */}
           <div className={`${isDateSearchOpen ? "hidden" : "flex"} gap-2 mt-4`}>
-            <div className="flex-1 min-w-0 flex gap-1 bg-gray-100 rounded-2xl p-1 overflow-x-auto no-scrollbar sm:flex-wrap sm:overflow-visible">
+            <div
+              ref={tabStripRef}
+              className="flex-1 min-w-0 flex gap-1 bg-gray-100 rounded-2xl p-1 overflow-x-auto no-scrollbar max-sm:pr-8 max-sm:[mask-image:linear-gradient(to_right,black_calc(100%_-_2rem),transparent)] sm:flex-wrap sm:overflow-visible"
+            >
               {tabOptions.map((tab) => (
                 <button
                   key={tab.id}
+                  data-active={activeTab === tab.id}
                   onClick={() => setActiveTab(tab.id)}
                   className={`flex items-center gap-2 px-3 py-2 rounded-xl text-sm font-semibold whitespace-nowrap transition-all duration-200 ${
                     activeTab === tab.id
@@ -772,7 +1177,7 @@ export default function AlertsPage() {
             Hidden in its entirety while the date search is open, and restored
             untouched when it closes (the owner's request). The search answers
             "what is on this day"; the feed answers "what is coming up soon".
-            Showing both at once puts two lists of alert cards on one screen
+            Showing both at once puts two lists of alert rows on one screen
             with different rules about what is in them, and the one being
             scrolled is not the one just searched.
 
@@ -844,341 +1249,23 @@ export default function AlertsPage() {
             <p className="text-gray-500">ทุกอย่างอัปเดตเรียบร้อยแล้วในหมวดหมู่นี้</p>
           </div>
         ) : (
-          /* 2 wide columns from md, 3 only from xl: at lg (1024px) three columns
-             leave ~272px inside a card, too narrow for its 3 action buttons. */
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-            {filteredAlerts.map((alert, idx) => {
-              if (alert.type === "schedule") {
-                const isOverdue = alert.data.overdue;
-                const tone = alertTone(alert, today, null);
-                // A visit booked for today is not overdue yet — say so in amber.
-                const isToday = tone === "today";
-                return (
-                  <div key={idx} onClick={() => setSelectedAlert(alert)} className={`${CARD_BASE} ${TONE_CARD[tone]}`}>
-                    <div className={`absolute top-0 left-0 w-1 h-full ${TONE_BAR[tone]}`}></div>
-                    <div className="flex justify-between items-start mb-4">
-                      <div className={`px-2.5 py-1 rounded-md text-xs font-bold flex items-center gap-1.5 ${TONE_CHIP[tone]}`}>
-                        {alert.data.scheduleType === "service" ? "🔧 เข้าบริการ" : "📞 โทรติดตาม"}
-                      </div>
-                      <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${TONE_PILL[tone]}`}>
-                        {formatDisplayDate(alert.data.scheduledDate)} {isOverdue && "(เลยกำหนด)"}
-                        {isToday && <span className="text-amber-700">(วันนี้)</span>}
-                      </span>
-                    </div>
-                    
-                    <h4 className="font-bold text-gray-900 mb-1">
-                      <AlertCardName onOpen={() => setSelectedAlert(alert)}>{alert.data.customerName || "ลูกค้าทั่วไป"}</AlertCardName>
-                    </h4>
-                    <p className="text-sm text-gray-500 mb-4 line-clamp-1">{displayText(alert.data.productName) || "ไม่ระบุสินค้า"}</p>
-                    
-                    <div className="mt-auto pt-4 flex gap-2 w-full">
-                      <button 
-                        onClick={(e) => { e.stopPropagation(); handleEditClick(alert); }}
-                        className={`flex-1 ${CARD_BUTTON} ${SECONDARY_BUTTON}`}
-                      >
-                         <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" /></svg>
-                         แก้ไข
-                      </button>
-                      <button 
-                        onClick={(e) => { e.stopPropagation(); setCompletingId(alert.data.id); }}
-                        className={`flex-1 ${CARD_BUTTON} ${PRIMARY_BUTTON}`}
-                      >
-                         <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5 13l4 4L19 7" /></svg>
-                         เสร็จแล้ว
-                      </button>
-                      <SnoozeButton onSnooze={() => setSnoozeAlertTarget({ type: "schedule", id: alert.data.id })} />
-                    </div>
-                  </div>
-                );
-              }
-
-              if (alert.type === "customer_call") {
-                // A follow-up call is NOT tied to a machine, so this card shows
-                // no product and no serial — there are none (task 9.3).
-                const isOverdue = alert.data.overdue;
-                // Future dates read as "อีก N วัน" in calm gray, never the red of
-                // something already late (task 9.4).
-                const marker = dueMarkerOf(alert.data.scheduledDate, today);
-                const tone = alertTone(alert, today, null);
-                const isToday = tone === "today";
-                return (
-                  <div key={idx} onClick={() => setSelectedAlert(alert)} className={`${CARD_BASE} ${TONE_CARD[tone]}`}>
-                    <div className={`absolute top-0 left-0 w-1 h-full ${TONE_BAR[tone]}`}></div>
-                    <div className="flex justify-between items-start mb-4 gap-2">
-                      <div className={`px-2.5 py-1 rounded-md text-xs font-bold flex items-center gap-1.5 ${TONE_CHIP[tone]}`}>
-                        📞 นัดโทรลูกค้า
-                      </div>
-                      <span className={`text-xs font-bold whitespace-nowrap px-2 py-0.5 rounded-full ${TONE_PILL[tone]}`}>
-                        {isToday ? "วันนี้!" : marker.label}
-                      </span>
-                    </div>
-
-                    <h4 className="font-bold text-gray-900 mb-1">
-                      <AlertCardName onOpen={() => setSelectedAlert(alert)}>{alert.data.customerName || "ลูกค้าทั่วไป"}</AlertCardName>
-                    </h4>
-                    {alert.data.companyName && (
-                      <p className="text-sm text-gray-500 mb-1 line-clamp-1">{alert.data.companyName}</p>
-                    )}
-                    <p className={`text-xs font-semibold mb-2 ${isOverdue ? "text-red-600" : "text-gray-600"}`}>
-                      วันที่นัด: {formatDisplayDate(alert.data.scheduledDate) || "—"}
-                      {isOverdue && <span className="ml-1 text-red-500">({marker.label})</span>}
-                    </p>
-                    <p className="text-sm text-gray-500 mb-4 line-clamp-2">
-                      {alert.data.notes || "ไม่มีโน้ต"}
-                    </p>
-
-                    <div className="mt-auto pt-2 flex gap-2 w-full">
-                      <button
-                        onClick={(e) => { e.stopPropagation(); handleEditClick(alert); }}
-                        className={`flex-1 ${CARD_BUTTON} ${SECONDARY_BUTTON}`}
-                      >
-                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" /></svg>
-                        แก้ไข
-                      </button>
-                      <button
-                        onClick={(e) => { e.stopPropagation(); setCompletingId(alert.data.id); }}
-                        className={`flex-1 ${CARD_BUTTON} ${PRIMARY_BUTTON}`}
-                      >
-                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5 13l4 4L19 7" /></svg>
-                        เสร็จแล้ว
-                      </button>
-                      {/* alertType stays "schedule" — the SAME value the split
-                          query still reads, so calls snoozed before this change
-                          are still snoozed (task 9.5). */}
-                      <SnoozeButton onSnooze={() => setSnoozeAlertTarget({ type: "schedule", id: alert.data.id })} />
-                    </div>
-                  </div>
-                );
-              }
-
-              if (alert.type === "warranty") {
-                const daysLeft = warrantyDaysLeft(alert.data.warrantyEndDate);
-                const tone = alertTone(alert, today, daysLeft);
-                return (
-                  <div key={idx} onClick={() => setSelectedAlert(alert)} className={`${CARD_BASE} ${TONE_CARD[tone]}`}>
-                    <div className={`absolute top-0 left-0 w-1 h-full ${TONE_BAR[tone]}`}></div>
-                    <div className="flex justify-between items-start mb-4">
-                      <div className={`px-2.5 py-1 rounded-md text-xs font-bold ${TONE_CHIP[tone]}`}>
-                        🛡️ {daysLeft !== null && daysLeft < 0 ? "หมดประกันแล้ว" : daysLeft === 0 ? "หมดประกันวันนี้" : "ประกันใกล้หมด"}
-                      </div>
-                      <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${TONE_PILL[tone]}`}>
-                        {warrantyDaysText(daysLeft)}
-                      </span>
-                    </div>
-                    
-                    <h4 className="font-bold text-gray-900 mb-1">
-                      <AlertCardName onOpen={() => setSelectedAlert(alert)}>{alert.data.customerName || "ลูกค้าทั่วไป"}</AlertCardName>
-                    </h4>
-                    <p className="text-sm text-gray-500 mb-1 line-clamp-1">{displayText(alert.data.productName) || "ไม่ระบุสินค้า"}</p>
-                    <p className="text-xs text-gray-400 font-mono mb-4">S/N: {alert.data.serialNumber || "—"}</p>
-                    
-                    {/* Always visible: a phone has no hover to reveal it. */}
-                    <div className="mt-auto pt-2 flex gap-2 w-full">
-                      <button
-                        type="button"
-                        onClick={(e) => { e.stopPropagation(); setSelectedAlert(alert); }}
-                        className={`flex-1 ${CARD_BUTTON} ${SECONDARY_BUTTON}`}
-                      >
-                        ดูรายละเอียด →
-                      </button>
-                      <SnoozeButton onSnooze={() => setSnoozeAlertTarget({ type: "warranty", id: alert.data.id })} />
-                    </div>
-                  </div>
-                );
-              }
-
-              if (alert.type === "calibration") {
-                const daysLeft = calibrationDaysLeft(alert.data.calibrationDate);
-                const tone = alertTone(alert, today, daysLeft);
-                return (
-                  <div key={idx} onClick={() => setSelectedAlert(alert)} className={`${CARD_BASE} ${TONE_CARD[tone]}`}>
-                    <div className={`absolute top-0 left-0 w-1 h-full ${TONE_BAR[tone]}`}></div>
-                    <div className="flex justify-between items-start mb-4">
-                      <div className={`px-2.5 py-1 rounded-md text-xs font-bold ${TONE_CHIP[tone]}`}>
-                        🔧 {daysLeft !== null && daysLeft < 0 ? "เลยกำหนดสอบเทียบ" : daysLeft === 0 ? "ครบกำหนดสอบเทียบวันนี้" : "ใกล้ถึงกำหนดสอบเทียบ"}
-                      </div>
-                      <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${TONE_PILL[tone]}`}>
-                        {calibrationDaysText(daysLeft)}
-                      </span>
-                    </div>
-
-                    <h4 className="font-bold text-gray-900 mb-1">
-                      <AlertCardName onOpen={() => setSelectedAlert(alert)}>{alert.data.customerName || "ลูกค้าทั่วไป"}</AlertCardName>
-                    </h4>
-                    <p className="text-sm text-gray-500 mb-1 line-clamp-1">{displayText(alert.data.productName) || "ไม่ระบุสินค้า"}</p>
-                    <p className="text-xs text-gray-400 font-mono mb-4">S/N: {alert.data.serialNumber || "—"}</p>
-
-                    {/* Always visible: a phone has no hover to reveal it. */}
-                    <div className="mt-auto pt-2 flex gap-2 w-full">
-                      <button
-                        type="button"
-                        onClick={(e) => { e.stopPropagation(); setSelectedAlert(alert); }}
-                        className={`flex-1 ${CARD_BUTTON} ${SECONDARY_BUTTON}`}
-                      >
-                        ดูรายละเอียด →
-                      </button>
-                      <SnoozeButton onSnooze={() => setSnoozeAlertTarget({ type: "calibration", id: alert.data.id })} />
-                    </div>
-                  </div>
-                );
-              }
-
-              if (alert.type === "incomplete") {
-                // Report 7 — a sale can now be saved with the serial left
-                // blank, so this card has to answer "WHICH machine, from WHICH
-                // bill?" on its own: customer + company, the model, where the
-                // row came from (ใบเสนอราคา / a recorded sale), when it was
-                // written, and — when one bill dropped several identical
-                // machines in here — its position among them.
-                const missingSerial = !alert.data.serialNumber;
-                const fromSale = !!alert.data.salesRecordId;
-                const seq = incompleteSeq.get(String(alert.data.id));
-                const tone = alertTone(alert, today, null);
-                return (
-                  <div key={idx} onClick={() => setSelectedAlert(alert)} className={`${CARD_BASE} ${TONE_CARD[tone]}`}>
-                    <div className={`absolute top-0 left-0 w-1 h-full ${TONE_BAR[tone]}`}></div>
-                    <div className="flex justify-between items-start mb-4 gap-2">
-                      <div className={`px-2.5 py-1 rounded-md text-xs font-bold ${TONE_CHIP[tone]}`}>
-                        ⚠️ ข้อมูลไม่ครบ
-                      </div>
-                      {seq && seq.total > 1 && (
-                        <span className="text-[11px] font-bold text-gray-500 bg-gray-100 px-2 py-0.5 rounded-full shrink-0" title={`ใบขายใบเดียวกันนี้มี ${seq.total} เครื่องที่ข้อมูลยังไม่ครบ — นี่คือเครื่องที่ ${seq.index} เรียงตามลำดับที่บันทึก`}>
-                          {seq.index}/{seq.total} ในใบขายเดียวกัน
-                        </span>
-                      )}
-                    </div>
-
-                    <h4 className="font-bold text-gray-900 mb-0.5">
-                      <AlertCardName onOpen={() => setSelectedAlert(alert)}>{alert.data.customerName || "ลูกค้าทั่วไป"}</AlertCardName>
-                    </h4>
-                    {alert.data.companyName && (
-                      <p className="text-xs text-gray-400 mb-1 line-clamp-1">{alert.data.companyName}</p>
-                    )}
-                    <p className="text-sm text-gray-500 mb-1 line-clamp-1">{displayText(alert.data.productName) || "ไม่ระบุสินค้า"}</p>
-                    <p className="text-xs text-gray-400 font-mono mb-2 line-clamp-1">
-                      S/N: {alert.data.serialNumber || "— ยังไม่ได้ใส่"}
-                    </p>
-
-                    <div className="flex flex-wrap gap-1 mb-2">
-                      {missingSerial && <span className="text-[10px] font-bold bg-gray-100 text-gray-700 border border-gray-200 px-1.5 py-0.5 rounded">ยังไม่ได้ใส่ Serial Number</span>}
-                      {!alert.data.warrantyStartDate && <span className="text-[10px] font-bold bg-gray-100 text-gray-700 border border-gray-200 px-1.5 py-0.5 rounded">ยังไม่ได้ใส่วันเริ่มประกัน</span>}
-                    </div>
-
-                    {/* Where this machine came from — the only way to find the
-                        right physical unit when it has no serial to look up. */}
-                    <div className="text-[11px] text-gray-400 mb-4 space-y-0.5">
-                      <div className="line-clamp-1">
-                        {alert.data.quotationNumber
-                          ? `จากใบเสนอราคา ${alert.data.quotationNumber}`
-                          : fromSale
-                            ? "จากการบันทึกรายการขาย"
-                            : "เพิ่มไว้ในระบบเอง (ไม่ได้มาจากใบขาย)"}
-                      </div>
-                      {alert.data.createdAt && (
-                        <div>บันทึกเมื่อ {formatDisplayDate(alert.data.createdAt)}</div>
-                      )}
-                    </div>
-
-                    <div className="mt-auto flex gap-2 w-full">
-                      <button
-                        type="button"
-                        onClick={(e) => { e.stopPropagation(); setSelectedAlert(alert); }}
-                        className={`flex-1 ${CARD_BUTTON} ${PRIMARY_BUTTON}`}
-                      >
-                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" /></svg>
-                        {missingSerial ? "ใส่ Serial Number" : "เพิ่มข้อมูล"}
-                      </button>
-                      <SnoozeButton onSnooze={() => setSnoozeAlertTarget({ type: "incomplete", id: alert.data.id })} />
-                    </div>
-                  </div>
-                );
-              }
-
-              if (alert.type === "billing_due") {
-                // วางบิล (v56): the card opens the invoice; the bill itself is
-                // issued from ออกใบวางบิล, for that customer.
-                const daysLeft = daysBetweenDateStrings(today, alert.data.billingDate) ?? 0;
-                const tone = alertTone(alert, today, null);
-                return (
-                  <div
-                    key={idx}
-                    data-testid="billing-due-card"
-                    onClick={() => router.push(`/accounting/invoices/${encodeURIComponent(alert.data.id)}`)}
-                    className={`${CARD_BASE} ${TONE_CARD[tone]}`}
-                  >
-                    <div className={`absolute top-0 left-0 w-1 h-full ${TONE_BAR[tone]}`}></div>
-                    <div className="flex justify-between items-start mb-4">
-                      <div className={`px-2.5 py-1 rounded-md text-xs font-bold flex items-center gap-1.5 ${TONE_CHIP[tone]}`}>📮 วางบิล</div>
-                      <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${TONE_PILL[tone]}`}>{formatDisplayDate(alert.data.billingDate)}</span>
-                    </div>
-                    <h4 className="font-bold text-gray-900 mb-1">
-                      {/* The link goes where the card goes; the stopped click keeps the
-                          card's own router.push from running as well. */}
-                      <Link
-                        href={`/accounting/invoices/${encodeURIComponent(alert.data.id)}`}
-                        onClick={(e) => e.stopPropagation()}
-                        className={CARD_NAME_CLASS}
-                      >
-                        <span className="line-clamp-1">{alert.data.buyerName || "ลูกค้า"}</span>
-                      </Link>
-                    </h4>
-                    <p className="text-sm text-gray-500 mb-3 line-clamp-1">{alert.data.docNo}</p>
-                    <p className="text-2xl font-bold text-gray-900 leading-none tabular-nums">฿{formatSatang(alert.data.owedSatang)}</p>
-                    <p className={`text-xs font-semibold mt-1 ${daysLeft < 0 ? "text-red-600" : daysLeft === 0 ? "text-amber-700" : "text-gray-500"}`}>
-                      {daysLeft > 0 ? `อีก ${daysLeft} วันถึงวันวางบิล` : daysLeft === 0 ? "วางบิลวันนี้" : `เลยวันวางบิลมา ${-daysLeft} วัน`}
-                    </p>
-                    <div className="mt-auto pt-4 flex gap-2 w-full">
-                      <Link
-                        href={`/accounting/billing-notes/new?companyId=${encodeURIComponent(alert.data.companyId)}&buyerName=${encodeURIComponent(alert.data.buyerName)}`}
-                        onClick={(e) => e.stopPropagation()}
-                        className={`flex-1 ${CARD_BUTTON} ${PRIMARY_BUTTON}`}
-                      >
-                        ออกใบวางบิล
-                      </Link>
-                      <SnoozeButton onSnooze={() => setSnoozeAlertTarget({ type: "billing_date", id: alert.data.id })} />
-                    </div>
-                  </div>
-                );
-              }
-
-              if (alert.type === "missing_doc") {
-                // "ค้าง" by definition, so always the late look.
-                const tone = alertTone(alert, today, null);
-                return (
-                  <div key={idx} onClick={() => setSelectedAlert(alert)} className={`${CARD_BASE} ${TONE_CARD[tone]}`}>
-                    <div className={`absolute top-0 left-0 w-1 h-full ${TONE_BAR[tone]}`}></div>
-                    <div className="flex justify-between items-start mb-4">
-                      <div className={`px-2.5 py-1 rounded-md text-xs font-bold flex items-center gap-1.5 ${TONE_CHIP[tone]}`}>
-                        <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
-                        เอกสารค้าง
-                      </div>
-                      <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${TONE_PILL[tone]}`}>{formatDisplayDate(alert.data.saleDate)}</span>
-                    </div>
-                    
-                    <h4 className="font-bold text-gray-900 mb-1">
-                      <AlertCardName onOpen={() => setSelectedAlert(alert)}>{alert.data.customerName || "ลูกค้าทั่วไป"}</AlertCardName>
-                    </h4>
-                    <p className="text-sm text-gray-500 mb-3 line-clamp-1">{displayText(alert.data.productName) || "ไม่ระบุสินค้า"}</p>
-                    
-                    <div className="flex flex-col gap-1 mb-4 text-xs font-medium text-gray-500">
-                       {!alert.data.deliveryRef && <div className="flex items-center gap-1.5"><span className="text-red-500">❌</span> ขาดใบส่งสินค้า (เกิน 20 วัน)</div>}
-                       {alert.data.invoiceRef && !alert.data.receiptRef && <div className="flex items-center gap-1.5"><span className="text-orange-500">⚠️</span> ขาดใบเสร็จ (เกิน 30 วัน)</div>}
-                    </div>
-                    
-                    <div className="mt-auto flex gap-2 w-full">
-                      <button
-                        type="button"
-                        onClick={(e) => { e.stopPropagation(); setSelectedAlert(alert); }}
-                        className={`flex-1 ${CARD_BUTTON} ${PRIMARY_BUTTON}`}
-                      >
-                        ตามเอกสาร →
-                      </button>
-                      <SnoozeButton onSnooze={() => setSnoozeAlertTarget({ type: "missing_doc", id: alert.data.id })} />
-                    </div>
-                  </div>
-                );
-              }
-            })}
+          /* One <section> per group that has something in it (an empty group
+             gets no heading), each a one-column list of compact rows (AlertRow).
+             Inside a group the order is the urgency order from
+             sortAlertsByUrgency — grouping never re-sorts. */
+          <div data-testid="alert-feed" className="space-y-6">
+            {groupAlerts(filteredAlerts, groupOfAlert).map(({ group, items }) => (
+              <section key={group} data-testid={`alert-group-${group}`}>
+                <h3 className="flex items-center gap-2 mb-2 text-base font-bold text-gray-800">
+                  <span aria-hidden="true" className={`w-2.5 h-2.5 rounded-full ${GROUP_DOT[group]}`}></span>
+                  <span>{ALERT_GROUP_LABEL[group]}</span>
+                  <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-gray-100 text-gray-600">{items.length}</span>
+                </h3>
+                <ul className="flex flex-col gap-2">
+                  {items.map((alert, i) => renderAlertRow(alert, `${alert.type}-${String(alert.data.id ?? "")}-${i}`))}
+                </ul>
+              </section>
+            ))}
           </div>
         )}
         {(activeTab === "all" || activeTab === "billing_due") && billingDueHiddenCount > 0 && (
@@ -1222,9 +1309,9 @@ export default function AlertsPage() {
             page (spec: move-task-board-to-own-page) so it is never buried
             under a long alert feed. This stays in the same spot as a clear,
             always-visible way to reach it, badge included — deliberately
-            outside the alert grid above, same as the board itself always
+            outside the alert list above, same as the board itself always
             was: it is not an alert, it is not a tab. It sits inside the same
-            max-w-7xl box as the cards, so it is exactly as wide as they are. */}
+            max-w-7xl box as the rows, so it is exactly as wide as they are. */}
         <div className="mt-10 pt-8 border-t border-gray-200">
           <Link
             href="/crm/tasks"

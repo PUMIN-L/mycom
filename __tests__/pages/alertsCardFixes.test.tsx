@@ -278,14 +278,18 @@ describe("/crm/alerts — the buttons on the warranty and calibration cards are 
   });
 });
 
-describe("/crm/alerts — what is due today is at the top", () => {
+describe("/crm/alerts — the most urgent is at the top (groups first, urgency inside a group)", () => {
   const nameOrder = () =>
     screen
       .getAllByRole("heading", { level: 4 })
       .map((h) => h.textContent)
       .filter((t) => ["โทรเลยกำหนด", "โทรวันนี้", "เอกสารค้างราย", "ประกันหมดแล้ว", "โทรอนาคต"].includes(t ?? ""));
 
-  it("overdue call, today's call, missing document, expired warranty, future call", async () => {
+  // The rows are grouped เลยกำหนด → วันนี้ → ภายใน 7 วัน → ภายหลัง, and inside a
+  // group they keep sortAlertsByUrgency's order: so everything already late
+  // (the overdue call, then the missing document, then the expired warranty)
+  // comes before today's call, and the far-off call is last.
+  it("late first (overdue call, missing document, expired warranty), then today's call, then the future call", async () => {
     stubFetch(
       alertsPayload({
         expiringWarranties: [warranty({ customerName: "ประกันหมดแล้ว", warrantyEndDate: "2026-10-04" })],
@@ -300,7 +304,7 @@ describe("/crm/alerts — what is due today is at the top", () => {
     );
     render(<AlertsPage />);
     await screen.findByText("โทรวันนี้");
-    expect(nameOrder()).toEqual(["โทรเลยกำหนด", "โทรวันนี้", "เอกสารค้างราย", "ประกันหมดแล้ว", "โทรอนาคต"]);
+    expect(nameOrder()).toEqual(["โทรเลยกำหนด", "เอกสารค้างราย", "ประกันหมดแล้ว", "โทรวันนี้", "โทรอนาคต"]);
   });
 });
 

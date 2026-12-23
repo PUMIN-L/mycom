@@ -191,7 +191,8 @@ const barOf = (card: HTMLElement) => card.querySelector(".w-1.h-full") as HTMLEl
 /** Do all the classes of `wanted` (space separated) sit on `el`? */
 const hasClasses = (el: Element, wanted: string) => wanted.split(" ").every((c) => el.classList.contains(c));
 const headerOf = () => screen.getByRole("heading", { level: 1 }).closest(".z-30") as HTMLElement;
-const feedOf = () => cardOf("คุณนัดบริการ").parentElement as HTMLElement;
+/** The whole feed: every group and every row in it. */
+const feedOf = () => screen.getByTestId("alert-feed");
 const detailsWindow = () => screen.getByText("รายละเอียดแจ้งเตือน").closest(".fixed") as HTMLElement;
 
 const ENGLISH_MONTH = /\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b/;
@@ -656,14 +657,19 @@ describe("/crm/alerts — the buttons", () => {
     for (const el of buttons) expect(hasClasses(el, "whitespace-nowrap px-2.5")).toBe(true);
   });
 
-  it("the cards are 2 wide columns at md and only 3 from xl (lg's 3 columns were ~272px each)", async () => {
+  it("the alerts are ONE column of rows (the 2/3-column grid of tall cards, ~272px each at lg, is gone)", async () => {
     stubFetch(everyCard());
     render(<AlertsPage />);
     await screen.findByText("คุณนัดบริการ");
-    const grid = feedOf();
-    expect(hasClasses(grid, "grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5")).toBe(true);
-    expect(grid.classList.contains("lg:grid-cols-3")).toBe(false);
-    expect(grid.className).not.toContain("lg:grid-cols");
+    const feed = feedOf();
+    // no grid of columns in the feed — a group is a <ul> of rows with gap-2
+    // (a row lays itself out as a small grid on a phone, inside the row)
+    expect(feed.querySelector("[class*='md:grid-cols'], [class*='xl:grid-cols'], [class*='lg:grid-cols']")).toBeNull();
+    expect(feed.className).not.toMatch(/\bgrid\b/);
+    const list = cardOf("คุณนัดบริการ").parentElement as HTMLElement;
+    expect(list.tagName).toBe("UL");
+    expect(hasClasses(list, "flex flex-col gap-2")).toBe(true);
+    expect(list.className).not.toContain("grid");
   });
 
   it("a snooze button still opens the snooze window without opening the details", async () => {
