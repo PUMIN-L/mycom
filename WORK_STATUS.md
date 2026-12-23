@@ -7,7 +7,7 @@ It exists so an AI that picks up the work later is not confused about what was l
 
 The owner is not technical and works in Thai. Report to them in Thai, plainly.
 
-Last updated: 2026-12-23 (Bangkok), `main` = `fa26006`, LIVE since 2026-12-23 00:22 (pushed on the owner's "อะไรเสร็จแล้ว push ก่อน"; Vercel built it, the public pages answer 200 and the admin ones send to /loginlol): the Next.js 16.5.3 upgrade (item 7), the whole content editor job (item 8: steps 1, 2, 3.1–3.5, 4.1 and 4.2; 4.3, several languages, not wanted for now), item 9 the `/dashboard` second round (368cdc3, 934e250, c3a931c), item 10 the login-history box hidden (81caa29), item 11's step 1 (b28c111), and fa26006 (a test that failed only in a fresh CRLF checkout — the push was made from a clean copy of the saved work, so the hook ran there). **Not pushed:** item 11's steps 2 (4c002c6), 3 (fa11fc3) and 4 (1e352ea) — item 11 is DONE. **Not pushed either:** item 12 step 1 (e6206b3). **In progress:** item 12 (`/crm/alerts` and `/crm/tasks`, 5 steps, approved 2026-12-23), step 2; then the maintenance-mode removal (own branch, not pushed). Before that, on 2026-12-22 00:09, the search (item 6); on 2026-12-21, in two pushes: the test fix under "Known test quirk", all 4 steps of the code audit's fix plan, the whole home page plan (steps 1 to 5), the new addresses `/lol` and `/loginlol`, then the gold of the other public pages to orange (fd8b668).
+Last updated: 2026-12-23 (Bangkok), `main` = `fa26006`, LIVE since 2026-12-23 00:22 (pushed on the owner's "อะไรเสร็จแล้ว push ก่อน"; Vercel built it, the public pages answer 200 and the admin ones send to /loginlol): the Next.js 16.5.3 upgrade (item 7), the whole content editor job (item 8: steps 1, 2, 3.1–3.5, 4.1 and 4.2; 4.3, several languages, not wanted for now), item 9 the `/dashboard` second round (368cdc3, 934e250, c3a931c), item 10 the login-history box hidden (81caa29), item 11's step 1 (b28c111), and fa26006 (a test that failed only in a fresh CRLF checkout — the push was made from a clean copy of the saved work, so the hook ran there). **Not pushed:** item 11's steps 2 (4c002c6), 3 (fa11fc3) and 4 (1e352ea) — item 11 is DONE. **Not pushed either:** item 12 step 1 (e6206b3). **Not pushed, all done:** item 11's steps 2–4, item 12 (all 5 steps), item 13 (Christian-year dates) and item 14 (`/catalog`). **The maintenance-mode removal is DONE on its own branch `remove-maintenance-mode` (073db04), NOT pushed** — see "Planned" item 1. Nothing is in progress. Before that, on 2026-12-22 00:09, the search (item 6); on 2026-12-21, in two pushes: the test fix under "Known test quirk", all 4 steps of the code audit's fix plan, the whole home page plan (steps 1 to 5), the new addresses `/lol` and `/loginlol`, then the gold of the other public pages to orange (fd8b668).
 
 ---
 
@@ -81,27 +81,18 @@ Quotation and contact (pushed 2026-12-19):
 
 ## Planned, waiting on the owner's go (do NOT start until told)
 
-The owner asked for these two plans on 2026-12-18 and said "เก็บแผนไว้ก่อน เดี๋ยวบอกให้ทำ". Nothing has been built. **Item 1 is now APPROVED (2026-12-23) — see its first bullet.**
+The owner asked for these two plans on 2026-12-18 and said "เก็บแผนไว้ก่อน เดี๋ยวบอกให้ทำ". Nothing has been built. **Item 1 is DONE (2026-12-23) on its own branch, NOT pushed — see its first bullet.**
 
-1. **Remove maintenance mode** (โหมดปรับปรุง).
-   - **APPROVED 2026-12-23, at the END of the queue (after items 12, 13 and 14), on its OWN branch, NOT pushed** — the owner: "ทำต่อท้ายคิว แยกกิ่งไว้ยังไม่ push (ให้ลบโค๊ด ปิดโหมดปรับปรุงเว็บ ไปเลย แต่เขียนบันทึกไว้ด้วยเผื่อจะเอาโค๊ดกลับมาใช้อีก แค่เขียนเป็นแนวทางไว้ว่าเคยทำไว้ยังไง)". So: remove the code for good (not the /settings switch), on a branch of its own (e.g. `remove-maintenance-mode`, from the work branch at that time) that the normal pushes do NOT include; it goes live only when the owner says, after merging it with the latest work and running every check again. Also write a short guide (a file in the repo, e.g. `docs/maintenance-mode-how-it-worked.md`) of HOW the mode worked — the setting, the overlay, the OTP-guarded switch, who could still see the site, the footer/SEO behaviour — and where the old code is in git (the commit before the removal), so it can be brought back; a guide, not a copy of the code.
-   - **Before the deploy:** the owner must fix the placeholder phone 0888888888 and the house number in `/settings`, because the footer shows them to everyone the moment the mode is gone.
-   - **Suggested trial:** switch the mode off in `/settings` first. That can be undone at once; removing the code cannot.
-   - [`MAINTENANCE-MODE-REMOVAL.md`](./MAINTENANCE-MODE-REMOVAL.md) is **out of date**. Besides its list:
-     - delete `__tests__/api/settings-maintenance-otp.test.ts` and `__tests__/lib/maintenanceConfig.test.ts`;
-     - drop the two overlay cases in `__tests__/lib/siteThaiFont.test.ts`;
-     - remove `maintenanceOn={false}` from `ClientNavigation`, `MobileLayout` and ten `Showcase*.test.tsx` files;
-     - `app/document/[id]/page.tsx` (item 14, step 2) reads `isMaintenanceMode()` for `showQuoteButton`: drop the read, the rule and its tests (`documentViewerLooks.test.tsx`; the `settingsStore` mocks added to `documentPage.test.tsx` and `documentLinks.test.ts`);
-     - `app/catalog/CatalogContact.tsx` (item 14, step 1) takes `maintenanceOn` from `app/catalog/layout.tsx` and hides itself for visitors like the Footer: drop the prop, the rule and its tests;
-     - remove the `isMaintenanceMode`-only `settingsStore` mocks in six page tests and `pageMetadata.test.ts`;
-     - update `ARCHITECTURE.md` in 3 places: the font section, the OTP list ("Five …/otp routes" becomes four), and the overlay `/index` paragraph, which goes.
-   - **Move, do not delete,** the OTP burst-attack test in `__tests__/api/lockout-burst.test.ts`. It uses the maintenance route today; point it at another OTP route.
-   - **Keep:**
-     - `otpAttempts.ts`;
-     - "maintenance" where it means ซ่อมบำรุง (`translations.ts`, `ProductsJsonLd.tsx`);
-     - `/catalog` in the sitemap;
-     - `useAuth` in `Footer`.
-   - **No schema bump.**
+1. **Remove maintenance mode** (โหมดปรับปรุง). **DONE 2026-12-23 on the branch `remove-maintenance-mode`, commit `073db04` (cut from 138a446). NOT pushed, NOT merged.**
+   - The owner: "ทำต่อท้ายคิว แยกกิ่งไว้ยังไม่ push (ให้ลบโค๊ด ปิดโหมดปรับปรุงเว็บ ไปเลย แต่เขียนบันทึกไว้ด้วยเผื่อจะเอาโค๊ดกลับมาใช้อีก แค่เขียนเป็นแนวทางไว้ว่าเคยทำไว้ยังไง )".
+   - **What the branch holds:** the overlay, the admin banner, `isMaintenanceMode`, the `/settings` switch with its OTP routes and e-mail, and every rule that hid contact details from visitors are gone (Footer, `CatalogContact`, the viewer's quote button; `/catalog` always in the sitemap). The guide `docs/maintenance-mode-how-it-worked.md` (exists ONLY on that branch until it is merged) says how it worked and how to bring it back from 138a446. `MAINTENANCE-MODE-REMOVAL.md` is deleted there. A guard test `__tests__/lib/noMaintenanceMode.test.ts` keeps it gone. The OTP burst test moved to the company-profile route.
+   - **Checked on the branch:** tsc 0, lint worse 0, suite 634 files / 16,257 tests, Node 24 build 149/149 (the 2 maintenance routes gone), real browser 82/82 (1440/390/320: no maintenance screen, footer phone/e-mail/address/LINE on 6 pages, catalog box and viewer button, sitemap has /catalog, the routes 404, no switch in the /settings code), catalog harnesses 88/88 and 84/84. No test DB: that step was skipped.
+   - **Found while checking:** the old root layout read the flag through a 60-second cache, which made EVERY page refresh itself once a minute. Without it, `/about` and the three `/services/*` pages are fully static. A lab-only test (a temporary route in the scratch copy, never in the project) proved a saved company-profile edit (`revalidateTag("company-info")`) still updates them on the next request. Edge case, not fixed: if the company-info read failed DURING a build, those pages would keep a blank phone/address until the settings are saved again (a DB failure normally stops the whole build first, at `/catalog`). If that ever matters, `export const revalidate = 3600` on those pages is the cheap net.
+   - **To deploy it (only when the owner says):**
+     1. the owner fixes the placeholder phone 0888888888 and the house number in `/settings` FIRST — the footer shows them to everyone the moment the mode is gone;
+     2. merge `remove-maintenance-mode` into the latest `work-queue-dec10` (conflicts are likely only in files that later work touched: Footer, the pages' Footer props, settings page, sitemap, ARCHITECTURE.md, the tests listed in the commit);
+     3. re-run every check (tsc, lint, the full suite, a Node 24 build, the browser checks), then push from a clean copy as usual.
+   - **No schema bump.** The leftover `maintenance_*` rows in `settings` do nothing; the guide has an optional DELETE.
 2. **SEO after the removal.** The technical base is already done (ARCHITECTURE §14), so most of the work is facts and content.
    - **A, the owner:**
      - Search Console: submit the sitemap, request indexing of `/`, `/contact` and `/catalog`, and take a baseline;
@@ -308,7 +299,7 @@ Left out on purpose:
 ## The owner's own to-dos (outside the code; remind them when relevant)
 
 - Fix the placeholder phone number 0888888888 and the house number in `/settings`. The live address there starts at "ถนนงามวงศ์วาน". The full one, confirmed by the owner on 2026-12-20: "93 ซอยงามวงศ์วาน 6 แยก 19 ถนนงามวงศ์วาน ตำบลบางเขน อำเภอเมืองนนทบุรี จ.นนทบุรี 11000" (the papers already have it). The phone, real photos and business figures: "ที่เหลือยังไม่มี" (none yet).
-- Maintenance mode is still ON. See [`MAINTENANCE-MODE-REMOVAL.md`](./MAINTENANCE-MODE-REMOVAL.md) before removing it.
+- Maintenance mode is still ON on the live site. Its removal is ready on the branch `remove-maintenance-mode` (073db04, not pushed): fix the phone and the house number above BEFORE it goes live.
 - Set `CRON_SECRET`.
 - Turn on 2FA on the site, Gmail, GitHub, Vercel, TiDB and Cloudinary.
 - Set up database backups.
