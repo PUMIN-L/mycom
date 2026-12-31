@@ -4,6 +4,7 @@ import DatePicker from "../DatePicker";
 import { useModalEscape } from "../useModalEscape";
 import type { ServiceSchedule } from "../../lib/types";
 import { toLocalDateString, formatDisplayDate } from "../../lib/dateFormat";
+import { splitCallSchedules } from "../../lib/callScheduleList";
 
 interface CustomerCallScheduleSectionProps {
   customerId: string;
@@ -36,6 +37,9 @@ function parseDateValue(value: string | null | undefined): Date | null {
 // equipment sold). Kept as a separate component rather than reusing/editing
 // EquipmentDetailsModal.tsx to avoid any regression risk to that
 // already-working, heavily-used equipment flow.
+//
+// It sits ABOVE บันทึกลูกค้า in the customer window, so only a few rows show
+// at first (lib/callScheduleList.ts); the older ones are behind a button.
 export default function CustomerCallScheduleSection({
   customerId,
 }: CustomerCallScheduleSectionProps) {
@@ -61,6 +65,17 @@ export default function CustomerCallScheduleSection({
   // Whether the appointments could not be loaded. Said as that, with a retry:
   // a failed load used to read "ยังไม่มีนัดหมายโทรติดตาม", as if there were none.
   const [loadFailed, setLoadFailed] = useState(false);
+
+  // The older appointments, unfolded. Folded again for another customer, but
+  // not by a refetch after adding, editing, finishing or deleting one.
+  const [showOlder, setShowOlder] = useState(false);
+  const [olderShownFor, setOlderShownFor] = useState(customerId);
+  if (olderShownFor !== customerId) {
+    setOlderShownFor(customerId);
+    setShowOlder(false);
+  }
+  const { shown, hidden } = splitCallSchedules(schedules);
+  const rows = showOlder ? [...shown, ...hidden] : shown;
 
   useEffect(() => {
     fetchSchedules(customerId);
@@ -221,9 +236,12 @@ export default function CustomerCallScheduleSection({
     return <span className="px-2.5 py-1 text-xs font-semibold rounded-full bg-yellow-100 text-yellow-700">รอดำเนินการ</span>;
   };
 
+  // One element, the windows inside it: the customer window spaces its direct
+  // children (`space-y-4`), and a margin on a `fixed inset-0` backdrop would
+  // leave a strip of the page uncovered.
   return (
-    <>
-      <div className="mt-4">
+    <div>
+      <div>
         <div className="flex justify-between items-center mb-4">
           <h3 className="text-sm font-semibold text-gray-400 uppercase tracking-wider">📞 นัดหมายโทรติดตาม</h3>
           <button
@@ -249,7 +267,7 @@ export default function CustomerCallScheduleSection({
           <p className="text-gray-400 text-center py-6 text-sm bg-gray-50 rounded-2xl border border-gray-100">ยังไม่มีนัดหมายโทรติดตาม</p>
         ) : (
           <div className="space-y-3">
-            {schedules.map((s) => (
+            {rows.map((s) => (
               <div key={s.id} className="border border-gray-100 rounded-xl p-4 hover:bg-gray-50/50 transition-colors">
                 <div className="flex justify-between items-start">
                   <div>
@@ -319,6 +337,16 @@ export default function CustomerCallScheduleSection({
                 )}
               </div>
             ))}
+            {(hidden.length > 0 || showOlder) && (
+              <button
+                type="button"
+                aria-expanded={showOlder}
+                onClick={() => setShowOlder((open) => !open)}
+                className="w-full min-h-11 px-3 py-2 bg-white border border-gray-200 text-gray-700 font-semibold rounded-xl hover:bg-gray-50 transition-all text-xs"
+              >
+                {showOlder ? "ย่อนัดที่ผ่านมา" : `ดูนัดที่ผ่านมาอีก ${hidden.length} นัด`}
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -506,6 +534,6 @@ export default function CustomerCallScheduleSection({
           </div>
         </div>
       )}
-    </>
+    </div>
   );
 }

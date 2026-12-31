@@ -2,8 +2,9 @@
 
 /**
  * CustomerDetailsModal — the customer detail view: department / phone /
- * email (and LINE ID / other contact when there are any), inline-editable
- * "บันทึกลูกค้า", the นัดโทรลูกค้า section, and the
+ * email (and LINE ID / other contact when there are any), the นัดโทรลูกค้า
+ * section, inline-editable "บันทึกลูกค้า" (below it: the note is a call log
+ * that can be very long, and the appointments were lost under it), and the
  * "สร้างสิ่งที่ต้องทำ" quick-create button.
  *
  * Extracted (spec: open-customer-profile-in-place) from what used to be
@@ -42,7 +43,7 @@
  *   onOpenCompany optional. Given when the host can show the customer's
  *                 company: the company name becomes a button that goes there.
  *   extraSections optional. A slot between the แผนก / เบอร์โทร / อีเมล box and
- *                 บันทึกลูกค้า, for what only one host has to say: /customers
+ *                 the call schedule, for what only one host has to say: /customers
  *                 fills it with the customer's company and machines. The
  *                 /crm pages do not pass it, and the window is then exactly
  *                 what it was.
@@ -84,7 +85,7 @@ export interface CustomerDetailsModalProps {
   onTaskCreated?: (task: CrmTask) => void;
   onEdit?: () => void;
   onOpenCompany?: () => void;
-  // Shown between the details box and บันทึกลูกค้า (see the header comment).
+  // Shown between the details box and the call schedule (see the header comment).
   // Only /customers passes it.
   extraSections?: ReactNode;
 }
@@ -412,6 +413,8 @@ export default function CustomerDetailsModal({
 
             {extraSections}
 
+            <CustomerCallScheduleSection customerId={customer.id} />
+
             <div className="bg-orange-50 rounded-2xl p-5 border border-orange-100">
               <div className="flex justify-between items-center mb-2">
                 <h3 className="text-sm font-semibold text-orange-400 uppercase tracking-wider">บันทึกลูกค้า</h3>
@@ -509,8 +512,6 @@ export default function CustomerDetailsModal({
                 </p>
               )}
             </div>
-
-            <CustomerCallScheduleSection customerId={customer.id} />
           </div>
         </div>
       </div>

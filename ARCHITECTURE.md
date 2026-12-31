@@ -1105,7 +1105,12 @@ lists and which window is open; the windows live beside it.
   copyable; the avatar is an icon (every "คุณ…" read "ค"). Two optional props
   hosts may pass: `onEdit` ("แก้ไขข้อมูล" → the host's form) and
   `onOpenCompany` (the company name becomes a button) — /customers passes
-  both, the CRM pages neither.
+  both, the CRM pages neither. The call schedule sits ABOVE the call log
+  (the log is shown whole and can be very long). It lists every pending
+  appointment, earliest first, then finished / cancelled ones, newest first,
+  only up to 3 rows in all
+  ([`callScheduleList.ts`](./app/lib/callScheduleList.ts)); the rest are
+  behind "ดูนัดที่ผ่านมาอีก N นัด", folded again for another customer.
 - **The company and salesperson windows** —
   [`ViewWindows.tsx`](./app/customers/ViewWindows.tsx) in the shell
   [`ViewModal.tsx`](./app/customers/ViewModal.tsx), which carries แก้ไข beside
@@ -1321,7 +1326,7 @@ lists and which window is open; the windows live beside it.
   the tab by hand forgets the name, and pressing the tab already open changes
   nothing.
   *The customer window:* `CustomerDetailsModal` has ONE new optional prop,
-  `extraSections` (a slot between the แผนก / เบอร์โทร / อีเมล box and บันทึกลูกค้า).
+  `extraSections` (a slot between the แผนก / เบอร์โทร / อีเมล box and the call schedule).
   Only /customers passes it — a บริษัท box (`CustomerCompanyBox` in
   `ViewWindows.tsx`: address lines, phone, เซลล์ผู้ดูแล; "ไม่มีข้อมูลบริษัท" for no
   company or one not on the list; the name is not repeated, the title holds it)
