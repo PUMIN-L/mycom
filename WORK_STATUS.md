@@ -11,6 +11,7 @@ Last updated: 2026-12-31 (Bangkok). `main` = `bb5f8a6`, LIVE since 2026-12-23 17
 
 - **Everything in the queue below, items 1 to 14, is pushed and live.** The push of 2026-12-23 00:17 (`fa26006`) carried items 7 to 10 and item 11's step 1; the push of 17:41 carried item 11's steps 2 to 4 and items 12, 13 and 14.
 - **The only finished work that is NOT pushed is the maintenance-mode removal** (`073db04`, branch `remove-maintenance-mode`). On 2026-12-31 that branch was not on GitHub and not in the clone checked that day, so it is most likely only on the computer where it was made (not checked). Do not delete that computer's copy of the project before the branch is safe. See "Planned" item 1.
+- **Item 15 (customers: LINE ID, other contact, long notes) is DONE on the branch `work-queue-dec31`, NOT on `main`, so not live.**
 - Nothing is in progress.
 
 ---
@@ -23,7 +24,8 @@ Last updated: 2026-12-31 (Bangkok). `main` = `bb5f8a6`, LIVE since 2026-12-23 17
   - v69 = `suppliers.email`;
   - v70 = `sales_records.creditProfitLoss`;
   - v71 = `service_job_contacts` (the audit plan's step 3). The live database gets it at the first cold start after the push.
-  - A new schema change is v72.
+  - v72 = `customers.lineId` and `customers.otherContact` (item 15), on `work-queue-dec31` only until it is merged. The live database gets it at the first cold start after the push to `main`.
+  - A new schema change is v73.
 - There is **no test database**. Step 7 of the work loop (try it on a test DB) is always skipped, and the report must say so. `.env.local` may point at the LIVE database: never run `next dev`, `next start` or `next build` against it, and never connect to it.
 - Full suite on `bb5f8a6`: 637 files / 16,282 tests. Run again on 2026-12-31 in a fresh clone (Windows, Node 26, 8 GB of RAM): `tsc` 0 errors, every test passed, but over two runs. In the first, split in 4 at once, 4 files failed and 13 never started; those 17 passed when run again on their own. See "Known test quirk" for Node 26 and for memory.
 
@@ -81,7 +83,7 @@ Quotation and contact (pushed 2026-12-19):
 
 ## On hold
 
-- **50 ทวิ** (the withholding-tax certificate): on hold by the owner. If it is restarted, its schema change takes the next free number (v72 or later; v71 is taken).
+- **50 ทวิ** (the withholding-tax certificate): on hold by the owner. If it is restarted, its schema change takes the next free number (v73 or later; v72 is taken).
 
 ## Planned, waiting on the owner's go (do NOT start until told)
 
@@ -240,6 +242,12 @@ The owner asked for these two plans on 2026-12-18 and said "เก็บแผ�
    - Step 1 **DONE 2026-12-23, pushed (1f99610).** Built as planned, plus: the catalog opens in the SAME tab now (no `target="_blank"`), a visible breadcrumb, `lib/documentLinks.ts` (one builder for the proxy/download links), `CatalogContact` rendered by `catalog/layout.tsx` (hidden for visitors while maintenance is on), phone numbers `whitespace-nowrap`. Checks: suite 636 files / 16,265 tests; Node 24 build 151/151; browser 88/88 at 1440/1024/768/390/320 (`cat1.run.mjs`, the 3 real catalogs as sample data, `CLOUDINARY_CLOUD_NAME` set so the download answers). The owner was told the Tiger cover picture itself has wide white margins (re-upload a cropped cover). Plan was: portrait covers shown whole (not cropped) on white with a book-like shadow; the cards centred (3 fill a row), less empty space; visible "เปิดดู" and "ดาวน์โหลด PDF" buttons on every card (the hover-only overlay never shows on a phone); a brand-coloured heading like /products; a closing "ต้องการราคาหรือคำแนะนำ?" box with call / LINE / contact buttons (numbers from the settings, like the footer).
    - Step 2 **DONE 2026-12-23, pushed (2477f2e).** A bordered back pill "แคตตาล็อกทั้งหมด" (arrow alone in a 44px square on a phone), navy title, "เปิดไฟล์ PDF" (from lg) and the download (icon alone on a phone) as navy outlines, a NEW orange "ขอใบเสนอราคา" ("ขอราคา" on a phone) to /contact — hidden from visitors while maintenance is on (the page reads `isMaintenanceMode()`; /document is not under the overlay), the toolbar navy with the normal font, 36px zoom buttons, orange spinners. Checks: suite 637 files / 16,282 tests; Node 24 build 151/151; browser 84/84 (`cat2.run.mjs`, the real Tiger PDF through the proxy) and step 1's 88/88 again. Plan was: brand-coloured buttons (now blue), normal font in the page-count bar (now `font-mono`), a clearer way back to /catalog, a contact / quote button in the top bar.
    - The owner was told they can rename the catalogs themselves in the admin ("Tiger 2024 - PROFIN" + "(Balance)" → e.g. "แคตตาล็อกเครื่องชั่ง Tiger 2024" + a short Thai description).
+
+15. **Customers: LINE ID, other contact, and long notes. DONE 2026-12-31 on the branch `work-queue-dec31`, NOT on `main`.** Asked 2026-12-31 with two photos: the e-mail box refused "ส่งข้อมูลทางไลน์", and a 2,585-character call log could not be saved.
+   - Step 1 (f3f7e39, schema v72): two optional boxes in the customer form, "LINE ID" and "ข้อมูลติดต่ออื่น" (any text). Words typed in the e-mail box are still refused, because the quotation prints that field; two buttons then offer "ย้ายไปข้อมูลติดต่ออื่น" or "แก้อีเมล". A save that does not send the two fields keeps what is stored.
+   - Step 2 (751fc81): the customer note takes 20,000 characters (was 2,000), with no counter until 18,000. Longer is refused with a message; it used to be cut without a word. 20,000 is a safety ceiling the owner was told about: the column holds about 21,800 Thai characters.
+   - Step 3 (0e32c36): the company note takes 20,000 too (the salesperson note stays 5,000); LINE ID and other contact show in the customer window, under the name in the list, on the phone cards, in the search and in the Excel file.
+   - Not checked: a real browser (the table's width at 1024 px with a long LINE ID, the two buttons on a phone) and a test database (there is none).
 
 ## Fixes from the code audit of 2026-12-20: all 4 steps DONE and pushed 2026-12-21
 
