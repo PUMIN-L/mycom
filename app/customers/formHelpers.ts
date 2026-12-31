@@ -5,15 +5,15 @@
 import { phoneParts } from "../lib/phone";
 import { THAI_PROVINCES, provinceName } from "../lib/thaiProvinces";
 import { normalizeBranchCode } from "../lib/thaiTaxId";
-import { CUSTOMER_NOTE_MAX_LENGTH } from "../lib/noteSearch";
+import { COMPANY_NOTE_MAX_LENGTH, CUSTOMER_NOTE_MAX_LENGTH } from "../lib/noteSearch";
 
 /** Column sizes the routes cut to (VARCHAR(255) everywhere but the notes). */
 export const NAME_MAX = 255;
 export const FIELD_MAX = 255;
 /** customers.note: a hidden safety ceiling; the routes refuse a longer one. */
 export const CUSTOMER_NOTE_MAX = CUSTOMER_NOTE_MAX_LENGTH;
-/** companies.note: the routes cut at 2,000. */
-export const COMPANY_NOTE_MAX = 2000;
+/** companies.note is a TEXT column: a hidden safety ceiling; the routes refuse a longer one. */
+export const COMPANY_NOTE_MAX = COMPANY_NOTE_MAX_LENGTH;
 /** salespeople.note: salesStore cuts at 5,000. */
 export const SALESPERSON_NOTE_MAX = 5000;
 

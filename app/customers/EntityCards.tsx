@@ -54,6 +54,8 @@ export function CustomerCards({
               {c.companyName && <p className="font-medium text-gray-700 break-words">{c.companyName}</p>}
               {c.department && <p className="text-sm text-gray-500">{c.department}</p>}
               {place && <p className="text-sm text-gray-500">{place}</p>}
+              {c.lineId?.trim() && <p className="text-sm text-gray-500 line-clamp-2 break-words">LINE: {c.lineId.trim()}</p>}
+              {c.otherContact?.trim() && <p className="text-sm text-gray-500 line-clamp-2 break-words">{c.otherContact.trim()}</p>}
             </div>
             {noteAt && (
               <p className="text-xs text-gray-500">

@@ -92,20 +92,25 @@ function phoneMatches(q: string, phone: string | null | undefined): boolean {
 
 /**
  * Whether a customer matches the search box: every word in their name,
- * company, department or e-mail — or the phone, by its digits. And by the
+ * company, department, e-mail, LINE ID or other contact — or the phone, by its
+ * digits. And by the
  * name of their company's เซลล์ผู้ดูแล (`salespersonName`), so "วิชัย" lists
  * the customers วิชัย looks after; and by their company's province
  * (`province`, as stored) under any of its names — "กทม" finds กรุงเทพมหานคร.
  */
 export function matchesCustomerSearch(
-  c: Pick<Customer, "name" | "companyName" | "email" | "phone"> & { department?: string | null },
+  c: Pick<Customer, "name" | "companyName" | "email" | "phone"> & {
+    department?: string | null;
+    lineId?: string | null;
+    otherContact?: string | null;
+  },
   query: string,
   salespersonName?: string,
   province?: string
 ): boolean {
   const q = normalizeQuery(query);
   if (!q) return true;
-  if (everyWordIn(q, [c.name, c.companyName, c.department, c.email, salespersonName, province ? provinceSearchText(province) : ""])) return true;
+  if (everyWordIn(q, [c.name, c.companyName, c.department, c.email, c.lineId, c.otherContact, salespersonName, province ? provinceSearchText(province) : ""])) return true;
   return phoneMatches(q, c.phone);
 }
 

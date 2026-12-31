@@ -130,7 +130,9 @@ describe("what is wrong with a form", () => {
 
   it("a note longer than its column — each form's own size", () => {
     expect(companyErrors({ ...company, note: "ก".repeat(COMPANY_NOTE_MAX) })).toEqual({});
-    expect(companyErrors({ ...company, note: "ก".repeat(COMPANY_NOTE_MAX + 1) }).note).toContain("2,000");
+    expect(companyErrors({ ...company, note: "ก".repeat(COMPANY_NOTE_MAX + 1) }).note).toContain("หมายเหตุยาวเกิน 20,000");
+    expect(COMPANY_NOTE_MAX).toBe(20000);
+    expect(companyErrors({ ...company, note: "ก".repeat(2585) })).toEqual({});
     expect(customerErrors({ ...customer, note: "ก".repeat(CUSTOMER_NOTE_MAX) })).toEqual({});
     expect(customerErrors({ ...customer, note: "ก".repeat(CUSTOMER_NOTE_MAX + 1) }).note).toContain("บันทึกลูกค้ายาวเกิน 20,000");
     expect(CUSTOMER_NOTE_MAX).toBe(20000);

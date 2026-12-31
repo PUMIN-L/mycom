@@ -79,6 +79,14 @@ describe("matchesCustomerSearch", () => {
     expect(matchesCustomerSearch(somchai, "สมหญิง")).toBe(false);
   });
 
+  it("matches by LINE ID and by the other contact", () => {
+    const c = { ...somchai, lineId: "Somchai_LINE99", otherContact: "โทรผ่านคุณเอ" };
+    expect(matchesCustomerSearch(c, "somchai_line99")).toBe(true);
+    expect(matchesCustomerSearch(c, "คุณเอ")).toBe(true);
+    expect(matchesCustomerSearch({ ...somchai, lineId: null, otherContact: null }, "คุณเอ")).toBe(false);
+    expect(matchesCustomerSearch(somchai, "line99")).toBe(false);
+  });
+
   it("matches a phone by its digits, however it is typed", () => {
     expect(matchesCustomerSearch(somchai, "081-234-5678")).toBe(true);
     expect(matchesCustomerSearch(somchai, "081 234")).toBe(true);

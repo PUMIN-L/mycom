@@ -95,8 +95,8 @@ function PhoneInput({ id, value, onChange, placeholder }: { id: string; value: s
  * A note: a box that grows with what is in it (to 40% of the screen, then it
  * scrolls) and counts against the column's size as you type. Editing a
  * customer used to show their whole call log in a two-line slot.
- * `quietUntilNearlyFull` (the customer's note, whose ceiling is only a safety
- * net) shows no counter below 90% of it.
+ * `quietUntilNearlyFull` (the customer's and the company's note, whose ceiling
+ * is only a safety net) shows no counter below 90% of it.
  */
 function NoteField({
   id,
@@ -468,6 +468,7 @@ export function CompanyForm({
           value={draft.note}
           onChange={(note) => set({ note })}
           max={COMPANY_NOTE_MAX}
+          quietUntilNearlyFull
           error={errors.note}
           placeholder="ข้อมูลเพิ่มเติม..."
         />

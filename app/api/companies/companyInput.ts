@@ -3,11 +3,13 @@ import { query } from "../../lib/db";
 import { sanitizePlainText } from "../../lib/sanitizeHtml";
 import { ApiError } from "../../lib/apiHelpers";
 import { normalizeBranchCode, normalizeTaxId } from "../../lib/thaiTaxId";
+import { COMPANY_NOTE_MAX_LENGTH } from "../../lib/noteSearch";
 
 // The company form's fields, as POST /api/companies and PUT /api/companies/[id]
 // both read them.
 
-/** Each optional text field, with its column's length. */
+/** Each optional text field, with the most it holds. The others are cut to
+ *  their column; the note is refused when longer, never cut. */
 const TEXT_FIELDS = {
   addressNo: 255,
   moo: 255,
@@ -18,7 +20,7 @@ const TEXT_FIELDS = {
   province: 255,
   postalCode: 255,
   phone: 255,
-  note: 2000,
+  note: COMPANY_NOTE_MAX_LENGTH,
 } as const;
 
 /** How the form labels each field, for the error an admin reads. */
@@ -138,7 +140,15 @@ export function readCompanyInput(data: unknown): CompanyInput {
     if (value === undefined || value === null) {
       input[field] = "";
     } else if (typeof value === "string" || typeof value === "number") {
-      input[field] = sanitizePlainText(String(value)).substring(0, max);
+      const clean = sanitizePlainText(String(value));
+      if (field === "note" && clean.length > max) {
+        throw new ApiError(
+          400,
+          `หมายเหตุยาว ${clean.length.toLocaleString("th-TH")} ตัวอักษร ` +
+            `เกิน ${max.toLocaleString("th-TH")} ตัวอักษรที่ระบบเก็บได้ จึงยังไม่ได้บันทึก กรุณาตัดให้สั้นลง`
+        );
+      }
+      input[field] = clean.substring(0, max);
     } else {
       throw new ApiError(400, `ช่อง "${FIELD_LABELS[field]}" ต้องเป็นข้อความ`);
     }

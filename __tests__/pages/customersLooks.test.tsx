@@ -364,7 +364,7 @@ describe("/customers looks — B. Thai dates on the lists", () => {
     expect(fileName).toMatch(/^customers_\d{4}-\d{2}-\d{2}\.xlsx$/);
     expect(Number(fileName.slice("customers_".length, "customers_".length + 4))).toBeLessThan(2300);
     expect(Object.keys(sheets[0].rows[0])).toEqual([
-      "ชื่อลูกค้า", "บริษัท", "จังหวัด", "เซลล์ผู้ดูแล", "แผนก", "เบอร์โทร", "อีเมล", "บันทึกลูกค้า",
+      "ชื่อลูกค้า", "บริษัท", "จังหวัด", "เซลล์ผู้ดูแล", "แผนก", "เบอร์โทร", "อีเมล", "LINE ID", "ข้อมูลติดต่ออื่น", "บันทึกลูกค้า",
     ]);
     expect(JSON.stringify(sheets[0].rows)).not.toMatch(/\b25\d\d\b/);
   });

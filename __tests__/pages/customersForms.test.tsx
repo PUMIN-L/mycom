@@ -199,14 +199,22 @@ describe("/customers forms — what is wrong, in Thai, under the field", () => {
     expect(callsOf("PUT")).toHaveLength(0);
   });
 
-  it("the company and salesperson notes keep their counter from the start", async () => {
+  it("the company note, like the customer's, counts only when nearly full", async () => {
+    const dialog = await openCompanyForm("add");
+    const note = within(dialog).getByLabelText("หมายเหตุ");
+    expect(screen.queryByTestId("company-note-count")).not.toBeInTheDocument();
+    fireEvent.change(note, { target: { value: "ก".repeat(17999) } });
+    expect(screen.queryByTestId("company-note-count")).not.toBeInTheDocument();
+    fireEvent.change(note, { target: { value: "ก".repeat(18000) } });
+    expect(screen.getByTestId("company-note-count")).toHaveTextContent("18,000 / 20,000");
+    fireEvent.change(note, { target: { value: "ก".repeat(20001) } });
+    expect(screen.getByTestId("company-note-count")).toHaveTextContent("20,001 / 20,000 — หมายเหตุยาวเกิน 20,000 ตัวอักษร");
+    expect(note).toHaveAttribute("aria-invalid", "true");
+  });
+
+  it("the salesperson note keeps its counter from the start", async () => {
     render(<Customers />);
     await loaded();
-    fireEvent.click(tab(/^บริษัท/));
-    fireEvent.click(screen.getByRole("button", { name: /เพิ่มบริษัท/ }));
-    expect(screen.getByTestId("company-note-count")).toHaveTextContent("0 / 2,000");
-    fireEvent.click(screen.getByRole("button", { name: "ยกเลิก" }));
-
     fireEvent.click(tab(/^พนักงานขาย/));
     fireEvent.click(screen.getByRole("button", { name: /เพิ่มพนักงานขาย/ }));
     expect(screen.getByTestId("salesperson-note-count")).toHaveTextContent("0 / 5,000");

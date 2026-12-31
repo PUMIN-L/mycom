@@ -89,6 +89,10 @@
  */
 export const CUSTOMER_NOTE_MAX_LENGTH = 20000;
 
+/** The company's note: a hidden safety ceiling too (`companies.note` is TEXT,
+ *  like the customer's). The company routes refuse a longer one. */
+export const COMPANY_NOTE_MAX_LENGTH = 20000;
+
 /**
  * Longest search term / regular expression accepted. Two jobs: it catches a
  * paste accident, and it is half of the backtracking guard below — the cost of

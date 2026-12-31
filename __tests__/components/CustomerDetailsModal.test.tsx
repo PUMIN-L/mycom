@@ -110,6 +110,30 @@ describe("CustomerDetailsModal — ข้อมูลลูกค้า", () => 
     expect(screen.getByText("6/9/26 โทรติดตามใบเสนอราคา")).toBeInTheDocument();
   });
 
+  it("แสดง LINE ID (คัดลอกได้) และข้อมูลติดต่ออื่น ต่อจากอีเมล", async () => {
+    mockFetch();
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    const customer = { ...CUSTOMER, lineId: "somchai99", otherContact: "โทรผ่านคุณเอ ชั้น 2" };
+    render(<CustomerDetailsModal customer={customer} onClose={vi.fn()} onSaved={vi.fn()} showToast={showToast} />);
+
+    const terms = screen.getAllByRole("term").map((t) => t.textContent);
+    expect(terms).toEqual(["แผนก", "เบอร์โทร", "อีเมล", "LINE ID", "ข้อมูลติดต่ออื่น"]);
+    expect(screen.getByText("โทรผ่านคุณเอ ชั้น 2")).toHaveClass("break-words");
+    fireEvent.click(screen.getByRole("button", { name: "คัดลอก somchai99" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("somchai99"));
+  });
+
+  it.each([
+    ["ไม่มีช่อง", {}],
+    ["เป็น null", { lineId: null, otherContact: null }],
+    ["มีแต่ช่องว่าง", { lineId: "  ", otherContact: " \n " }],
+  ])("ไม่มีแถว LINE ID / ข้อมูลติดต่ออื่น เมื่อ%s", (_label, over) => {
+    mockFetch();
+    render(<CustomerDetailsModal customer={{ ...CUSTOMER, ...over }} onClose={vi.fn()} onSaved={vi.fn()} showToast={showToast} />);
+    expect(screen.getAllByRole("term").map((t) => t.textContent)).toEqual(["แผนก", "เบอร์โทร", "อีเมล"]);
+  });
+
   it("onClose ถูกเรียกตอนกดปิด", () => {
     mockFetch();
     const onClose = vi.fn();

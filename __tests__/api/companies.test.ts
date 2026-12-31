@@ -132,6 +132,39 @@ describe('POST /api/companies', () => {
   });
 });
 
+describe('the company note — 20,000 characters, never cut', () => {
+  // POST params: id first, then the fields; PUT params: the fields, id last.
+  const save = {
+    POST: { run: (note: string) => POST(request('POST', { ...COMPANY, note })), at: 11 },
+    PUT: { run: (note: string) => PUT(request('PUT', { ...COMPANY, note }), ctx), at: 10 },
+  };
+
+  it.each([
+    ['POST', 2585], ['POST', 20000], ['PUT', 2585], ['PUT', 20000],
+  ] as const)('%s stores a note of %i characters whole', async (method, length) => {
+    vi.mocked(query).mockResolvedValue([{ affectedRows: 1 }] as never);
+    const res = await save[method].run('ก'.repeat(length));
+    expect(res.status).toBe(200);
+    const params = vi.mocked(query).mock.calls[0][1] as unknown[];
+    expect(params[save[method].at]).toBe('ก'.repeat(length));
+  });
+
+  it.each(['POST', 'PUT'] as const)('%s refuses 20,001 characters in Thai, writing nothing', async (method) => {
+    const res = await save[method].run('ก'.repeat(20001));
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toBe(
+      'หมายเหตุยาว 20,001 ตัวอักษร เกิน 20,000 ตัวอักษรที่ระบบเก็บได้ จึงยังไม่ได้บันทึก กรุณาตัดให้สั้นลง'
+    );
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it('the other fields are still cut at 255', async () => {
+    vi.mocked(query).mockResolvedValue([{ affectedRows: 1 }] as never);
+    await PUT(request('PUT', { ...COMPANY, road: 'ก'.repeat(300) }), ctx);
+    expect((vi.mocked(query).mock.calls[0][1] as unknown[])[4]).toBe('ก'.repeat(255));
+  });
+});
+
 describe('DELETE /api/companies/[id]', () => {
   const del = () => new NextRequest('http://localhost:3000/api/companies/c1', {
     method: 'DELETE',

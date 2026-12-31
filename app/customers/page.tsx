@@ -770,12 +770,14 @@ function CustomersInner() {
         "แผนก": c.department || "-",
         "เบอร์โทร": c.phone || "-",
         "อีเมล": c.email || "-",
+        "LINE ID": c.lineId?.trim() || "-",
+        "ข้อมูลติดต่ออื่น": c.otherContact?.trim() || "-",
         "บันทึกลูกค้า": c.note || "-"
       }));
 
       // Dated, so a second export does not land as "customers_export (1)".
       await downloadExcel(`customers_${bangkokDateString(new Date())}.xlsx`, [
-        { name: "Customers", rows, columnWidths: [25, 30, 18, 20, 20, 15, 30, 40] },
+        { name: "Customers", rows, columnWidths: [25, 30, 18, 20, 20, 15, 30, 20, 30, 40] },
       ]);
       showToast("ส่งออกไฟล์ลูกค้าสำเร็จ", "success");
     } catch (err) {
@@ -1157,7 +1159,7 @@ function CustomersInner() {
                   <SearchBox
                     className="w-full md:w-auto md:flex-1 md:min-w-[16rem] md:max-w-xl"
                     label="ค้นหาลูกค้า"
-                    placeholder="ค้นหาชื่อลูกค้า บริษัท จังหวัด แผนก เบอร์โทร หรืออีเมล..."
+                    placeholder="ค้นหาชื่อลูกค้า บริษัท จังหวัด แผนก เบอร์โทร อีเมล หรือ LINE ID..."
                     value={searchCustomerName}
                     onChange={(value) => {
                       setSearchCustomerName(value);
@@ -1308,6 +1310,17 @@ function CustomersInner() {
                           <p className="font-semibold text-gray-900">{c.name}</p>
                           {c.email && (
                             <CopyText value={c.email} onCopied={copied} onFailed={copyFailed} className="text-sm text-gray-500" />
+                          )}
+                          {/* One shortened line each, so long text never widens
+                              the table. Only the id is copied, not "LINE: ". */}
+                          {c.lineId?.trim() && (
+                            <p className="flex gap-1 text-sm text-gray-500 max-w-[12rem]" title={`LINE: ${c.lineId.trim()}`}>
+                              <span className="shrink-0">LINE:</span>
+                              <CopyText value={c.lineId} onCopied={copied} onFailed={copyFailed} className="min-w-0 truncate" />
+                            </p>
+                          )}
+                          {c.otherContact?.trim() && (
+                            <p className="text-sm text-gray-500 truncate max-w-[12rem]" title={c.otherContact.trim()}>{c.otherContact.trim()}</p>
                           )}
                         </td>
                         {/* The department is not a column of its own (it was

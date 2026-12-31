@@ -932,18 +932,21 @@ lists and which window is open; the windows live beside it.
   box holding words ("ส่งข้อมูลทางไลน์") is still refused — the quotation
   prints `customer.email` — and offers "ย้ายไปข้อมูลติดต่ออื่น"
   (`moveEmailToOther`: appended to what is there, never cut) or "แก้อีเมล".
-  Only the form shows the two fields so far (not the detail window, lists,
-  search or Excel).
+  They show in the detail window (rows after อีเมล, the LINE ID copyable), under
+  the name in the customers table (one shortened line each, no new column), on
+  the phone cards (two lines at most), in the search box's matching and in the
+  Excel export (two columns after อีเมล) — each only when there is one. The
+  `?fields=list` rows (quotation, task links) do not carry them.
 - **What is wrong is said in Thai, under the field** — the forms are
   `noValidate` (the browser's "Please fill out this field." bubble is gone);
   `companyErrors` / `customerErrors` / `salespersonErrors` in
   [`formHelpers.ts`](./app/customers/formHelpers.ts) decide (missing name, no
   company — or one no longer on the list, a malformed e-mail, a note over its
-  ceiling: 20,000 for customers, 2,000 for companies, 5,000 for salespeople), and only
+  ceiling: 20,000 for customers and companies, 5,000 for salespeople), and only
   after a save is tried; the cursor goes to the first field that is wrong. A
   refused save stays in the form as an alert at its top, scrolled into view.
   Notes grow with their text and count characters as you type — except the
-  customer's, which shows no counter until it is 90% full (below).
+  customer's and the company's, which show no counter until 90% full (below).
 - **The customer note has no working limit** (the owner: a call log grows for
   years). `CUSTOMER_NOTE_MAX_LENGTH` = 20,000 in
   [`noteSearch.ts`](./app/lib/noteSearch.ts) is a hidden safety ceiling:
@@ -953,6 +956,9 @@ lists and which window is open; the windows live beside it.
   `PUT /api/customers` REFUSE a longer note with a 400 that says so
   (`customerNoteTooLong`) before anything is written — it is never cut. Both
   screens show the counter only from 18,000.
+  The **company note** is the same: `COMPANY_NOTE_MAX_LENGTH` = 20,000 (also
+  TEXT), `POST /api/companies` and `PUT /api/companies/[id]` refuse a longer
+  one (`readCompanyInput`), and the form counts from 18,000.
 - **Keyboard** (`FormModal`): the cursor is put in the first field on open
   (by the shell, not `autoFocus` — React's dev-mode double effect undid that);
   Enter in a one-line field saves, Ctrl / ⌘ + Enter from a note, Esc closes

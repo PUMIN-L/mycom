@@ -1,8 +1,9 @@
 "use client";
 
 /**
- * CustomerDetailsModal — the customer detail view: department / email /
- * phone, inline-editable "บันทึกลูกค้า", the นัดโทรลูกค้า section, and the
+ * CustomerDetailsModal — the customer detail view: department / phone /
+ * email (and LINE ID / other contact when there are any), inline-editable
+ * "บันทึกลูกค้า", the นัดโทรลูกค้า section, and the
  * "สร้างสิ่งที่ต้องทำ" quick-create button.
  *
  * Extracted (spec: open-customer-profile-in-place) from what used to be
@@ -391,6 +392,22 @@ export default function CustomerDetailsModal({
               <dd className="text-gray-900 font-medium min-w-0 break-all">
                 <CopyText value={customer.email} onCopied={copied} onFailed={copyFailed} />
               </dd>
+              {/* Only when there is one: most customers have neither, and the
+                  call log below must stay high on the screen. */}
+              {customer.lineId?.trim() && (
+                <>
+                  <dt className="text-gray-500">LINE ID</dt>
+                  <dd className="text-gray-900 font-medium min-w-0 break-all">
+                    <CopyText value={customer.lineId} onCopied={copied} onFailed={copyFailed} />
+                  </dd>
+                </>
+              )}
+              {customer.otherContact?.trim() && (
+                <>
+                  <dt className="text-gray-500">ข้อมูลติดต่ออื่น</dt>
+                  <dd className="text-gray-900 font-medium min-w-0 break-words">{customer.otherContact.trim()}</dd>
+                </>
+              )}
             </dl>
 
             {extraSections}

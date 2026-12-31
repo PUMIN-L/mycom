@@ -250,7 +250,7 @@ describe("/customers — the customers table fits", () => {
     await waitFor(() => expect(downloadExcel).toHaveBeenCalled());
     const sheet = (vi.mocked(downloadExcel).mock.calls[0][1] as { rows: Record<string, string>[] }[])[0];
     expect(Object.keys(sheet.rows[0])).toEqual([
-      "ชื่อลูกค้า", "บริษัท", "จังหวัด", "เซลล์ผู้ดูแล", "แผนก", "เบอร์โทร", "อีเมล", "บันทึกลูกค้า",
+      "ชื่อลูกค้า", "บริษัท", "จังหวัด", "เซลล์ผู้ดูแล", "แผนก", "เบอร์โทร", "อีเมล", "LINE ID", "ข้อมูลติดต่ออื่น", "บันทึกลูกค้า",
     ]);
     const byName = new Map(sheet.rows.map((r) => [r["ชื่อลูกค้า"], r]));
     expect(byName.get("คุณสมชาย")?.["แผนก"]).toBe("แล็บ");
