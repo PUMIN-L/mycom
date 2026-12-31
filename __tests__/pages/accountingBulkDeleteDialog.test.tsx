@@ -474,6 +474,13 @@ describe("with the emailed code", () => {
 });
 
 describe("errors on the code path", () => {
+  it("a code asked too soon (Retry-After) counts down, and the button waits", async () => {
+    routes.code = () => ({ ...json({ error: "ขอรหัส OTP ถี่เกินไป กรุณารออีก 40 วินาที แล้วลองใหม่" }, 429), headers: new Headers({ "Retry-After": "40" }) }) as Reply;
+    await opened();
+    fireEvent.click(screen.getByRole("button", { name: "ส่งรหัสไปที่อีเมล" }));
+    expect(await screen.findByRole("button", { name: /^ส่งรหัสได้ในอีก \d+ วินาที$/ })).toBeDisabled();
+  });
+
   it("a refused ask (429) shows the server's words and stays on the send button", async () => {
     routes.code = () => json({ error: "ขอรหัส OTP ถี่เกินไป กรุณารออีก 40 วินาที แล้วลองใหม่" }, 429);
     await opened();

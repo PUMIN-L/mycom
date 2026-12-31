@@ -179,3 +179,81 @@ describe("/customers อุปกรณ์ที่ขาย", () => {
     expect(screen.getByRole("link", { name: /แจ้งเตือน/ }).className).not.toContain("amber");
   });
 });
+
+describe("/customers อุปกรณ์ที่ขาย — the delete code", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  const pass = (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  const press = async (name: string) => {
+    fireEvent.click(screen.getByRole("button", { name }));
+    await pass(0);
+  };
+  const ticking = () => document.querySelector('p[aria-hidden="true"].tabular-nums');
+
+  type Reply = { status: number; body: unknown; retryAfter?: number };
+  /** Every delete asks for a code; `otp` is what the code route answers, one after another. */
+  async function otpStage(...otp: Reply[]) {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const answer: Reply = url.endsWith("/delete-otp")
+        ? otp.shift()!
+        : init?.method === "DELETE"
+          ? { status: 400, body: { needOtp: true } }
+          : { status: 200, body: url === "/api/admin/equipments" ? equipmentList : [] };
+      const headers = new Headers(answer.retryAfter ? { "Retry-After": String(answer.retryAfter) } : {});
+      return { ok: answer.status < 400, status: answer.status, json: async () => answer.body, headers };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const showToast = await renderTab();
+    fireEvent.click(screen.getAllByRole("button", { name: "ลบอุปกรณ์" })[0]);
+    fireEvent.click(screen.getByRole("button", { name: "ลบข้อมูล" }));
+    await screen.findByRole("button", { name: "📩 ส่งรหัส OTP" });
+    vi.useFakeTimers();
+    return { showToast, asks: () => fetchMock.mock.calls.filter(([u]) => String(u).endsWith("/delete-otp")).length };
+  }
+  const SOON: Reply = { status: 429, retryAfter: 3, body: { error: "ประโยคคงที่" } };
+  const SENT: Reply = { status: 200, body: { email: "a***@gmail.com" } };
+
+  it("counts the server's wait, asks nothing meanwhile, and no frozen toast", async () => {
+    const { showToast, asks } = await otpStage(SOON);
+    await press("📩 ส่งรหัส OTP");
+    expect(ticking()).toHaveTextContent("ขอรหัส OTP ถี่เกินไป กรุณารออีก 3 วินาที แล้วลองใหม่");
+    expect(showToast).not.toHaveBeenCalled();
+    await press("ส่งรหัสได้ในอีก 3 วินาที");
+    await pass(1000);
+    expect(screen.getByRole("button", { name: "ส่งรหัสได้ในอีก 2 วินาที" })).toBeDisabled();
+    expect(asks()).toBe(1);
+    await pass(2000);
+    expect(ticking()).toBeNull();
+    expect(screen.getByRole("button", { name: "📩 ส่งรหัส OTP" })).toBeEnabled();
+  });
+
+  it("after a code was sent it still counts 60 seconds, with no line", async () => {
+    await otpStage(SENT);
+    await press("📩 ส่งรหัส OTP");
+    expect(screen.getByRole("button", { name: "ส่งอีกครั้ง (60s)" })).toBeDisabled();
+    expect(ticking()).toBeNull();
+    await pass(1000);
+    expect(screen.getByRole("button", { name: "ส่งอีกครั้ง (59s)" })).toBeDisabled();
+    await pass(59_000);
+    expect(screen.getByRole("button", { name: "📩 ส่งรหัสอีกครั้ง" })).toBeEnabled();
+  });
+
+  it("closing the window ends the wait", async () => {
+    await otpStage(SOON);
+    await press("📩 ส่งรหัส OTP");
+    await press("ยกเลิก");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("a failure with no wait is the toast, as before", async () => {
+    const { showToast } = await otpStage({ status: 502, body: { error: "ส่งอีเมลไม่สำเร็จ" } });
+    await press("📩 ส่งรหัส OTP");
+    expect(showToast).toHaveBeenCalledWith("ส่งอีเมลไม่สำเร็จ", "error");
+    expect(screen.getByRole("button", { name: "📩 ส่งรหัส OTP" })).toBeEnabled();
+  });
+});

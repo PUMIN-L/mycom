@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import EmailCodeConfirmDialog, { type CodeAsked } from "./EmailCodeConfirmDialog";
+import EmailCodeConfirmDialog, { type CodeAsked, type CodeRefused } from "./EmailCodeConfirmDialog";
 import Spinner from "../components/Spinner";
 import { useModalEscape } from "../components/useModalEscape";
 import { errorMessageOf } from "../lib/apiErrorMessage";
+import { retryAfterSecondsOf } from "../lib/otpWait";
 import { docTypeLabel } from "../lib/accounting/exportRules";
 import { formatSatang } from "../lib/accounting/money";
 
@@ -324,9 +325,9 @@ export default function BulkDeleteDialog({
   }
 
   /** Emails the owner ONE code for the batch — only when the button is pressed. The answer carries a fresh preview. */
-  const requestCode = async (): Promise<CodeAsked | { error: string }> => {
+  const requestCode = async (): Promise<CodeAsked | CodeRefused> => {
     const res = await fetch(`${BASE}/code`, post({ ids }));
-    if (!res.ok) return { error: await errorMessageOf(res, "ส่งรหัสยืนยันไม่สำเร็จ") };
+    if (!res.ok) return { error: await errorMessageOf(res, "ส่งรหัสยืนยันไม่สำเร็จ"), retryAfterSeconds: retryAfterSecondsOf(res) };
     const body = (await res.json().catch(() => null)) as { email?: unknown; minutes?: unknown; preview?: unknown } | null;
     const fresh = readResult(body?.preview);
     if (fresh) setPreviews((p) => (p ? { first: p.first, current: { ...fresh, needsCode: true } } : p));

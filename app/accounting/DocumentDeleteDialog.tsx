@@ -2,8 +2,9 @@
 
 import { useState } from "react";
 import ConfirmDialog from "../components/ConfirmDialog";
-import EmailCodeConfirmDialog, { type CodeAsked } from "./EmailCodeConfirmDialog";
+import EmailCodeConfirmDialog, { type CodeAsked, type CodeRefused } from "./EmailCodeConfirmDialog";
 import { errorMessageOf } from "../lib/apiErrorMessage";
+import { retryAfterSecondsOf } from "../lib/otpWait";
 import { formatSatang } from "../lib/accounting/money";
 
 /** What deleting would do — GET /api/accounting/documents/[id] answers it as `impact`. */
@@ -65,9 +66,9 @@ export default function DocumentDeleteDialog({
     return res.ok ? null : errorMessageOf(res, "ลบเอกสารไม่สำเร็จ");
   };
   /** Emails the owner a code for this document — only when the button is pressed. */
-  const requestCode = async (): Promise<CodeAsked | { error: string }> => {
+  const requestCode = async (): Promise<CodeAsked | CodeRefused> => {
     const res = await fetch(`/api/accounting/documents/${encodeURIComponent(documentId)}/delete-code`, { method: "POST" });
-    if (!res.ok) return { error: await errorMessageOf(res, "ส่งรหัสยืนยันไม่สำเร็จ") };
+    if (!res.ok) return { error: await errorMessageOf(res, "ส่งรหัสยืนยันไม่สำเร็จ"), retryAfterSeconds: retryAfterSecondsOf(res) };
     const body = (await res.json().catch(() => null)) as { email?: unknown; minutes?: unknown } | null;
     return {
       email: typeof body?.email === "string" ? body.email : "อีเมลของเจ้าของ",

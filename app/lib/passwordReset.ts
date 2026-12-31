@@ -102,15 +102,15 @@ export type PasswordOtpIssue = { allowed: true; otp: string } | { allowed: false
 /**
  * A new 6-digit code for `userId`, valid PASSWORD_OTP_TTL_MINUTES, with five
  * fresh guesses — or a refusal when codes are being asked for too often
- * (claimOtpIssue: one a minute, five an hour). A new code replaces any earlier
- * one for the same purpose.
+ * (claimOtpIssue: one a minute; the public "reset" also five an hour). A new
+ * code replaces any earlier one for the same purpose.
  */
 export async function issuePasswordOtp(
   purpose: PasswordOtpPurpose,
   userId: string,
   now: number = Date.now()
 ): Promise<PasswordOtpIssue> {
-  const claim = await claimOtpIssue(OTP_KEY[purpose], now);
+  const claim = await claimOtpIssue(OTP_KEY[purpose], now, { hourlyLimit: purpose === "reset" });
   if (!claim.allowed) return claim;
   const otp = randomInt(100000, 1000000).toString();
   await setSetting(stateKey(purpose), JSON.stringify({ userId, otp, expiresAt: now + OTP_TTL_MS }));

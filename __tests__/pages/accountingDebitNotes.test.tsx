@@ -1186,6 +1186,18 @@ describe("one debit note", () => {
       expect(calls("/api/accounting/documents/dn1", "DELETE")).toHaveLength(0);
     });
 
+    it("an ask the server times (Retry-After) counts down, and the button waits", async () => {
+      override = (path, init) =>
+        path === "/api/accounting/documents/dn1/delete-code" && init?.method === "POST"
+          ? { ...json({ error: "ขอรหัส OTP ถี่เกินไป กรุณารออีก 45 วินาที แล้วลองใหม่" }, 429), headers: new Headers({ "Retry-After": "45" }) }
+          : undefined;
+      await open();
+      fireEvent.click(screen.getByRole("button", { name: "ลบเอกสาร" }));
+      const box = screen.getByRole("dialog", { name: "ลบ DN2026110001?" });
+      fireEvent.click(within(box).getByRole("button", { name: "ส่งรหัสไปที่อีเมล" }));
+      expect(await within(box).findByRole("button", { name: /^ส่งรหัสได้ในอีก \d+ วินาที$/ })).toBeDisabled();
+    });
+
     it("with no invoice known it goes back to the list", async () => {
       override = (path, init) => (path === "/api/accounting/documents/dn1" && !init?.method ? json({ document: DN, seller: SELLER, impact: DN_IMPACT }) : answerCode(path, init));
       await open();

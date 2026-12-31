@@ -3,9 +3,14 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import Spinner from "../components/Spinner";
 import { useModalEscape } from "../components/useModalEscape";
+import { useOtpWait } from "../components/useOtpWait";
+import OtpWaitLine from "../components/OtpWaitLine";
+import { waitText } from "../lib/otpWait";
 
 /** Where the code went (the email is masked by the server) and how long it lasts. */
 export type CodeAsked = { email: string; minutes: number };
+/** An ask that sent nothing: what to say, and — asked too soon (429) — how long until it may be asked again. */
+export type CodeRefused = { error: string; retryAfterSeconds?: number };
 
 const CONNECTION_MESSAGE = "ส่งข้อมูลไม่สำเร็จ ตรวจสอบการเชื่อมต่อแล้วลองใหม่";
 
@@ -20,6 +25,9 @@ const CONNECTION_MESSAGE = "ส่งข้อมูลไม่สำเร็�
  * a delete would do must not mail anyone. `onRequestCode` sends the code and
  * answers where it went, or `{ error }` to show; then the 6-digit field
  * appears (and "ขอรหัสใหม่" asks again — only the newest code counts).
+ * With `retryAfterSeconds` the answer's sentence gives way to a countdown
+ * (useOtpWait) and the asking button is off until it ends; the code already
+ * sent can still be typed and submitted meanwhile.
  *
  * `onSubmit` sends the request with the code and answers the error to show (a
  * wrong code, a refusal), or null when it went through — the window then
@@ -42,7 +50,7 @@ export default function EmailCodeConfirmDialog({
   confirmText: string;
   /** Red confirm button (delete). */
   danger?: boolean;
-  onRequestCode: () => Promise<CodeAsked | { error: string }>;
+  onRequestCode: () => Promise<CodeAsked | CodeRefused>;
   onSubmit: (code: string) => Promise<string | null>;
   onCancel: () => void;
   onDone: () => void;
@@ -56,7 +64,11 @@ export default function EmailCodeConfirmDialog({
   const [focusTick, setFocusTick] = useState(0);
   const dialogRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  /** The button that asks for a code: "ส่งรหัสไปที่อีเมล", or "ขอรหัสใหม่" on the code stage. */
   const sendRef = useRef<HTMLButtonElement>(null);
+  const wait = useOtpWait();
+  const waiting = wait.secondsLeft > 0;
+  const wasWaiting = useRef(false);
 
   useModalEscape(dialogRef, () => {
     if (!busy) onCancel();
@@ -67,15 +79,20 @@ export default function EmailCodeConfirmDialog({
   useEffect(() => {
     if (focusTick > 0) inputRef.current?.focus();
   }, [focusTick]);
+  // The focus falls to the page when the button that had it is disabled: give it back when the wait ends.
+  useEffect(() => {
+    if (wasWaiting.current && !waiting && document.activeElement === document.body) sendRef.current?.focus();
+    wasWaiting.current = waiting;
+  }, [waiting]);
 
   const ready = /^\d{6}$/.test(code);
 
   const ask = async (again: boolean) => {
-    if (busy) return;
+    if (busy || waiting) return;
     setBusy("sending");
     setError(null);
     setInfo(null);
-    let answer: CodeAsked | { error: string };
+    let answer: CodeAsked | CodeRefused;
     try {
       answer = await onRequestCode();
     } catch {
@@ -84,7 +101,8 @@ export default function EmailCodeConfirmDialog({
     setBusy(null);
     if ("error" in answer) {
       // A refused ask leaves the window where it was: on the send button, or on the code that was already sent.
-      setError(answer.error);
+      if (answer.retryAfterSeconds) wait.start(answer.retryAfterSeconds);
+      else setError(answer.error);
       return;
     }
     setAsked(answer);
@@ -174,11 +192,19 @@ export default function EmailCodeConfirmDialog({
           {error && (
             <p id="email-code-error" role="alert" className="mt-1.5 text-sm text-red-600">{error}</p>
           )}
+          <OtpWaitLine wait={wait} className="mt-1.5 text-sm text-red-600" />
           <div className="flex flex-wrap gap-3 mt-6">
             {asked ? (
               <>
-                <button key="again" type="button" onClick={() => void ask(true)} disabled={busy !== null} className={outlineButton}>
-                  {busy === "sending" ? "กำลังส่งรหัส…" : "ขอรหัสใหม่"}
+                <button
+                  key="again"
+                  ref={sendRef}
+                  type="button"
+                  onClick={() => void ask(true)}
+                  disabled={busy !== null || waiting}
+                  className={`${outlineButton} tabular-nums`}
+                >
+                  {busy === "sending" ? "กำลังส่งรหัส…" : waiting ? `ขอรหัสใหม่ (${waitText(wait.secondsLeft)})` : "ขอรหัสใหม่"}
                 </button>
                 <button key="cancel" type="button" onClick={onCancel} disabled={busy !== null} className={outlineButton}>
                   ยกเลิก
@@ -202,11 +228,11 @@ export default function EmailCodeConfirmDialog({
                   key="send"
                   ref={sendRef}
                   type="submit"
-                  disabled={busy !== null}
-                  className={`${mainButton} bg-sky-600 hover:bg-sky-700`}
+                  disabled={busy !== null || waiting}
+                  className={`${mainButton} bg-sky-600 hover:bg-sky-700 tabular-nums`}
                 >
                   {busy === "sending" && <Spinner className="h-4 w-4 text-white" />}
-                  {busy === "sending" ? "กำลังส่งรหัส…" : "ส่งรหัสไปที่อีเมล"}
+                  {busy === "sending" ? "กำลังส่งรหัส…" : waiting ? `ส่งรหัสได้ในอีก ${waitText(wait.secondsLeft)}` : "ส่งรหัสไปที่อีเมล"}
                 </button>
               </>
             )}

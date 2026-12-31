@@ -3,6 +3,9 @@
 import { useState } from "react";
 import { MIN_PASSWORD_LENGTH, newPasswordProblem } from "../lib/passwordRules";
 import PasswordInput from "../components/PasswordInput";
+import { useOtpWait } from "../components/useOtpWait";
+import OtpWaitLine from "../components/OtpWaitLine";
+import { retryAfterSecondsOf, waitText } from "../lib/otpWait";
 import { LOGIN_PATH } from "../lib/loginPath";
 
 // "ลืมรหัสผ่าน" — public. Step one asks for the username and has a 6-digit
@@ -36,6 +39,8 @@ export default function ForgotPasswordPage() {
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  /** The per-network limit on asking for codes. Only a 429 starts it — a success looks the same for any username. */
+  const wait = useOtpWait();
 
   async function post(path: string, body: unknown): Promise<Response> {
     return fetch(path, {
@@ -47,14 +52,16 @@ export default function ForgotPasswordPage() {
 
   async function requestCode(e?: React.FormEvent) {
     e?.preventDefault();
-    if (busy) return;
+    if (busy || wait.secondsLeft) return;
     setError("");
     setNotice("");
     setBusy(true);
     try {
       const res = await post("/api/auth/forgot-password/otp", { username });
       if (!res.ok) {
-        setError((await errorFrom(res, "ส่งรหัสไม่สำเร็จ กรุณาลองใหม่")).message);
+        const seconds = retryAfterSecondsOf(res);
+        if (seconds) wait.start(seconds);
+        else setError((await errorFrom(res, "ส่งรหัสไม่สำเร็จ กรุณาลองใหม่")).message);
         return;
       }
       const data = await res.json().catch(() => null);
@@ -126,12 +133,13 @@ export default function ForgotPasswordPage() {
                 />
               </div>
               {error && <p role="alert" className="text-sm text-red-400">❌ {error}</p>}
+              <OtpWaitLine wait={wait} lead="มีการขอจากเครือข่ายนี้บ่อยเกินไป" className="text-sm text-red-400" />
               <button
                 type="submit"
-                disabled={busy}
-                className="w-full py-3.5 bg-orange-500 hover:bg-orange-600 text-white font-bold rounded-xl transition disabled:opacity-60"
+                disabled={busy || wait.secondsLeft > 0}
+                className="w-full py-3.5 bg-orange-500 hover:bg-orange-600 text-white font-bold rounded-xl tabular-nums transition disabled:opacity-60"
               >
-                {busy ? "กำลังส่ง..." : "ส่งรหัส OTP"}
+                {busy ? "กำลังส่ง..." : wait.secondsLeft ? `ส่งรหัสได้ในอีก ${waitText(wait.secondsLeft)}` : "ส่งรหัส OTP"}
               </button>
             </form>
           )}
@@ -195,6 +203,7 @@ export default function ForgotPasswordPage() {
                 />
               </div>
               {error && <p role="alert" className="text-sm text-red-400">❌ {error}</p>}
+              <OtpWaitLine wait={wait} lead="มีการขอจากเครือข่ายนี้บ่อยเกินไป" className="text-sm text-red-400" />
               <button
                 type="submit"
                 disabled={busy}
@@ -217,10 +226,10 @@ export default function ForgotPasswordPage() {
                 <button
                   type="button"
                   onClick={() => requestCode()}
-                  disabled={busy}
-                  className="text-orange-400 hover:text-orange-300 transition disabled:opacity-60"
+                  disabled={busy || wait.secondsLeft > 0}
+                  className="text-orange-400 hover:text-orange-300 text-right tabular-nums transition disabled:opacity-60"
                 >
-                  ขอรหัสใหม่
+                  {wait.secondsLeft ? `ขอรหัสใหม่ (${waitText(wait.secondsLeft)})` : "ขอรหัสใหม่"}
                 </button>
               </div>
             </form>

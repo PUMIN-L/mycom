@@ -20,7 +20,7 @@ import { formatSatang } from "./money";
 // password. The commission rate table's code (commissionRates.ts, ARCHITECTURE.md §8h) is the model, and the OTP
 // rules of the rest of the site apply (otpAttempts.ts):
 //   • ONE key for every document delete, so there is one live code at a time and a new request replaces the old
-//     one; at most one code a minute and five an hour (claimOtpIssue);
+//     one; at most one code a minute (claimOtpIssue);
 //   • the code is stored WITH the document and the user it was asked for — it opens that delete and no other;
 //   • a guess is taken before it is compared (five, the fifth wrong one wipes the code);
 //   • the code is spent in the same transaction that deletes (spendDeleteCodeTx), so two tabs with one code delete
@@ -91,8 +91,8 @@ export type DeleteCodeBinding = { documentId: string } | { documentIds: string[]
 
 /**
  * Makes the one live code for `binding`, as `actor`, and emails it to the owner (`makeEmail` builds the message from
- * the code and the instant, an ISO string). `allowed: false` when codes are asked for too often (one a minute, five an
- * hour — every delete, single or batch, shares them). A code whose email failed is withdrawn (502). The caller has
+ * the code and the instant, an ISO string). `allowed: false` when codes are asked for too often (one a minute — every
+ * delete, single or batch, shares it). A code whose email failed is withdrawn (502). The caller has
  * already refused what must not be asked for and checked that mail is set up.
  */
 export async function issueDeleteCode(

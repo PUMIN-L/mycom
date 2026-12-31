@@ -3,10 +3,11 @@
  *  • opening it sends nothing — the code goes only when "ส่งรหัสไปที่อีเมล" is pressed;
  *  • after a code was sent: the masked email, the minutes, the code field, "ขอรหัสใหม่";
  *  • the confirm button waits for six digits; letters are dropped; the answer's error shows and empties the field;
- *  • busy: every button off, Escape and the backdrop do nothing; a thrown network error says so.
+ *  • busy: every button off, Escape and the backdrop do nothing; a thrown network error says so;
+ *  • asked too soon (`retryAfterSeconds`): the wait counts down, and the asking button is off until it ends.
  */
 import { render, screen, fireEvent, waitFor, within, act } from "@testing-library/react";
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { ReactNode } from "react";
 import EmailCodeConfirmDialog from "@/app/accounting/EmailCodeConfirmDialog";
 
@@ -14,7 +15,7 @@ const SENT = { email: "a***@gmail.com", minutes: 10 };
 const CONNECTION = "ส่งข้อมูลไม่สำเร็จ ตรวจสอบการเชื่อมต่อแล้วลองใหม่";
 const INFO_LINE = "การลบเอกสารที่ออกแล้วต้องใช้รหัสยืนยัน 6 หลักที่ส่งไปทางอีเมลของเจ้าของ";
 
-type Asked = { email: string; minutes: number } | { error: string };
+type Asked = { email: string; minutes: number } | { error: string; retryAfterSeconds?: number };
 
 function setup(over: Partial<{
   danger: boolean;
@@ -332,5 +333,145 @@ describe("busy", () => {
       pending.resolve(null);
     });
     await waitFor(() => expect(props.onDone).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe("asked too soon — the countdown", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const tooSoon = (retryAfterSeconds: number): Asked => ({ error: "ประโยคคงที่จากเซิร์ฟเวอร์", retryAfterSeconds });
+  const line = (wait: string) => `ขอรหัส OTP ถี่เกินไป กรุณารออีก ${wait} แล้วลองใหม่`;
+  /** The line that ticks: the one a screen reader does not read (the alert is the one it does). */
+  const ticking = () => dialog().querySelector('p[aria-hidden="true"]');
+  const button = (name: string) => within(dialog()).getByRole("button", { name });
+  /** Let time pass (and promises settle) — waitFor and findBy do not work with these fake timers. */
+  const pass = (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  const press = async (el: HTMLElement) => {
+    fireEvent.click(el);
+    await pass(0);
+  };
+  const answering = (...answers: Asked[]) => vi.fn(async (): Promise<Asked> => answers.shift()!);
+
+  it("counts 27, 26 … down to 0, then the button is as it was", async () => {
+    setup({ onRequestCode: answering(tooSoon(27)) });
+    await press(sendButton());
+    for (let left = 27; left > 0; left--) {
+      expect(ticking()).toHaveTextContent(line(`${left} วินาที`));
+      expect(button(`ส่งรหัสได้ในอีก ${left} วินาที`)).toBeDisabled();
+      await pass(1000);
+    }
+    expect(ticking()).toBeNull();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(sendButton()).toBeEnabled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("replaces the server's fixed sentence, and the alert does not change with the ticks", async () => {
+    setup({ onRequestCode: answering(tooSoon(27)) });
+    await press(sendButton());
+    expect(ticking()!.className).toContain("text-red-600");
+    expect(screen.queryByText("ประโยคคงที่จากเซิร์ฟเวอร์")).not.toBeInTheDocument();
+    const alert = within(dialog()).getByRole("alert");
+    await pass(5000);
+    expect(within(dialog()).getByRole("alert")).toBe(alert);
+    expect(alert).toHaveTextContent(line("27 วินาที"));
+    expect(ticking()).toHaveTextContent(line("22 วินาที"));
+  });
+
+  it("asks nothing while waiting, by click or by Enter; after zero it asks again", async () => {
+    const onRequestCode = answering(tooSoon(3), SENT);
+    setup({ onRequestCode });
+    await press(sendButton());
+    await press(button("ส่งรหัสได้ในอีก 3 วินาที"));
+    fireEvent.submit(dialog().querySelector("form")!);
+    await pass(0);
+    expect(onRequestCode).toHaveBeenCalledTimes(1);
+    await pass(3000);
+    await press(sendButton());
+    expect(onRequestCode).toHaveBeenCalledTimes(2);
+    expect(codeInput()).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(button("ขอรหัสใหม่")).toBeEnabled();
+  });
+
+  it("over a minute it counts in minutes and seconds", async () => {
+    setup({ onRequestCode: answering(tooSoon(303)) });
+    await press(sendButton());
+    expect(ticking()).toHaveTextContent(line("5 นาที 03 วินาที"));
+    await pass(4000);
+    expect(button("ส่งรหัสได้ในอีก 4 นาที 59 วินาที")).toBeDisabled();
+  });
+
+  it("closes as usual while waiting", async () => {
+    const props = setup({ onRequestCode: answering(tooSoon(27)) });
+    await press(sendButton());
+    fireEvent.click(button("ยกเลิก"));
+    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.click(screen.getByTestId("email-code-backdrop"));
+    expect(props.onCancel).toHaveBeenCalledTimes(3);
+  });
+
+  it("at zero gives a lost focus back to the send button", async () => {
+    setup({ onRequestCode: answering(tooSoon(3)) });
+    await press(sendButton());
+    button("ยกเลิก").focus();
+    button("ยกเลิก").blur();
+    expect(document.body).toHaveFocus();
+    await pass(3000);
+    expect(sendButton()).toHaveFocus();
+  });
+
+  it("at zero leaves a focus that is somewhere else", async () => {
+    setup({ onRequestCode: answering(tooSoon(3)) });
+    await press(sendButton());
+    button("ยกเลิก").focus();
+    await pass(3000);
+    expect(button("ยกเลิก")).toHaveFocus();
+  });
+
+  it("on the code stage the code already sent is still typed and submitted while waiting", async () => {
+    const props = setup({ onRequestCode: answering(SENT, tooSoon(30)), onSubmit: vi.fn(async () => "รหัสไม่ถูกต้อง") });
+    await press(sendButton());
+    await press(button("ขอรหัสใหม่"));
+    expect(button("ขอรหัสใหม่ (30 วินาที)")).toBeDisabled();
+    expect(codeInput()).toBeEnabled();
+    expect(codeInput()).not.toHaveAttribute("aria-invalid");
+    expect(codeInput()).not.toHaveAttribute("aria-describedby");
+    type("123456");
+    await press(confirmButton());
+    expect(props.onSubmit).toHaveBeenCalledWith("123456");
+    const alerts = within(dialog()).getAllByRole("alert").map((a) => a.textContent);
+    expect(alerts).toEqual(expect.arrayContaining(["รหัสไม่ถูกต้อง", line("30 วินาที")]));
+    expect(codeInput()).toHaveAttribute("aria-invalid", "true");
+    expect(ticking()).toHaveTextContent(line("30 วินาที"));
+  });
+
+  it("on the code stage zero never takes the cursor out of the code field", async () => {
+    setup({ onRequestCode: answering(SENT, tooSoon(3), SENT) });
+    await press(sendButton());
+    await press(button("ขอรหัสใหม่"));
+    codeInput().focus();
+    await pass(3000);
+    expect(codeInput()).toHaveFocus();
+    expect(ticking()).toBeNull();
+    await press(button("ขอรหัสใหม่"));
+    expect(within(dialog()).getByText("ส่งรหัสใหม่แล้ว — ใช้รหัสล่าสุดเท่านั้น")).toBeInTheDocument();
+  });
+
+  it("an error with no wait is as before", async () => {
+    setup({ onRequestCode: answering({ error: "ส่งอีเมลไม่สำเร็จ" }) });
+    await press(sendButton());
+    expect(within(dialog()).getByRole("alert")).toHaveTextContent("ส่งอีเมลไม่สำเร็จ");
+    expect(ticking()).toBeNull();
+    expect(sendButton()).toBeEnabled();
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

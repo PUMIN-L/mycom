@@ -3,7 +3,7 @@
  * What they show and send; the rules themselves are server-side
  * (__tests__/api/password-reset.test.ts).
  */
-import { render, screen, fireEvent, cleanup, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, waitFor, act } from "@testing-library/react";
 import { describe, it, expect, vi, afterEach } from "vitest";
 
 vi.mock("@/app/context/AuthContext", () => ({
@@ -12,7 +12,7 @@ vi.mock("@/app/context/AuthContext", () => ({
 import PasswordSettings from "@/app/components/PasswordSettings";
 import ForgotPasswordPage from "@/app/forgot-password/page";
 
-type Answer = { status: number; body: unknown };
+type Answer = { status: number; body: unknown; retryAfter?: number };
 function mockNetwork(routes: Record<string, Answer | Answer[]>) {
   const calls: Record<string, number> = {};
   const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<unknown>>(async (input) => {
@@ -21,7 +21,8 @@ function mockNetwork(routes: Record<string, Answer | Answer[]>) {
     if (list.length === 0) return { ok: false, status: 404, json: async () => ({}) };
     const n = (calls[url] = (calls[url] ?? 0) + 1);
     const answer = list[Math.min(n - 1, list.length - 1)];
-    return { ok: answer.status < 400, status: answer.status, json: async () => answer.body };
+    const headers = new Headers(answer.retryAfter ? { "Retry-After": String(answer.retryAfter) } : {});
+    return { ok: answer.status < 400, status: answer.status, json: async () => answer.body, headers };
   });
   vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
@@ -238,5 +239,116 @@ describe("/forgot-password", () => {
     fireEvent.click(screen.getByRole("button", { name: "ตั้งรหัสผ่านใหม่" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("บัญชีนี้เปิดการยืนยันตัวตน 2 ขั้นไว้");
     expect(screen.getByLabelText("รหัสยืนยันตัวตน 2 ขั้น")).toBeRequired();
+  });
+});
+
+describe("a code asked too soon counts down", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  const pass = (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  const press = async (name: string) => {
+    fireEvent.click(screen.getByRole("button", { name }));
+    await pass(0);
+  };
+  const ticking = () => document.querySelector('p[aria-hidden="true"].tabular-nums');
+
+  const OTP = "/api/auth/password/otp";
+  const SOON: Answer = { status: 429, retryAfter: 3, body: { error: "ประโยคคงที่" } };
+  const SENT_OTP: Answer = { status: 200, body: { success: true, sentTo: "am****@gmail.com", twoFactorRequired: false } };
+  const fill = () => {
+    type("รหัสผ่านปัจจุบัน", "old-password-123");
+    type("รหัสผ่านใหม่", "brand-new-password-456");
+    type("ยืนยันรหัสผ่านใหม่", "brand-new-password-456");
+  };
+
+  it("/settings password: the send button waits, nothing is asked meanwhile, and no frozen toast", async () => {
+    vi.useFakeTimers();
+    const showToast = vi.fn();
+    const fetchMock = mockNetwork({ [OTP]: [SOON, SENT_OTP] });
+    render(<PasswordSettings showToast={showToast} />);
+    fill();
+    await press("ส่งรหัส OTP ไปที่อีเมล");
+    expect(ticking()).toHaveTextContent("ขอรหัส OTP ถี่เกินไป กรุณารออีก 3 วินาที แล้วลองใหม่");
+    expect(showToast).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "ส่งรหัสได้ในอีก 3 วินาที" })).toBeDisabled();
+    fireEvent.submit(screen.getByLabelText("รหัสผ่านปัจจุบัน").closest("form")!);
+    await pass(1000);
+    expect(screen.getByRole("button", { name: "ส่งรหัสได้ในอีก 2 วินาที" })).toBeDisabled();
+    expect(screen.getByLabelText("รหัสผ่านใหม่")).toBeEnabled();
+    expect(bodiesTo(fetchMock, OTP)).toHaveLength(1);
+    await pass(2000);
+    expect(ticking()).toBeNull();
+    await press("ส่งรหัส OTP ไปที่อีเมล");
+    expect(bodiesTo(fetchMock, OTP)).toHaveLength(2);
+  });
+
+  it("/settings password: send again waits too, while the change can still be submitted", async () => {
+    vi.useFakeTimers();
+    const fetchMock = mockNetwork({
+      [OTP]: [SENT_OTP, SOON],
+      "/api/auth/password": { status: 200, body: { success: true } },
+    });
+    render(<PasswordSettings showToast={vi.fn()} />);
+    fill();
+    await press("ส่งรหัส OTP ไปที่อีเมล");
+    expect(ticking()).toBeNull();
+    await press("ขอรหัสใหม่");
+    expect(screen.getByRole("button", { name: "ขอรหัสใหม่ (3 วินาที)" })).toBeDisabled();
+    type("รหัส OTP จากอีเมล (6 หลัก)", "482913");
+    await press("เปลี่ยนรหัสผ่าน");
+    expect(bodiesTo(fetchMock, "/api/auth/password")).toHaveLength(1);
+  });
+
+  it("/settings password: a failure with no wait is the toast, as before", async () => {
+    const showToast = vi.fn();
+    mockNetwork({ [OTP]: { status: 429, body: { error: "ลองใหม่ภายหลัง" } } });
+    render(<PasswordSettings showToast={showToast} />);
+    fill();
+    fireEvent.click(screen.getByRole("button", { name: "ส่งรหัส OTP ไปที่อีเมล" }));
+    await waitFor(() => expect(showToast).toHaveBeenCalledWith("ลองใหม่ภายหลัง", "error"));
+    expect(ticking()).toBeNull();
+    expect(screen.getByRole("button", { name: "ส่งรหัส OTP ไปที่อีเมล" })).toBeEnabled();
+  });
+
+  const FORGOT = "/api/auth/forgot-password/otp";
+  const NETWORK: Answer = { status: 429, retryAfter: 90, body: { error: "มีการขอจากเครือข่ายนี้บ่อยเกินไป กรุณารอสักครู่แล้วลองใหม่" } };
+  const OK: Answer = { status: 200, body: { success: true, message: "ถ้ามีบัญชีนี้ ระบบส่งรหัสแล้ว" } };
+  const LINE = "มีการขอจากเครือข่ายนี้บ่อยเกินไป กรุณารออีก 1 นาที 30 วินาที แล้วลองใหม่";
+
+  it("forgot password: the network limit counts down in its own words", async () => {
+    vi.useFakeTimers();
+    const fetchMock = mockNetwork({ [FORGOT]: [NETWORK, OK] });
+    render(<ForgotPasswordPage />);
+    type("Username", "admin");
+    await press("ส่งรหัส OTP");
+    expect(ticking()).toHaveTextContent(LINE);
+    expect(screen.queryByText(/กรุณารอสักครู่/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "ส่งรหัสได้ในอีก 1 นาที 30 วินาที" })).toBeDisabled();
+    fireEvent.submit(screen.getByLabelText("Username").closest("form")!);
+    await pass(89_000);
+    expect(screen.getByRole("button", { name: "ส่งรหัสได้ในอีก 1 วินาที" })).toBeDisabled();
+    expect(bodiesTo(fetchMock, FORGOT)).toHaveLength(1);
+    await pass(1000);
+    await press("ส่งรหัส OTP");
+    expect(bodiesTo(fetchMock, FORGOT)).toHaveLength(2);
+    // A success starts no countdown: it looks the same for any username.
+    expect(ticking()).toBeNull();
+    expect(screen.getByRole("button", { name: "ขอรหัสใหม่" })).toBeEnabled();
+  });
+
+  it("forgot password: ขอรหัสใหม่ waits too", async () => {
+    vi.useFakeTimers();
+    mockNetwork({ [FORGOT]: [OK, NETWORK] });
+    render(<ForgotPasswordPage />);
+    type("Username", "admin");
+    await press("ส่งรหัส OTP");
+    await press("ขอรหัสใหม่");
+    expect(screen.getByRole("button", { name: "ขอรหัสใหม่ (1 นาที 30 วินาที)" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "ตั้งรหัสผ่านใหม่" })).toBeEnabled();
+    expect(ticking()).toHaveTextContent(LINE);
   });
 });

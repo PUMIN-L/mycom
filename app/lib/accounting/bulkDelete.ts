@@ -26,7 +26,7 @@ import type { AccDocStatus, AccDocType } from "./types";
 //     sent, from a preview that runs the whole batch inside a transaction that is always rolled back;
 //   • the code goes to the owner's fixed inbox, lasts 10 minutes, is used once, is bound to the user who asked AND to
 //     the exact set of selected documents (another selection needs a new code), shares Q6's key (so one live code at a
-//     time, one a minute and five an hour, five guesses taken before comparing) and is spent inside the transaction;
+//     time, one a minute, five guesses taken before comparing) and is spent inside the transaction;
 //   • drafts alone need no code; voiding keeps the password.
 //
 // The ORDER matters. A document is deleted only when nothing is left that holds it — a payment, a receipt, a credit

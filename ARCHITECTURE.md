@@ -3586,8 +3586,8 @@ see "The old /billing is removed" below). Files:
       draft (400 "ใบร่างลบได้ทันที ไม่ต้องใช้รหัสยืนยัน"), a delete that is blocked (409 with the dialog's own
       `impact.blockedReason` — a debit note the customer has paid into stays blocked until its payment is
       voided, `debitDeleteBlock` → `debitWithdrawProblem`), mail not set up (503). Then ONE otp key,
-      `acc_delete_otp`, for every document: `claimOtpIssue` (one a minute, five an hour — all documents
-      share them) and the state in the settings row `acc_delete_otp_state` = `{ otp, expiresAt (+10 min),
+      `acc_delete_otp`, for every document: `claimOtpIssue` (one a minute — all documents
+      share it) and the state in the settings row `acc_delete_otp_state` = `{ otp, expiresAt (+10 min),
       documentId, userId }`, so there is ONE live code at a time and a new request replaces the old one —
       the code opens that document's delete for that user and no other. It is emailed to
       `PASSWORD_OTP_EMAIL` only (never the contact email): subject "[รหัสยืนยัน] ลบเอกสาร ‹number›", the code
@@ -3620,7 +3620,9 @@ see "The old /billing is removed" below). Files:
       used) shows as a red `role="alert"` under the field, in the server's own Thai; after a failed DELETE the field is
       emptied and focused again and the window stays on the code stage; a failed ask leaves it where it was (on the send
       button if no code had gone yet). Busy: every button off, "กำลังส่งรหัส…" / "กำลังลบ…", Escape and the backdrop do
-      nothing; a thrown network error says "ส่งข้อมูลไม่สำเร็จ ตรวจสอบการเชื่อมต่อแล้วลองใหม่". A draft and a blocked document
+      nothing; a thrown network error says "ส่งข้อมูลไม่สำเร็จ ตรวจสอบการเชื่อมต่อแล้วลองใหม่". An ask refused as too soon
+      (429 with `Retry-After`) is not that fixed sentence but a countdown (§11, `useOtpWait`), with the asking button off
+      until it ends; the code already sent can still be typed and submitted. A draft and a blocked document
       are unchanged (`ConfirmDialog`, `{}` / the reason). The seven pages that open `DocumentDeleteDialog` (invoices list and
       detail, receipts, billing notes, credit notes, debit notes, customer POs) kept its props, so none of them changed.
   - **Deleting MANY documents at once, with ONE emailed code (Q8, the owner 2026-12-14: "ทำให้เลือกลบพร้อมกันหลายๆใบได้ด้วย
@@ -3662,7 +3664,7 @@ see "The old /billing is removed" below). Files:
       other error is a real fault: the batch fails (500) and nothing is deleted.
     - **ONE code for the batch** — `requestBulkDeleteCode`: preview, then nothing deletable (409 "ไม่มีเอกสารที่ลบได้ในรายการที่เลือก"),
       only drafts selected (400 "ใบร่างลบได้ทันที ไม่ต้องใช้รหัสยืนยัน"), mail not set up (503), `claimOtpIssue`. It shares Q6's key
-      `acc_delete_otp` (so one live code at a time across single and batch, one a minute and five an hour — `issueDeleteCode`
+      `acc_delete_otp` (so one live code at a time across single and batch, one a minute — `issueDeleteCode`
       is the issuing both use), to `PASSWORD_OTP_EMAIL` only, 10 minutes, once; the state is `{ otp, expiresAt, documentIds:
       the sorted ids, userId }`. A code made for ONE document (`documentId`) never opens a batch and a batch's never opens a
       single delete (`checkDeleteCode` refuses a state that has `documentIds`); another selection needs a new code. The email
@@ -5427,8 +5429,7 @@ once the customer has paid the whole PO.
   set picks its starting month), the code window, the history.
 - **A change is saved ONLY with a 6-digit code emailed to the owner** (the
   owner's rule — no password): `POST /api/accounting/commission/rates/otp
-  { change }` validates it, takes an issue (`claimOtpIssue`, one a minute, five
-  an hour), stores `{ otp, expiresAt +15 min, pending, userId }` in ONE settings
+  { change }` validates it, takes an issue (`claimOtpIssue`, one a minute), stores `{ otp, expiresAt +15 min, pending, userId }` in ONE settings
   row and emails the code with the before → after table (a failed email
   withdraws the code, 502). `PUT /api/accounting/commission/rates { otp }`
   saves the change STORED with the code — never anything the request carries:
@@ -6334,8 +6335,12 @@ route verifies them. All go through
   before any failure was counted. Each new code starts from 0
   (`resetOtpAttempts`).
 - **Issuing:** because of that reset, `claimOtpIssue(otpKey)` must come
-  before any new code: at most one a minute and 5 an hour per `otpKey`
-  (settings row `<otpKey>_issued`, under a row lock). Refused →
+  before any new code: at most one a minute per `otpKey`
+  (settings row `<otpKey>_issued`, under a row lock). The logged-in flows have no
+  other cap (the owner, 2026-12-31: never wait more than 1 minute — at most 300
+  guesses an hour at a 6-digit code, every code an email to the owner). The public
+  "ลืมรหัสผ่าน" code passes `{ hourlyLimit: true }` and also stops at 5 an hour,
+  because anyone who knows a username can ask for it. Refused →
   `otpIssueRefused` = 429 + `Retry-After` + a Thai "wait N" message, and no
   code stored, no email sent. It is called after the request validates, so a
   bad request uses nothing up. A new OTP route must call it.
@@ -6368,7 +6373,7 @@ rules in [`lib/passwordRules.ts`](./app/lib/passwordRules.ts)):
   24 hours, across every code issued (`RESET_OTP_DAILY_LIMIT`,
   `login_fail_reset_otp_<id>`; a right code hands its attempt back). Five
   guesses a code is no limit there on its own: each new code resets the count,
-  and anyone may ask for five codes an hour. That was 25 guesses an hour,
+  and anyone may ask for five codes an hour (the public page keeps that cap). That was 25 guesses an hour,
   indefinitely, at a 6-digit code (roughly one chance in five of a hit within a
   year on an account without 2FA). The price is that a stranger can use the ten
   up and close the page for that account for a day. Every code he asks for
@@ -6434,6 +6439,15 @@ they are), `useModalEscape` (Esc closes a window — only the one on top: the la
 [`lib/dialogLayer.ts`](./app/lib/dialogLayer.ts)). Import the shared version
 instead of defining a local one. A client reading a failed response's message
 uses [`lib/apiErrorMessage.ts`](./app/lib/apiErrorMessage.ts)'s `errorMessageOf`.
+
+**A code asked too soon counts down** — [`useOtpWait`](./app/components/useOtpWait.ts) (the deadline from the clock,
+so a background tab is right when it comes back) with `OtpWaitLine` (the ticking red line; a screen reader hears it
+once) and [`lib/otpWait.ts`](./app/lib/otpWait.ts) (`retryAfterSecondsOf` reads a 429's `Retry-After`, `waitText`
+says it). The asking button is off and shows the wait; a failure with no `Retry-After` is a toast / inline error as
+before. Used by `EmailCodeConfirmDialog` (document delete and bulk delete), the commission rate table (`RatesView`),
+`PasswordSettings`, the delete code on /customers' `EquipmentTab` (also its 60 s after a send), /settings (contact
+email, company profile, unused pictures, maintenance mode — one wait each, as the server counts them) and
+/forgot-password (the per-network limit only; a success starts nothing, so it says nothing about the username).
 
 **The corner toast — one box, one hook, one set of times**
 ([`Toast.tsx`](./app/components/Toast.tsx); the owner, 2026-12-16: a red toast now

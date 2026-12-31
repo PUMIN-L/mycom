@@ -32,6 +32,9 @@ import { useMinWidth } from "../lib/useMinWidth";
 import { CardFooter, CardList, CardSortSelect, ListCard } from "./ListCards";
 import { CardSkeleton } from "./ListBoxes";
 import { EQUIPMENT_SORTS, describeEquipmentSort, pickSort, sortOptions, sortValue } from "./cardSort";
+import { useOtpWait } from "../components/useOtpWait";
+import OtpWaitLine from "../components/OtpWaitLine";
+import { retryAfterSecondsOf, waitText } from "../lib/otpWait";
 
 /** Strip HTML tags from rich-text product titles for plain-text display. */
 /** Only allow Cloudinary image URLs to prevent XSS/SSRF via img src */
@@ -231,13 +234,10 @@ export default function EquipmentTab({ showToast, onCountChange, initialSearch }
   const [deleteOtpCode, setDeleteOtpCode] = useState("");
   const [deleteOtpEmail, setDeleteOtpEmail] = useState<string | null>(null);
   const [isSendingDeleteOtp, setIsSendingDeleteOtp] = useState(false);
-  const [deleteOtpCountdown, setDeleteOtpCountdown] = useState(0);
-
-  useEffect(() => {
-    if (deleteOtpCountdown <= 0) return;
-    const timer = setTimeout(() => setDeleteOtpCountdown((c) => c - 1), 1000);
-    return () => clearTimeout(timer);
-  }, [deleteOtpCountdown]);
+  /** After a code was sent: a minute before it may be sent again. */
+  const deleteOtpCooldown = useOtpWait();
+  /** Asked too soon (429): the server's own wait, said on the button and under it. */
+  const deleteOtpWait = useOtpWait();
 
   // Search and Filter
   const [searchText, setSearchText] = useState(initialSearch ?? "");
@@ -555,18 +555,24 @@ export default function EquipmentTab({ showToast, onCountChange, initialSearch }
     setDeleteNeedsOtp(false);
     setDeleteOtpCode("");
     setDeleteOtpEmail(null);
-    setDeleteOtpCountdown(0);
+    deleteOtpCooldown.clear();
+    deleteOtpWait.clear();
   };
 
   const handleSendDeleteOtp = async () => {
-    if (!deleteConfirm || isSendingDeleteOtp) return;
+    if (!deleteConfirm || isSendingDeleteOtp || deleteOtpCooldown.secondsLeft || deleteOtpWait.secondsLeft) return;
     setIsSendingDeleteOtp(true);
     try {
       const res = await fetch(`/api/admin/equipments/${deleteConfirm.id}/delete-otp`, { method: "POST" });
       const data = await res.json().catch(() => null);
+      const seconds = retryAfterSecondsOf(res);
+      if (seconds) {
+        deleteOtpWait.start(seconds);
+        return;
+      }
       if (!res.ok) throw new Error(data?.error || "ไม่สามารถส่งรหัส OTP ได้");
       setDeleteOtpEmail(data.email || "อีเมลผู้ดูแลระบบ");
-      setDeleteOtpCountdown(60);
+      deleteOtpCooldown.start(60);
       showToast(data.message || "ส่งรหัส OTP เรียบร้อยแล้ว", "success");
     } catch (err: any) {
       showToast(err.message || "ไม่สามารถส่งรหัส OTP ได้", "error");
@@ -1061,17 +1067,20 @@ export default function EquipmentTab({ showToast, onCountChange, initialSearch }
                 <button
                   type="button"
                   onClick={handleSendDeleteOtp}
-                  disabled={isSendingDeleteOtp || deleteOtpCountdown > 0}
-                  className="w-full mb-3 px-4 py-2.5 bg-orange-100 text-orange-700 font-semibold rounded-xl hover:bg-orange-200 transition disabled:opacity-50"
+                  disabled={isSendingDeleteOtp || deleteOtpCooldown.secondsLeft > 0 || deleteOtpWait.secondsLeft > 0}
+                  className="w-full mb-3 px-4 py-2.5 bg-orange-100 text-orange-700 font-semibold rounded-xl tabular-nums hover:bg-orange-200 transition disabled:opacity-50"
                 >
                   {isSendingDeleteOtp
                     ? "กำลังส่งรหัส OTP..."
-                    : deleteOtpCountdown > 0
-                      ? `ส่งอีกครั้ง (${deleteOtpCountdown}s)`
+                    : deleteOtpWait.secondsLeft
+                      ? `ส่งรหัสได้ในอีก ${waitText(deleteOtpWait.secondsLeft)}`
+                      : deleteOtpCooldown.secondsLeft
+                      ? `ส่งอีกครั้ง (${deleteOtpCooldown.secondsLeft}s)`
                       : deleteOtpEmail
                         ? "📩 ส่งรหัสอีกครั้ง"
                         : "📩 ส่งรหัส OTP"}
                 </button>
+                <OtpWaitLine wait={deleteOtpWait} className="mb-3 text-center text-sm text-red-600" />
                 {deleteOtpEmail && (
                   <p className="text-xs text-emerald-600 mb-3 text-center">✅ ส่งรหัส 6 หลักไปที่ {deleteOtpEmail} แล้ว</p>
                 )}

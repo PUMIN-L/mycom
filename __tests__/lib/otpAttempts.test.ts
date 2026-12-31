@@ -146,12 +146,37 @@ describe('claimOtpIssue', () => {
     expect(await claimOtpIssue(OTP_KEY, T0 + MIN)).toEqual({ allowed: true });
   });
 
-  it('allows 5 an hour, then waits for the oldest to leave the hour', async () => {
-    for (let i = 0; i < 5; i++) expect((await claimOtpIssue(OTP_KEY, T0 + i * 2 * MIN)).allowed).toBe(true);
+  // The owner, 2026-12-31: a logged-in admin never waits more than a minute.
+  it('by default there is no hourly cap: the 6th and the 20th code of the hour go out, a minute apart', async () => {
+    for (let i = 0; i < 20; i++) expect(await claimOtpIssue(OTP_KEY, T0 + i * MIN)).toEqual({ allowed: true });
+    // only the last issue is kept: the row cannot grow
+    expect(table.get(ISSUED_KEY)).toBe(String(T0 + 19 * MIN));
+  });
+
+  it('by default the wait is never more than 60 seconds', async () => {
+    for (let i = 0; i < 6; i++) await claimOtpIssue(OTP_KEY, T0 + i * MIN);
+    expect(await claimOtpIssue(OTP_KEY, T0 + 5 * MIN)).toEqual({ allowed: false, retryAfterSeconds: 60 });
+    expect(await claimOtpIssue(OTP_KEY, T0 + 5 * MIN + 59_001)).toEqual({ allowed: false, retryAfterSeconds: 1 });
+  });
+
+  it('an old stored list of five recent times no longer blocks', async () => {
+    table.set(ISSUED_KEY, [10, 8, 6, 4, 2].map((m) => T0 - m * MIN).join(','));
+    expect(await claimOtpIssue(OTP_KEY, T0)).toEqual({ allowed: true });
+    expect(table.get(ISSUED_KEY)).toBe(String(T0));
+  });
+
+  it('an old stored list still holds the one-a-minute cooldown', async () => {
+    table.set(ISSUED_KEY, `${T0 - 30 * MIN},${T0 - 20_000}`);
+    expect(await claimOtpIssue(OTP_KEY, T0)).toEqual({ allowed: false, retryAfterSeconds: 40 });
+  });
+
+  it('with the hourly limit: 5 an hour, then waits for the oldest to leave the hour', async () => {
+    const claim = (now: number) => claimOtpIssue(OTP_KEY, now, { hourlyLimit: true });
+    for (let i = 0; i < 5; i++) expect((await claim(T0 + i * 2 * MIN)).allowed).toBe(true);
     // 6th, well past the cooldown but inside the hour of the first
-    expect(await claimOtpIssue(OTP_KEY, T0 + 30 * MIN)).toEqual({ allowed: false, retryAfterSeconds: 30 * 60 });
-    expect(await claimOtpIssue(OTP_KEY, T0 + 60 * MIN - 1)).toMatchObject({ allowed: false });
-    expect(await claimOtpIssue(OTP_KEY, T0 + 60 * MIN)).toEqual({ allowed: true });
+    expect(await claim(T0 + 30 * MIN)).toEqual({ allowed: false, retryAfterSeconds: 30 * 60 });
+    expect(await claim(T0 + 60 * MIN - 1)).toMatchObject({ allowed: false });
+    expect(await claim(T0 + 60 * MIN)).toEqual({ allowed: true });
     // the stored list only keeps what is still inside the hour
     expect(table.get(ISSUED_KEY)!.split(',')).toHaveLength(5);
   });

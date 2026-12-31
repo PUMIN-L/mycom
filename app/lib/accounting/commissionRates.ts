@@ -22,7 +22,7 @@ import { notifyRatesChanged, sendRatesCodeEmail } from "./commissionEmails";
 // owner, 2026-11-25), the OTP rules of the rest of the site (otpAttempts.ts):
 // asking stores the code WITH the change it is for — the code approves exactly
 // what its email showed, whatever the confirming request carries; at most one
-// code a minute and five an hour; a guess is taken before it is compared
+// code a minute; a guess is taken before it is compared
 // (five, the fifth wrong one wipes the code); the code is spent in the same
 // transaction that saves, so two tabs with one code save once. After the save,
 // the latest tables are emailed (a failure there never undoes the save).

@@ -76,9 +76,16 @@ export async function clearOtpAttempts(otpKey: string): Promise<void> {
 // its count again (resetOtpAttempts). Without a limit on issuing, "request a
 // code, guess 5 times, request another" was unlimited guessing — and each
 // request is an email in the owner's inbox. So a code for the same otpKey can
-// be issued at most once a minute and ISSUE_LIMIT times an hour: at most 25
-// guesses an hour against a 6-digit code. A person who did not get the email
-// asks again after a minute (EquipmentTab's resend button already counts 60 s).
+// be issued at most once a minute.
+//
+// That is the whole limit for the logged-in flows (the owner, 2026-12-31: a
+// wait is never more than 1 minute; an hourly cap had made them wait 39): at
+// most 60 codes and 300 guesses an hour at a 6-digit code, each code an email
+// in the owner's inbox, and only by somebody already logged in.
+//
+// The PUBLIC "ลืมรหัสผ่าน" code — anyone who knows a username can ask for it —
+// also asks for `hourlyLimit`: ISSUE_LIMIT codes an hour, 25 guesses. An otpKey
+// is always claimed the same way, one or the other.
 //
 // Kept in the settings table under a row lock, for the same reason as the
 // failure count: an in-memory limit is per serverless instance.
@@ -99,9 +106,15 @@ export type OtpIssueClaim = { allowed: true } | { allowed: false; retryAfterSeco
  * handed back if sending then fails: the code was stored and its attempts
  * reset already, and releasing the claim would reopen exactly that loop.
  *
- * The value is the issue times (ms) still inside the window, oldest first.
+ * The value is issue times (ms), oldest first: with `hourlyLimit` the ones
+ * still inside the hour, without it only the last (all the cooldown reads), so
+ * the row never grows.
  */
-export async function claimOtpIssue(otpKey: string, now: number = Date.now()): Promise<OtpIssueClaim> {
+export async function claimOtpIssue(
+  otpKey: string,
+  now: number = Date.now(),
+  { hourlyLimit = false }: { hourlyLimit?: boolean } = {}
+): Promise<OtpIssueClaim> {
   const key = issuedKey(otpKey);
   return withTransaction(async (conn) => {
     // Make sure the row exists, so FOR UPDATE locks something.
@@ -122,11 +135,11 @@ export async function claimOtpIssue(otpKey: string, now: number = Date.now()): P
     if (last !== undefined && now - last < ISSUE_COOLDOWN_MS) {
       return { allowed: false, retryAfterSeconds: Math.ceil((last + ISSUE_COOLDOWN_MS - now) / 1000) };
     }
-    if (issued.length >= ISSUE_LIMIT) {
+    if (hourlyLimit && issued.length >= ISSUE_LIMIT) {
       return { allowed: false, retryAfterSeconds: Math.ceil((issued[0] + ISSUE_WINDOW_MS - now) / 1000) };
     }
-    issued.push(now);
-    await conn.query("UPDATE settings SET value = ? WHERE name = ?", [issued.join(","), key]);
+    const kept = hourlyLimit ? [...issued, now] : [now];
+    await conn.query("UPDATE settings SET value = ? WHERE name = ?", [kept.join(","), key]);
     return { allowed: true };
   });
 }

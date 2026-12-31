@@ -4,7 +4,7 @@
  * that stops at 5 while the route insists on 6 is a delete nobody can ever
  * complete; one that sends 5 is always "กรุณากรอกรหัสยืนยัน 6 หลัก".
  */
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import SettingsPage from "@/app/settings/page";
 
@@ -188,5 +188,66 @@ describe("/settings — at most 50 unused files per delete; only what is gone le
     expect(stat("ทั้งหมดใน Cloudinary")).toBe("7");
     expect(stat("ใช้งานอยู่")).toBe("6");
     expect(stat("ไม่ได้ใช้งาน")).toBe("1");
+  });
+});
+
+describe("/settings — a delete code asked too soon counts down", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  const pass = (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  const press = async (name: string | RegExp) => {
+    fireEvent.click(screen.getByRole("button", { name }));
+    await pass(0);
+  };
+  const ticking = () => document.querySelector('p[aria-hidden="true"].tabular-nums');
+
+  /** Scan, select and open the delete window; the code route answers 429 (3 s) from its `from`-th call. */
+  async function opened(from: number) {
+    let asks = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const json = (status: number, body: unknown, headers = new Headers()) => ({ ok: status < 400, status, json: async () => body, headers });
+      if (url === "/api/cloudinary/orphans") return json(200, { total: 1, inUse: 0, orphanCount: 1, orphans: [ORPHAN] });
+      if (url === "/api/cloudinary/orphans/otp") {
+        return ++asks >= from ? json(429, { error: "ประโยคคงที่" }, new Headers({ "Retry-After": "3" })) : json(200, { success: true });
+      }
+      return json(200, {});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<SettingsPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "🔍 สแกนหารูปที่ไม่ได้ใช้" }));
+    fireEvent.click(await screen.findByLabelText(/เลือกทั้งหมด/));
+    fireEvent.click(await screen.findByRole("button", { name: /ลบรูปที่เลือก/ }));
+    vi.useFakeTimers();
+    return () => asks;
+  }
+
+  it("the first ask: the button ticks, nothing is asked meanwhile, and it comes back", async () => {
+    const asks = await opened(1);
+    await press("📧 ส่งรหัสยืนยันทางอีเมล");
+    expect(ticking()).toHaveTextContent("ขอรหัส OTP ถี่เกินไป กรุณารออีก 3 วินาที แล้วลองใหม่");
+    expect(screen.queryByText("ประโยคคงที่")).not.toBeInTheDocument();
+    await press("ส่งรหัสได้ในอีก 3 วินาที");
+    await pass(1000);
+    expect(screen.getByRole("button", { name: "ส่งรหัสได้ในอีก 2 วินาที" })).toBeDisabled();
+    expect(asks()).toBe(1);
+    await pass(2000);
+    expect(ticking()).toBeNull();
+    expect(screen.getByRole("button", { name: "📧 ส่งรหัสยืนยันทางอีเมล" })).toBeEnabled();
+  });
+
+  it("ส่งรหัสใหม่ waits, while the code already sent can still be used", async () => {
+    await opened(2);
+    await press("📧 ส่งรหัสยืนยันทางอีเมล");
+    await press("↻ ส่งรหัสใหม่");
+    expect(screen.getByRole("button", { name: "ส่งรหัสใหม่ (3 วินาที)" })).toBeDisabled();
+    fireEvent.change(screen.getByPlaceholderText("รหัสยืนยัน 6 หลัก"), { target: { value: "123456" } });
+    expect(screen.getByRole("button", { name: /ยืนยันและลบ 1 รูป/ })).toBeEnabled();
+    await pass(3000);
+    expect(screen.getByRole("button", { name: "↻ ส่งรหัสใหม่" })).toBeEnabled();
   });
 });

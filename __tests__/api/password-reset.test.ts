@@ -274,6 +274,16 @@ describe("POST /api/auth/password — change, logged in", () => {
     expect(sendPasswordOtpEmail).toHaveBeenCalledTimes(1);
   });
 
+  // The owner, 2026-12-31: logged in, the wait is never more than a minute.
+  it("has no hourly cap: the 6th and 7th code of the hour go out, a minute apart", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    for (let i = 0; i < 7; i++) {
+      expect((await sendChangeOtp()).status).toBe(200);
+      vi.setSystemTime(Date.now() + 61_000);
+    }
+    expect(sendPasswordOtpEmail).toHaveBeenCalledTimes(7);
+  });
+
   it("without mail configured there is no code to send (503)", async () => {
     vi.mocked(isMailConfigured).mockReturnValue(false);
     expect((await sendChangeOtp()).status).toBe(503);
@@ -418,6 +428,15 @@ describe("POST /api/auth/forgot-password — reset, public", () => {
       const real = await reset({ username: "admin", otp: "123456", newPassword: "short" });
       expect(await fake.json()).toEqual(await real.json());
     });
+  });
+
+  it("still mails at most five codes an hour — anyone can ask here without a login", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    for (let i = 0; i < 7; i++) {
+      expect((await askCode("admin")).status).toBe(200);
+      vi.setSystemTime(Date.now() + 61_000);
+    }
+    expect(sendPasswordOtpEmail).toHaveBeenCalledTimes(5);
   });
 
   // Five guesses a code is not enough there alone: every new code resets it,

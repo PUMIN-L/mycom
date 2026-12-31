@@ -4,7 +4,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import SearchableDropdown from "../../components/SearchableDropdown";
 import Spinner from "../../components/Spinner";
 import { useModalEscape } from "../../components/useModalEscape";
+import { useOtpWait } from "../../components/useOtpWait";
+import OtpWaitLine from "../../components/OtpWaitLine";
 import { errorMessageOf } from "../../lib/apiErrorMessage";
+import { retryAfterSecondsOf, waitText } from "../../lib/otpWait";
 import { bangkokCurrentMonth, formatDisplayDateTime } from "../../lib/dateFormat";
 import { monthLabel } from "../../lib/accounting/exportRules";
 import {
@@ -61,15 +64,15 @@ interface Pending {
   minutes: number;
 }
 
-/** POST …/otp — the code is emailed for `change`; the server's reason when it is not. */
-async function askCode(change: RateChange): Promise<{ pending: Pending } | { error: string }> {
+/** POST …/otp — the code is emailed for `change`; the server's reason when it is not, and the wait if asked too soon. */
+async function askCode(change: RateChange): Promise<{ pending: Pending } | { error: string; retryAfterSeconds?: number }> {
   try {
     const res = await fetch("/api/accounting/commission/rates/otp", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ change }),
     });
-    if (!res.ok) return { error: await errorMessageOf(res, "ส่งรหัสยืนยันไม่สำเร็จ") };
+    if (!res.ok) return { error: await errorMessageOf(res, "ส่งรหัสยืนยันไม่สำเร็จ"), retryAfterSeconds: retryAfterSecondsOf(res) };
     const body = (await res.json().catch(() => null)) as { email?: unknown; minutes?: unknown } | null;
     return {
       pending: {
@@ -94,6 +97,7 @@ export default function RatesView() {
   const [notice, setNotice] = useState<{ text: string; warn: boolean } | null>(null);
   const [pageError, setPageError] = useState<string | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
+  const removeWait = useOtpWait();
 
   useEffect(() => {
     let cancelled = false;
@@ -143,14 +147,15 @@ export default function RatesView() {
 
   const { sets, history } = load.data;
   const remove = async (month: string) => {
-    if (removing) return;
+    if (removing || removeWait.secondsLeft) return;
     setRemoving(month);
     setPageError(null);
     setNotice(null);
     const result = await askCode({ kind: "remove", effectiveMonth: month });
     setRemoving(null);
-    if ("error" in result) setPageError(result.error);
-    else setPending(result.pending);
+    if (!("error" in result)) setPending(result.pending);
+    else if (result.retryAfterSeconds) removeWait.start(result.retryAfterSeconds);
+    else setPageError(result.error);
   };
 
   return (
@@ -169,6 +174,7 @@ export default function RatesView() {
           {pageError}
         </p>
       )}
+      <OtpWaitLine wait={removeWait} />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-gray-600 max-w-3xl">
           แก้ตารางต้องใส่รหัส 6 หลักที่ส่งไปทางอีเมลของเจ้าของ · ชุดใหม่ใช้กับ PO ตั้งแต่วันที่ 1 ของเดือนที่เลือก · ยอดที่บันทึกจ่ายแล้วไม่เปลี่ยนตามตารางใหม่
@@ -200,6 +206,7 @@ export default function RatesView() {
           key={set.effectiveMonth}
           set={set}
           removing={removing === set.effectiveMonth}
+          waitSeconds={removeWait.secondsLeft}
           onEdit={() => {
             setNotice(null);
             setEditing({ kind: "edit", month: set.effectiveMonth });
@@ -243,7 +250,20 @@ export default function RatesView() {
 }
 
 /** One set as the owner's table writes it — steps, ฟอร์ด / พี่ต่อ / บริษัท, and พี่ต่อ's customers. */
-function RateSetCard({ set, removing, onEdit, onRemove }: { set: RateSetView; removing: boolean; onEdit: () => void; onRemove: () => void }) {
+function RateSetCard({
+  set,
+  removing,
+  waitSeconds,
+  onEdit,
+  onRemove,
+}: {
+  set: RateSetView;
+  removing: boolean;
+  /** Seconds until a code may be asked for again; 0 when it may. */
+  waitSeconds: number;
+  onEdit: () => void;
+  onRemove: () => void;
+}) {
   const flat = set.rules.torFlat;
   return (
     <section data-testid={`rate-set-${set.effectiveMonth}`} className="bg-white rounded-2xl border border-gray-200 p-5 space-y-3">
@@ -262,10 +282,10 @@ function RateSetCard({ set, removing, onEdit, onRemove }: { set: RateSetView; re
             <button
               type="button"
               onClick={onRemove}
-              disabled={removing}
-              className="px-3 py-1.5 rounded-lg border border-red-200 text-sm font-semibold text-red-600 hover:bg-red-50 disabled:opacity-60"
+              disabled={removing || waitSeconds > 0}
+              className="px-3 py-1.5 rounded-lg border border-red-200 text-sm font-semibold tabular-nums text-red-600 hover:bg-red-50 disabled:opacity-60"
             >
-              ลบชุดนี้
+              {waitSeconds > 0 ? `ลบชุดนี้ (${waitText(waitSeconds)})` : "ลบชุดนี้"}
             </button>
           )}
         </div>
@@ -382,6 +402,7 @@ function RateEditor({
   const [flat, setFlat] = useState(() => ({ ford: percentText(base.torFlat.fordBp), tor: percentText(base.torFlat.torBp) }));
   const [busy, setBusy] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
+  const wait = useOtpWait();
   const months = useMemo(() => startMonths(sets), [sets]);
 
   const read = readEditor(rows, flat);
@@ -409,13 +430,14 @@ function RateEditor({
     setRows((rs) => rs.filter((_, k) => k !== i));
   };
   const save = async () => {
-    if (!canSave || !change) return;
+    if (!canSave || !change || wait.secondsLeft) return;
     setBusy(true);
     setServerError(null);
     const result = await askCode(change);
     setBusy(false);
-    if ("error" in result) setServerError(result.error);
-    else onCode(result.pending);
+    if (!("error" in result)) onCode(result.pending);
+    else if (result.retryAfterSeconds) wait.start(result.retryAfterSeconds);
+    else setServerError(result.error);
   };
 
   return (
@@ -543,6 +565,7 @@ function RateEditor({
       )}
       {unchanged && problems.length === 0 && <p className="text-xs text-gray-500">ยังไม่ได้แก้ตัวเลข</p>}
       {serverError && <p className="text-sm text-red-600">{serverError}</p>}
+      <OtpWaitLine wait={wait} />
       <div className="flex flex-wrap gap-3">
         <button type="button" onClick={onCancel} disabled={busy} className="px-4 py-2.5 rounded-xl border border-gray-300 font-semibold hover:bg-gray-50 disabled:opacity-60">
           ยกเลิก
@@ -550,10 +573,10 @@ function RateEditor({
         <button
           type="button"
           onClick={() => void save()}
-          disabled={!canSave}
-          className="px-4 py-2.5 rounded-xl bg-sky-600 text-white font-semibold hover:bg-sky-700 disabled:opacity-60"
+          disabled={!canSave || wait.secondsLeft > 0}
+          className="px-4 py-2.5 rounded-xl bg-sky-600 text-white font-semibold tabular-nums hover:bg-sky-700 disabled:opacity-60"
         >
-          {busy ? "กำลังส่งรหัส…" : "บันทึก — ส่งรหัสยืนยันทางอีเมล"}
+          {busy ? "กำลังส่งรหัส…" : wait.secondsLeft ? `ส่งรหัสได้ในอีก ${waitText(wait.secondsLeft)}` : "บันทึก — ส่งรหัสยืนยันทางอีเมล"}
         </button>
       </div>
     </section>
@@ -575,6 +598,7 @@ function CodeDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
+  const wait = useOtpWait();
   useModalEscape(ref, () => {
     if (!busy) onCancel();
   });
@@ -608,14 +632,16 @@ function CodeDialog({
     }
   };
   const resend = async () => {
-    if (busy) return;
+    if (busy || wait.secondsLeft) return;
     setBusy(true);
     setError(null);
     setInfo(null);
     const result = await askCode(pending.change);
     setBusy(false);
-    if ("error" in result) setError(result.error);
-    else {
+    if ("error" in result) {
+      if (result.retryAfterSeconds) wait.start(result.retryAfterSeconds);
+      else setError(result.error);
+    } else {
       setCode("");
       setInfo("ส่งรหัสใหม่แล้ว — ใช้รหัสล่าสุดเท่านั้น");
     }
@@ -647,9 +673,10 @@ function CodeDialog({
             {error}
           </p>
         )}
+        <OtpWaitLine wait={wait} />
         <div className="flex flex-wrap gap-3 pt-2">
-          <button type="button" onClick={() => void resend()} disabled={busy} className="px-4 py-2.5 rounded-xl border border-gray-300 font-semibold hover:bg-gray-50 disabled:opacity-60">
-            ขอรหัสใหม่
+          <button type="button" onClick={() => void resend()} disabled={busy || wait.secondsLeft > 0} className="px-4 py-2.5 rounded-xl border border-gray-300 font-semibold tabular-nums hover:bg-gray-50 disabled:opacity-60">
+            {wait.secondsLeft ? `ขอรหัสใหม่ (${waitText(wait.secondsLeft)})` : "ขอรหัสใหม่"}
           </button>
           <button type="button" onClick={onCancel} disabled={busy} className="px-4 py-2.5 rounded-xl border border-gray-300 font-semibold hover:bg-gray-50 disabled:opacity-60">
             ยกเลิก

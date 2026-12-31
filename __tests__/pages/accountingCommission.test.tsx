@@ -17,7 +17,7 @@
  *  • saving asks for the 6-digit code emailed to the owner, then saves with it;
  *  • a new set starts on the 1st of a month; a later set can be removed.
  */
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within, act } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 vi.mock("next/navigation", () => ({
@@ -675,6 +675,71 @@ describe("editing a set", () => {
     fireEvent.click(within(editor).getByRole("button", { name: "บันทึก — ส่งรหัสยืนยันทางอีเมล" }));
     expect(await within(editor).findByText("ขอรหัส OTP ถี่เกินไป กรุณารออีก 42 วินาที แล้วลองใหม่")).toBeInTheDocument();
     expect(screen.queryByRole("dialog", { name: "ยืนยันด้วยรหัสจากอีเมล" })).not.toBeInTheDocument();
+  });
+});
+
+describe("a rate code asked too soon counts down", () => {
+  const OTP = "/api/accounting/commission/rates/otp";
+  const soon = () => ({ ...json({ error: "ประโยคคงที่" }, 429), headers: new Headers({ "Retry-After": "3" }) });
+  const pass = (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  const press = async (el: HTMLElement) => {
+    fireEvent.click(el);
+    await pass(0);
+  };
+  const LINE = "ขอรหัส OTP ถี่เกินไป กรุณารออีก 3 วินาที แล้วลองใหม่";
+  const ticking = (box: HTMLElement) => box.querySelector('p[aria-hidden="true"].tabular-nums');
+
+  it("saving: the button waits and ticks, asks nothing, and comes back at zero", async () => {
+    override = (path) => (path === OTP ? soon() : undefined);
+    await loaded();
+    fireEvent.click(within(screen.getByTestId("rate-set-0000-00")).getByRole("button", { name: "แก้ชุดนี้" }));
+    const editor = screen.getByRole("region", { name: "แก้ตารางอัตรา ตั้งแต่เริ่มต้น" });
+    fireEvent.change(within(editor).getByLabelText("ขั้นที่ 2 % ฟอร์ด"), { target: { value: "33" } });
+    vi.useFakeTimers();
+    await press(within(editor).getByRole("button", { name: "บันทึก — ส่งรหัสยืนยันทางอีเมล" }));
+    expect(ticking(editor)).toHaveTextContent(LINE);
+    expect(within(editor).queryByText("ประโยคคงที่")).not.toBeInTheDocument();
+    await press(within(editor).getByRole("button", { name: "ส่งรหัสได้ในอีก 3 วินาที" }));
+    await pass(1000);
+    expect(within(editor).getByRole("button", { name: "ส่งรหัสได้ในอีก 2 วินาที" })).toBeDisabled();
+    expect(calls(OTP, "POST")).toHaveLength(1);
+    await pass(2000);
+    expect(ticking(editor)).toBeNull();
+    expect(within(editor).getByRole("button", { name: "บันทึก — ส่งรหัสยืนยันทางอีเมล" })).toBeEnabled();
+  });
+
+  it("removing: the remove button waits", async () => {
+    rates = { sets: [FIRST, LATER], history: [] };
+    override = (path) => (path === OTP ? soon() : undefined);
+    await loaded();
+    const set = screen.getByTestId("rate-set-2029-04");
+    vi.useFakeTimers();
+    await press(within(set).getByRole("button", { name: "ลบชุดนี้" }));
+    expect(within(set).getByRole("button", { name: "ลบชุดนี้ (3 วินาที)" })).toBeDisabled();
+    expect(ticking(document.body)).toHaveTextContent(LINE);
+    await pass(3000);
+    expect(within(set).getByRole("button", { name: "ลบชุดนี้" })).toBeEnabled();
+  });
+
+  it("asking again in the code window: that button waits, the code already sent still confirms", async () => {
+    await loaded();
+    fireEvent.click(within(screen.getByTestId("rate-set-0000-00")).getByRole("button", { name: "แก้ชุดนี้" }));
+    const editor = screen.getByRole("region", { name: "แก้ตารางอัตรา ตั้งแต่เริ่มต้น" });
+    fireEvent.change(within(editor).getByLabelText("ขั้นที่ 2 % ฟอร์ด"), { target: { value: "33" } });
+    fireEvent.click(within(editor).getByRole("button", { name: "บันทึก — ส่งรหัสยืนยันทางอีเมล" }));
+    const dialog = await screen.findByRole("dialog", { name: "ยืนยันด้วยรหัสจากอีเมล" });
+    override = (path) => (path === OTP ? soon() : undefined);
+    vi.useFakeTimers();
+    await press(within(dialog).getByRole("button", { name: "ขอรหัสใหม่" }));
+    expect(within(dialog).getByRole("button", { name: "ขอรหัสใหม่ (3 วินาที)" })).toBeDisabled();
+    expect(ticking(dialog)).toHaveTextContent(LINE);
+    fireEvent.change(within(dialog).getByLabelText("รหัส 6 หลักจากอีเมล"), { target: { value: "123456" } });
+    expect(within(dialog).getByRole("button", { name: "ยืนยัน" })).toBeEnabled();
+    await pass(3000);
+    expect(within(dialog).getByRole("button", { name: "ขอรหัสใหม่" })).toBeEnabled();
   });
 });
 

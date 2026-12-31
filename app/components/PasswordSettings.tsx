@@ -3,6 +3,9 @@ import { useState } from "react";
 import { useAuth } from "../context/AuthContext";
 import { MIN_PASSWORD_LENGTH, newPasswordProblem } from "../lib/passwordRules";
 import PasswordInput from "./PasswordInput";
+import { useOtpWait } from "./useOtpWait";
+import OtpWaitLine from "./OtpWaitLine";
+import { retryAfterSecondsOf, waitText } from "../lib/otpWait";
 
 // /settings → "เปลี่ยนรหัสผ่าน". Two steps: the current and new password, then
 // "ส่งรหัส OTP" emails a 6-digit code to the admin's fixed address; the code
@@ -35,6 +38,8 @@ export default function PasswordSettings({ showToast }: { showToast: ShowToast }
   const [sentTo, setSentTo] = useState<string | null>(null);
   const [needsCode, setNeedsCode] = useState(false);
   const [busy, setBusy] = useState(false);
+  /** Asked too soon: how long until a code may be sent again. */
+  const wait = useOtpWait();
 
   const reset = () => {
     setCurrentPassword("");
@@ -53,7 +58,7 @@ export default function PasswordSettings({ showToast }: { showToast: ShowToast }
     (newPassword === currentPassword ? "รหัสผ่านใหม่ต้องไม่ซ้ำกับรหัสผ่านเดิม" : null);
 
   async function sendOtp() {
-    if (busy) return;
+    if (busy || wait.secondsLeft) return;
     if (!currentPassword) return showToast("กรุณากรอกรหัสผ่านปัจจุบัน", "error");
     const problem = localProblem();
     if (problem) return showToast(problem, "error");
@@ -65,7 +70,9 @@ export default function PasswordSettings({ showToast }: { showToast: ShowToast }
         body: JSON.stringify({ currentPassword }),
       });
       if (!res.ok) {
-        showToast(await errorFrom(res, "ส่งรหัส OTP ไม่สำเร็จ"), "error");
+        const seconds = retryAfterSecondsOf(res);
+        if (seconds) wait.start(seconds);
+        else showToast(await errorFrom(res, "ส่งรหัส OTP ไม่สำเร็จ"), "error");
         return;
       }
       const data = await res.json().catch(() => null);
@@ -156,13 +163,15 @@ export default function PasswordSettings({ showToast }: { showToast: ShowToast }
           </div>
         </div>
 
+        <OtpWaitLine wait={wait} />
+
         {sentTo === null ? (
           <button
             type="submit"
-            disabled={busy}
-            className="px-4 py-2 bg-indigo-600 text-white rounded-lg font-semibold hover:bg-indigo-700 disabled:opacity-60"
+            disabled={busy || wait.secondsLeft > 0}
+            className="px-4 py-2 bg-indigo-600 text-white rounded-lg font-semibold tabular-nums hover:bg-indigo-700 disabled:opacity-60"
           >
-            {busy ? "กำลังส่ง..." : "ส่งรหัส OTP ไปที่อีเมล"}
+            {busy ? "กำลังส่ง..." : wait.secondsLeft ? `ส่งรหัสได้ในอีก ${waitText(wait.secondsLeft)}` : "ส่งรหัส OTP ไปที่อีเมล"}
           </button>
         ) : (
           <>
@@ -208,10 +217,10 @@ export default function PasswordSettings({ showToast }: { showToast: ShowToast }
               <button
                 type="button"
                 onClick={sendOtp}
-                disabled={busy}
-                className="text-sm text-indigo-600 font-semibold hover:underline disabled:opacity-60"
+                disabled={busy || wait.secondsLeft > 0}
+                className="text-sm text-indigo-600 font-semibold tabular-nums hover:underline disabled:opacity-60"
               >
-                ขอรหัสใหม่
+                {wait.secondsLeft ? `ขอรหัสใหม่ (${waitText(wait.secondsLeft)})` : "ขอรหัสใหม่"}
               </button>
               <button
                 type="button"

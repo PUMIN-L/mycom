@@ -11,6 +11,9 @@ import PasswordSettings from "../components/PasswordSettings";
 import MissingImagesScanner from "../components/MissingImagesScanner";
 import { ORPHAN_DELETE_MAX, ORPHAN_MIN_AGE_DAYS } from "../lib/orphanDelete";
 import { LOGIN_PATH } from "../lib/loginPath";
+import { useOtpWait } from "../components/useOtpWait";
+import OtpWaitLine from "../components/OtpWaitLine";
+import { retryAfterSecondsOf, waitText } from "../lib/otpWait";
 
 interface OrphanAsset {
   publicId: string;
@@ -104,6 +107,7 @@ function MaintenanceModeSection({ showToast }: { showToast: (msg: string, type: 
   const [showOtpModal, setShowOtpModal] = useState(false);
   const [otpValue, setOtpValue] = useState("");
   const [pendingEnable, setPendingEnable] = useState(false);
+  const wait = useOtpWait();
 
   useEffect(() => {
     async function load() {
@@ -123,6 +127,7 @@ function MaintenanceModeSection({ showToast }: { showToast: (msg: string, type: 
   }, []);
 
   async function handleRequestOtp(wantEnable: boolean) {
+    if (wait.secondsLeft) return;
     setSaving(true);
     try {
       const res = await fetch("/api/settings/maintenance/otp", {
@@ -135,6 +140,8 @@ function MaintenanceModeSection({ showToast }: { showToast: (msg: string, type: 
         setShowOtpModal(true);
         showToast("ระบบส่งรหัส OTP ไปยังอีเมลติดต่อแล้ว", "success");
       } else {
+        const seconds = retryAfterSecondsOf(res);
+        if (seconds) return wait.start(seconds);
         const data = await res.json().catch(() => null);
         showToast(data?.error ?? "ไม่สามารถขอรหัส OTP ได้", "error");
       }
@@ -212,14 +219,16 @@ function MaintenanceModeSection({ showToast }: { showToast: (msg: string, type: 
           )}
         </div>
 
+        <OtpWaitLine wait={wait} />
+
         {/* ปุ่มสลับ */}
         {!loading && enabled !== null && (
           enabled ? (
             <button
               type="button"
               onClick={() => handleRequestOtp(false)}
-              disabled={saving}
-              className="w-full px-6 py-3 bg-green-600 text-white font-bold rounded-lg hover:bg-green-700 transition disabled:opacity-50 flex items-center justify-center gap-2"
+              disabled={saving || wait.secondsLeft > 0}
+              className="w-full px-6 py-3 bg-green-600 text-white font-bold rounded-lg tabular-nums hover:bg-green-700 transition disabled:opacity-50 flex items-center justify-center gap-2"
             >
               {saving ? (
                 <>
@@ -229,6 +238,8 @@ function MaintenanceModeSection({ showToast }: { showToast: (msg: string, type: 
                   </svg>
                   กำลังดำเนินการ...
                 </>
+              ) : wait.secondsLeft ? (
+                `ส่งรหัสได้ในอีก ${waitText(wait.secondsLeft)}`
               ) : (
                 "✅ ปิดโหมดปรับปรุง (เปิดเว็บไซต์ให้ผู้ใช้ทั่วไป)"
               )}
@@ -237,8 +248,8 @@ function MaintenanceModeSection({ showToast }: { showToast: (msg: string, type: 
             <button
               type="button"
               onClick={() => handleRequestOtp(true)}
-              disabled={saving}
-              className="w-full px-6 py-3 bg-amber-500 text-white font-bold rounded-lg hover:bg-amber-600 transition disabled:opacity-50 flex items-center justify-center gap-2"
+              disabled={saving || wait.secondsLeft > 0}
+              className="w-full px-6 py-3 bg-amber-500 text-white font-bold rounded-lg tabular-nums hover:bg-amber-600 transition disabled:opacity-50 flex items-center justify-center gap-2"
             >
               {saving ? (
                 <>
@@ -248,6 +259,8 @@ function MaintenanceModeSection({ showToast }: { showToast: (msg: string, type: 
                   </svg>
                   กำลังดำเนินการ...
                 </>
+              ) : wait.secondsLeft ? (
+                `ส่งรหัสได้ในอีก ${waitText(wait.secondsLeft)}`
               ) : (
                 "⚠️ เปิดโหมดปรับปรุง (ซ่อนเว็บไซต์จากผู้ใช้ทั่วไป)"
               )}
@@ -327,6 +340,11 @@ export default function SettingsPage() {
   // OTP State
   const [showOtpModal, setShowOtpModal] = useState(false);
   const [otp, setOtp] = useState("");
+
+  // Asked for a code too soon: each flow counts its own wait (the server counts them apart).
+  const emailWait = useOtpWait();
+  const companyWait = useOtpWait();
+  const orphanWait = useOtpWait();
 
   // Company profile (address/phone shown on the public site) — requires OTP
   // confirmation to email, same as the contact-recipient email above.
@@ -431,6 +449,7 @@ export default function SettingsPage() {
   };
 
   const handleRequestDeleteOtp = async () => {
+    if (orphanWait.secondsLeft) return;
     setSendingOtp(true);
     try {
       const res = await fetch("/api/cloudinary/orphans/otp", {
@@ -439,6 +458,8 @@ export default function SettingsPage() {
         body: JSON.stringify({ imageCount: selectedOrphans.size }),
       });
       if (!res.ok) {
+        const seconds = retryAfterSecondsOf(res);
+        if (seconds) return orphanWait.start(seconds);
         const data = await res.json().catch(() => null);
         showToast(data?.error ?? "ไม่สามารถส่งรหัสยืนยันได้", "error");
         return;
@@ -581,6 +602,7 @@ export default function SettingsPage() {
 
   async function handleRequestCompanyOtp(e: React.FormEvent) {
     e.preventDefault();
+    if (companyWait.secondsLeft) return;
     setCompanySaving(true);
     try {
       const res = await fetch("/api/settings/company-profile/otp", {
@@ -592,6 +614,8 @@ export default function SettingsPage() {
         setShowCompanyOtpModal(true);
         showToast("ระบบส่งรหัส OTP ไปยังอีเมลติดต่อแล้ว", "success");
       } else {
+        const seconds = retryAfterSecondsOf(res);
+        if (seconds) return companyWait.start(seconds);
         const data = await res.json().catch(() => null);
         showToast(data?.error ?? "ไม่สามารถขอรหัส OTP ได้", "error");
       }
@@ -638,6 +662,7 @@ export default function SettingsPage() {
 
   async function handleRequestOtp(e: React.FormEvent) {
     e.preventDefault();
+    if (emailWait.secondsLeft) return;
     setSaving(true);
     try {
       const res = await fetch("/api/settings/contact-email/otp", {
@@ -649,6 +674,8 @@ export default function SettingsPage() {
         setShowOtpModal(true);
         showToast("ระบบส่งรหัส OTP ไปยังอีเมลเดิมแล้ว", "success");
       } else {
+        const seconds = retryAfterSecondsOf(res);
+        if (seconds) return emailWait.start(seconds);
         const data = await res.json().catch(() => null);
         showToast(data?.error ?? "ไม่สามารถขอรหัส OTP ได้", "error");
       }
@@ -748,12 +775,13 @@ export default function SettingsPage() {
               </button>
             )}
           </div>
+          <OtpWaitLine wait={emailWait} />
           <button
             type="submit"
-            disabled={saving || loading || loadFailed || contactEmail.includes("***")}
-            className="w-full px-6 py-3 bg-orange-500 text-white font-bold rounded-lg hover:bg-orange-600 transition disabled:opacity-50"
+            disabled={saving || loading || loadFailed || contactEmail.includes("***") || emailWait.secondsLeft > 0}
+            className="w-full px-6 py-3 bg-orange-500 text-white font-bold rounded-lg tabular-nums hover:bg-orange-600 transition disabled:opacity-50"
           >
-            {saving ? "กำลังดำเนินการ..." : "💾 บันทึกการตั้งค่า"}
+            {saving ? "กำลังดำเนินการ..." : emailWait.secondsLeft ? `ส่งรหัสได้ในอีก ${waitText(emailWait.secondsLeft)}` : "💾 บันทึกการตั้งค่า"}
           </button>
         </form>
 
@@ -891,6 +919,8 @@ export default function SettingsPage() {
             </div>
           )}
 
+          <OtpWaitLine wait={companyWait} />
+
           {companyEditing && (
             <div className="flex gap-3">
               <button
@@ -903,10 +933,10 @@ export default function SettingsPage() {
               </button>
               <button
                 type="submit"
-                disabled={companySaving || companyLoading || companyLoadFailed}
-                className="flex-1 px-6 py-3 bg-orange-500 text-white font-bold rounded-lg hover:bg-orange-600 transition disabled:opacity-50"
+                disabled={companySaving || companyLoading || companyLoadFailed || companyWait.secondsLeft > 0}
+                className="flex-1 px-6 py-3 bg-orange-500 text-white font-bold rounded-lg tabular-nums hover:bg-orange-600 transition disabled:opacity-50"
               >
-                {companySaving ? "กำลังดำเนินการ..." : "💾 บันทึกข้อมูลบริษัท"}
+                {companySaving ? "กำลังดำเนินการ..." : companyWait.secondsLeft ? `ส่งรหัสได้ในอีก ${waitText(companyWait.secondsLeft)}` : "💾 บันทึกข้อมูลบริษัท"}
               </button>
             </div>
           )}
@@ -1208,12 +1238,14 @@ export default function SettingsPage() {
               การกระทำนี้ไม่สามารถย้อนกลับได้ ระบบจะส่งรหัสยืนยัน 6 หลักไปทางอีเมลที่ตั้งค่าไว้
             </p>
 
+            <OtpWaitLine wait={orphanWait} className="mb-3 text-sm text-red-600" />
+
             {!otpSent ? (
               <button
                 type="button"
                 onClick={handleRequestDeleteOtp}
-                disabled={sendingOtp}
-                className="w-full px-4 py-3 bg-orange-500 text-white font-bold rounded-lg hover:bg-orange-600 transition disabled:opacity-50 flex items-center justify-center gap-2 mb-3"
+                disabled={sendingOtp || orphanWait.secondsLeft > 0}
+                className="w-full px-4 py-3 bg-orange-500 text-white font-bold rounded-lg tabular-nums hover:bg-orange-600 transition disabled:opacity-50 flex items-center justify-center gap-2 mb-3"
               >
                 {sendingOtp ? (
                   <>
@@ -1223,6 +1255,8 @@ export default function SettingsPage() {
                     </svg>
                     กำลังส่งรหัส...
                   </>
+                ) : orphanWait.secondsLeft ? (
+                  `ส่งรหัสได้ในอีก ${waitText(orphanWait.secondsLeft)}`
                 ) : (
                   "📧 ส่งรหัสยืนยันทางอีเมล"
                 )}
@@ -1262,10 +1296,10 @@ export default function SettingsPage() {
                 <button
                   type="button"
                   onClick={handleRequestDeleteOtp}
-                  disabled={sendingOtp}
-                  className="w-full text-sm text-orange-600 hover:text-orange-700 font-semibold"
+                  disabled={sendingOtp || orphanWait.secondsLeft > 0}
+                  className="w-full text-sm text-orange-600 hover:text-orange-700 font-semibold tabular-nums disabled:opacity-50"
                 >
-                  {sendingOtp ? "กำลังส่ง..." : "↻ ส่งรหัสใหม่"}
+                  {sendingOtp ? "กำลังส่ง..." : orphanWait.secondsLeft ? `ส่งรหัสใหม่ (${waitText(orphanWait.secondsLeft)})` : "↻ ส่งรหัสใหม่"}
                 </button>
               </div>
             )}
