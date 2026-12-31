@@ -7,11 +7,11 @@ It exists so an AI that picks up the work later is not confused about what was l
 
 The owner is not technical and works in Thai. Report to them in Thai, plainly.
 
-Last updated: 2026-12-31 (Bangkok). `main` = `bb5f8a6`, LIVE since 2026-12-23 17:43 (pushed 17:41; GitHub's status for that commit says Vercel's deployment succeeded).
+Last updated: 2026-12-31 (Bangkok). `dc7c4fd` (item 15) is on `main` and LIVE since 2026-12-31 21:36 (GitHub's status for that commit says Vercel's deployment succeeded). Item 16 goes to `main` in the next push, together with this note: if you read this on `main`, it is pushed.
 
 - **Everything in the queue below, items 1 to 14, is pushed and live.** The push of 2026-12-23 00:17 (`fa26006`) carried items 7 to 10 and item 11's step 1; the push of 17:41 carried item 11's steps 2 to 4 and items 12, 13 and 14.
 - **The only finished work that is NOT pushed is the maintenance-mode removal** (`073db04`, branch `remove-maintenance-mode`). On 2026-12-31 that branch was not on GitHub and not in the clone checked that day, so it is most likely only on the computer where it was made (not checked). Do not delete that computer's copy of the project before the branch is safe. See "Planned" item 1.
-- **Item 15 (customers: LINE ID, other contact, long notes) is DONE on the branch `work-queue-dec31`, NOT on `main`, so not live.**
+- **Item 15 (customers: LINE ID, other contact, long notes) is live. Item 16 (the wait for an e-mailed code) is DONE, `bba11c7`;** the owner said "coding finish then push main".
 - Nothing is in progress.
 
 ---
@@ -20,11 +20,11 @@ Last updated: 2026-12-31 (Bangkok). `main` = `bb5f8a6`, LIVE since 2026-12-23 17
 
 - `main` is the live site (Vercel deploys it). Push only when the owner says "push main". The pre-push hook runs the whole suite with coverage.
 - Working branch: `work-queue-dec10`, on the computer the December work was done on. It is pushed with `git push origin work-queue-dec10:refs/heads/main`. It is not on GitHub under its own name (only `main` and `accounting` are): a fresh clone has `main`, which holds the same work up to `bb5f8a6`.
-- `SCHEMA_VERSION` = **71** (`app/lib/db.ts`), on `main` too since 2026-12-21:
+- `SCHEMA_VERSION` = **72** (`app/lib/db.ts`), on `main` since 2026-12-31:
   - v69 = `suppliers.email`;
   - v70 = `sales_records.creditProfitLoss`;
   - v71 = `service_job_contacts` (the audit plan's step 3). The live database gets it at the first cold start after the push.
-  - v72 = `customers.lineId` and `customers.otherContact` (item 15), on `work-queue-dec31` only until it is merged. The live database gets it at the first cold start after the push to `main`.
+  - v72 = `customers.lineId` and `customers.otherContact` (item 15), pushed 2026-12-31. The live database gets it at the first cold start after that push (not checked: nobody connects to it).
   - A new schema change is v73.
 - There is **no test database**. Step 7 of the work loop (try it on a test DB) is always skipped, and the report must say so. `.env.local` may point at the LIVE database: never run `next dev`, `next start` or `next build` against it, and never connect to it.
 - Full suite on `bb5f8a6`: 637 files / 16,282 tests. Run again on 2026-12-31 in a fresh clone (Windows, Node 26, 8 GB of RAM): `tsc` 0 errors, every test passed, but over two runs. In the first, split in 4 at once, 4 files failed and 13 never started; those 17 passed when run again on their own. See "Known test quirk" for Node 26 and for memory.
@@ -243,11 +243,16 @@ The owner asked for these two plans on 2026-12-18 and said "เก็บแผ�
    - Step 2 **DONE 2026-12-23, pushed (2477f2e).** A bordered back pill "แคตตาล็อกทั้งหมด" (arrow alone in a 44px square on a phone), navy title, "เปิดไฟล์ PDF" (from lg) and the download (icon alone on a phone) as navy outlines, a NEW orange "ขอใบเสนอราคา" ("ขอราคา" on a phone) to /contact — hidden from visitors while maintenance is on (the page reads `isMaintenanceMode()`; /document is not under the overlay), the toolbar navy with the normal font, 36px zoom buttons, orange spinners. Checks: suite 637 files / 16,282 tests; Node 24 build 151/151; browser 84/84 (`cat2.run.mjs`, the real Tiger PDF through the proxy) and step 1's 88/88 again. Plan was: brand-coloured buttons (now blue), normal font in the page-count bar (now `font-mono`), a clearer way back to /catalog, a contact / quote button in the top bar.
    - The owner was told they can rename the catalogs themselves in the admin ("Tiger 2024 - PROFIN" + "(Balance)" → e.g. "แคตตาล็อกเครื่องชั่ง Tiger 2024" + a short Thai description).
 
-15. **Customers: LINE ID, other contact, and long notes. DONE 2026-12-31 on the branch `work-queue-dec31`, NOT on `main`.** Asked 2026-12-31 with two photos: the e-mail box refused "ส่งข้อมูลทางไลน์", and a 2,585-character call log could not be saved.
+15. **Customers: LINE ID, other contact, and long notes. DONE and LIVE 2026-12-31 (`dc7c4fd`).** Asked 2026-12-31 with two photos: the e-mail box refused "ส่งข้อมูลทางไลน์", and a 2,585-character call log could not be saved.
    - Step 1 (f3f7e39, schema v72): two optional boxes in the customer form, "LINE ID" and "ข้อมูลติดต่ออื่น" (any text). Words typed in the e-mail box are still refused, because the quotation prints that field; two buttons then offer "ย้ายไปข้อมูลติดต่ออื่น" or "แก้อีเมล". A save that does not send the two fields keeps what is stored.
    - Step 2 (751fc81): the customer note takes 20,000 characters (was 2,000), with no counter until 18,000. Longer is refused with a message; it used to be cut without a word. 20,000 is a safety ceiling the owner was told about: the column holds about 21,800 Thai characters.
    - Step 3 (0e32c36): the company note takes 20,000 too (the salesperson note stays 5,000); LINE ID and other contact show in the customer window, under the name in the list, on the phone cards, in the search and in the Excel file.
    - Not checked: a real browser (the table's width at 1024 px with a long LINE ID, the two buttons on a phone) and a test database (there is none).
+
+16. **The wait for an e-mailed code (OTP). DONE 2026-12-31 (`bba11c7`, branch `work-queue-dec31`).** Asked 2026-12-31 with screenshots: "make to count down time", "อยากให้นับถอยหลังทุกหน้า", then "why 39 mintues I want just 1 mintues".
+   - Every screen that asks for a code counts the wait down (`useOtpWait`, `OtpWaitLine`, `lib/otpWait.ts`); the asking button is off until it ends, and a code already sent can still be used.
+   - Logged in, one code a minute is the only limit. The cap of five an hour stays ONLY on the public "ลืมรหัสผ่าน" page, because anyone can ask there; the owner was told. Five wrong guesses a code, and ten a day on the public page, did not change.
+   - Checks: `tsc` 0 errors, lint no file worse, suite 641 files / 16,402 tests. Not checked: a real browser and a test database (there is none).
 
 ## Fixes from the code audit of 2026-12-20: all 4 steps DONE and pushed 2026-12-21
 
