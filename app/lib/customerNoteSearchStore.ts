@@ -183,7 +183,7 @@ export const NOTE_REPLACE_REFUSAL_CODES = [
   "not_found",
   /** The stored note is not the one the screen saw. Somebody else edited it. */
   "stale",
-  /** The replaced note would pass 2000 characters and be silently truncated. */
+  /** The replaced note would pass `CUSTOMER_NOTE_MAX_LENGTH`. */
   "too_long",
   /** The pattern produced a zero-length match, or more matches than the scan
    *  cap. Should be unreachable — `buildMatcher` refuses these — so it exists
@@ -365,7 +365,7 @@ export async function replaceInNotes(
   // either through `sanitizePlainText` encodes ONE SIDE of an equality test
   // whose other side is the raw column. Any note that is not already a fixed
   // point of the sanitiser (one imported straight into `customers.note`, one
-  // truncated by `substring(0, 2000)` after its entities were encoded, one this
+  // truncated by the old `substring(0, 2000)` after its entities were encoded, one this
   // very function wrote) then failed the check for ever and was reported as
   // "somebody else edited this" when nobody had. See "Values that cross a
   // boundary" in `noteSearch.ts`.
@@ -510,9 +510,9 @@ export async function replaceInNotes(
         continue;
       }
 
-      // 5. The 2000-character ceiling — MEASURED, then refused. The customer
-      //    write routes reach it with `substring(0, 2000)`, which cuts the end
-      //    of a years-long call log off and tells nobody.
+      // 5. The note ceiling (`CUSTOMER_NOTE_MAX_LENGTH`) — MEASURED, then
+      //    refused, as the customer write routes refuse it. Never cut: that
+      //    would take the end of a years-long call log and tell nobody.
       const lengthError = noteLengthRefusal(next);
       if (lengthError) {
         results.push(

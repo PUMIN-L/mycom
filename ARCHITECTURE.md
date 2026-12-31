@@ -824,7 +824,7 @@ word in the customers the admin ticks (`POST /api/customers/note-replace`) and
   `NOTE_REPLACE_REFUSAL_CODES`) if the stored value has moved on since the
   search ran — no `SELECT ... FOR UPDATE` held across a request. Other refusal
   codes: `not_found` (customer deleted since the search), `too_long` (result
-  would pass 2000 chars and be silently truncated — refused instead), and
+  would pass `CUSTOMER_NOTE_MAX_LENGTH`, 20,000 — refused, never cut), and
   `unsafe_match` (should be unreachable, since `buildMatcher` already refuses
   these — it exists to fail loudly rather than write something odd).
 - No schema change — `customers.note` already existed; nothing here bumped
@@ -939,10 +939,20 @@ lists and which window is open; the windows live beside it.
   `companyErrors` / `customerErrors` / `salespersonErrors` in
   [`formHelpers.ts`](./app/customers/formHelpers.ts) decide (missing name, no
   company — or one no longer on the list, a malformed e-mail, a note over its
-  column: 2,000 for customers and companies, 5,000 for salespeople), and only
+  ceiling: 20,000 for customers, 2,000 for companies, 5,000 for salespeople), and only
   after a save is tried; the cursor goes to the first field that is wrong. A
   refused save stays in the form as an alert at its top, scrolled into view.
-  Notes grow with their text and count characters as you type.
+  Notes grow with their text and count characters as you type — except the
+  customer's, which shows no counter until it is 90% full (below).
+- **The customer note has no working limit** (the owner: a call log grows for
+  years). `CUSTOMER_NOTE_MAX_LENGTH` = 20,000 in
+  [`noteSearch.ts`](./app/lib/noteSearch.ts) is a hidden safety ceiling:
+  `customers.note` is TEXT (65,535 bytes ≈ 21,800 Thai characters), an Excel
+  cell holds 32,767, and the note search skips anything over
+  `NOTE_SEARCH_MAX_INPUT_LENGTH` (20,000, never below the ceiling). `POST` and
+  `PUT /api/customers` REFUSE a longer note with a 400 that says so
+  (`customerNoteTooLong`) before anything is written — it is never cut. Both
+  screens show the counter only from 18,000.
 - **Keyboard** (`FormModal`): the cursor is put in the first field on open
   (by the shell, not `autoFocus` — React's dev-mode double effect undid that);
   Enter in a one-line field saves, Ctrl / ⌘ + Enter from a note, Esc closes
@@ -1083,7 +1093,7 @@ lists and which window is open; the windows live beside it.
   /crm/tasks) asks before a backdrop click, ✕, Esc or ยกเลิก drops an edit of
   the call log, and saves it once however often บันทึก is pressed. The note
   editor opens with the cursor at the END (the log is written downwards),
-  counts characters against the column's 2,000 (amber from 1,800; over it,
+  shows no counter until 18,000 (amber; over the 20,000 ceiling it is red,
   บันทึก is off and it says by how many), and saves on Ctrl / ⌘ + Enter.
   Department / phone / e-mail are one label:value table, phone and e-mail
   copyable; the avatar is an icon (every "คุณ…" read "ค"). Two optional props
@@ -5966,9 +5976,8 @@ snapshot), and says so in the response (`restoredFields: ["note"]`), because
 `note` is the only field those writers ever overwrite; putting `name` / `phone`
 / `email` / `companyId` back from an old snapshot would revert edits nobody asked
 to revert and could point a customer at a deleted company. It refuses, in Thai,
-a snapshot longer than the 2000-character ceiling the customer routes impose with
-`substring(0, 2000)` (that truncation is silent, so a restore must not walk into
-it) and a customer row that has since been deleted — an undo of a note does not
+a snapshot longer than the 20,000-character ceiling the customer routes enforce
+(`CUSTOMER_NOTE_MAX_LENGTH`; it is refused, never cut) and a customer row that has since been deleted — an undo of a note does not
 resurrect a customer. The allowlist in `app/api/revisions/route.ts` is keyed by
 `RevisionEntityType`, so adding a type to the union fails the build until the
 list route can serve it.
@@ -5985,7 +5994,7 @@ call logs are imported, so:
    exactly as before and no migration is needed. `product` / `content` /
    `document` snapshots are still whole — their restores re-apply every field.
 2. **No change, no snapshot — all four entity types.** `PUT /api/customers/[id]`
-   compares the **post-`sanitizePlainText`, post-`substring(0, 2000)`** note
+   compares the **post-`sanitizePlainText`** note
    against the stored one and skips the revision when they match (comparing the
    raw request body instead would still snapshot a save that changed nothing
    that gets written). `replaceInNotes` and the restore route already had the

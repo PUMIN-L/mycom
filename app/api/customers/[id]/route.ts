@@ -4,6 +4,7 @@ import { query, withTransaction } from "../../../lib/db";
 import { sanitizePlainText } from "../../../lib/sanitizeHtml";
 import { withRoute, requireAuth, jsonError } from "../../../lib/apiHelpers";
 import { saveRevision } from "../../../lib/revisionStore";
+import { customerNoteTooLong } from "../../../lib/noteSearch";
 
 // GET /api/customers/[id] — one customer, by id.
 //
@@ -57,7 +58,10 @@ export const PUT = withRoute(
     const department = sanitizePlainText(data.department || "").substring(0, 255);
     const phone = sanitizePlainText(data.phone || "").substring(0, 255);
     const email = sanitizePlainText(data.email || "").substring(0, 255);
-    const note = sanitizePlainText(data.note || "").substring(0, 2000);
+    const note = sanitizePlainText(data.note || "");
+    // Refused, never cut — and before the transaction, so nothing is written.
+    const noteError = customerNoteTooLong(note);
+    if (noteError) return jsonError(noteError, 400);
     // v72. An ABSENT key leaves the column out of the UPDATE: a tab opened
     // before the deploy, or a caller working from an older row, must not erase
     // what is stored. A key that is there ("" or null too) is written.
@@ -112,12 +116,11 @@ export const PUT = withRoute(
       // about to be imported and tidied up, a pass over their non-note fields
       // would have written tens of MB of history with nothing in it.
       //
-      // The comparison is against `note`, the POST-`sanitizePlainText`,
-      // POST-`substring(0, 2000)` value that the UPDATE below actually writes
-      // — NOT against `data.note`. Compare the raw input and a save that only
-      // changed characters the sanitizer strips (or text past the 2,000-char
-      // cap) still looks like a change, and still writes a snapshot identical
-      // to the live row. A stored NULL and an incoming "" are the same empty
+      // The comparison is against `note`, the POST-`sanitizePlainText` value
+      // that the UPDATE below actually writes — NOT against `data.note`.
+      // Compare the raw input and a save that only changed characters the
+      // sanitizer strips still looks like a change, and still writes a snapshot
+      // identical to the live row. A stored NULL and an incoming "" are the same empty
       // note, so neither is treated as an edit.
       let noteChanged = false;
       const storedNote =

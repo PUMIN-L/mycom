@@ -323,11 +323,10 @@ describe('replaceInNotes — refuses per customer, with a Thai reason', () => {
     expect(revisionInserts()).toHaveLength(0);
   });
 
-  it('refuses a customer whose replaced note would pass 2000 characters', async () => {
-    // The customer write routes do `substring(0, 2000)`, which cuts the tail
-    // off a years-long call log and tells nobody. Measured, then refused.
-    const note = `${'ก'.repeat(CUSTOMER_NOTE_MAX_LENGTH - 5)}เวอร์เนีย`;
-    expect(note.length).toBeGreaterThan(CUSTOMER_NOTE_MAX_LENGTH - 6);
+  it('refuses a customer whose replaced note would pass the ceiling', async () => {
+    // Measured, then refused — never cut off the end of a years-long call log.
+    const note = `${'ก'.repeat(CUSTOMER_NOTE_MAX_LENGTH - 'เวอร์เนีย'.length)}เวอร์เนีย`;
+    expect(note.length).toBe(CUSTOMER_NOTE_MAX_LENGTH);
     scriptTx([customer({ id: 'c1', note })]);
 
     const report = await replaceInNotes({
@@ -554,9 +553,9 @@ describe('replaceInNotes — the staleness guard compares the note to itself', (
     expect(update[1][3]).toBe(RAW_MARKUP_NOTE); // [note, noteUpdatedAt, id, WHERE note]
   });
 
-  it('reproduces the exact note the PUT route leaves behind, and replaces it', async () => {
-    // `PUT /api/customers/[id]` stores `sanitizePlainText(note).substring(0,
-    // 2000)`. The truncation runs AFTER the entity encoding, so it can cut an
+  it('reproduces the exact note the old PUT route left behind, and replaces it', async () => {
+    // `PUT /api/customers/[id]` used to store `sanitizePlainText(note).substring(0,
+    // 2000)`, and rows cut that way are still stored. The truncation ran AFTER the entity encoding, so it can cut an
     // entity in half: a raw note of 1999 characters ending in `&` sanitises to
     // 2003 and is stored ending in `&a`. That value is not a fixed point of the
     // sanitiser and never can be, so it used to be unreplaceable for ever.
@@ -564,16 +563,17 @@ describe('replaceInNotes — the staleness guard compares the note to itself', (
     const typed = `${head}&`; // 1999 characters, comfortably under the cap
     expect(typed.length).toBe(1999);
     const encoded = `${head}&amp;`; // what sanitizePlainText makes of it: 2003
-    const stored = encoded.substring(0, CUSTOMER_NOTE_MAX_LENGTH);
+    const OLD_CUT = 2000;
+    const stored = encoded.substring(0, OLD_CUT);
     // The cut landed INSIDE the entity. No amount of re-sanitising ever turns
     // this back into itself, so the old guard refused this customer every time.
     expect(stored.endsWith('&a')).toBe(true);
-    expect(stored.length).toBe(CUSTOMER_NOTE_MAX_LENGTH);
+    expect(stored.length).toBe(OLD_CUT);
     scriptTx([customer({ id: 'c1', note: stored })]);
 
     const report = await replaceInNotes({
       matcher: matcher('เวอร์เนีย'),
-      // Shorter than the term, so the 2000-character ceiling is not what is
+      // Shorter than the term, so the note ceiling is not what is
       // under test here — only the staleness guard is.
       replacement: 'ดิจิตอล',
       items: [{ customerId: 'c1', expectedNote: stored }],

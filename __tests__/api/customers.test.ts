@@ -23,6 +23,7 @@ const customerUpdates = () => connSql().filter((s) => /^UPDATE\b/i.test(s.trim()
 vi.mock('@/app/lib/session', () => ({ getSession: vi.fn() }));
 import { getSession } from '@/app/lib/session';
 
+import { CUSTOMER_NOTE_MAX_LENGTH } from '@/app/lib/noteSearch';
 import { POST, GET as LIST } from '@/app/api/customers/route';
 import { GET, PUT, DELETE } from '@/app/api/customers/[id]/route';
 
@@ -135,13 +136,22 @@ describe('POST /api/customers', () => {
     expect(params).toContain('บันทึกลูกค้า');
   });
 
-  it('truncates note to 2000 characters', async () => {
+  it.each([2585, CUSTOMER_NOTE_MAX_LENGTH])('stores a %i-character Thai note WHOLE', async (length) => {
     vi.mocked(query).mockResolvedValueOnce([{ affectedRows: 1 }] as any);
-    const longNote = 'a'.repeat(3000);
-    await POST(postReq({ companyId: 'co-1', name: 'สมชาย', note: longNote }));
+    const longNote = 'ก'.repeat(length);
+    const res = await POST(postReq({ companyId: 'co-1', name: 'สมชาย', note: longNote }));
+    expect(res.status).toBe(200);
     const [, params] = vi.mocked(query).mock.calls[0];
-    const savedNote = (params as unknown[]).find((p) => typeof p === 'string' && p.startsWith('aaa'));
-    expect((savedNote as string).length).toBe(2000);
+    expect(params).toContain(longNote);
+  });
+
+  it('REFUSES a note over the ceiling instead of cutting it, and writes nothing', async () => {
+    const res = await POST(postReq({ companyId: 'co-1', name: 'สมชาย', note: 'ก'.repeat(CUSTOMER_NOTE_MAX_LENGTH + 1) }));
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toBe(
+      'บันทึกลูกค้ายาว 20,001 ตัวอักษร เกิน 20,000 ตัวอักษรที่ระบบเก็บได้ จึงยังไม่ได้บันทึก กรุณาตัดให้สั้นลง'
+    );
+    expect(query).not.toHaveBeenCalled();
   });
 
   it('defaults note to an empty string when omitted', async () => {
@@ -265,8 +275,30 @@ describe('PUT /api/customers/[id]', () => {
     expect(revisionInserts()).toHaveLength(1);
   });
 
-  it('compares the note AFTER sanitizing and truncating — not the raw request body', async () => {
-    // `sanitizePlainText(data.note).substring(0, 2000)` is what the UPDATE
+  it.each([2585, CUSTOMER_NOTE_MAX_LENGTH])('stores a %i-character Thai note WHOLE', async (length) => {
+    scriptTx([existingCustomer]);
+    const longNote = 'ก'.repeat(length);
+    const res = await PUT(putReq('cust-1', { companyId: 'co-1', name: 'สมชาย', note: longNote }), ctx('cust-1'));
+    expect(res.status).toBe(200);
+    const written = conn.query.mock.calls.find((c) => /^UPDATE\b/i.test(sqlOf(c)))![1] as unknown[];
+    expect(written[5]).toBe(longNote);
+  });
+
+  it('REFUSES a note over the ceiling: no snapshot, no UPDATE, nothing cut', async () => {
+    scriptTx([existingCustomer]);
+    const res = await PUT(
+      putReq('cust-1', { companyId: 'co-1', name: 'สมชาย', note: 'ก'.repeat(CUSTOMER_NOTE_MAX_LENGTH + 1) }),
+      ctx('cust-1')
+    );
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toContain('ยังไม่ได้บันทึก');
+    expect(runTransaction).not.toHaveBeenCalled();
+    expect(conn.query).not.toHaveBeenCalled();
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it('compares the note AFTER sanitizing — not the raw request body', async () => {
+    // `sanitizePlainText(data.note)` is what the UPDATE
     // writes. Compare the raw input instead and a save whose only difference
     // is markup the sanitizer strips still looks like a change, and still
     // writes a snapshot identical to the live row.
@@ -320,7 +352,7 @@ describe('PUT /api/customers/[id]', () => {
 });
 
 // GET /api/customers?fields=list — the pickers' list, without the call log.
-// `note` is up to 2000 Thai characters per customer and was the bulk of every
+// `note` is up to 20,000 Thai characters per customer and was the bulk of every
 // picker's download, while none of them reads it.
 describe('GET /api/customers', () => {
   const listReq = (qs = '') =>

@@ -168,17 +168,48 @@ describe("/customers forms — what is wrong, in Thai, under the field", () => {
     expect(bodyOf(callsOf("PUT", "/api/customers/c2")[0]).companyId).toBe("co2");
   });
 
-  it("a note counts its characters, and one that is too long is said so and not sent", async () => {
+  it("a long customer note saves whole, with no counter and nothing red", async () => {
     const dialog = await openEditCustomer("คุณสมชาย ใจดี");
     const note = within(dialog).getByLabelText("บันทึกลูกค้า");
-    expect(screen.getByTestId("customer-note-count")).toHaveTextContent("11 / 2,000");
-    fireEvent.change(note, { target: { value: "ก".repeat(2001) } });
+    fireEvent.change(note, { target: { value: "ก".repeat(2585) } });
+    expect(screen.queryByTestId("customer-note-count")).not.toBeInTheDocument();
+    expect(note).not.toHaveAttribute("aria-invalid");
+    expect(note).not.toHaveAttribute("aria-describedby");
+    expect(note.className).not.toContain("border-red-500");
+    fireEvent.click(saveButton());
+    await screen.findByText(/บันทึกข้อมูลลูกค้าสำเร็จ/);
+    expect(bodyOf(callsOf("PUT", "/api/customers/c1")[0]).note).toBe("ก".repeat(2585));
+  });
+
+  it("the customer note counts only when nearly full, and one that is too long is said so and not sent", async () => {
+    const dialog = await openEditCustomer("คุณสมชาย ใจดี");
+    const note = within(dialog).getByLabelText("บันทึกลูกค้า");
+    fireEvent.change(note, { target: { value: "ก".repeat(17999) } });
+    expect(screen.queryByTestId("customer-note-count")).not.toBeInTheDocument();
+    fireEvent.change(note, { target: { value: "ก".repeat(18000) } });
+    expect(screen.getByTestId("customer-note-count")).toHaveTextContent("18,000 / 20,000");
+    expect(screen.getByTestId("customer-note-count").className).toContain("text-amber-600");
+    expect(note).toHaveAttribute("aria-describedby", "customer-note-count");
+    fireEvent.change(note, { target: { value: "ก".repeat(20001) } });
     // Said at once — not only after pressing save.
-    expect(screen.getByTestId("customer-note-count")).toHaveTextContent("2,001 / 2,000 — บันทึกลูกค้ายาวเกิน 2,000 ตัวอักษร");
+    expect(screen.getByTestId("customer-note-count")).toHaveTextContent("20,001 / 20,000 — บันทึกลูกค้ายาวเกิน 20,000 ตัวอักษร");
     expect(note).toHaveAttribute("aria-invalid", "true");
     fireEvent.click(saveButton());
     expect(document.activeElement).toBe(note);
     expect(callsOf("PUT")).toHaveLength(0);
+  });
+
+  it("the company and salesperson notes keep their counter from the start", async () => {
+    render(<Customers />);
+    await loaded();
+    fireEvent.click(tab(/^บริษัท/));
+    fireEvent.click(screen.getByRole("button", { name: /เพิ่มบริษัท/ }));
+    expect(screen.getByTestId("company-note-count")).toHaveTextContent("0 / 2,000");
+    fireEvent.click(screen.getByRole("button", { name: "ยกเลิก" }));
+
+    fireEvent.click(tab(/^พนักงานขาย/));
+    fireEvent.click(screen.getByRole("button", { name: /เพิ่มพนักงานขาย/ }));
+    expect(screen.getByTestId("salesperson-note-count")).toHaveTextContent("0 / 5,000");
   });
 });
 

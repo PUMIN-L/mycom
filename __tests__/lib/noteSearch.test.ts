@@ -3,6 +3,7 @@ import { describe, it, expect } from 'vitest';
 
 import {
   CUSTOMER_NOTE_MAX_LENGTH,
+  customerNoteTooLong,
   NOTE_MATCH_SAMPLE_CAP,
   NOTE_MATCH_SCAN_CAP,
   NOTE_REPLACEMENT_MAX_LENGTH,
@@ -613,7 +614,24 @@ describe('applyReplace — no match, and the refusals', () => {
 // The envelope rules
 // ════════════════════════════════════════════════════════════════════════════
 
-describe('noteLengthRefusal — the 2000-character silent truncation', () => {
+describe('the customer note ceiling', () => {
+  it('is 20,000: fits the TEXT column in Thai, an Excel cell, and the note search', () => {
+    expect(CUSTOMER_NOTE_MAX_LENGTH).toBe(20000);
+    expect(new TextEncoder().encode('ก'.repeat(CUSTOMER_NOTE_MAX_LENGTH)).length).toBeLessThanOrEqual(65535);
+    expect(CUSTOMER_NOTE_MAX_LENGTH).toBeLessThanOrEqual(32767);
+    expect(CUSTOMER_NOTE_MAX_LENGTH).toBeLessThanOrEqual(NOTE_SEARCH_MAX_INPUT_LENGTH);
+  });
+
+  it('customerNoteTooLong: null up to the ceiling, then the numbers and "not saved"', () => {
+    expect(customerNoteTooLong('')).toBeNull();
+    expect(customerNoteTooLong('ก'.repeat(CUSTOMER_NOTE_MAX_LENGTH))).toBeNull();
+    expect(customerNoteTooLong('ก'.repeat(CUSTOMER_NOTE_MAX_LENGTH + 1))).toBe(
+      'บันทึกลูกค้ายาว 20,001 ตัวอักษร เกิน 20,000 ตัวอักษรที่ระบบเก็บได้ จึงยังไม่ได้บันทึก กรุณาตัดให้สั้นลง'
+    );
+  });
+});
+
+describe('noteLengthRefusal — a replace that would pass the ceiling', () => {
   it('passes a note that fits', () => {
     expect(noteLengthRefusal('ก'.repeat(CUSTOMER_NOTE_MAX_LENGTH))).toBeNull();
   });
@@ -621,10 +639,10 @@ describe('noteLengthRefusal — the 2000-character silent truncation', () => {
   it('refuses one character over, and says by how much', () => {
     const reason = noteLengthRefusal('ก'.repeat(CUSTOMER_NOTE_MAX_LENGTH + 1));
     expect(reason).not.toBeNull();
-    expect(reason).toContain(String(CUSTOMER_NOTE_MAX_LENGTH + 1));
-    expect(reason).toContain(String(CUSTOMER_NOTE_MAX_LENGTH));
-    // The point of the refusal: the write routes would `substring(0, 2000)`
-    // this and lose the end of a years-long call log without telling anyone.
+    expect(reason).toContain('20,001');
+    expect(reason).toContain('20,000');
+    // The point of the refusal: cutting this would lose the end of a
+    // years-long call log without telling anyone.
     expect(reason).toContain('หายไปโดยไม่มีใครรู้');
   });
 });

@@ -2,10 +2,11 @@ import { NextResponse } from "next/server";
 import { query } from "../../lib/db";
 import { sanitizePlainText } from "../../lib/sanitizeHtml";
 import { withRoute, requireAuth, jsonError } from "../../lib/apiHelpers";
+import { customerNoteTooLong } from "../../lib/noteSearch";
 
 // `?fields=list` — every column EXCEPT `note`. `note` is the years-long call
-// log (up to 2000 Thai characters, ~5.5 KB each), and it is by far the bulk of
-// this response; the pickers that load the whole customer list (task links,
+// log (a few KB each, up to 20,000 Thai characters), and it is by far the bulk
+// of this response; the pickers that load the whole customer list (task links,
 // equipment/sales forms, quotation, service job, dashboard) only ever show a
 // name, company, department, phone or email.
 //
@@ -57,7 +58,9 @@ export const POST = withRoute(
     const email = sanitizePlainText(data.email || "").substring(0, 255);
     const lineId = sanitizePlainText(typeof data.lineId === "string" ? data.lineId : "").substring(0, 255);
     const otherContact = sanitizePlainText(typeof data.otherContact === "string" ? data.otherContact : "").substring(0, 255);
-    const note = sanitizePlainText(data.note || "").substring(0, 2000);
+    const note = sanitizePlainText(data.note || "");
+    const noteError = customerNoteTooLong(note);
+    if (noteError) return jsonError(noteError, 400);
 
     await query(
       `INSERT INTO customers (id, companyId, name, department, phone, email, lineId, otherContact, note, createdAt, noteUpdatedAt)

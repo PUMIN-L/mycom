@@ -95,6 +95,8 @@ function PhoneInput({ id, value, onChange, placeholder }: { id: string; value: s
  * A note: a box that grows with what is in it (to 40% of the screen, then it
  * scrolls) and counts against the column's size as you type. Editing a
  * customer used to show their whole call log in a two-line slot.
+ * `quietUntilNearlyFull` (the customer's note, whose ceiling is only a safety
+ * net) shows no counter below 90% of it.
  */
 function NoteField({
   id,
@@ -104,6 +106,7 @@ function NoteField({
   max,
   error,
   placeholder,
+  quietUntilNearlyFull = false,
 }: {
   id: string;
   label: string;
@@ -112,9 +115,11 @@ function NoteField({
   max: number;
   error?: string;
   placeholder: string;
+  quietUntilNearlyFull?: boolean;
 }) {
   const over = value.length > max;
   const nearlyFull = value.length >= max * 0.9;
+  const counted = !quietUntilNearlyFull || nearlyFull;
   return (
     <div>
       <label htmlFor={id} className={LABEL}>{label}</label>
@@ -122,7 +127,7 @@ function NoteField({
         id={id}
         rows={2}
         aria-invalid={over || undefined}
-        aria-describedby={`${id}-count`}
+        aria-describedby={counted ? `${id}-count` : undefined}
         // Grows with the text: `height:auto` first lets it shrink again
         // after a deletion. The class caps it and lets it scroll past that.
         ref={(el) => {
@@ -135,14 +140,16 @@ function NoteField({
         value={value}
         onChange={(e) => onChange(e.target.value)}
       ></textarea>
-      <p
-        id={`${id}-count`}
-        data-testid={`${id}-count`}
-        className={`mt-1 text-xs tabular-nums ${over ? "text-red-600 font-semibold" : nearlyFull ? "text-amber-600 font-semibold" : "text-gray-400"}`}
-      >
-        {value.length.toLocaleString("th-TH")} / {max.toLocaleString("th-TH")}
-        {error && <span data-field-error> — {error}</span>}
-      </p>
+      {counted && (
+        <p
+          id={`${id}-count`}
+          data-testid={`${id}-count`}
+          className={`mt-1 text-xs tabular-nums ${over ? "text-red-600 font-semibold" : nearlyFull ? "text-amber-600 font-semibold" : "text-gray-400"}`}
+        >
+          {value.length.toLocaleString("th-TH")} / {max.toLocaleString("th-TH")}
+          {error && <span data-field-error> — {error}</span>}
+        </p>
+      )}
     </div>
   );
 }
@@ -697,6 +704,7 @@ export function CustomerForm({
               value={draft.note}
               onChange={(note) => set({ note })}
               max={CUSTOMER_NOTE_MAX}
+              quietUntilNearlyFull
               error={errors.note}
               placeholder="บันทึกลูกค้า..."
             />

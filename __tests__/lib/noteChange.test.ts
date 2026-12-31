@@ -95,7 +95,12 @@ describe('previewNoteChange — one verdict per row', () => {
     expect(preview.ok && preview.rows.map((r) => r.customerId)).toEqual(['b', 'a', 'c']);
   });
 
-  it('a note that would pass 2000 characters is "too_long", with the length message', () => {
+  it('a note between 2,000 and 20,000 characters is changed like any other', () => {
+    const preview = previewNoteChange([row('c1', 'สมชาย', `${'ก'.repeat(2585)}เวอร์`)], m, 'เวอร์เนียดิจิตอลรุ่นใหม่');
+    expect(preview.ok && preview.rows[0].status).toBe('change');
+  });
+
+  it('a note that would pass the ceiling is "too_long", with the length message', () => {
     const note = `${'ก'.repeat(CUSTOMER_NOTE_MAX_LENGTH - 6)}เวอร์`;
     const preview = previewNoteChange([row('c1', 'สมชาย', note)], m, 'เวอร์เนียดิจิตอลรุ่นใหม่');
     expect(preview.ok).toBe(true);

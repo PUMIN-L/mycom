@@ -132,13 +132,15 @@ describe("what is wrong with a form", () => {
     expect(companyErrors({ ...company, note: "ก".repeat(COMPANY_NOTE_MAX) })).toEqual({});
     expect(companyErrors({ ...company, note: "ก".repeat(COMPANY_NOTE_MAX + 1) }).note).toContain("2,000");
     expect(customerErrors({ ...customer, note: "ก".repeat(CUSTOMER_NOTE_MAX) })).toEqual({});
-    expect(customerErrors({ ...customer, note: "ก".repeat(CUSTOMER_NOTE_MAX + 1) }).note).toContain("บันทึกลูกค้ายาวเกิน 2,000");
+    expect(customerErrors({ ...customer, note: "ก".repeat(CUSTOMER_NOTE_MAX + 1) }).note).toContain("บันทึกลูกค้ายาวเกิน 20,000");
+    expect(CUSTOMER_NOTE_MAX).toBe(20000);
+    expect(customerErrors({ ...customer, note: "ก".repeat(2585) })).toEqual({});
     expect(salespersonErrors({ ...salesperson, note: "ก".repeat(SALESPERSON_NOTE_MAX) })).toEqual({});
     expect(salespersonErrors({ ...salesperson, note: "ก".repeat(SALESPERSON_NOTE_MAX + 1) }).note).toContain("5,000");
   });
 
   it("lists problems in the order of the fields", () => {
-    expect(Object.keys(customerErrors({ ...customer, name: "", companyId: "", email: "x", note: "ก".repeat(2001) }))).toEqual([
+    expect(Object.keys(customerErrors({ ...customer, name: "", companyId: "", email: "x", note: "ก".repeat(CUSTOMER_NOTE_MAX + 1) }))).toEqual([
       "name", "companyId", "email", "note",
     ]);
   });
@@ -274,7 +276,7 @@ describe("the e-mail box holding something that is not an e-mail", () => {
     expect(customerErrors({ ...customer, ...moved }).otherContact).toContain("ข้อมูลติดต่ออื่นยาวเกิน 255");
     expect(customerErrors({ ...customer, otherContact: "ก".repeat(255) })).toEqual({});
     expect(
-      Object.keys(customerErrors({ ...customer, name: "", companyId: "", email: "x", otherContact: "ก".repeat(256), note: "ก".repeat(2001) }))
+      Object.keys(customerErrors({ ...customer, name: "", companyId: "", email: "x", otherContact: "ก".repeat(256), note: "ก".repeat(CUSTOMER_NOTE_MAX + 1) }))
     ).toEqual(["name", "companyId", "email", "otherContact", "note"]);
   });
 });

@@ -37,7 +37,7 @@ export interface ChangeRowInput {
  *   • `change`   — at least one occurrence will be replaced, and the result fits;
  *   • `nothing`  — nothing to change (every occurrence is already part of the new
  *                  word, or the word is no longer in the note);
- *   • `too_long` — the new note would pass the 2000-character ceiling;
+ *   • `too_long` — the new note would pass the note ceiling (`CUSTOMER_NOTE_MAX_LENGTH`);
  *   • `unsafe`   — too many occurrences, an over-long note: the system will not
  *                  change this one.
  */

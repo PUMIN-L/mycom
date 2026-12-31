@@ -154,25 +154,43 @@ describe("CustomerDetailsModal — แก้ไขบันทึกลูกค
     });
   });
 
-  it("เกิน 2,000 ตัวอักษร — บอกตั้งแต่ตอนพิมพ์ ปุ่มบันทึกกดไม่ได้ และ Ctrl+Enter ก็ไม่ส่ง", async () => {
+  it("บันทึกยาว 2,585 ตัวอักษร — บันทึกได้ทั้งหมด ไม่มีตัวนับ ไม่มีสีแดง", async () => {
+    const fetchMock = mockFetch();
+    const onSaved = vi.fn();
+    render(<CustomerDetailsModal customer={CUSTOMER} onClose={vi.fn()} onSaved={onSaved} showToast={showToast} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "✏️ แก้ไข" }));
+    const box = screen.getByDisplayValue(CUSTOMER.note);
+    fireEvent.change(box, { target: { value: "ก".repeat(2585) } });
+    expect(screen.queryByTestId("note-counter")).not.toBeInTheDocument();
+    expect(box).toHaveAttribute("aria-invalid", "false");
+    expect(box.className).not.toContain("border-red-400");
+    fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    const put = fetchMock.mock.calls.find(([, init]) => (init as RequestInit)?.method === "PUT")!;
+    expect(JSON.parse(String((put[1] as RequestInit).body)).note).toBe("ก".repeat(2585));
+  });
+
+  it("เกิน 20,000 ตัวอักษร — บอกตั้งแต่ตอนพิมพ์ ปุ่มบันทึกกดไม่ได้ และ Ctrl+Enter ก็ไม่ส่ง", async () => {
     const fetchMock = mockFetch();
     render(<CustomerDetailsModal customer={CUSTOMER} onClose={vi.fn()} onSaved={vi.fn()} showToast={showToast} />);
 
     fireEvent.click(screen.getByRole("button", { name: "✏️ แก้ไข" }));
     const box = screen.getByDisplayValue(CUSTOMER.note);
-    fireEvent.change(box, { target: { value: "ก".repeat(2000) } });
-    expect(screen.getByTestId("note-counter")).toHaveTextContent("2,000 / 2,000");
+    fireEvent.change(box, { target: { value: "ก".repeat(20000) } });
+    expect(screen.getByTestId("note-counter")).toHaveTextContent("20,000 / 20,000");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "บันทึก" })).toBeEnabled();
 
-    fireEvent.change(box, { target: { value: "ก".repeat(2003) } });
-    expect(screen.getByTestId("note-counter")).toHaveTextContent("2,003 / 2,000");
+    fireEvent.change(box, { target: { value: "ก".repeat(20003) } });
+    expect(screen.getByTestId("note-counter")).toHaveTextContent("20,003 / 20,000");
     expect(screen.getByRole("alert")).toHaveTextContent("เกิน 3 ตัวอักษร ตัดให้สั้นลงก่อนบันทึก");
     expect(box).toHaveAttribute("aria-invalid", "true");
     expect(screen.getByRole("button", { name: "บันทึก" })).toBeDisabled();
 
     fireEvent.keyDown(box, { key: "Enter", ctrlKey: true });
-    expect(showToast).toHaveBeenCalledWith("บันทึกลูกค้าต้องไม่เกิน 2,000 ตัวอักษร", "error");
+    expect(showToast).toHaveBeenCalledWith("บันทึกลูกค้าต้องไม่เกิน 20,000 ตัวอักษร", "error");
     expect(fetchMock.mock.calls.some(([, init]) => (init as RequestInit)?.method === "PUT")).toBe(false);
   });
 
@@ -450,7 +468,7 @@ describe("CustomerDetailsModal — เป็นหน้าต่างจริ
     startEdit();
     expect(noteBox().selectionStart).toBe(CUSTOMER.note.length);
     expect(noteBox().selectionEnd).toBe(CUSTOMER.note.length);
-    expect(screen.getByTestId("note-counter")).toHaveTextContent(`${CUSTOMER.note.length} / 2,000`);
+    expect(screen.queryByTestId("note-counter")).not.toBeInTheDocument();
   });
 
   it("Ctrl+Enter และ ⌘+Enter บันทึก; Enter เฉย ๆ คือขึ้นบรรทัดใหม่", async () => {
@@ -475,14 +493,18 @@ describe("CustomerDetailsModal — เป็นหน้าต่างจริ
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(2));
   });
 
-  it("ตัวนับเปลี่ยนสีเมื่อใกล้เต็ม", () => {
+  it("ตัวนับโผล่เมื่อใกล้เต็ม (18,000) และเปลี่ยนเป็นสีแดงเมื่อเกิน", () => {
     mockFetch();
     render(<CustomerDetailsModal customer={CUSTOMER} onClose={vi.fn()} onSaved={vi.fn()} showToast={showToast} />);
     startEdit();
-    expect(screen.getByTestId("note-counter").className).toContain("text-orange-400");
-    fireEvent.change(noteBox(), { target: { value: "ก".repeat(1800) } });
+    expect(screen.queryByTestId("note-counter")).not.toBeInTheDocument();
+    fireEvent.change(noteBox(), { target: { value: "ก".repeat(17999) } });
+    expect(screen.queryByTestId("note-counter")).not.toBeInTheDocument();
+    // The buttons stay on the right with nothing on their left.
+    expect(screen.getByRole("button", { name: "บันทึก" }).parentElement!.className).toContain("ml-auto");
+    fireEvent.change(noteBox(), { target: { value: "ก".repeat(18000) } });
     expect(screen.getByTestId("note-counter").className).toContain("text-amber-600");
-    fireEvent.change(noteBox(), { target: { value: "ก".repeat(2001) } });
+    fireEvent.change(noteBox(), { target: { value: "ก".repeat(20001) } });
     expect(screen.getByTestId("note-counter").className).toContain("text-red-600");
   });
 });

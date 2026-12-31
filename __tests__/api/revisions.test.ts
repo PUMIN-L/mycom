@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { NextRequest } from 'next/server';
+import { CUSTOMER_NOTE_MAX_LENGTH } from '@/app/lib/noteSearch';
 import { GET as listGET } from '@/app/api/revisions/route';
 import { POST as restorePOST } from '@/app/api/revisions/[id]/restore/route';
 
@@ -490,22 +491,30 @@ describe('POST /api/revisions/[id]/restore — customer notes', () => {
     expect(connSql().some((s) => /INSERT INTO revisions/i.test(s))).toBe(false);
   });
 
-  // `sanitizePlainText(...).substring(0, 2000)` in the customer write routes
-  // cuts the tail off and tells nobody. A restore that did that would half-put
-  // back a call log and report success.
+  // The customer write routes refuse a note over the ceiling. A restore that
+  // cut one instead would half-put back a call log and report success.
   it('REFUSES an over-long snapshot rather than truncating it', async () => {
-    const tooLong = 'ก'.repeat(2001);
+    const tooLong = 'ก'.repeat(CUSTOMER_NOTE_MAX_LENGTH + 1);
     vi.mocked(getRevision).mockResolvedValue(customerRevision({ ...currentCustomer, note: tooLong }));
 
     const res = await restorePOST(postReq() as any, ctx('rev-c1'));
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toContain('เกินเพดาน 2000 ตัวอักษร');
+    expect((await res.json()).error).toContain('ยาว 20,001 ตัวอักษร เกินเพดาน 20,000 ตัวอักษร');
     // Refused before a transaction is even opened, so no statement ran.
     expect(runTransaction).not.toHaveBeenCalled();
   });
 
+  it('restores a 2,585-character snapshot whole', async () => {
+    const long = 'ก'.repeat(2585);
+    vi.mocked(getRevision).mockResolvedValue(customerRevision({ ...currentCustomer, note: long }));
+
+    const res = await restorePOST(postReq() as never, ctx('rev-c1'));
+    expect(res.status).toBe(200);
+    expect(customerUpdates()[0][1]).toEqual([long, STAMP, 'cust-1']);
+  });
+
   it('restores a snapshot that is exactly at the ceiling', async () => {
-    const atLimit = 'ก'.repeat(2000);
+    const atLimit = 'ก'.repeat(CUSTOMER_NOTE_MAX_LENGTH);
     vi.mocked(getRevision).mockResolvedValue(customerRevision({ ...currentCustomer, note: atLimit }));
 
     const res = await restorePOST(postReq() as any, ctx('rev-c1'));

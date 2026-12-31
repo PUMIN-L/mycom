@@ -75,14 +75,19 @@
 // with no rationale is a cap nobody dares to change and nobody can defend.
 
 /**
- * The ceiling `app/api/customers/route.ts` and `app/api/customers/[id]
- * /route.ts` already impose with `sanitizePlainText(...).substring(0, 2000)`.
- * That `substring` is a SILENT truncation: a replacement longer than the word
- * it replaces can push a note past 2000 and the tail disappears with nobody
- * told. The replace path measures against this constant first and refuses the
- * customer instead — see `customerNoteSearchStore.replaceInNotes`.
+ * The longest `customers.note` any write path accepts — the one source of truth
+ * for the two customer routes, the restore route, the bulk replace and both
+ * screens. Over it, the save is REFUSED, never cut.
+ *
+ * The owner wants no limit on the customer's note (a call log that grows for
+ * years), so this is a hidden safety ceiling, not a working limit:
+ *   • `customers.note` is a TEXT column — 65,535 bytes, about 21,800 Thai
+ *     characters;
+ *   • an Excel cell holds 32,767 characters;
+ *   • the note search skips anything over `NOTE_SEARCH_MAX_INPUT_LENGTH`, so
+ *     that constant must never be below this one.
  */
-export const CUSTOMER_NOTE_MAX_LENGTH = 2000;
+export const CUSTOMER_NOTE_MAX_LENGTH = 20000;
 
 /**
  * Longest search term / regular expression accepted. Two jobs: it catches a
@@ -98,16 +103,16 @@ export const NOTE_SEARCH_TERM_MAX_LENGTH = 200;
 export const NOTE_REPLACEMENT_MAX_LENGTH = 500;
 
 /**
- * Longest note this module will run a user-supplied pattern against. The write
- * paths cap notes at 2000, so 20000 is pure headroom for a row that predates
- * that cap or was written straight into the database. A note past this is
- * SKIPPED, and `searchNotes` counts the skips and reports them — an unsearched
+ * Longest note this module will run a user-supplied pattern against. Never
+ * below `CUSTOMER_NOTE_MAX_LENGTH`, or a note that was accepted could not be
+ * searched; only a row written straight into the database can be past it. A
+ * note past this is SKIPPED, and `searchNotes` counts the skips and reports them — an unsearched
  * customer must never look like a customer with no matches.
  */
 export const NOTE_SEARCH_MAX_INPUT_LENGTH = 20000;
 
 /** Matches counted in one note before the count stops. A 1-character term in a
- *  2000-character note can match hundreds of times; the count is a number on a
+ *  long note can match hundreds of times; the count is a number on a
  *  screen, so "500+" is as useful as an exact figure and bounds the work. */
 export const NOTE_MATCH_SCAN_CAP = 500;
 
@@ -1283,7 +1288,7 @@ export function validateReplacement(
   if (replacement.length > NOTE_REPLACEMENT_MAX_LENGTH) {
     return (
       `คำแทนที่ยาวเกินไป ใช้ได้ไม่เกิน ${NOTE_REPLACEMENT_MAX_LENGTH} ตัวอักษร ` +
-      `(บันทึกของลูกค้าหนึ่งรายเก็บได้ทั้งหมดไม่เกิน ${CUSTOMER_NOTE_MAX_LENGTH} ตัวอักษรอยู่แล้ว)`
+      `(บันทึกของลูกค้าหนึ่งรายเก็บได้ทั้งหมดไม่เกิน ${CUSTOMER_NOTE_MAX_LENGTH.toLocaleString("th-TH")} ตัวอักษรอยู่แล้ว)`
     );
   }
   if (term !== undefined && options?.useRegex !== true) {
@@ -1297,16 +1302,28 @@ export function validateReplacement(
 }
 
 /**
+ * The Thai reason a typed note cannot be saved, or null when it fits — what the
+ * customer write routes answer. Cutting it instead would drop the end of a
+ * call log and tell nobody.
+ */
+export function customerNoteTooLong(note: string): string | null {
+  if (note.length <= CUSTOMER_NOTE_MAX_LENGTH) return null;
+  return (
+    `บันทึกลูกค้ายาว ${note.length.toLocaleString("th-TH")} ตัวอักษร ` +
+    `เกิน ${CUSTOMER_NOTE_MAX_LENGTH.toLocaleString("th-TH")} ตัวอักษรที่ระบบเก็บได้ จึงยังไม่ได้บันทึก กรุณาตัดให้สั้นลง`
+  );
+}
+
+/**
  * The Thai reason a replaced note cannot be written, or null when it fits.
- * The 2000-character ceiling is enforced by `substring(0, 2000)` in the
- * customer write routes, which CUTS THE TAIL OFF AND TELLS NOBODY. Anything
- * that would be cut is refused here instead, per customer, with the numbers
- * in the message so the admin can see how far over it is.
+ * Refused per customer, with the numbers in the message so the admin can see
+ * how far over it is.
  */
 export function noteLengthRefusal(nextNote: string): string | null {
   if (nextNote.length <= CUSTOMER_NOTE_MAX_LENGTH) return null;
   return (
-    `บันทึกใหม่จะยาว ${nextNote.length} ตัวอักษร เกินเพดาน ${CUSTOMER_NOTE_MAX_LENGTH} ตัวอักษรที่ระบบเก็บได้ ` +
+    `บันทึกใหม่จะยาว ${nextNote.length.toLocaleString("th-TH")} ตัวอักษร ` +
+    `เกินเพดาน ${CUSTOMER_NOTE_MAX_LENGTH.toLocaleString("th-TH")} ตัวอักษรที่ระบบเก็บได้ ` +
     "ถ้าเขียนทับ ท้ายบันทึกจะถูกตัดหายไปโดยไม่มีใครรู้ ระบบจึงไม่แก้รายนี้ให้ " +
     "กรุณาใช้คำแทนที่ที่สั้นลง หรือเปิดบันทึกของรายนี้แล้วจัดการเองก่อน"
   );

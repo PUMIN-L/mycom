@@ -70,9 +70,8 @@ type Queryable = { query: (sql: string, params?: unknown[]) => Promise<unknown> 
 // when the note changed, never read from the snapshot) — and does so
 // deliberately (putting a stale `companyId` back could point a customer at a
 // deleted company). Bytes that can never be restored are bytes that should
-// never have been written — and with ~6,000 customers whose notes run to the
-// 2,000-character cap (Thai, so ~5.5 KB each), this history is the largest
-// thing in the database.
+// never have been written — and with ~6,000 customers whose notes are a few KB
+// of Thai each, this history is the largest thing in the database.
 //
 // What is kept, and why exactly this:
 //   • `note`  — the only restorable field. Without it there is no undo.
@@ -123,9 +122,10 @@ function snapshotPayload(entityType: RevisionEntityType, data: unknown): unknown
 // numbers turn unbounded growth into a fixed ceiling that no longer depends on
 // how long the system runs.
 //
-//   customer: 10 — a snapshot is ~5.5 KB at the 2,000-character note cap, so
-//     the worst case (every customer at the cap, every one edited 10+ times)
-//     is ~330 MB and the realistic case is a small fraction of that. Ten is
+//   customer: 10 — a snapshot can reach ~55 KB at the 20,000-character note
+//     ceiling, but real notes are a few KB: at ~5.5 KB each, every one of
+//     those customers edited 10+ times is ~330 MB, and the realistic case is a
+//     small fraction of that. Ten is
 //     deep enough that a bad bulk replace followed by several corrective hand
 //     edits still leaves the pre-replace note reachable; deeper buys undo
 //     nobody uses at ~33 MB per extra step across the whole customer base.

@@ -82,18 +82,17 @@ async function restoreCustomerNote(rev: Revision): Promise<Response> {
   // which still holds "&amp;" for "&", comes back as the text it stood for.
   const note = sanitizePlainText(raw ?? "");
 
-  // The 2000-character ceiling is imposed by `sanitizePlainText(...)
-  // .substring(0, 2000)` in `app/api/customers/route.ts` and
-  // `[id]/route.ts` — a SILENT truncation. A snapshot longer than that (a row
-  // that predates the cap, or one written straight into the database) is
-  // REFUSED here, because half-restoring a call log and saying "success" is
+  // `app/api/customers/route.ts` and `[id]/route.ts` refuse a note over
+  // `CUSTOMER_NOTE_MAX_LENGTH`. A snapshot longer than that (a row that
+  // predates the cap, or one written straight into the database) is
+  // REFUSED here too, because half-restoring a call log and saying "success" is
   // worse than not restoring it: the tail would be gone with nobody told, and
   // the pre-restore snapshot below would then be the only copy of it left.
   if (note.length > CUSTOMER_NOTE_MAX_LENGTH) {
     return NextResponse.json(
       {
         error:
-          `บันทึกในประวัติชิ้นนี้ยาว ${note.length} ตัวอักษร เกินเพดาน ${CUSTOMER_NOTE_MAX_LENGTH} ตัวอักษรที่ระบบเก็บได้ ` +
+          `บันทึกในประวัติชิ้นนี้ยาว ${note.length.toLocaleString("th-TH")} ตัวอักษร เกินเพดาน ${CUSTOMER_NOTE_MAX_LENGTH.toLocaleString("th-TH")} ตัวอักษรที่ระบบเก็บได้ ` +
           "ถ้ากู้คืน ท้ายบันทึกจะถูกตัดหายไปโดยไม่มีใครรู้ ระบบจึงไม่กู้คืนให้ " +
           "กรุณาคัดลอกข้อความจากประวัติไปวางเองที่หน้าข้อมูลลูกค้า",
       },

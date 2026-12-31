@@ -63,11 +63,10 @@ import CopyText from "../CopyText";
 import { useModalEscape } from "../useModalEscape";
 import { errorMessageOf } from "../../lib/apiErrorMessage";
 import { formatThaiPhone } from "../../lib/phone";
+import { CUSTOMER_NOTE_MAX_LENGTH } from "../../lib/noteSearch";
 
-/** customers.note: the routes cut at 2,000 characters. */
-const CUSTOMER_NOTE_MAX = 2000;
-/** From here the counter turns amber: the log is nearly full. */
-const NOTE_NEARLY_FULL = 1800;
+/** From here the log is nearly full: the counter appears, in amber. */
+const NOTE_NEARLY_FULL = CUSTOMER_NOTE_MAX_LENGTH * 0.9;
 
 /** What an unsaved note edit is in the way of. */
 type Leaving = "close" | "cancel" | "edit" | "company";
@@ -132,7 +131,7 @@ export default function CustomerDetailsModal({
   // throw an edit of it away unasked.
   const [confirmDiscard, setConfirmDiscard] = useState<Leaving | null>(null);
   const noteDirty = isEditingNote && noteDraft !== (customer.note || "");
-  const noteTooLong = noteDraft.length > CUSTOMER_NOTE_MAX;
+  const noteTooLong = noteDraft.length > CUSTOMER_NOTE_MAX_LENGTH;
 
   // Reset inline note-editing whenever a DIFFERENT customer is shown (the
   // host swapped `customer` without unmounting this component — e.g.
@@ -198,9 +197,9 @@ export default function CustomerDetailsModal({
     // The ref as well as the disabled button: a double click lands before
     // React has re-rendered the button disabled.
     if (savingNoteRef.current) return;
-    if (noteDraft.length > CUSTOMER_NOTE_MAX) {
+    if (noteDraft.length > CUSTOMER_NOTE_MAX_LENGTH) {
       // บันทึก is off while it is too long; this is Ctrl + Enter.
-      showToast("บันทึกลูกค้าต้องไม่เกิน 2,000 ตัวอักษร", "error");
+      showToast(`บันทึกลูกค้าต้องไม่เกิน ${CUSTOMER_NOTE_MAX_LENGTH.toLocaleString("th-TH")} ตัวอักษร`, "error");
       return;
     }
     savingNoteRef.current = true;
@@ -453,19 +452,19 @@ export default function CustomerDetailsModal({
                     }}
                   />
                   <div ref={noteActionsRef} className="flex flex-wrap items-center justify-between gap-2">
-                    {/* The log grows for years and the column holds 2,000
-                        characters: said while typing, not only on บันทึก. */}
-                    <p
-                      data-testid="note-counter"
-                      className={`text-xs tabular-nums ${
-                        noteTooLong ? "text-red-600 font-semibold" : noteDraft.length >= NOTE_NEARLY_FULL ? "text-amber-600 font-semibold" : "text-orange-400"
-                      }`}
-                    >
-                      {noteDraft.length.toLocaleString("th-TH")} / {CUSTOMER_NOTE_MAX.toLocaleString("th-TH")}
-                      {noteTooLong && (
-                        <span role="alert"> — เกิน {(noteDraft.length - CUSTOMER_NOTE_MAX).toLocaleString("th-TH")} ตัวอักษร ตัดให้สั้นลงก่อนบันทึก</span>
-                      )}
-                    </p>
+                    {/* No counter for an ordinary log. One that nears the
+                        safety ceiling is told while typing, not only on บันทึก. */}
+                    {noteDraft.length >= NOTE_NEARLY_FULL && (
+                      <p
+                        data-testid="note-counter"
+                        className={`text-xs tabular-nums font-semibold ${noteTooLong ? "text-red-600" : "text-amber-600"}`}
+                      >
+                        {noteDraft.length.toLocaleString("th-TH")} / {CUSTOMER_NOTE_MAX_LENGTH.toLocaleString("th-TH")}
+                        {noteTooLong && (
+                          <span role="alert"> — เกิน {(noteDraft.length - CUSTOMER_NOTE_MAX_LENGTH).toLocaleString("th-TH")} ตัวอักษร ตัดให้สั้นลงก่อนบันทึก</span>
+                        )}
+                      </p>
+                    )}
                     <div className="flex items-center gap-2 ml-auto">
                       <span className="hidden sm:inline text-[11px] text-orange-400">Ctrl + Enter บันทึก · Esc ยกเลิก</span>
                       <button

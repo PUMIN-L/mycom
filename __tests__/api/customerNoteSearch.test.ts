@@ -22,6 +22,7 @@ import { GET as searchGET } from '@/app/api/customers/note-search/route';
 import { POST as replacePOST } from '@/app/api/customers/note-replace/route';
 import { POST as undoPOST } from '@/app/api/customers/note-replace/undo/route';
 import {
+  CUSTOMER_NOTE_MAX_LENGTH,
   NOTE_REPLACE_MAX_ITEMS,
   NOTE_SEARCH_TERM_MAX_LENGTH,
 } from '@/app/lib/noteSearch';
@@ -418,8 +419,9 @@ describe('POST /api/customers/note-replace — a request built by hand, bypassin
     expect(updates()).toEqual([]);
   });
 
-  it('reports 400 with the reasons when the 2000-character ceiling refuses everybody', async () => {
-    const note = `${'ก'.repeat(1995)}เวอร์เนีย`;
+  it('reports 400 with the reasons when the note ceiling refuses everybody', async () => {
+    // Exactly at the ceiling: searchable, and the longer word pushes it over.
+    const note = `${'ก'.repeat(CUSTOMER_NOTE_MAX_LENGTH - 'เวอร์เนีย'.length)}เวอร์เนีย`;
     conn.query.mockImplementation((sql: string) =>
       /^\s*SELECT/i.test(sql)
         ? Promise.resolve([[customerRow('c1', note)]])
@@ -438,6 +440,26 @@ describe('POST /api/customers/note-replace — a request built by hand, bypassin
     // Refused, never truncated: the tail of a years-long call log is not
     // something to lose quietly.
     expect(updates()).toEqual([]);
+  });
+
+  it('replaces in a note between 2,000 and 20,000 characters, keeping all of it', async () => {
+    const note = `${'ก'.repeat(5000)}เวอร์เนีย`;
+    conn.query.mockImplementation((sql: string) =>
+      /^\s*SELECT/i.test(sql)
+        ? Promise.resolve([[customerRow('c1', note)]])
+        : Promise.resolve([{ affectedRows: 1 }])
+    );
+    const res = await replacePOST(
+      replaceReq({
+        term: 'เวอร์เนีย',
+        replacement: 'เวอร์เนียดิจิตอลรุ่นใหม่',
+        items: [{ customerId: 'c1', expectedNote: note }],
+      })
+    );
+    expect(res.status).toBe(200);
+    expect((await res.json()).results[0].status).toBe('replaced');
+    const update = conn.query.mock.calls.find((c) => /^UPDATE\b/i.test(String(c[0]).trim()))!;
+    expect(update[1][0]).toBe(`${'ก'.repeat(5000)}เวอร์เนียดิจิตอลรุ่นใหม่`);
   });
 
   it('a partly-refused batch is a 200 with the per-customer report', async () => {
@@ -518,7 +540,7 @@ describe('POST /api/customers/note-replace — the term is the needle the screen
 
 describe('POST /api/customers/note-replace — expectedNote is an identity check, not text', () => {
   /** A note carrying a RAW `&` — exactly what the coming 6,000-customer import
-   *  will write, and what `substring(0, 2000)` produces when it cuts a note
+   *  will write, and what the old `substring(0, 2000)` produced when it cut a note
    *  after `sanitizePlainText` has already expanded its entities. Nobody has
    *  edited it; it is simply not a fixed point of the sanitiser. */
   const RAW_AMP_NOTE = '6/9/26 ส่งของให้ บริษัท A & B จำกัด เรื่องเวอร์เนีย';
