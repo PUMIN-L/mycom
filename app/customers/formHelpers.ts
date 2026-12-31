@@ -43,6 +43,9 @@ export interface CustomerDraft {
   department: string;
   phone: string;
   email: string;
+  lineId: string;
+  /** Any other way to reach them, in any words — never checked for a shape. */
+  otherContact: string;
   note: string;
 }
 
@@ -69,7 +72,7 @@ const COMPANY_FIELDS = [
   "name", "addressNo", "moo", "soi", "road", "subDistrict", "district", "province", "postalCode", "phone", "note",
   "taxId", "branchCode", "whtPercent", "salespersonId",
 ] as const;
-const CUSTOMER_FIELDS = ["name", "companyId", "department", "phone", "email", "note"] as const;
+const CUSTOMER_FIELDS = ["name", "companyId", "department", "phone", "email", "lineId", "otherContact", "note"] as const;
 const SALESPERSON_FIELDS = ["name", "phone", "email", "note", "signatureUrl"] as const;
 
 function pick<K extends string>(fields: readonly K[], source: Source): Record<K, string> {
@@ -123,6 +126,8 @@ export type FieldErrors<T> = Partial<Record<keyof T, string>>;
 /** Something@something.something, no spaces — enough to catch a slip. */
 const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const EMAIL_WRONG = "รูปแบบอีเมลไม่ถูกต้อง เช่น name@example.com";
+/** The customer's form offers to move the text elsewhere, so it asks. */
+const CUSTOMER_EMAIL_WRONG = "ข้อความนี้ไม่ใช่อีเมล เช่น name@example.com ต้องการส่งข้อมูลทางอื่นหรือไม่?";
 const tooLong = (label: string, max: number) => `${label}ยาวเกิน ${max.toLocaleString("th-TH")} ตัวอักษร ตัดให้สั้นลงก่อนบันทึก`;
 
 export function companyErrors(d: CompanyDraft): FieldErrors<CompanyDraft> {
@@ -153,9 +158,21 @@ export function customerErrors(d: CustomerDraft, companies: readonly { id: strin
   else if (companies.length > 0 && !companies.some((c) => c.id === d.companyId)) {
     errors.companyId = "บริษัทเดิมของลูกค้ารายนี้ไม่อยู่ในรายการแล้ว กรุณาเลือกบริษัท";
   }
-  if (d.email.trim() && !EMAIL_SHAPE.test(d.email.trim())) errors.email = EMAIL_WRONG;
+  if (d.email.trim() && !EMAIL_SHAPE.test(d.email.trim())) errors.email = CUSTOMER_EMAIL_WRONG;
+  // A moved text may join an older one and pass the column: said, never cut.
+  if (d.otherContact.trim().length > FIELD_MAX) errors.otherContact = tooLong("ข้อมูลติดต่ออื่น", FIELD_MAX);
   if (d.note.length > CUSTOMER_NOTE_MAX) errors.note = tooLong("บันทึกลูกค้า", CUSTOMER_NOTE_MAX);
   return errors;
+}
+
+/** What the e-mail box holds, taken over to "other contact" — after what is
+ *  already there, and not twice. The e-mail itself is printed on quotations,
+ *  so free text is never saved as one. */
+export function moveEmailToOther(d: CustomerDraft): Pick<CustomerDraft, "email" | "otherContact"> {
+  const moved = d.email.trim();
+  const kept = d.otherContact.trim();
+  const otherContact = !kept || kept === moved ? moved : moved ? `${kept} / ${moved}` : kept;
+  return { email: "", otherContact };
 }
 
 export function salespersonErrors(d: SalespersonDraft): FieldErrors<SalespersonDraft> {

@@ -925,6 +925,15 @@ lists and which window is open; the windows live beside it.
   first, and a refresh gets `beforeunload`; while saving it cannot close.
   `CustomerForm` sends every field, **the note included**: `PUT` reads a
   missing note as an empty one (§5b).
+- **A customer's LINE ID and other contact** (schema v72, `customers.lineId` /
+  `otherContact`, plain optional text). `PUT` **keeps** a column whose key is
+  absent from the body (a tab opened before the deploy, a caller with an older
+  row) and writes it when the key is there, `""` or `null` included. An e-mail
+  box holding words ("ส่งข้อมูลทางไลน์") is still refused — the quotation
+  prints `customer.email` — and offers "ย้ายไปข้อมูลติดต่ออื่น"
+  (`moveEmailToOther`: appended to what is there, never cut) or "แก้อีเมล".
+  Only the form shows the two fields so far (not the detail window, lists,
+  search or Excel).
 - **What is wrong is said in Thai, under the field** — the forms are
   `noValidate` (the browser's "Please fill out this field." bubble is gone);
   `companyErrors` / `customerErrors` / `salespersonErrors` in

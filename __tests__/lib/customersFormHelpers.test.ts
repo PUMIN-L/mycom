@@ -7,6 +7,7 @@ import {
   customerErrors,
   duplicateCustomers,
   isDraftDirty,
+  moveEmailToOther,
   namesOf,
   provinceOptions,
   salespersonErrors,
@@ -24,6 +25,8 @@ describe("drafts", () => {
       department: "",
       phone: "812345678",
       email: "",
+      lineId: "",
+      otherContact: "",
       note: "",
     });
   });
@@ -40,7 +43,7 @@ describe("drafts", () => {
     expect(Object.values(toCompanyDraft())).toEqual(Array(15).fill(""));
     // No salesperson (NULL) is an empty pick, "— ไม่ระบุ —".
     expect(toCompanyDraft({ name: "x", salespersonId: null }).salespersonId).toBe("");
-    expect(Object.values(toCustomerDraft(null))).toEqual(Array(6).fill(""));
+    expect(Object.values(toCustomerDraft(null))).toEqual(Array(8).fill(""));
   });
 });
 
@@ -120,7 +123,7 @@ describe("what is wrong with a form", () => {
 
   it("an e-mail that is not one", () => {
     for (const bad of ["somchai", "a@b", "a b@c.d", "@c.d", "a@.d"]) {
-      expect(customerErrors({ ...customer, email: bad }).email).toMatch(/^รูปแบบอีเมลไม่ถูกต้อง/);
+      expect(customerErrors({ ...customer, email: bad }).email).toMatch(/^ข้อความนี้ไม่ใช่อีเมล/);
       expect(salespersonErrors({ ...salesperson, email: bad }).email).toMatch(/^รูปแบบอีเมลไม่ถูกต้อง/);
     }
   });
@@ -236,5 +239,42 @@ describe("the company's tax fields", () => {
     const base = toCompanyDraft({ name: "บริษัท ก" });
     expect(companyErrors({ ...base, taxId: "TW-12345678" }).taxId).toBeUndefined();
     expect(companyErrors({ ...base, taxId: "0107537000115" }).taxId).toBeUndefined();
+  });
+});
+
+// The owner: the admin typed "ส่งข้อมูลทางไลน์" into the e-mail box. It is offered a place of its own.
+describe("the e-mail box holding something that is not an e-mail", () => {
+  const customer = toCustomerDraft({ name: "คุณ ก", companyId: "co1" });
+
+  it("says so to a customer, and keeps the old words for a salesperson", () => {
+    expect(customerErrors({ ...customer, email: "ส่งข้อมูลทางไลน์" }).email).toBe(
+      "ข้อความนี้ไม่ใช่อีเมล เช่น name@example.com ต้องการส่งข้อมูลทางอื่นหรือไม่?"
+    );
+    expect(salespersonErrors({ ...toSalespersonDraft({ name: "ข" }), email: "x" }).email).toBe(
+      "รูปแบบอีเมลไม่ถูกต้อง เช่น name@example.com"
+    );
+  });
+
+  it("moves the trimmed text to the other contact", () => {
+    expect(moveEmailToOther({ ...customer, email: "  ส่งข้อมูลทางไลน์ " })).toEqual({ email: "", otherContact: "ส่งข้อมูลทางไลน์" });
+  });
+
+  it("keeps what is already there, and does not say the same thing twice", () => {
+    expect(moveEmailToOther({ ...customer, email: "ทางไลน์", otherContact: "โทรก่อน" })).toEqual({
+      email: "",
+      otherContact: "โทรก่อน / ทางไลน์",
+    });
+    expect(moveEmailToOther({ ...customer, email: " ทางไลน์", otherContact: "ทางไลน์ " }).otherContact).toBe("ทางไลน์");
+    expect(moveEmailToOther({ ...customer, email: " ", otherContact: "โทรก่อน" }).otherContact).toBe("โทรก่อน");
+  });
+
+  it("never cuts: what is too long is refused, in the order of the fields", () => {
+    const moved = moveEmailToOther({ ...customer, email: "ข".repeat(200), otherContact: "ก".repeat(200) });
+    expect(moved.otherContact).toHaveLength(403);
+    expect(customerErrors({ ...customer, ...moved }).otherContact).toContain("ข้อมูลติดต่ออื่นยาวเกิน 255");
+    expect(customerErrors({ ...customer, otherContact: "ก".repeat(255) })).toEqual({});
+    expect(
+      Object.keys(customerErrors({ ...customer, name: "", companyId: "", email: "x", otherContact: "ก".repeat(256), note: "ก".repeat(2001) }))
+    ).toEqual(["name", "companyId", "email", "otherContact", "note"]);
   });
 });

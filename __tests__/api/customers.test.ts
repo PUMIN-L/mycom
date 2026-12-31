@@ -532,3 +532,78 @@ describe('DELETE /api/customers/[id]', () => {
     expect(lastCall[1]).toEqual(['cust-1']);
   });
 });
+
+// The owner: LINE ID and "other contact" (schema v72). Plain optional text, like the phone.
+describe('lineId and otherContact', () => {
+  const insert = () => {
+    const [sql, params] = vi.mocked(query).mock.calls[0];
+    const columns = String(sql).match(/\(([^)]*)\)/)![1].split(',').map((c) => c.trim());
+    return (name: string) => (params as unknown[])[columns.indexOf(name)];
+  };
+  /** The UPDATE's columns, each with the value bound to it. */
+  const updated = () => {
+    const call = conn.query.mock.calls.find((c) => /^UPDATE\b/i.test(sqlOf(c)))!;
+    const columns = [...sqlOf(call).matchAll(/(\w+) = \?/g)].map((m) => m[1]);
+    return Object.fromEntries(columns.map((c, i) => [c, (call[1] as unknown[])[i]]));
+  };
+  const base = { companyId: 'co-1', name: 'สมชาย', note: existingCustomer.note };
+
+  it('POST stores both', async () => {
+    vi.mocked(query).mockResolvedValueOnce([{ affectedRows: 1 }] as never);
+    await POST(postReq({ ...base, lineId: '@somchai', otherContact: 'ส่งข้อมูลทางไลน์' }));
+    const value = insert();
+    expect(value('lineId')).toBe('@somchai');
+    expect(value('otherContact')).toBe('ส่งข้อมูลทางไลน์');
+  });
+
+  it('POST without them stores empty text', async () => {
+    vi.mocked(query).mockResolvedValueOnce([{ affectedRows: 1 }] as never);
+    await POST(postReq(base));
+    const value = insert();
+    expect(value('lineId')).toBe('');
+    expect(value('otherContact')).toBe('');
+  });
+
+  it('strips tags, cuts at 255, and reads a non-string as empty', async () => {
+    vi.mocked(query).mockResolvedValue([{ affectedRows: 1 }] as never);
+    await POST(postReq({ ...base, lineId: '<b>somchai</b>', otherContact: 'ก'.repeat(300) }));
+    expect(insert()('lineId')).toBe('somchai');
+    expect(insert()('otherContact')).toBe('ก'.repeat(255));
+    vi.mocked(query).mockClear();
+    const res = await POST(postReq({ ...base, lineId: { a: 1 }, otherContact: 12 }));
+    expect(res.status).toBe(200);
+    expect(insert()('lineId')).toBe('');
+    expect(insert()('otherContact')).toBe('');
+  });
+
+  it('PUT writes both, cleaned the same way', async () => {
+    await PUT(putReq('cust-1', { ...base, lineId: '<b>@somchai</b>', otherContact: 'x'.repeat(300) }), ctx('cust-1'));
+    expect(updated().lineId).toBe('@somchai');
+    expect(updated().otherContact).toBe('x'.repeat(255));
+  });
+
+  it.each([['""', ''], ['null', null], ['an object', { a: 1 }]])('PUT with %s clears them', async (_label, sent) => {
+    const res = await PUT(putReq('cust-1', { ...base, lineId: sent, otherContact: sent }), ctx('cust-1'));
+    expect(res.status).toBe(200);
+    expect(updated()).toMatchObject({ lineId: '', otherContact: '' });
+  });
+
+  // A tab opened before the deploy, or a caller working from an older row, must not erase what is stored.
+  it('PUT without the keys leaves both columns out of the UPDATE', async () => {
+    await PUT(putReq('cust-1', base), ctx('cust-1'));
+    const [update] = customerUpdates();
+    expect(update).not.toMatch(/lineId|otherContact/);
+  });
+
+  it('PUT with only one of the keys writes only that one', async () => {
+    await PUT(putReq('cust-1', { ...base, lineId: 'a' }), ctx('cust-1'));
+    expect(updated().lineId).toBe('a');
+    expect(updated()).not.toHaveProperty('otherContact');
+  });
+
+  it('a change of only these writes no snapshot and does not move noteUpdatedAt', async () => {
+    await PUT(putReq('cust-1', { ...existingCustomer, lineId: 'new', otherContact: 'new' }), ctx('cust-1'));
+    expect(revisionInserts()).toEqual([]);
+    expect(customerUpdates()[0]).not.toContain('noteUpdatedAt');
+  });
+});

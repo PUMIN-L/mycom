@@ -601,6 +601,8 @@ describe("/customers — the add / edit forms", () => {
       department: "QC",
       phone: "081-234-5678",
       email: "",
+      lineId: "",
+      otherContact: "",
       note: "1/9 โทรแล้ว\n2/9 ส่งใบเสนอราคา",
     });
   });

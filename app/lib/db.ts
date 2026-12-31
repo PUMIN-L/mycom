@@ -13,7 +13,7 @@ import { repairTruncatedRichText } from "./sanitizeHtml";
 // did not lower the 33 already written to `settings`, so the next change to
 // reuse 33 was skipped entirely and its tables were never created in
 // production. Reverting a migration means moving FORWARD to a new number.
-const SCHEMA_VERSION = 71;
+const SCHEMA_VERSION = 72;
 
 type DbPool = ReturnType<typeof mysql.createPool>;
 
@@ -630,6 +630,21 @@ async function bootstrapSchemaOnce(): Promise<void> {
       );
     } catch (error) {
       if (!isBenignSchemaError(error)) throw error;
+    }
+
+    // v72: a customer's LINE ID and any other way to reach them (the owner:
+    // somebody who wants information by LINE had no place for it). NULL until
+    // typed; ALTER only, the CREATE TABLE above is unchanged. Not in
+    // PLAIN_TEXT_COLUMNS: there are no rows from before v44 to repair.
+    for (const columnDef of [
+      "ADD COLUMN IF NOT EXISTS lineId VARCHAR(255) DEFAULT NULL",
+      "ADD COLUMN IF NOT EXISTS otherContact VARCHAR(255) DEFAULT NULL",
+    ]) {
+      try {
+        await connection.query(`ALTER TABLE customers ${columnDef}`);
+      } catch (error) {
+        if (!isBenignSchemaError(error)) throw error;
+      }
     }
 
     // Backfill rows that have a note but no stamp yet, from `revisions`: every

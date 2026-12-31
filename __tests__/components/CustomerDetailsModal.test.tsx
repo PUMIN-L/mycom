@@ -137,6 +137,23 @@ describe("CustomerDetailsModal — แก้ไขบันทึกลูกค
     expect(showToast).toHaveBeenCalledWith("บันทึกข้อมูลลูกค้าสำเร็จ", "success");
   });
 
+  it("บันทึกเฉพาะโน้ต — ส่ง LINE ID และข้อมูลติดต่ออื่นกลับไปตามเดิม", async () => {
+    const fetchMock = mockFetch();
+    const customer = { ...CUSTOMER, lineId: "somchai99", otherContact: "ส่งข้อมูลทางไลน์" };
+    render(<CustomerDetailsModal customer={customer} onClose={vi.fn()} onSaved={vi.fn()} showToast={showToast} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "✏️ แก้ไข" }));
+    fireEvent.change(screen.getByDisplayValue(customer.note), { target: { value: "โน้ตใหม่" } });
+    fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
+
+    await waitFor(() => expect(showToast).toHaveBeenCalledWith("บันทึกข้อมูลลูกค้าสำเร็จ", "success"));
+    const put = fetchMock.mock.calls.find(([, init]) => (init as RequestInit)?.method === "PUT")!;
+    expect(JSON.parse(String((put[1] as RequestInit).body))).toMatchObject({
+      lineId: "somchai99",
+      otherContact: "ส่งข้อมูลทางไลน์",
+    });
+  });
+
   it("เกิน 2,000 ตัวอักษร — บอกตั้งแต่ตอนพิมพ์ ปุ่มบันทึกกดไม่ได้ และ Ctrl+Enter ก็ไม่ส่ง", async () => {
     const fetchMock = mockFetch();
     render(<CustomerDetailsModal customer={CUSTOMER} onClose={vi.fn()} onSaved={vi.fn()} showToast={showToast} />);

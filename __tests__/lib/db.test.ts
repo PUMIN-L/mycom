@@ -40,14 +40,14 @@ process.env.DB_USER = 'tester';
 process.env.DB_PASSWORD = 'pw';
 process.env.DB_NAME = 'testdb';
 
-// A version SELECT result that MATCHES SCHEMA_VERSION (71) → bootstrap fast-path,
+// A version SELECT result that MATCHES SCHEMA_VERSION (72) → bootstrap fast-path,
 // skipping DDL. Value is a string because settings stores VARCHAR values.
 //
 // ⚠️ This constant only ever goes UP, in step with db.ts. The bootstrap's fast
 // path is `stored >= SCHEMA_VERSION`, so a number the live database has already
 // recorded can never trigger a migration again — reusing one silently skips the
 // entire migration in production (that is how v33 was burned).
-const SCHEMA_VERSION = '71';
+const SCHEMA_VERSION = '72';
 const SCHEMA_MATCH: [Array<{ value: string }>, unknown[]] = [[{ value: SCHEMA_VERSION }], []];
 // An empty result → no schema_version row / no admin row → full bootstrap.
 const EMPTY: [unknown[], unknown[]] = [[], []];
@@ -2655,6 +2655,82 @@ describe('v71 — a job sheet\'s additional contacts', () => {
     mockConnection.query.mockResolvedValue(SCHEMA_MATCH);
     await dbNow.getDbConnection();
     expect(indexOfSql('service_job_contacts')).toBe(-1);
+  });
+});
+
+// ── v72: a customer's LINE ID and other contact ──────────────────────────────
+// The owner: a customer who wants information by LINE had no place for it, and the admin typed "ส่งข้อมูลทางไลน์" into the
+// e-mail box. Two nullable columns on `customers`, by ALTER only (the CREATE is unchanged). Not in PLAIN_TEXT_COLUMNS: that
+// is the v44 backfill, and these columns have no rows from before it.
+describe("v72 — a customer's LINE ID and other contact", () => {
+  const ALTERS = [
+    'ALTER TABLE customers ADD COLUMN IF NOT EXISTS lineId VARCHAR(255) DEFAULT NULL',
+    'ALTER TABLE customers ADD COLUMN IF NOT EXISTS otherContact VARCHAR(255) DEFAULT NULL',
+  ];
+  const TOUCHES = /ALTER TABLE customers ADD COLUMN IF NOT EXISTS (lineId|otherContact)/;
+  const normalised = () => bootstrapSql().map((s) => s.replace(/\s+/g, ' ').trim());
+
+  it('adds both columns — nullable, NULL by default — after the customers table and after noteUpdatedAt', async () => {
+    const db = await freshImport();
+    mockConnection.query.mockResolvedValue(EMPTY);
+    await db.getDbConnection();
+    const sql = normalised();
+    const create = sql.findIndex((s) => /CREATE TABLE IF NOT EXISTS customers \(/.test(s));
+    const stamp = sql.indexOf('ALTER TABLE customers ADD COLUMN IF NOT EXISTS noteUpdatedAt VARCHAR(255) NULL');
+    expect(create).toBeGreaterThanOrEqual(0);
+    expect(stamp).toBeGreaterThan(create);
+    for (const alter of ALTERS) expect(sql.indexOf(alter)).toBeGreaterThan(stamp);
+  });
+
+  it('is purely additive: only those two ADD COLUMNs touch them — no UPDATE, no DROP, no index', async () => {
+    const db = await freshImport();
+    mockConnection.query.mockResolvedValue(EMPTY);
+    await db.getDbConnection();
+    const sql = normalised();
+    expect(sql.filter((s) => /\b(lineId|otherContact)\b/.test(s))).toEqual(ALTERS);
+  });
+
+  it('is not in the v44 plain-text backfill — none of these rows existed before v44', async () => {
+    const db = await freshImport();
+    expect(db.PLAIN_TEXT_COLUMNS.customers).toBeDefined();
+    expect(db.PLAIN_TEXT_COLUMNS.customers).not.toContain('lineId');
+    expect(db.PLAIN_TEXT_COLUMNS.customers).not.toContain('otherContact');
+  });
+
+  it('a database that already has the columns (benign duplicate-column errors) goes on to the version stamp', async () => {
+    const dupColumn = { code: 'ER_DUP_FIELDNAME', message: 'Duplicate column name' };
+    const db = await freshImport();
+    mockConnection.query.mockImplementation((sql: string) =>
+      TOUCHES.test(String(sql)) ? Promise.reject(dupColumn) : Promise.resolve(EMPTY),
+    );
+    await db.getDbConnection();
+    expect(mockConnection.query).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO settings'), [SCHEMA_VERSION]);
+  });
+
+  it('any other error from the ALTER is not swallowed — and the version is not stamped', async () => {
+    const fatal = { code: 'ER_ACCESS_DENIED_ERROR', message: 'denied' };
+    const db = await freshImport();
+    mockConnection.query.mockImplementation((sql: string) =>
+      TOUCHES.test(String(sql)) ? Promise.reject(fatal) : Promise.resolve(EMPTY),
+    );
+    await expect(db.getDbConnection()).rejects.toBe(fatal);
+    expect(mockConnection.query).not.toHaveBeenCalledWith(expect.stringContaining('INSERT INTO settings'), [SCHEMA_VERSION]);
+  });
+
+  it('a database at 71 runs the migration; one at the current version takes the fast path', async () => {
+    expect(Number(SCHEMA_VERSION)).toBeGreaterThanOrEqual(72);
+    const db71 = await freshImport();
+    mockConnection.query.mockImplementation((sql: string) =>
+      /FROM settings WHERE name = 'schema_version'/.test(String(sql)) ? Promise.resolve([[{ value: '71' }], []]) : Promise.resolve(EMPTY),
+    );
+    await db71.getDbConnection();
+    for (const alter of ALTERS) expect(normalised()).toContain(alter);
+
+    mockConnection.query.mockClear();
+    const dbNow = await freshImport();
+    mockConnection.query.mockResolvedValue(SCHEMA_MATCH);
+    await dbNow.getDbConnection();
+    expect(normalised().some((s) => TOUCHES.test(s))).toBe(false);
   });
 });
 

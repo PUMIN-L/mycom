@@ -129,7 +129,7 @@ describe("/customers forms — what is wrong, in Thai, under the field", () => {
     await pickOption(/สังกัดบริษัท/, "บริษัท ไทยแล็บ จำกัด");
     fireEvent.change(within(dialog).getByLabelText("อีเมล"), { target: { value: "somchai-at-example" } });
     fireEvent.click(saveButton());
-    expect(problems()).toEqual(["รูปแบบอีเมลไม่ถูกต้อง เช่น name@example.com"]);
+    expect(problems()).toEqual(["ข้อความนี้ไม่ใช่อีเมล เช่น name@example.com ต้องการส่งข้อมูลทางอื่นหรือไม่?"]);
     expect(document.activeElement).toBe(within(dialog).getByLabelText("อีเมล"));
     expect(callsOf("POST")).toHaveLength(0);
 
@@ -488,5 +488,142 @@ describe("/customers company form — tax fields", () => {
     expect((within(dialog).getByLabelText("เลขประจำตัวผู้เสียภาษี") as HTMLInputElement).value).toBe("0107537000114");
     expect(within(dialog).getByLabelText(/สำนักงานใหญ่ \/ สาขา/)).toHaveTextContent("สำนักงานใหญ่");
     expect(within(dialog).getByLabelText(/หัก ณ ที่จ่ายประจำ/)).toHaveTextContent("3% (ค่าบริการ / จ้างทำของ)");
+  });
+});
+
+describe("/customers customer form — LINE ID and other contact", () => {
+  const box = (label: string) => screen.getByLabelText(label) as HTMLInputElement;
+  const type = (label: string, value: string) => fireEvent.change(box(label), { target: { value } });
+  const moveButton = () => screen.getByRole("button", { name: "ย้ายไปข้อมูลติดต่ออื่น" });
+  const fixButton = () => screen.getByRole("button", { name: "แก้อีเมล" });
+  const noButtons = () => {
+    expect(screen.queryByRole("button", { name: "ย้ายไปข้อมูลติดต่ออื่น" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "แก้อีเมล" })).not.toBeInTheDocument();
+  };
+  async function fillNewCustomer() {
+    await openAddCustomer();
+    fireEvent.change(screen.getByLabelText(/ชื่อ-นามสกุล/), { target: { value: "คุณใหม่" } });
+    await pickOption(/สังกัดบริษัท/, "บริษัท ไทยแล็บ จำกัด");
+  }
+
+  it("words typed as an e-mail are refused, moved over in one press, and saved there", async () => {
+    await fillNewCustomer();
+    type("อีเมล", "ส่งข้อมูลทางไลน์");
+    noButtons();
+    fireEvent.click(saveButton());
+    expect(callsOf("POST")).toHaveLength(0);
+    expect(screen.getByRole("group", { name: "อีเมลไม่ถูกต้อง เลือกวิธีแก้" })).toBeInTheDocument();
+    expect(moveButton()).toHaveAttribute("type", "button");
+    expect(fixButton()).toHaveAttribute("type", "button");
+
+    fireEvent.click(moveButton());
+    expect(box("อีเมล").value).toBe("");
+    expect(box("ข้อมูลติดต่ออื่น").value).toBe("ส่งข้อมูลทางไลน์");
+    expect(document.activeElement).toBe(box("ข้อมูลติดต่ออื่น"));
+    expect(problems()).toEqual([]);
+    noButtons();
+    expect(callsOf("POST")).toHaveLength(0);
+
+    fireEvent.click(saveButton());
+    await screen.findByText(/บันทึกข้อมูลลูกค้าสำเร็จ/);
+    expect(bodyOf(callsOf("POST", "/api/customers")[0])).toMatchObject({ email: "", otherContact: "ส่งข้อมูลทางไลน์" });
+  });
+
+  it("แก้อีเมล puts the cursor in the e-mail with its text selected, and sends nothing", async () => {
+    const select = vi.spyOn(HTMLInputElement.prototype, "select");
+    await fillNewCustomer();
+    type("อีเมล", "somchai-at-example");
+    fireEvent.click(saveButton());
+    screen.getByLabelText(/ชื่อ-นามสกุล/).focus();
+    fireEvent.click(fixButton());
+    expect(document.activeElement).toBe(box("อีเมล"));
+    expect(select.mock.contexts).toContain(box("อีเมล"));
+    expect(box("อีเมล").value).toBe("somchai-at-example");
+    expect(callsOf("POST")).toHaveLength(0);
+  });
+
+  it("moving keeps what the other box already held", async () => {
+    await fillNewCustomer();
+    type("ข้อมูลติดต่ออื่น", "โทรก่อน");
+    type("อีเมล", "ทางไลน์");
+    fireEvent.click(saveButton());
+    fireEvent.click(moveButton());
+    expect(box("ข้อมูลติดต่ออื่น").value).toBe("โทรก่อน / ทางไลน์");
+  });
+
+  it("an other contact that would be too long is said so, not cut and not sent", async () => {
+    await fillNewCustomer();
+    type("ข้อมูลติดต่ออื่น", "ก".repeat(250));
+    type("อีเมล", "ส่งข้อมูลทางไลน์");
+    fireEvent.click(saveButton());
+    fireEvent.click(moveButton());
+    expect(box("ข้อมูลติดต่ออื่น")).toHaveAttribute("aria-invalid", "true");
+    expect(box("ข้อมูลติดต่ออื่น")).toHaveAttribute("aria-describedby", "customer-otherContact-error");
+    fireEvent.click(saveButton());
+    expect(problems()[0]).toContain("ข้อมูลติดต่ออื่นยาวเกิน 255");
+    expect(callsOf("POST")).toHaveLength(0);
+  });
+
+  it("no buttons for a right e-mail or an empty one", async () => {
+    await openAddCustomer();
+    fireEvent.click(saveButton());
+    noButtons();
+    type("อีเมล", "a@b.co");
+    noButtons();
+  });
+
+  it("LINE ID is sent, trimmed like the phone", async () => {
+    await fillNewCustomer();
+    type("LINE ID", "  @company ");
+    type("ข้อมูลติดต่ออื่น", " แฟกซ์ ");
+    fireEvent.click(saveButton());
+    await screen.findByText(/บันทึกข้อมูลลูกค้าสำเร็จ/);
+    expect(bodyOf(callsOf("POST", "/api/customers")[0])).toMatchObject({ lineId: "@company", otherContact: "แฟกซ์" });
+  });
+
+  it("editing opens with the stored values and sends them back", async () => {
+    lists.customers = [{ ...customersFixture()[0], lineId: "somchai99", otherContact: "โทรก่อน" }, customersFixture()[1]];
+    await openEditCustomer("คุณสมชาย ใจดี");
+    expect(box("LINE ID").value).toBe("somchai99");
+    expect(box("ข้อมูลติดต่ออื่น").value).toBe("โทรก่อน");
+    fireEvent.click(saveButton());
+    await screen.findByText(/บันทึกข้อมูลลูกค้าสำเร็จ/);
+    expect(bodyOf(callsOf("PUT", "/api/customers/c1")[0])).toMatchObject({ lineId: "somchai99", otherContact: "โทรก่อน" });
+  });
+
+  it("a stored NULL is an empty box, and nothing to lose on closing", async () => {
+    lists.customers = [{ ...customersFixture()[0], lineId: null, otherContact: null }, customersFixture()[1]];
+    await openEditCustomer("คุณสมชาย ใจดี");
+    expect(box("LINE ID").value).toBe("");
+    expect(box("ข้อมูลติดต่ออื่น").value).toBe("");
+    esc();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("opened again after a save, the form shows what was saved", async () => {
+    override = (url, init) => {
+      if (init?.method !== "PUT") return undefined;
+      const saved = JSON.parse(String(init.body));
+      lists.customers = [{ ...customersFixture()[0], ...saved }, customersFixture()[1]];
+      return json({ success: true });
+    };
+    await openEditCustomer("คุณสมชาย ใจดี");
+    type("LINE ID", "@new");
+    fireEvent.click(saveButton());
+    await screen.findByText(/บันทึกข้อมูลลูกค้าสำเร็จ/);
+    await waitFor(() => expect(callsOf("GET", "/api/customers").length).toBeGreaterThan(1));
+    await loaded();
+    fireEvent.click(screen.getByRole("button", { name: "แก้ไข คุณสมชาย ใจดี" }));
+    expect(box("LINE ID").value).toBe("@new");
+  });
+
+  it("the salesperson form has no such buttons", async () => {
+    render(<Customers />);
+    await loaded();
+    fireEvent.click(tab(/^พนักงานขาย/));
+    fireEvent.click(screen.getByRole("button", { name: /เพิ่มพนักงานขาย/ }));
+    type("อีเมล", "x");
+    fireEvent.click(saveButton());
+    noButtons();
   });
 });

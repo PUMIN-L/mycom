@@ -55,11 +55,13 @@ export const POST = withRoute(
     const department = sanitizePlainText(data.department || "").substring(0, 255);
     const phone = sanitizePlainText(data.phone || "").substring(0, 255);
     const email = sanitizePlainText(data.email || "").substring(0, 255);
+    const lineId = sanitizePlainText(typeof data.lineId === "string" ? data.lineId : "").substring(0, 255);
+    const otherContact = sanitizePlainText(typeof data.otherContact === "string" ? data.otherContact : "").substring(0, 255);
     const note = sanitizePlainText(data.note || "").substring(0, 2000);
 
     await query(
-      `INSERT INTO customers (id, companyId, name, department, phone, email, note, createdAt, noteUpdatedAt)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO customers (id, companyId, name, department, phone, email, lineId, otherContact, note, createdAt, noteUpdatedAt)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         id,
         companyId,
@@ -67,6 +69,8 @@ export const POST = withRoute(
         department,
         phone,
         email,
+        lineId,
+        otherContact,
         note,
         now,
         // A note typed in at creation is the note's first update; no note, no

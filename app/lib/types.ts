@@ -157,6 +157,9 @@ export interface Customer {
   department: string;
   phone: string;
   email: string;
+  /** Optional: rows and callers from before v72 lack them; the DB gives NULL. */
+  lineId?: string | null;
+  otherContact?: string | null;
   note: string;
   // Present on reads (the list/detail routes select `customers.*`).
   createdAt?: string;

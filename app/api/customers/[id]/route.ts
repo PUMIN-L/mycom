@@ -58,6 +58,15 @@ export const PUT = withRoute(
     const phone = sanitizePlainText(data.phone || "").substring(0, 255);
     const email = sanitizePlainText(data.email || "").substring(0, 255);
     const note = sanitizePlainText(data.note || "").substring(0, 2000);
+    // v72. An ABSENT key leaves the column out of the UPDATE: a tab opened
+    // before the deploy, or a caller working from an older row, must not erase
+    // what is stored. A key that is there ("" or null too) is written.
+    const contacts = (["lineId", "otherContact"] as const)
+      .filter((column) => data[column] !== undefined)
+      .map((column) => ({
+        column,
+        value: sanitizePlainText(typeof data[column] === "string" ? data[column] : "").substring(0, 255),
+      }));
 
     // Snapshot the PREVIOUS row before overwriting it. `customers.note` is the
     // "บันทึกลูกค้า" call log — dated lines that accumulate for years — and
@@ -132,7 +141,7 @@ export const PUT = withRoute(
         `UPDATE customers SET
           companyId = ?, name = ?, department = ?, phone = ?, email = ?, note = ?${
             stamp !== undefined ? ", noteUpdatedAt = ?" : ""
-          }
+          }${contacts.map((c) => `, ${c.column} = ?`).join("")}
          WHERE id = ?`,
         [
           companyId,
@@ -142,6 +151,7 @@ export const PUT = withRoute(
           email,
           note,
           ...(stamp !== undefined ? [stamp] : []),
+          ...contacts.map((c) => c.value),
           id,
         ]
       );

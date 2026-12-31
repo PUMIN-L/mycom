@@ -19,6 +19,7 @@ import {
   customerErrors,
   duplicateCustomers,
   isDraftDirty,
+  moveEmailToOther,
   namesOf,
   provinceOptions,
   salespersonErrors,
@@ -470,7 +471,7 @@ export function CompanyForm({
 
 // ── Customer ─────────────────────────────────────────────────────────────────
 
-const CUSTOMER_ORDER = ["name", "companyId", "email", "note"] as const;
+const CUSTOMER_ORDER = ["name", "companyId", "email", "otherContact", "note"] as const;
 
 export function CustomerForm({
   customer,
@@ -513,13 +514,32 @@ export function CustomerForm({
   const problem = (field: keyof CustomerDraft) => (submitAttempted ? errors[field] : undefined);
   const duplicates = duplicateCustomers(customers, draft, editId);
 
+  // The two ways out of a refused e-mail.
+  const fixEmail = () => {
+    const box = document.getElementById("customer-email") as HTMLInputElement | null;
+    box?.focus();
+    box?.select();
+  };
+  const moveEmail = () => {
+    set(moveEmailToOther(draft));
+    // These buttons go with the error; the cursor follows the text.
+    document.getElementById("customer-otherContact")?.focus();
+  };
+
   const save = async () => {
     if (savingRef.current) return;
     setSubmitAttempted(true);
     if (focusFirstProblem<CustomerDraft>("customer", CUSTOMER_ORDER, errors)) return;
     // Every field, the note included: PUT reads a missing note as an empty
     // one and would erase the call log.
-    const payload: CustomerDraft = { ...draft, name: draft.name.trim(), phone: draft.phone.trim(), email: draft.email.trim() };
+    const payload: CustomerDraft = {
+      ...draft,
+      name: draft.name.trim(),
+      phone: draft.phone.trim(),
+      email: draft.email.trim(),
+      lineId: draft.lineId.trim(),
+      otherContact: draft.otherContact.trim(),
+    };
     const result = await run(
       editId ? `/api/customers/${encodeURIComponent(editId)}` : "/api/customers",
       editId ? "PUT" : "POST",
@@ -623,6 +643,52 @@ export function CustomerForm({
               onChange={(e) => set({ email: e.target.value })}
             />
             {problem("email") && <Problem id="customer-email-error">{problem("email")}</Problem>}
+            {problem("email") && (
+              <div role="group" aria-label="อีเมลไม่ถูกต้อง เลือกวิธีแก้" className="mt-2 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={moveEmail}
+                  className="min-h-10 px-4 py-2 text-sm font-semibold text-[var(--brand-navy)] bg-orange-50 border border-[var(--brand-orange)] rounded-xl hover:bg-orange-100 transition-colors"
+                >
+                  ย้ายไปข้อมูลติดต่ออื่น
+                </button>
+                <button
+                  type="button"
+                  onClick={fixEmail}
+                  className="min-h-10 px-4 py-2 text-sm font-semibold text-gray-700 bg-white border border-gray-200 rounded-xl hover:bg-gray-50 transition-colors"
+                >
+                  แก้อีเมล
+                </button>
+              </div>
+            )}
+          </div>
+          <div>
+            <label htmlFor="customer-lineId" className={LABEL}>LINE ID</label>
+            <input
+              id="customer-lineId"
+              type="text"
+              maxLength={FIELD_MAX}
+              className={inputClass()}
+              placeholder="เช่น @company หรือ somchai99"
+              value={draft.lineId}
+              onChange={(e) => set({ lineId: e.target.value })}
+            />
+          </div>
+          <div>
+            <label htmlFor="customer-otherContact" className={LABEL}>ข้อมูลติดต่ออื่น</label>
+            {/* No maxLength: a text moved from the e-mail may join an older
+                one, and the error says so instead of cutting it. */}
+            <input
+              id="customer-otherContact"
+              type="text"
+              aria-invalid={!!problem("otherContact") || undefined}
+              aria-describedby={problem("otherContact") ? "customer-otherContact-error" : undefined}
+              className={inputClass(!!problem("otherContact"))}
+              placeholder="พิมพ์อะไรก็ได้ เช่น ส่งข้อมูลทางไลน์"
+              value={draft.otherContact}
+              onChange={(e) => set({ otherContact: e.target.value })}
+            />
+            {problem("otherContact") && <Problem id="customer-otherContact-error">{problem("otherContact")}</Problem>}
           </div>
           <div className="md:col-span-2">
             <NoteField
