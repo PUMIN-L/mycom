@@ -5,7 +5,9 @@
  * email (and LINE ID / other contact when there are any), the นัดโทรลูกค้า
  * section, inline-editable "บันทึกลูกค้า" (below it: the note is a call log
  * that can be very long, and the appointments were lost under it), and the
- * "สร้างสิ่งที่ต้องทำ" quick-create button.
+ * "สร้างสิ่งที่ต้องทำ" quick-create button. "+ เพิ่มบันทึกวันนี้" opens the
+ * note editor with today's call line ready at the end (lib/callLogLine.ts);
+ * left untyped, that line is not an edit — nothing is asked or saved.
  *
  * Extracted (spec: open-customer-profile-in-place) from what used to be
  * inline JSX in `app/customers/page.tsx` — that page was the ONLY place this
@@ -66,6 +68,7 @@ import { useModalEscape } from "../useModalEscape";
 import { errorMessageOf } from "../../lib/apiErrorMessage";
 import { formatThaiPhone } from "../../lib/phone";
 import { CUSTOMER_NOTE_MAX_LENGTH } from "../../lib/noteSearch";
+import { draftTodayCallLine } from "../../lib/callLogLine";
 
 /** From here the log is nearly full: the counter appears, in amber. */
 const NOTE_NEARLY_FULL = CUSTOMER_NOTE_MAX_LENGTH * 0.9;
@@ -104,6 +107,8 @@ export default function CustomerDetailsModal({
   // close it and reopen a separate edit-customer modal.
   const [isEditingNote, setIsEditingNote] = useState(false);
   const [noteDraft, setNoteDraft] = useState("");
+  // The draft as "+ เพิ่มบันทึกวันนี้" prepared it; null after ✏️ แก้ไข.
+  const [preparedDraft, setPreparedDraft] = useState<string | null>(null);
   const [isSavingNote, setIsSavingNote] = useState(false);
   const savingNoteRef = useRef(false);
   // These two keep the edit box the SAME SIZE the note was while reading it.
@@ -132,7 +137,9 @@ export default function CustomerDetailsModal({
   // log is years of typing; one click a few pixels outside the box used to
   // throw an edit of it away unasked.
   const [confirmDiscard, setConfirmDiscard] = useState<Leaving | null>(null);
-  const noteDirty = isEditingNote && noteDraft !== (customer.note || "");
+  // Nothing typed after the prepared line: there is nothing to lose or save.
+  const untouchedLine = noteDraft === preparedDraft;
+  const noteDirty = isEditingNote && !untouchedLine && noteDraft !== (customer.note || "");
   const noteTooLong = noteDraft.length > CUSTOMER_NOTE_MAX_LENGTH;
 
   // Reset inline note-editing whenever a DIFFERENT customer is shown (the
@@ -187,11 +194,14 @@ export default function CustomerDetailsModal({
     };
   }, []);
 
-  const startEditingNote = () => {
+  const startEditingNote = (addTodayLine = false) => {
     // Measure BEFORE the paragraph unmounts — once `isEditingNote` flips, the
     // element is gone and its height is unrecoverable.
     setNoteMinHeight(noteViewRef.current?.offsetHeight ?? null);
-    setNoteDraft(customer.note || "");
+    const note = customer.note || "";
+    const prepared = addTodayLine ? draftTodayCallLine(note, new Date()) : null;
+    setPreparedDraft(prepared);
+    setNoteDraft(prepared ?? note);
     setIsEditingNote(true);
   };
 
@@ -202,6 +212,10 @@ export default function CustomerDetailsModal({
     if (noteDraft.length > CUSTOMER_NOTE_MAX_LENGTH) {
       // บันทึก is off while it is too long; this is Ctrl + Enter.
       showToast(`บันทึกลูกค้าต้องไม่เกิน ${CUSTOMER_NOTE_MAX_LENGTH.toLocaleString("th-TH")} ตัวอักษร`, "error");
+      return;
+    }
+    if (untouchedLine) {
+      setIsEditingNote(false);
       return;
     }
     savingNoteRef.current = true;
@@ -419,13 +433,22 @@ export default function CustomerDetailsModal({
               <div className="flex justify-between items-center mb-2">
                 <h3 className="text-sm font-semibold text-orange-400 uppercase tracking-wider">บันทึกลูกค้า</h3>
                 {!isEditingNote && (
-                  <button
-                    type="button"
-                    onClick={startEditingNote}
-                    className="text-xs font-semibold text-orange-600 hover:text-orange-700"
-                  >
-                    ✏️ แก้ไข
-                  </button>
+                  <div className="flex flex-wrap items-center justify-end gap-x-4">
+                    <button
+                      type="button"
+                      onClick={() => startEditingNote(true)}
+                      className="min-h-10 sm:min-h-0 text-xs font-semibold text-orange-600 hover:text-orange-700"
+                    >
+                      + เพิ่มบันทึกวันนี้
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => startEditingNote()}
+                      className="min-h-10 sm:min-h-0 text-xs font-semibold text-orange-600 hover:text-orange-700"
+                    >
+                      ✏️ แก้ไข
+                    </button>
+                  </div>
                 )}
               </div>
               {isEditingNote ? (

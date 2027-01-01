@@ -9,6 +9,11 @@ import type { ServiceSchedule } from "./types";
 
 export const CALL_ROWS = 3;
 
+/** A pending call whose day has passed. `today` is "YYYY-MM-DD", like `date`. */
+export function isOverdueCall(status: string, date: string, today: string): boolean {
+  return status === "pending" && date < today;
+}
+
 export function splitCallSchedules<T extends Pick<ServiceSchedule, "status" | "scheduledDate">>(
   schedules: readonly T[]
 ): { shown: T[]; hidden: T[] } {

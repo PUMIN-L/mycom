@@ -4,7 +4,7 @@ import DatePicker from "../DatePicker";
 import { useModalEscape } from "../useModalEscape";
 import type { ServiceSchedule } from "../../lib/types";
 import { toLocalDateString, formatDisplayDate } from "../../lib/dateFormat";
-import { splitCallSchedules } from "../../lib/callScheduleList";
+import { splitCallSchedules, isOverdueCall } from "../../lib/callScheduleList";
 
 interface CustomerCallScheduleSectionProps {
   customerId: string;
@@ -40,6 +40,9 @@ function parseDateValue(value: string | null | undefined): Date | null {
 //
 // It sits ABOVE บันทึกลูกค้า in the customer window, so only a few rows show
 // at first (lib/callScheduleList.ts); the older ones are behind a button.
+// The heading counts what is still waiting and what is overdue. Rows, loading
+// state and opened histories belong to one customer: switching clears them,
+// and a late answer for the previous one is ignored. Below `sm` a row stacks.
 export default function CustomerCallScheduleSection({
   customerId,
 }: CustomerCallScheduleSectionProps) {
@@ -55,6 +58,8 @@ export default function CustomerCallScheduleSection({
     customerFeedback: "",
   });
 
+  const [completeDateError, setCompleteDateError] = useState(false);
+
   const [logs, setLogs] = useState<{ [scheduleId: string]: any[] }>({});
 
   const [deleteScheduleConfirm, setDeleteScheduleConfirm] = useState<ServiceSchedule | null>(null);
@@ -66,35 +71,61 @@ export default function CustomerCallScheduleSection({
   // a failed load used to read "ยังไม่มีนัดหมายโทรติดตาม", as if there were none.
   const [loadFailed, setLoadFailed] = useState(false);
 
+  // False until this customer's first answer: "loading", not "there are none".
+  const [hasAnswer, setHasAnswer] = useState(false);
+
   // The older appointments, unfolded. Folded again for another customer, but
   // not by a refetch after adding, editing, finishing or deleting one.
   const [showOlder, setShowOlder] = useState(false);
-  const [olderShownFor, setOlderShownFor] = useState(customerId);
-  if (olderShownFor !== customerId) {
-    setOlderShownFor(customerId);
+  // Another customer: drop everything of the previous one before painting.
+  const [shownCustomerId, setShownCustomerId] = useState(customerId);
+  if (shownCustomerId !== customerId) {
+    setShownCustomerId(customerId);
     setShowOlder(false);
+    setSchedules([]);
+    setLogs({});
+    setLoadFailed(false);
+    setHasAnswer(false);
   }
   const { shown, hidden } = splitCallSchedules(schedules);
   const rows = showOlder ? [...shown, ...hidden] : shown;
 
+  const today = toLocalDateString(new Date());
+  const pendingCount = schedules.filter((s) => s.status === "pending").length;
+  const overdueCount = schedules.filter((s) => isOverdueCall(s.status, s.scheduledDate, today)).length;
+
+  // The customer on screen, and the number of the latest list request: only
+  // that request's answer is used.
+  const customerIdRef = useRef(customerId);
+  const listRequestRef = useRef(0);
+
   useEffect(() => {
+    customerIdRef.current = customerId;
     fetchSchedules(customerId);
   }, [customerId]);
 
   const fetchSchedules = async (custId: string) => {
+    // A save that finished after the switch asks for the previous customer.
+    if (custId !== customerIdRef.current) return;
+    const request = ++listRequestRef.current;
+    const isStale = () => request !== listRequestRef.current;
     try {
       const res = await fetch(`/api/admin/schedules?customerId=${custId}`);
       if (res.ok) {
         const data = await res.json();
+        if (isStale()) return;
         setSchedules(Array.isArray(data) ? data : data.schedules || []);
         setLoadFailed(false);
       } else {
+        if (isStale()) return;
         setLoadFailed(true);
       }
     } catch (err) {
       console.error("Failed to fetch schedules", err);
+      if (isStale()) return;
       setLoadFailed(true);
     }
+    setHasAnswer(true);
   };
 
   // The windows this section opens, each a dialog of its own: Esc closes the
@@ -115,10 +146,12 @@ export default function CustomerCallScheduleSection({
   useModalEscape(deleteCompletedRef, () => { if (!isSaving) setDeleteCompletedSchedule(null); }, !!deleteCompletedSchedule);
 
   const fetchLogs = async (scheduleId: string) => {
+    const custId = customerIdRef.current;
     try {
       const res = await fetch(`/api/admin/schedules/${scheduleId}/logs`);
       if (res.ok) {
         const data = await res.json();
+        if (custId !== customerIdRef.current) return;
         setLogs((prev) => ({ ...prev, [scheduleId]: Array.isArray(data) ? data : data.logs || [] }));
       }
     } catch (err) {
@@ -182,6 +215,11 @@ export default function CustomerCallScheduleSection({
   const handleComplete = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!completingScheduleId || isSaving) return;
+    if (!completeForm.actionDate) {
+      setCompleteDateError(true);
+      alert("กรุณาระบุวันที่ดำเนินการ");
+      return;
+    }
     setIsSaving(true);
     try {
       const res = await fetch(`/api/admin/schedules/${completingScheduleId}/logs`, {
@@ -226,12 +264,11 @@ export default function CustomerCallScheduleSection({
   };
 
   const scheduleStatusBadge = (status: string, date: string) => {
-    const isOverdue = status === "pending" && date < toLocalDateString(new Date());
     if (status === "completed")
       return <span className="px-2.5 py-1 text-xs font-semibold rounded-full bg-green-100 text-green-700">✅ เสร็จแล้ว</span>;
     if (status === "cancelled")
       return <span className="px-2.5 py-1 text-xs font-semibold rounded-full bg-gray-100 text-gray-500">ยกเลิก</span>;
-    if (isOverdue)
+    if (isOverdueCall(status, date, today))
       return <span className="px-2.5 py-1 text-xs font-semibold rounded-full bg-red-100 text-red-700">⚠️ เกินกำหนด</span>;
     return <span className="px-2.5 py-1 text-xs font-semibold rounded-full bg-yellow-100 text-yellow-700">รอดำเนินการ</span>;
   };
@@ -242,17 +279,23 @@ export default function CustomerCallScheduleSection({
   return (
     <div>
       <div>
-        <div className="flex justify-between items-center mb-4">
-          <h3 className="text-sm font-semibold text-gray-400 uppercase tracking-wider">📞 นัดหมายโทรติดตาม</h3>
+        <div className="flex justify-between items-center gap-3 mb-4">
+          <div className="flex flex-wrap items-baseline gap-x-2 min-w-0">
+            <h3 className="text-sm font-semibold text-gray-400 uppercase tracking-wider">📞 นัดหมายโทรติดตาม</h3>
+            {pendingCount > 0 && <span className="text-xs text-gray-500">ยังไม่ได้โทร {pendingCount}</span>}
+            {overdueCount > 0 && <span className="text-xs font-semibold text-red-600">เกินกำหนด {overdueCount}</span>}
+          </div>
           <button
             onClick={() => { setEditingSchedule({ scheduledDate: "", notes: "" }); setIsScheduleModalOpen(true); }}
-            className="px-3 py-1.5 bg-orange-500 text-white font-semibold rounded-xl hover:bg-orange-600 transition-all text-xs flex items-center gap-1"
+            className="shrink-0 px-3 py-1.5 bg-orange-500 text-white font-semibold rounded-xl hover:bg-orange-600 transition-all text-xs flex items-center gap-1"
           >
             + เพิ่มนัดหมาย
           </button>
         </div>
 
-        {loadFailed && schedules.length === 0 ? (
+        {!hasAnswer && schedules.length === 0 ? (
+          <p role="status" className="text-gray-400 text-center py-6 text-sm bg-gray-50 rounded-2xl border border-gray-100">กำลังโหลดนัดหมาย…</p>
+        ) : loadFailed && schedules.length === 0 ? (
           <div role="alert" className="flex flex-col items-center gap-2 py-6 text-sm bg-gray-50 rounded-2xl border border-gray-100">
             <p className="text-gray-700 font-semibold">โหลดนัดหมายโทรติดตามไม่สำเร็จ</p>
             <button
@@ -269,25 +312,25 @@ export default function CustomerCallScheduleSection({
           <div className="space-y-3">
             {rows.map((s) => (
               <div key={s.id} className="border border-gray-100 rounded-xl p-4 hover:bg-gray-50/50 transition-colors">
-                <div className="flex justify-between items-start">
-                  <div>
+                <div className="flex flex-col gap-2 sm:flex-row sm:gap-0 sm:justify-between sm:items-start">
+                  <div className="min-w-0 break-words">
                     <div className="font-semibold text-gray-800 text-sm">{formatDisplayDate(s.scheduledDate)}</div>
-                    {s.notes && <div className="text-xs text-gray-400 mt-0.5 line-clamp-1">{s.notes}</div>}
+                    {s.notes && <div className="text-xs text-gray-400 mt-0.5 line-clamp-2 sm:line-clamp-1">{s.notes}</div>}
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap sm:shrink-0">
                     {scheduleStatusBadge(s.status, s.scheduledDate)}
                     {s.status === "pending" && (
                       <>
                         <button
                           onClick={(e) => { e.stopPropagation(); setEditingSchedule(s); setIsScheduleModalOpen(true); }}
-                          className="px-2.5 py-1.5 bg-orange-50 text-orange-700 hover:bg-orange-100 text-xs font-semibold rounded-lg transition-all flex items-center gap-1"
+                          className="min-h-10 sm:min-h-0 px-2.5 py-1.5 bg-orange-50 text-orange-700 hover:bg-orange-100 text-xs font-semibold rounded-lg transition-all flex items-center gap-1"
                           title="แก้ไขนัดหมาย"
                         >
                           ✏️ แก้ไข
                         </button>
                         <button
-                          onClick={(e) => { e.stopPropagation(); setCompletingScheduleId(s.id); setCompleteForm({ serviceReportNumber: "", actionDate: toLocalDateString(new Date()), resultDetails: "", customerFeedback: "" }); }}
-                          className="px-3 py-1.5 bg-green-500 text-white text-xs font-semibold rounded-lg hover:bg-green-600 transition-all"
+                          onClick={(e) => { e.stopPropagation(); setCompletingScheduleId(s.id); setCompleteDateError(false); setCompleteForm({ serviceReportNumber: "", actionDate: toLocalDateString(new Date()), resultDetails: "", customerFeedback: "" }); }}
+                          className="min-h-10 sm:min-h-0 px-3 py-1.5 bg-green-500 text-white text-xs font-semibold rounded-lg hover:bg-green-600 transition-all"
                         >
                           ✅ จบงาน
                         </button>
@@ -296,7 +339,7 @@ export default function CustomerCallScheduleSection({
                     {s.status === "completed" && !logs[s.id] && (
                       <button
                         onClick={(e) => { e.stopPropagation(); fetchLogs(s.id); }}
-                        className="px-3 py-1.5 bg-gray-100 text-gray-600 text-xs font-semibold rounded-lg hover:bg-gray-200 transition-all"
+                        className="min-h-10 sm:min-h-0 px-3 py-1.5 bg-gray-100 text-gray-600 text-xs font-semibold rounded-lg hover:bg-gray-200 transition-all"
                       >
                         📋 ดูประวัติ
                       </button>
@@ -310,8 +353,9 @@ export default function CustomerCallScheduleSection({
                           setDeleteScheduleConfirm(s);
                         }
                       }}
-                      className="p-1.5 text-gray-400 hover:text-red-500 transition-colors rounded-lg hover:bg-red-50"
+                      className="inline-flex items-center justify-center min-h-10 min-w-10 sm:min-h-0 sm:min-w-0 p-1.5 text-gray-400 hover:text-red-500 transition-colors rounded-lg hover:bg-red-50"
                       title="ลบนัดหมาย"
+                      aria-label="ลบนัดหมาย"
                     >
                       <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
                     </button>
@@ -321,7 +365,7 @@ export default function CustomerCallScheduleSection({
                   <div className="mt-3 pt-3 border-t border-gray-100 space-y-2">
                     {logs[s.id].map((log) => (
                       <div key={log.id} className="bg-gray-50 rounded-lg p-3 text-sm">
-                        <div className="flex items-center gap-2 mb-1">
+                        <div className="flex flex-wrap items-center gap-2 mb-1">
                           <span className="font-semibold text-gray-700">เลขที่รายงาน:</span>
                           <span className="text-gray-600">{log.serviceReportNumber || "—"}</span>
                           <span className="text-gray-300">|</span>
@@ -424,13 +468,15 @@ export default function CustomerCallScheduleSection({
             </div>
             <form onSubmit={handleComplete} className="p-6 space-y-5">
               <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-1.5">วันที่ดำเนินการ <span className="text-red-500">*</span></label>
-                <input
-                  type="date"
-                  required
-                  value={completeForm.actionDate}
-                  onChange={(e) => setCompleteForm((prev) => ({ ...prev, actionDate: e.target.value }))}
-                  className="w-full px-4 py-2.5 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-green-500/20 focus:border-green-400"
+                <label htmlFor="call-complete-action-date" className="block text-sm font-semibold text-gray-700 mb-1.5">วันที่ดำเนินการ <span className="text-red-500">*</span></label>
+                <DatePicker
+                  id="call-complete-action-date"
+                  selected={parseDateValue(completeForm.actionDate)}
+                  onChange={(date) => {
+                    setCompleteDateError(false);
+                    setCompleteForm((prev) => ({ ...prev, actionDate: date ? toLocalDateString(date) : "" }));
+                  }}
+                  className={completeDateError && !completeForm.actionDate ? "!border-red-500 !bg-red-50 !ring-red-200" : ""}
                 />
               </div>
 

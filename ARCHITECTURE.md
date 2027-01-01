@@ -1121,6 +1121,15 @@ lists and which window is open; the windows live beside it.
   only up to 3 rows in all
   ([`callScheduleList.ts`](./app/lib/callScheduleList.ts)); the rest are
   behind "ดูนัดที่ผ่านมาอีก N นัด", folded again for another customer.
+  Beside its heading: "ยังไม่ได้โทร N" and, in red, "เกินกำหนด N"
+  (`isOverdueCall`, the row badge's rule), zeros left out. Until the first
+  answer for a customer it says "กำลังโหลดนัดหมาย…"; switching customer drops
+  the previous rows and opened histories at once and ignores late answers.
+  Below `sm` a row stacks, with buttons at least 40 px high. จบงาน takes
+  วันที่ดำเนินการ with the shared `DatePicker`. "+ เพิ่มบันทึกวันนี้" opens the
+  note editor with "• โทร (D/M/YY) " (Bangkok's today,
+  [`callLogLine.ts`](./app/lib/callLogLine.ts)) on a new line at the end; left
+  untyped it is not an edit — no discard question, and บันทึก only closes.
 - **The company and salesperson windows** —
   [`ViewWindows.tsx`](./app/customers/ViewWindows.tsx) in the shell
   [`ViewModal.tsx`](./app/customers/ViewModal.tsx), which carries แก้ไข beside
