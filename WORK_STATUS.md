@@ -7,12 +7,11 @@ It exists so an AI that picks up the work later is not confused about what was l
 
 The owner is not technical and works in Thai. Report to them in Thai, plainly.
 
-Last updated: 2026-12-31 (Bangkok). `da2f533` (items 15 and 16) is on `main` and LIVE since 2026-12-31 22:27 (GitHub's status for that commit says Vercel's deployment succeeded). Item 17 goes to `main` in the next push, together with this note: if you read this on `main`, it is pushed.
+Last updated: 2027-01-01 (Bangkok). `762746f` (items 15 to 17) is on `main` and LIVE since 2027-01-01 18:17 (GitHub's status for that commit says Vercel's deployment succeeded). Items 18 to 21 go to `main` in the next push, together with this note: if you read this on `main`, it is pushed.
 
 - **Everything in the queue below, items 1 to 14, is pushed and live.** The push of 2026-12-23 00:17 (`fa26006`) carried items 7 to 10 and item 11's step 1; the push of 17:41 carried item 11's steps 2 to 4 and items 12, 13 and 14.
 - **The only finished work that is NOT pushed is the maintenance-mode removal** (`073db04`, branch `remove-maintenance-mode`). On 2026-12-31 that branch was not on GitHub and not in the clone checked that day, so it is most likely only on the computer where it was made (not checked). Do not delete that computer's copy of the project before the branch is safe. See "Planned" item 1.
-- **Item 15 (customers: LINE ID, other contact, long notes) is live. Item 16 (the wait for an e-mailed code) is live. Item 17 (call appointments above the note) is DONE, `25ca6f2`;** the owner said "push main when the customer window tests pass".
-- **Waiting on the owner:** the window "ลบลูกค้ารายนี้ไม่ได้" counts finished and cancelled calls too, which confused them. Offered 2026-12-31, not answered: say each call's status, and a button that opens the calls. Do not start it before a yes.
+- **Item 15 (customers: LINE ID, other contact, long notes) is live. Item 16 (the wait for an e-mailed code) is live. Item 17 (call appointments above the note) is live. Items 18 to 21 are DONE;** the owner said "do both, push main when all tests pass" (2027-01-01).
 - Nothing is in progress.
 
 ---
@@ -255,10 +254,20 @@ The owner asked for these two plans on 2026-12-18 and said "เก็บแผ�
    - Logged in, one code a minute is the only limit. The cap of five an hour stays ONLY on the public "ลืมรหัสผ่าน" page, because anyone can ask there; the owner was told. Five wrong guesses a code, and ten a day on the public page, did not change.
    - Checks: `tsc` 0 errors, lint no file worse, suite 641 files / 16,402 tests. Not checked: a real browser and a test database (there is none).
 
-17. **The customer window: call appointments above the note. DONE 2026-12-31 (`25ca6f2`, branch `work-queue-dec31`).** Asked with a screenshot: "ถ้าบันทึกลูกค้ายาว จะดูโทรนัดติดตามยาก ทำให้ใช้ง่ายขึ้นหน่อย".
+17. **The customer window: call appointments above the note. DONE 2026-12-31 (`25ca6f2`), LIVE 2027-01-01.** Asked with a screenshot: "ถ้าบันทึกลูกค้ายาว จะดูโทรนัดติดตามยาก ทำให้ใช้ง่ายขึ้นหน่อย".
    - "นัดหมายโทรติดตาม" comes before "บันทึกลูกค้า": every pending call, earliest first, then past ones, newest first, up to 3 rows in all; the rest are behind "ดูนัดที่ผ่านมาอีก N นัด" (`lib/callScheduleList.ts`). The note is not folded, because its newest entry is at the end.
-   - Known, not fixed: `fetchSchedules` has no guard against a late answer for the previous customer. The window's backdrop makes that hard to reach.
+   - The late answer for a previous customer (`fetchSchedules` had no guard) is fixed in item 19.
+   - The first push was stopped: the computer slept in the middle of the hook's test run, and `dashboardSaleForm.test.tsx` broke on 2027-01-01 (the dashboard opens on the current year, the test's sale is of 2026). Its clock is now pinned (`762746f`).
    - Checks: `tsc` 0 errors, lint no file worse, suite 643 files / 16,423 tests. Not checked: a real browser and a test database (there is none).
+
+18. **"ลบลูกค้ารายนี้ไม่ได้" says why. DONE 2027-01-01 (`fc6bb67`).** Asked: "ไม่มีโทรติดตามลูกค้าแล้ว ทำไมลบไม่ได้". The call line says each call's status, "เปิดดูนัดโทร" opens the customer's window, and a customer held only by calls is told to delete them first. The delete rule did not change: every call holds the customer, because the delete would take the call history with it.
+
+19. **The customer window, five changes. DONE 2027-01-01 (`49909f3`).** Offered as a list, the owner said "do all": "+ เพิ่มบันทึกวันนี้" (today's line ready at the end of the note; untouched, it is not saved), counts of waiting and overdue calls by the heading, "กำลังโหลดนัดหมาย…" until the first answer, rows that stack on a phone, the shared date picker in จบงาน.
+
+20. **The alerts page, two changes. DONE 2027-01-01 (`383e9f8`).** Same "do all": a line says how many customer calls are snoozed (they are in no count), and the maintenance notice is one slim line at the bottom edge instead of a box over the buttons at the top right.
+
+21. **The customer PO list shows every PO still waiting. DONE 2027-01-01 (`81193f0`).** Asked: "no have po anymore why in dashbord also have po". The list opens on "ปีนี้", so the waiting POs of 2026 were gone from it at the new year. Finished and cancelled POs still follow the range. The other accounting lists also open on "ปีนี้" and were not changed.
+   - Checks for items 18 to 21: `tsc` 0 errors, lint no file worse, suite 648 files / 16,533 tests. Not checked: a real browser (the phone layouts, the new bottom line) and a test database (there is none; the changed SQL of `customerLinkCounts` and `getAlerts` ran only against mocks).
 
 ## Fixes from the code audit of 2026-12-20: all 4 steps DONE and pushed 2026-12-21
 
