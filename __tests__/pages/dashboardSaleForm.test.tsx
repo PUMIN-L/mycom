@@ -75,6 +75,10 @@ const json = (body: unknown, status = 200) => ({ ok: status < 400, status, json:
 let override: ((path: string, init?: RequestInit) => unknown) | null = null;
 
 beforeEach(() => {
+  // The dashboard opens on the current year: pin it to the year of RECORD's
+  // sale (noon in Bangkok). Only Date is faked; timers stay real.
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-15T05:00:00.000Z"));
   // The page only ever renders at /dashboard, and reads its address only there.
   window.history.replaceState(null, "", "/dashboard");
   Element.prototype.scrollIntoView = vi.fn();
@@ -102,6 +106,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
 });
