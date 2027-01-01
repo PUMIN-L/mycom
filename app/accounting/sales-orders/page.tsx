@@ -16,6 +16,7 @@ import { RANGES, rangeOf, type RangeKey } from "../invoices/listHelpers";
 import { formatSatang } from "../../lib/accounting/money";
 import { ORDER_STATUS_LABELS, type OrderStatus } from "../../lib/accounting/orderRules";
 import OrderStatusBadge from "./OrderStatusBadge";
+import { withWaiting } from "./listHelpers";
 
 interface Row {
   id: string;
@@ -61,6 +62,8 @@ function SalesOrderList() {
   const [range, setRange] = useState<RangeKey>("this-year");
   const [rows, setRows] = useState<Row[]>([]);
   const [backlog, setBacklog] = useState<Backlog | null>(null);
+  /** How many of `rows` are waiting POs from outside the range. */
+  const [added, setAdded] = useState(0);
   const [status, setStatus] = useState<"loading" | "ok" | "error">("loading");
   const [loadError, setLoadError] = useState("");
   const [reload, setReload] = useState(0);
@@ -88,14 +91,19 @@ function SalesOrderList() {
           return;
         }
         const list: unknown = await listRes.json();
-        const totals = (backlogRes.ok ? await backlogRes.json().catch(() => null) : null) as Partial<Backlog> | null;
+        const totals = (backlogRes.ok ? await backlogRes.json().catch(() => null) : null) as
+          | (Partial<Backlog> & { rows?: unknown })
+          | null;
         if (cancelled) return;
         if (!Array.isArray(list)) {
           setLoadError("โหลดรายการ PO ลูกค้าไม่สำเร็จ");
           setStatus("error");
           return;
         }
-        setRows(list as Row[]);
+        // A PO still waiting for delivery shows whatever range is picked.
+        const merged = withWaiting(list as Row[], totals?.rows);
+        setRows(merged.rows);
+        setAdded(merged.added);
         // The cards are extra: without a sound answer they are left out, the list stays.
         setBacklog(totals?.totals && typeof totals.totals.backlogSatang === "number" ? (totals as Backlog) : null);
         setStatus("ok");
@@ -187,6 +195,9 @@ function SalesOrderList() {
             ลองใหม่
           </button>
         </div>
+      )}
+      {status === "ok" && range !== "all" && added > 0 && (
+        <p className="text-sm text-gray-500">รวม PO ที่ยังรอส่งจากช่วงอื่นอีก {added} ใบ</p>
       )}
       {status === "ok" && visible.length === 0 && (
         <div className="bg-white rounded-2xl border border-gray-200 p-10 text-center text-gray-500">

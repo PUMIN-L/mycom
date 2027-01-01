@@ -170,6 +170,108 @@ describe("the customer-PO list", () => {
   });
 });
 
+// The list opens on ปีนี้; a PO of last year still waiting for delivery must not
+// disappear with the new year.
+describe("the customer-PO list — POs still waiting from other dates", () => {
+  const OLD = { ...ROWS[0], id: "old1", customerPoNo: "PO-OLD", issueDate: "2025-12-20", buyerName: "ร้าน เก่า", projectName: "", orderStatus: "open", late: true };
+  const OLDER = { ...OLD, id: "old2", customerPoNo: "PO-OLDER", issueDate: "2025-03-01", orderStatus: "partial" };
+  /** What the range answers, and what the backlog answers. */
+  function serve(list: unknown[], backlog: unknown, backlogStatus = 200) {
+    override = (path) => {
+      if (path === "/api/accounting/sales-orders") return json(list);
+      if (path === "/api/accounting/sales-orders/backlog") return json(backlog, backlogStatus);
+      return undefined;
+    };
+  }
+  const withRows = (rows: unknown) => ({ ...BACKLOG, rows });
+  const line = (n: number) => `รวม PO ที่ยังรอส่งจากช่วงอื่นอีก ${n} ใบ`;
+  const anyLine = () => screen.queryByText(/จากช่วงอื่น/);
+  const table = () => within(screen.getByTestId("order-table"));
+  const cards = () => screen.getByTestId("order-table").parentElement!.querySelector("ul") as HTMLElement;
+  const order = () =>
+    Array.from(screen.getByTestId("order-table").querySelectorAll("tbody tr td:nth-child(3)"), (td) => td.textContent);
+  async function loaded() {
+    render(<SalesOrderListPage />);
+    await screen.findByTestId("order-table");
+  }
+
+  it("shows them under ปีนี้ on the table and the phone cards, once, newest first, and says how many", async () => {
+    serve(ROWS, withRows([OLDER, OLD, ROWS[0]]));
+    await loaded();
+    expect(order()).toEqual(["PO-6611", "PO-7000", "PO-OLD", "PO-OLDER"]);
+    expect(within(cards()).getByText("PO-OLD")).toBeInTheDocument();
+    expect(within(cards()).getAllByText("PO-6611")).toHaveLength(1);
+    expect(screen.getByText(line(2))).toBeInTheDocument();
+  });
+
+  it("is not empty when the range is, and the summary cards stay as they were", async () => {
+    serve([], withRows([OLD]));
+    await loaded();
+    expect(order()).toEqual(["PO-OLD"]);
+    expect(screen.queryByText(/ยังไม่มี PO ลูกค้าในช่วงนี้/)).not.toBeInTheDocument();
+    expect(within(screen.getByTestId("order-summary")).getByText("1 PO · ณ วันนี้")).toBeInTheDocument();
+  });
+
+  it("keeps the empty text when nothing is waiting either", async () => {
+    serve([], withRows([]));
+    render(<SalesOrderListPage />);
+    expect(await screen.findByText(/ยังไม่มี PO ลูกค้าในช่วงนี้/)).toBeInTheDocument();
+    expect(anyLine()).not.toBeInTheDocument();
+  });
+
+  it("does not bring back a finished or cancelled PO of last year, and says nothing when none was added", async () => {
+    // The server's backlog holds no complete or cancelled PO.
+    serve(ROWS, withRows([ROWS[0]]));
+    await loaded();
+    expect(order()).toEqual(["PO-6611", "PO-7000"]);
+    expect(anyLine()).not.toBeInTheDocument();
+  });
+
+  it("counts them in the tabs, finds them by search and lets them be ticked", async () => {
+    serve(ROWS, withRows([OLD, OLDER]));
+    await loaded();
+    expect(screen.getByRole("tab", { name: "ทั้งหมด 4" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "ส่งบางส่วน 2" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "รอส่งของ 1" }));
+    expect(order()).toEqual(["PO-OLD"]);
+    // The line counts what was added, whatever the tab and search show.
+    expect(screen.getByText(line(2))).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "ทั้งหมด 4" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "ค้นหา PO ลูกค้า" }), { target: { value: "po-older" } });
+    expect(order()).toEqual(["PO-OLDER"]);
+    expect(screen.getByText(line(2))).toBeInTheDocument();
+    fireEvent.click(table().getByRole("checkbox", { name: "เลือก PO-OLDER" }));
+    expect(table().getByRole("checkbox", { name: "เลือก PO-OLDER" })).toBeChecked();
+    expect(within(cards()).getByRole("checkbox", { name: "เลือก PO-OLDER" })).toBeChecked();
+  });
+
+  it("adds them to every range, without the line on ทั้งหมด", async () => {
+    serve(ROWS, withRows([OLD]));
+    await loaded();
+    choose("order-range", "เดือนนี้");
+    await screen.findByTestId("order-table");
+    expect(order()).toContain("PO-OLD");
+    expect(screen.getByText(line(1))).toBeInTheDocument();
+    choose("order-range", "ทั้งหมด");
+    await screen.findByTestId("order-table");
+    expect(order()).toContain("PO-OLD");
+    expect(anyLine()).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["failed", { error: "x" }, 500],
+    ["has no rows", { totals: BACKLOG.totals }, 200],
+    ["has rows that are not a list", withRows("no"), 200],
+    ["has a row without an id", withRows([OLD, { customerPoNo: "PO-X" }]), 200],
+    ["is null", null, 200],
+  ])("shows the range's list alone when the backlog %s", async (_name, body, status) => {
+    serve(ROWS, body, status);
+    await loaded();
+    expect(order()).toEqual(["PO-6611", "PO-7000"]);
+    expect(anyLine()).not.toBeInTheDocument();
+  });
+});
+
 describe("a new customer PO", () => {
   const QUOTATION = {
     id: "q1",
