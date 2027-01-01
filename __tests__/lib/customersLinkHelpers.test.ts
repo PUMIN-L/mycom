@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { linkLines, blockedHints, linksUrl, deleteUrl, KIND_NOUN, BLOCKED_HINT, caretakerNotice } from "@/app/customers/linkHelpers";
+import { linkLines, blockedHints, linksUrl, deleteUrl, KIND_NOUN, BLOCKED_HINT, caretakerNotice, hasCalls } from "@/app/customers/linkHelpers";
 
 /** Every accounting count at 1 — one of each type, plus one of a type that is none of them. */
 const ONE_OF_EACH = { salesOrders: 1, invoices: 1, billingNotes: 1, receipts: 1, creditNotes: 1, debitNotes: 1, otherAccountingDocs: 1 };
@@ -125,6 +125,86 @@ describe("blockedHints — what to do about it, under the list", () => {
   it("any type of accounting document is enough, an unknown one included", () => {
     for (const key of Object.keys(ONE_OF_EACH)) {
       expect(blockedHints("company", { [key]: 1 })).toEqual([`${ACCOUNTING_HINT_START}บริษัทนี้ไว้`]);
+    }
+  });
+});
+
+// /crm/alerts shows only pending calls, the delete rule counts them all: the line says which is which.
+describe("the customer's call line says the statuses", () => {
+  const line = (counts: Record<string, unknown>) => linkLines("customer", counts);
+
+  it("a mix: pending, done, cancelled, in that order", () => {
+    expect(line({ callSchedules: 6, callsCompleted: 2, callsCancelled: 3 })).toEqual([
+      "นัดโทรติดตาม 6 นัด (ยังไม่ได้โทร 1, เสร็จแล้ว 2, ยกเลิก 3)",
+    ]);
+    expect(line({ callSchedules: 3, callsCompleted: 2, callsCancelled: 0 })).toEqual(["นัดโทรติดตาม 3 นัด (ยังไม่ได้โทร 1, เสร็จแล้ว 2)"]);
+    expect(line({ callSchedules: 3, callsCompleted: 2, callsCancelled: 1 })).toEqual(["นัดโทรติดตาม 3 นัด (เสร็จแล้ว 2, ยกเลิก 1)"]);
+    expect(line({ callSchedules: 3, callsCompleted: 0, callsCancelled: 1 })).toEqual(["นัดโทรติดตาม 3 นัด (ยังไม่ได้โทร 2, ยกเลิก 1)"]);
+  });
+
+  it("all of one status: only its word", () => {
+    expect(line({ callSchedules: 1, callsCompleted: 1, callsCancelled: 0 })).toEqual(["นัดโทรติดตาม 1 นัด (เสร็จแล้ว)"]);
+    expect(line({ callSchedules: 2, callsCompleted: 0, callsCancelled: 0 })).toEqual(["นัดโทรติดตาม 2 นัด (ยังไม่ได้โทร)"]);
+    expect(line({ callSchedules: 4, callsCompleted: 0, callsCancelled: 4 })).toEqual(["นัดโทรติดตาม 4 นัด (ยกเลิก)"]);
+  });
+
+  it("separates thousands, and reads counts given as text", () => {
+    expect(line({ callSchedules: "2500", callsCompleted: "1200", callsCancelled: "0" })).toEqual([
+      "นัดโทรติดตาม 2,500 นัด (ยังไม่ได้โทร 1,300, เสร็จแล้ว 1,200)",
+    ]);
+  });
+
+  it.each([
+    ["an older server: neither key", {}],
+    ["only one key", { callsCompleted: 1 }],
+    ["text that is no number", { callsCompleted: "x", callsCancelled: 0 }],
+    ["null", { callsCompleted: null, callsCancelled: 0 }],
+    ["an empty text", { callsCompleted: "", callsCancelled: 0 }],
+    ["a negative", { callsCompleted: -1, callsCancelled: 0 }],
+    ["a fraction", { callsCompleted: 1.5, callsCancelled: 0 }],
+    ["one over the total", { callsCompleted: 4, callsCancelled: 0 }],
+    ["together over the total", { callsCompleted: 2, callsCancelled: 2 }],
+  ])("%s: the plain line, never a wrong status", (_name, extra) => {
+    expect(line({ callSchedules: 3, ...extra })).toEqual(["นัดโทรติดตาม 3 นัด"]);
+  });
+
+  it("no calls is no line, and a company or a salesperson has none", () => {
+    expect(line({ callSchedules: 0, callsCompleted: 0, callsCancelled: 0 })).toEqual([]);
+    const calls = { callSchedules: 1, callsCompleted: 1, callsCancelled: 0 };
+    expect(linkLines("company", calls)).toEqual([]);
+    expect(linkLines("salesperson", calls)).toEqual([]);
+  });
+});
+
+describe("held only by calls: its own hint — a call cannot be moved to another customer", () => {
+  const CALLS_HINT = "ต้องลบนัดโทรเหล่านี้ก่อน จึงจะลบลูกค้ารายนี้ได้ (ประวัติการโทรจะหายไปด้วย)";
+
+  it("replaces the usual hint", () => {
+    expect(blockedHints("customer", { callSchedules: 2, callsCompleted: 2, callsCancelled: 0 })).toEqual([CALLS_HINT]);
+    expect(blockedHints("customer", { callSchedules: 1, equipments: 0, invoices: 0 })).toEqual([CALLS_HINT]);
+  });
+
+  it.each(["equipments", "salesRecords", "serviceJobs", "serviceJobContacts"])("with %s too: the usual hint", (key) => {
+    expect(blockedHints("customer", { callSchedules: 2, [key]: 1 })).toEqual([BLOCKED_HINT.customer]);
+  });
+
+  it("with an accounting document too: the usual hint and the accounting one", () => {
+    expect(blockedHints("customer", { callSchedules: 2, invoices: 1 })).toEqual([
+      BLOCKED_HINT.customer,
+      `${ACCOUNTING_HINT_START}ลูกค้ารายนี้ไว้`,
+    ]);
+  });
+
+  it("only a customer's", () => {
+    expect(blockedHints("company", { callSchedules: 2 })).toEqual([BLOCKED_HINT.company]);
+    expect(blockedHints("salesperson", { callSchedules: 2 })).toEqual([BLOCKED_HINT.salesperson]);
+  });
+
+  it("hasCalls: a count above none", () => {
+    expect(hasCalls({ callSchedules: 1 })).toBe(true);
+    expect(hasCalls({ callSchedules: "2" })).toBe(true);
+    for (const counts of [undefined, null, [], {}, "<html>", { callSchedules: 0 }, { callSchedules: "x" }]) {
+      expect(hasCalls(counts)).toBe(false);
     }
   });
 });

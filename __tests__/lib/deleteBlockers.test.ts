@@ -40,6 +40,8 @@ describe("customerLinkCounts", () => {
       equipments: 2,
       salesRecords: 1,
       callSchedules: 0,
+      callsCompleted: 0,
+      callsCancelled: 0,
       serviceJobs: 3,
       serviceJobContacts: 2,
       ...NO_DOCS,
@@ -58,12 +60,32 @@ describe("customerLinkCounts", () => {
     expect(paramsOf(1)).toEqual(["cust-1"]);
   });
 
+  // The dialog says which calls are done or cancelled: /crm/alerts lists only the pending ones, but all of them hold.
+  it("says how many of the calls are done and how many cancelled, in the same first query", async () => {
+    answer({ callSchedules: 5, callsCompleted: "2", callsCancelled: "1" });
+    expect(await customerLinkCounts("cust-1")).toMatchObject({ callSchedules: 5, callsCompleted: 2, callsCancelled: 1 });
+    expect(query).toHaveBeenCalledTimes(2);
+    expect(sqlOf(0)).toContain("COUNT(*) AS callSchedules");
+    expect(sqlOf(0)).toContain("SUM(status = 'completed') AS callsCompleted");
+    expect(sqlOf(0)).toContain("SUM(status = 'cancelled') AS callsCancelled");
+    // Every status still counts towards the total: the read of the calls is not narrowed.
+    expect(sqlOf(0)).toContain("FROM service_schedules WHERE customerId = ?) AS calls");
+    expect(sqlOf(0)).not.toContain("cust-1");
+  });
+
+  it("no calls at all: SUM answers NULL, which is none", async () => {
+    answer({ callSchedules: 0, callsCompleted: null, callsCancelled: null });
+    expect(await customerLinkCounts("x")).toMatchObject({ callSchedules: 0, callsCompleted: 0, callsCancelled: 0 });
+  });
+
   it("reads nothing, NULL or nonsense as none", async () => {
     answer(null);
     expect(await customerLinkCounts("x")).toEqual({
       equipments: 0,
       salesRecords: 0,
       callSchedules: 0,
+      callsCompleted: 0,
+      callsCancelled: 0,
       serviceJobs: 0,
       serviceJobContacts: 0,
       ...NO_DOCS,
@@ -73,6 +95,8 @@ describe("customerLinkCounts", () => {
       equipments: 0,
       salesRecords: 0,
       callSchedules: 0,
+      callsCompleted: 0,
+      callsCancelled: 0,
       serviceJobs: 1,
       serviceJobContacts: 0,
       ...NO_DOCS,

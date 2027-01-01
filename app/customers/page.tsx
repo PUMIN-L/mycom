@@ -543,6 +543,9 @@ function CustomersInner() {
     fetchData();
   };
 
+  const deleteTargetCustomer =
+    deleteTarget?.kind === "customer" ? customers.find((c) => c.id === deleteTarget.id) : undefined;
+
   // Companies: filtered, sorted when a header is clicked (newest first, as the
   // API sends them, until then), and paged like customers — the whole list in
   // one table was thousands of rows.
@@ -1663,6 +1666,15 @@ function CustomersInner() {
           }
           onClose={() => setDeleteTarget(null)}
           onDeleted={onDeleted}
+          // Calls are seen, and deleted, in the customer's window.
+          onOpenCalls={
+            deleteTargetCustomer
+              ? () => {
+                  setDeleteTarget(null);
+                  setViewingCustomer(deleteTargetCustomer);
+                }
+              : undefined
+          }
         />
       )}
     </div>

@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useModalEscape } from "../components/useModalEscape";
 import { errorMessageOf } from "../lib/apiErrorMessage";
-import { blockedHints, KIND_NOUN, deleteUrl, linkLines, linksUrl, type DeleteKind } from "./linkHelpers";
+import { blockedHints, hasCalls, KIND_NOUN, deleteUrl, linkLines, linksUrl, type DeleteKind } from "./linkHelpers";
 
 /** How long the links check may take before the dialog stops waiting for it
  *  and simply asks — DELETE checks the same links again anyway. */
@@ -12,7 +12,7 @@ const CHECK_TIMEOUT_MS = 8000;
 type Phase =
   | { kind: "checking" }
   | { kind: "confirm" }
-  | { kind: "blocked"; lines: string[]; hints: string[]; message?: string }
+  | { kind: "blocked"; lines: string[]; hints: string[]; calls?: boolean; message?: string }
   | { kind: "deleting" };
 
 /**
@@ -27,6 +27,10 @@ type Phase =
  * "ลบแล้วกู้คืนไม่ได้" question. A refusal the check did not foresee (a link
  * added in between) is shown the same way, in the server's own words, with the
  * usual hint.
+ *
+ * Calls hold a customer whatever their status, while /crm/alerts lists only the
+ * pending ones: when there are calls and the host gives `onOpenCalls`, a quiet
+ * "เปิดดูนัดโทร" beside ตกลง leads to them.
  */
 export default function DeleteDialog({
   kind,
@@ -35,6 +39,7 @@ export default function DeleteDialog({
   notice,
   onClose,
   onDeleted,
+  onOpenCalls,
 }: {
   kind: DeleteKind;
   id: string;
@@ -44,6 +49,8 @@ export default function DeleteDialog({
   onClose: () => void;
   /** It is gone (the dialog is done; the host closes it). */
   onDeleted: () => void;
+  /** Where the record's calls can be seen (the customer's window); the host closes the dialog. */
+  onOpenCalls?: () => void;
 }) {
   const noun = KIND_NOUN[kind];
   const [phase, setPhase] = useState<Phase>({ kind: "checking" });
@@ -64,7 +71,11 @@ export default function DeleteDialog({
         const counts: unknown = res.ok ? await res.json() : null;
         const lines = linkLines(kind, counts);
         if (unmounted) return;
-        setPhase(lines.length > 0 ? { kind: "blocked", lines, hints: blockedHints(kind, counts) } : { kind: "confirm" });
+        setPhase(
+          lines.length > 0
+            ? { kind: "blocked", lines, hints: blockedHints(kind, counts), calls: hasCalls(counts) }
+            : { kind: "confirm" }
+        );
       } catch {
         // Unanswered (or too slow): ask as usual. The DELETE route refuses
         // for itself.
@@ -135,6 +146,7 @@ export default function DeleteDialog({
   };
 
   const blocked = phase.kind === "blocked";
+  const openCalls = phase.kind === "blocked" && phase.calls ? onOpenCalls : undefined;
   const busy = phase.kind === "deleting";
   const titleId = `delete-${kind}-title`;
   const bodyId = `delete-${kind}-body`;
@@ -213,17 +225,29 @@ export default function DeleteDialog({
 
         <div className="flex gap-3 justify-center">
           {blocked ? (
-            // Keyed, all three: React would otherwise recycle ยกเลิก's button
+            // Keyed, all of them: React would otherwise recycle ยกเลิก's button
             // as ตกลง, and whether the focus lands on it would be luck.
-            <button
-              key="ok"
-              ref={okRef}
-              type="button"
-              onClick={close}
-              className="px-5 py-2.5 bg-gray-900 hover:bg-gray-800 text-white font-semibold rounded-xl transition-colors shadow-sm w-full"
-            >
-              ตกลง
-            </button>
+            <>
+              {openCalls && (
+                <button
+                  key="calls"
+                  type="button"
+                  onClick={openCalls}
+                  className="px-5 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-800 font-semibold rounded-xl transition-colors flex-1"
+                >
+                  เปิดดูนัดโทร
+                </button>
+              )}
+              <button
+                key="ok"
+                ref={okRef}
+                type="button"
+                onClick={close}
+                className={`px-5 py-2.5 bg-gray-900 hover:bg-gray-800 text-white font-semibold rounded-xl transition-colors shadow-sm ${openCalls ? "flex-1" : "w-full"}`}
+              >
+                ตกลง
+              </button>
+            </>
           ) : (
             <>
               <button

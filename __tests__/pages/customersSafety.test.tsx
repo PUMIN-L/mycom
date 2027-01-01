@@ -411,6 +411,92 @@ describe("/customers — delete says what still points at the record", () => {
   });
 });
 
+// The delete rule counts every call, /crm/alerts lists only the pending ones: the dialog says which, and opens them.
+describe("/customers — a customer held by calls", () => {
+  const CALLS_HINT = "ต้องลบนัดโทรเหล่านี้ก่อน จึงจะลบลูกค้ารายนี้ได้ (ประวัติการโทรจะหายไปด้วย)";
+  const linked = (url: string, counts: Record<string, unknown>) => {
+    override = (u) => (u === url ? json(counts) : undefined);
+  };
+  const DONE_CALL = { callSchedules: 1, callsCompleted: 1, callsCancelled: 0 };
+  const dialogButton = (name: string) => within(alertDialog()).queryByRole("button", { name });
+
+  async function blocked(name = "คุณสมชาย") {
+    render(<Customers />);
+    await loaded();
+    const opener = within(rowOf(name)).getByRole("button", { name: `ลบ ${name}` });
+    // As a real click does: the button has the focus the dialog gives back.
+    opener.focus();
+    fireEvent.click(opener);
+    await within(alertDialog()).findByText(/ไม่ได้$/);
+    return opener;
+  }
+
+  it("says the status and the calls-only hint, and offers to open them — ตกลง still focused", async () => {
+    linked("/api/customers/c1/links", DONE_CALL);
+    await blocked();
+    expect(within(alertDialog()).getByTestId("delete-blockers").textContent).toBe("นัดโทรติดตาม 1 นัด (เสร็จแล้ว)");
+    expect(within(alertDialog()).getByText(CALLS_HINT)).toBeInTheDocument();
+    const ok = dialogButton("ตกลง")!;
+    const open = dialogButton("เปิดดูนัดโทร")!;
+    await waitFor(() => expect(document.activeElement).toBe(ok));
+    expect(open.parentElement).toBe(ok.parentElement);
+    expect(open).toHaveClass("bg-gray-100", "flex-1");
+    expect(ok).toHaveClass("bg-gray-900", "flex-1");
+    expect(ok).not.toHaveClass("w-full");
+  });
+
+  it("opens that customer's window, with the focus inside it — not back on the row's ลบ — and deletes nothing", async () => {
+    linked("/api/customers/c1/links", DONE_CALL);
+    const opener = await blocked();
+    fireEvent.click(dialogButton("เปิดดูนัดโทร")!);
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    const win = screen.getByRole("dialog");
+    expect(within(win).getByText("คุณสมชาย")).toBeInTheDocument();
+    await waitFor(() => expect(win.contains(document.activeElement)).toBe(true));
+    expect(document.activeElement).not.toBe(opener);
+    expect(callsOf("DELETE")).toHaveLength(0);
+  });
+
+  it("held by calls and a machine: the button is there too, with the usual hint", async () => {
+    linked("/api/customers/c1/links", { equipments: 1, ...DONE_CALL });
+    await blocked();
+    expect(dialogButton("เปิดดูนัดโทร")).toBeInTheDocument();
+    expect(within(alertDialog()).queryByText(CALLS_HINT)).not.toBeInTheDocument();
+  });
+
+  it("no calls: ตกลง alone, full width", async () => {
+    linked("/api/customers/c1/links", { equipments: 1, callSchedules: 0 });
+    await blocked();
+    expect(dialogButton("เปิดดูนัดโทร")).not.toBeInTheDocument();
+    expect(dialogButton("ตกลง")).toHaveClass("w-full");
+  });
+
+  it("the server's own refusal has no list and no button", async () => {
+    override = (url, init) =>
+      url === "/api/customers/c1" && init?.method === "DELETE"
+        ? json({ error: "ลบลูกค้ารายนี้ไม่ได้ เพราะยังมีนัดโทรที่ผูกกับลูกค้ารายนี้อยู่" }, 400)
+        : undefined;
+    render(<Customers />);
+    await loaded();
+    await openDelete("คุณสมชาย");
+    fireEvent.click(await confirmButton());
+    await within(alertDialog()).findByTestId("delete-refusal");
+    expect(dialogButton("เปิดดูนัดโทร")).not.toBeInTheDocument();
+    expect(dialogButton("ตกลง")).toHaveClass("w-full");
+  });
+
+  it("only for a customer: a company's dialog never offers it", async () => {
+    linked("/api/companies/co1/links", { customers: 1, callSchedules: 3 });
+    render(<Customers />);
+    await loaded();
+    fireEvent.click(tab(/^บริษัท/));
+    await openDelete("บริษัท ก");
+    await within(alertDialog()).findByText("ลบบริษัทนี้ไม่ได้");
+    expect(dialogButton("เปิดดูนัดโทร")).not.toBeInTheDocument();
+    expect(dialogButton("ตกลง")).toHaveClass("w-full");
+  });
+});
+
 describe("/customers — a list that fails to load", () => {
   it("says so, with ลองใหม่ — not 'no customers', not a count of 0", async () => {
     let fail = true;

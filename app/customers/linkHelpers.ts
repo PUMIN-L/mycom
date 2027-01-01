@@ -59,13 +59,52 @@ export const BLOCKED_HINT: Record<DeleteKind, string> = {
   salesperson: "ต้องเปลี่ยนพนักงานขายในรายการขายเหล่านั้นก่อน จึงจะลบพนักงานขายคนนี้ได้",
 };
 
+/** What to do when nothing but calls holds a customer: a call cannot be moved. */
+const CALLS_ONLY_HINT = "ต้องลบนัดโทรเหล่านี้ก่อน จึงจะลบลูกค้ารายนี้ได้ (ประวัติการโทรจะหายไปด้วย)";
+
+const CALLS_KEY = "callSchedules";
+
+/** A count as the server sends it (a number, or its text); null when it is neither. */
+function wholeCount(value: unknown): number | null {
+  if (typeof value !== "number" && (typeof value !== "string" || value.trim() === "")) return null;
+  const n = Number(value);
+  return Number.isInteger(n) && n >= 0 ? n : null;
+}
+
+/**
+ * " (ยังไม่ได้โทร 1, เสร็จแล้ว 2)" after the call count, or only the word when
+ * all are alike. Empty when the answer does not say (an older server during a
+ * deploy) or what it says cannot be right: no status beats a wrong one.
+ */
+function callStatuses(total: number, record: Record<string, unknown>): string {
+  const completed = wholeCount(record.callsCompleted);
+  const cancelled = wholeCount(record.callsCancelled);
+  if (completed === null || cancelled === null || completed + cancelled > total) return "";
+  const parts = (
+    [
+      ["ยังไม่ได้โทร", total - completed - cancelled],
+      ["เสร็จแล้ว", completed],
+      ["ยกเลิก", cancelled],
+    ] as const
+  ).filter(([, n]) => n > 0);
+  const text = parts.length === 1 ? parts[0][0] : parts.map(([word, n]) => `${word} ${n.toLocaleString("th-TH")}`).join(", ");
+  return ` (${text})`;
+}
+
+/** Whether the links answer has calls — the dialog then offers to open them. */
+export function hasCalls(counts: unknown): boolean {
+  return linesOf(LINES.customer.filter((spec) => spec.key === CALLS_KEY), counts).length > 0;
+}
+
 /** The lines of `specs` that have a count, in order. */
 function linesOf(specs: readonly LineSpec[], counts: unknown): string[] {
   if (!counts || typeof counts !== "object" || Array.isArray(counts)) return [];
   const record = counts as Record<string, unknown>;
   return specs.flatMap(({ key, label, unit }) => {
     const n = Number(record[key]);
-    return Number.isFinite(n) && n > 0 ? [`${label} ${Math.floor(n).toLocaleString("th-TH")} ${unit}`] : [];
+    if (!Number.isFinite(n) || n <= 0) return [];
+    const statuses = key === CALLS_KEY ? callStatuses(Math.floor(n), record) : "";
+    return [`${label} ${Math.floor(n).toLocaleString("th-TH")} ${unit}${statuses}`];
   });
 }
 
@@ -86,13 +125,16 @@ export function linkLines(kind: DeleteKind, counts: unknown): string[] {
  * accounting documents are there: a hint that says a draft can be edited or
  * deleted on the accounting pages and an issued paper must be kept, so keep the
  * record. Held ONLY by accounting documents, the usual hint is left out: it
- * would send the admin to move records that are not there.
+ * would send the admin to move records that are not there. A customer held
+ * ONLY by calls gets CALLS_ONLY_HINT instead: a call cannot be moved.
  */
 export function blockedHints(kind: DeleteKind, counts: unknown): string[] {
   const hasAccounting = linesOf(ACCOUNTING_LINES, counts).length > 0;
-  const hasOwn = linesOf(LINES[kind], counts).length > 0;
+  const own = linesOf(LINES[kind], counts).length;
+  const onlyCalls = kind === "customer" && !hasAccounting && own === 1 && hasCalls(counts);
   const hints: string[] = [];
-  if (hasOwn || !hasAccounting) hints.push(BLOCKED_HINT[kind]);
+  if (onlyCalls) hints.push(CALLS_ONLY_HINT);
+  else if (own > 0 || !hasAccounting) hints.push(BLOCKED_HINT[kind]);
   if (hasAccounting) {
     hints.push(`ใบร่างแก้ไขหรือลบได้ที่หน้าบัญชี ส่วนเอกสารที่ออกแล้วต้องเก็บไว้ จึงควรเก็บ${ACCOUNTING_NOUN[kind]}ไว้`);
   }

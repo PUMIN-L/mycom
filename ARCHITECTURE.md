@@ -994,6 +994,16 @@ lists and which window is open; the windows live beside it.
   accounting documents per type) what still points at the record, and lists it
   ("เครื่องมือ 2 เครื่อง", "ใบ Job 1 ใบ" — [`linkHelpers.ts`](./app/customers/linkHelpers.ts))
   with only ตกลง, instead of a bare "เกิดข้อผิดพลาดในการลบ" after pressing ลบ.
+  **Calls hold a customer whatever their status** (the delete would cascade the
+  call history away), while `/crm/alerts` lists only pending calls that are not
+  snoozed. So the links answer adds the flat counts `callsCompleted` and
+  `callsCancelled` beside `callSchedules` (customers only; same first query),
+  the line reads "นัดโทรติดตาม 3 นัด (ยังไม่ได้โทร 1, เสร็จแล้ว 2)" (only the word
+  when all are alike; no status at all when the counts are missing or cannot be
+  right), a customer held only by calls gets "ต้องลบนัดโทรเหล่านี้ก่อน …
+  (ประวัติการโทรจะหายไปด้วย)" instead of the usual hint, and beside ตกลง is
+  "เปิดดูนัดโทร" (`onOpenCalls`), which closes the dialog and opens the
+  customer's window.
   **A customer who is listed on a ใบ Job as an *additional* contact cannot be
   deleted either** (v71, 2026-12-20): the sheet reads their name and phone live, so
   deleting them would take a person off a paper the customer has signed. The

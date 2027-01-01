@@ -36,13 +36,15 @@ const accountingParams = () => vi.mocked(query).mock.calls.find(([sql]) => /FROM
 
 describe("GET /api/customers/[id]/links", () => {
   it("answers the counts for that customer", async () => {
-    answer({ equipments: 1, salesRecords: 0, callSchedules: 2, serviceJobs: 0, serviceJobContacts: 1 });
+    answer({ equipments: 1, salesRecords: 0, callSchedules: 2, callsCompleted: "1", callsCancelled: null, serviceJobs: 0, serviceJobContacts: 1 });
     const res = await customerLinks(req("/api/customers/c%201/links"), ctx("c 1"));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
       equipments: 1,
       salesRecords: 0,
       callSchedules: 2,
+      callsCompleted: 1,
+      callsCancelled: 0,
       serviceJobs: 0,
       serviceJobContacts: 1,
       ...NO_DOCS,

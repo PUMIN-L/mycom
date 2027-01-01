@@ -42,9 +42,13 @@ export interface CustomerLinkCounts extends AccountingDocCounts {
   equipments: number;
   /** sales_records — no FK; the sales history would name nobody. */
   salesRecords: number;
-  /** service_schedules (customer-scoped follow-up calls) — ON DELETE
-   *  CASCADE, so deleting would silently wipe the call history. */
+  /** service_schedules (customer-scoped follow-up calls), every status — ON
+   *  DELETE CASCADE, so deleting would silently wipe the call history. */
   callSchedules: number;
+  /** How many of `callSchedules` are done, and how many cancelled. The rest
+   *  are still to be made: /crm/alerts lists only those (less the snoozed). */
+  callsCompleted: number;
+  callsCancelled: number;
   /** service_jobs — read the customer's name live, no FK. */
   serviceJobs: number;
   /** service_job_contacts (v71) — the sheets this customer is listed on as an
@@ -107,14 +111,19 @@ async function accountingDocCounts(sql: string, id: string): Promise<AccountingD
 }
 
 export async function customerLinkCounts(id: string): Promise<CustomerLinkCounts> {
+  // The calls are read once for all three of their counts, as a one-row table.
   const [row, accounting] = await Promise.all([
     firstRow(
       `SELECT
        (SELECT COUNT(*) FROM customer_equipments WHERE customerId = ?) AS equipments,
        (SELECT COUNT(*) FROM sales_records WHERE customerId = ?) AS salesRecords,
-       (SELECT COUNT(*) FROM service_schedules WHERE customerId = ?) AS callSchedules,
        (SELECT COUNT(*) FROM service_jobs WHERE customerId = ?) AS serviceJobs,
-       (SELECT COUNT(*) FROM service_job_contacts WHERE customerId = ?) AS serviceJobContacts`,
+       (SELECT COUNT(*) FROM service_job_contacts WHERE customerId = ?) AS serviceJobContacts,
+       calls.callSchedules, calls.callsCompleted, calls.callsCancelled
+       FROM (SELECT COUNT(*) AS callSchedules,
+                    SUM(status = 'completed') AS callsCompleted,
+                    SUM(status = 'cancelled') AS callsCancelled
+               FROM service_schedules WHERE customerId = ?) AS calls`,
       [id, id, id, id, id]
     ),
     accountingDocCounts("SELECT docType, COUNT(*) AS n FROM acc_documents WHERE customerId = ? GROUP BY docType", id),
@@ -123,6 +132,8 @@ export async function customerLinkCounts(id: string): Promise<CustomerLinkCounts
     equipments: countOf(row.equipments),
     salesRecords: countOf(row.salesRecords),
     callSchedules: countOf(row.callSchedules),
+    callsCompleted: countOf(row.callsCompleted),
+    callsCancelled: countOf(row.callsCancelled),
     serviceJobs: countOf(row.serviceJobs),
     serviceJobContacts: countOf(row.serviceJobContacts),
     ...accounting,
