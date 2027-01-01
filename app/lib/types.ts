@@ -467,6 +467,9 @@ export interface CrmAlerts {
   /** True count of customer-scoped follow-ups, which can exceed
    * customerCallFollowUps.length since that list is capped. */
   customerCallFollowUpsTotal: number;
+  /** Pending customer calls hidden by a snooze that is still running. They are
+   * not alerts: no count includes them; /crm/alerts only says they exist. */
+  customerCallSnoozedTotal: number;
   /** Invoices to bill: วันวางบิล within BILLING_REMINDER_LEAD_DAYS or past,
    * still owed, not yet on an issued billing note, not snoozed. Nothing closes
    * them but billing, payment or cancelling, so the list is capped and the

@@ -3,10 +3,11 @@ import { useState, useEffect } from "react";
 import { useAuth } from "../context/AuthContext";
 
 /**
- * Persistent admin-only banner shown at the top-right corner when maintenance
+ * Persistent admin-only line at the bottom edge of the screen while maintenance
  * mode is ON. Regular visitors never see this — the MaintenanceOverlay covers
  * them instead. The banner is deliberately NOT dismissable so the admin always
- * knows the mode is active.
+ * knows the mode is active. One slim line under the bell, the bottom bars
+ * (z-40) and every dialog, so it covers no control.
  *
  * Mounted once in app/layout.tsx alongside GlobalAdminBell.
  */
@@ -45,18 +46,11 @@ export default function MaintenanceBanner() {
   if (isLoading || !isLoggedIn || !enabled) return null;
 
   return (
-    <div className="fixed top-20 right-4 z-[100] max-w-xs animate-in fade-in slide-in-from-right duration-300 opacity-60 pointer-events-none">
-      <div className="flex items-center gap-2.5 px-4 py-2 bg-amber-50 border border-amber-300 rounded-xl shadow-lg">
-        <span className="text-lg shrink-0">⚠️</span>
-        <div className="text-sm">
-          <p className="font-semibold text-amber-800">
-            โหมดปรับปรุงเว็บไซต์เปิดอยู่
-          </p>
-          <p className="text-amber-600 text-xs mt-0.5">
-            ผู้ใช้ทั่วไปจะไม่เห็นหน้าเว็บไซต์
-          </p>
-        </div>
-      </div>
+    <div
+      role="status"
+      className="fixed bottom-1 left-1/2 -translate-x-1/2 z-30 whitespace-nowrap rounded-full border border-amber-300 bg-amber-50 px-3 text-xs font-semibold leading-[22px] text-amber-800 shadow pointer-events-none print:hidden"
+    >
+      ⚠️ โหมดปรับปรุงเว็บไซต์เปิดอยู่ · ผู้ใช้ทั่วไปไม่เห็นเว็บ
     </div>
   );
 }

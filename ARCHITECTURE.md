@@ -4280,6 +4280,14 @@ see "The old /billing is removed" below). Files:
     insight — so revenue lands month by month as delivered while a PO in three
     deliveries is still one deal. (Over `totalAmount >= 0` rows only since
     step 8: a credit note's negative sale lowers revenue but is no deal.)
+  - **The PO list never hides a waiting PO** (`/accounting/sales-orders`, opens
+    on "ปีนี้"): it shows the range's rows plus the backlog's `rows` it lacks (by
+    id), for every range, merged by `issueDate`
+    ([`listHelpers.ts`](./app/accounting/sales-orders/listHelpers.ts),
+    `withWaiting`), so the tabs, search and tick boxes cover them too. A gray line
+    says how many came from other dates (not on "ทั้งหมด"). A PO delivered in full
+    or cancelled follows the range only; an unsound backlog answer leaves the
+    range's list alone.
   - **"ยอดรอส่งของ · ณ วันนี้"** on /dashboard (`GET /api/accounting/sales-orders/backlog`):
     every open PO still holding something, as of today in Bangkok whatever
     period the page shows, **ex VAT** (`backlogSatang` — the undelivered share
@@ -7438,6 +7446,12 @@ error #418, found 2026-11-07 by a headless-browser pass over the live site).
 `__tests__/components/MaintenanceOverlay.test.tsx` renders it as `/index` and
 hydrates it as `/`.
 
+**The admin's reminder** (`MaintenanceBanner`, logged-in admins only, every page
+while the mode is on) is one slim line centred at the bottom edge: `z-30`, under
+the bell (which starts 32px up), the bottom bars (`z-40`, which hide it) and every
+dialog; not clickable, not dismissable, not printed. It was a box at the top right
+and covered real buttons.
+
 **A service-area business.** Customers never come to the premises: the
 equipment is delivered and serviced at theirs, anywhere in Thailand. Its
 Google Business Profile hides the address, and the site must say the same:
@@ -7908,6 +7922,12 @@ two feeds differ **only** in their `WHERE` clause:
 | --- | ---- | ------ |
 | `upcomingSchedules` | `s.equipmentId IS NOT NULL`, pending | due within `scheduleDays` (default 7, `?scheduleDays=` widens **this one only**) or already overdue — unchanged behaviour |
 | `customerCallFollowUps` | `s.equipmentId IS NULL AND s.customerId IS NOT NULL`, pending | **none at all** — capped at 100 rows, with `customerCallFollowUpsTotal` carrying the true count |
+
+- `customerCallSnoozedTotal` counts the same pending customer calls whose snooze
+  is still running (`snoozeUntil > now`), from the SAME count query as the total
+  (two `SUM(CASE …)`; NULL over no rows reads 0). It is not an alert: the feed,
+  the tab counts and the bell leave it out. `/crm/alerts` only says it, in one
+  line under the list on "ทั้งหมด" and "นัดโทรลูกค้า", the empty box included.
 
 - **Why they differ:** an equipment-scoped visit is service work that only
   becomes actionable near its date, so a window keeps the grid readable. A

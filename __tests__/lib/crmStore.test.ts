@@ -2256,6 +2256,19 @@ function mockAlertWorld(world: AlertWorld): void {
     const isCount = /SELECT COUNT\(\*\) AS cnt/.test(sql);
     const limit = Number(/LIMIT (\d+)/.exec(sql)?.[1] ?? Infinity);
 
+    // The customer-call count: one statement, shown and snoozed split by SUM.
+    if (/AS snoozed/.test(sql)) {
+      const [nowIso] = params as string[];
+      const pending = schedules.filter((s) => scheduleMatches(sql, params, s, []));
+      const snoozed = pending.filter((s) =>
+        snoozes.some((z) => z.alertType === 'schedule' && z.referenceId === s.id && z.snoozeUntil > nowIso)
+      ).length;
+      // MySQL: SUM over no rows is NULL.
+      return Promise.resolve([
+        [pending.length ? { cnt: String(pending.length - snoozed), snoozed: String(snoozed) } : { cnt: null, snoozed: null }],
+      ]);
+    }
+
     let rows: unknown[] | null = null;
     if (/FROM service_schedules/.test(sql)) {
       rows = schedules
@@ -2495,6 +2508,46 @@ describe('getAlerts — an existing schedule snooze still applies after the spli
     expect(alerts.customerCallFollowUpsTotal).toBe(1);
   });
 
+  it('counts the customer calls whose snooze is still running, apart from the total', async () => {
+    const call = (id: string, over: Partial<FakeSchedule> = {}): FakeSchedule => ({
+      id, equipmentId: null, customerId: 'cust-1', scheduledDate: '2026-09-06', status: 'pending', ...over,
+    });
+    mockAlertWorld({
+      schedules: [
+        call('snoozed-1'),
+        call('snoozed-2'),
+        call('woke'),
+        call('plain'),
+        call('done', { status: 'completed' }),
+        call('machine', { equipmentId: 'eq-1' }),
+        call('nobody', { customerId: null }),
+      ],
+      snoozes: ['snoozed-1', 'snoozed-2', 'done', 'machine', 'nobody']
+        .map((referenceId) => ({ alertType: 'schedule', referenceId, snoozeUntil: '2026-09-20T00:00:00.000Z' }))
+        .concat({ alertType: 'schedule', referenceId: 'woke', snoozeUntil: NOW }),
+    });
+
+    const alerts = await getAlerts();
+
+    expect(alerts.customerCallSnoozedTotal).toBe(2);
+    expect(alerts.customerCallFollowUpsTotal).toBe(2);
+    expect(alerts.customerCallFollowUps.map((s) => s.id).sort()).toEqual(['plain', 'woke']);
+  });
+
+  it('reads the SUM of no rows (NULL) as 0, from the same one count query', async () => {
+    mockAlertWorld({});
+
+    const alerts = await getAlerts();
+
+    expect(alerts.customerCallSnoozedTotal).toBe(0);
+    expect(alerts.customerCallFollowUpsTotal).toBe(0);
+    const counts = topQuery.mock.calls.filter(
+      ([sql]) => /FROM service_schedules/.test(String(sql)) && /SUM\(/.test(String(sql))
+    );
+    expect(counts).toHaveLength(1);
+    expect(counts[0][1]).toEqual([NOW, NOW]);
+  });
+
   it('still hides a snoozed equipment-scoped schedule', async () => {
     mockAlertWorld({
       schedules: [
@@ -2610,7 +2663,7 @@ describe('getAlerts — warrantyAlertEnabled silences the warranty alert ONLY', 
 });
 
 describe('getAlerts — every pre-existing key survives the split', () => {
-  it('returns all six original keys, the two customer-call keys and the two billing-date keys', async () => {
+  it('returns all six original keys, the three customer-call keys and the two billing-date keys', async () => {
     topQuery.mockResolvedValue([[]]);
 
     const alerts = await getAlerts();
@@ -2619,6 +2672,7 @@ describe('getAlerts — every pre-existing key survives the split', () => {
       [
         'customerCallFollowUps',
         'customerCallFollowUpsTotal',
+        'customerCallSnoozedTotal',
         'expiringWarranties',
         'incompleteEquipments',
         'incompleteEquipmentsTotal',

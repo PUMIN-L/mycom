@@ -1287,16 +1287,19 @@ export async function getAlerts(
   // Unbounded by date, so the list above is capped for display; count
   // the true total (same filter, no cap) so callers can show "and N more" and
   // the notification bell counts the backlog rather than the truncated array.
+  // The same query also counts the calls whose snooze is still running, so the
+  // page can say they are waiting. SUM over no rows is NULL.
   const [customerCallCountRows] = await query<RowDataPacket[]>(
-    `SELECT COUNT(*) AS cnt
+    `SELECT SUM(CASE WHEN sno.snoozeUntil IS NULL OR sno.snoozeUntil <= ? THEN 1 ELSE 0 END) AS cnt,
+            SUM(CASE WHEN sno.snoozeUntil > ? THEN 1 ELSE 0 END) AS snoozed
      FROM service_schedules s
      LEFT JOIN alert_snoozes sno ON sno.alertType = 'schedule' AND sno.referenceId = s.id
      WHERE s.equipmentId IS NULL AND s.customerId IS NOT NULL
-       AND s.status = 'pending'
-       AND (sno.snoozeUntil IS NULL OR sno.snoozeUntil <= ?)`,
-    [nowIso]
+       AND s.status = 'pending'`,
+    [nowIso, nowIso]
   );
   const customerCallFollowUpsTotal = Number(customerCallCountRows[0]?.cnt) || 0;
+  const customerCallSnoozedTotal = Number(customerCallCountRows[0]?.snoozed) || 0;
 
   const [missingDocRows] = await query<RowDataPacket[]>(
     `SELECT sr.*,
@@ -1339,6 +1342,7 @@ export async function getAlerts(
       (s) => ({ ...s, overdue: s.scheduledDate < today })
     ),
     customerCallFollowUpsTotal,
+    customerCallSnoozedTotal,
     billingDue,
     billingDueTotal,
   };

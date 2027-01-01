@@ -38,7 +38,7 @@ describe('Admin Alerts API', () => {
 
   it('returns alerts with default day windows', async () => {
     vi.mocked(getSession).mockResolvedValue(admin);
-    const data = { expiringWarranties: [], upcomingSchedules: [] };
+    const data = { expiringWarranties: [], upcomingSchedules: [], customerCallSnoozedTotal: 2 };
     vi.mocked(getAlerts).mockResolvedValue(data as any);
     vi.mocked(countDueTasks).mockResolvedValue(3);
 

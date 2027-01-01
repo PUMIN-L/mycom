@@ -106,6 +106,13 @@ describe('GlobalAdminBell badge total', () => {
     await waitFor(() => expect(badgeText()).toBe('99+'));
   });
 
+  it('does not count snoozed customer calls', async () => {
+    mockFetchOnce(payload({ customerCallSnoozedTotal: 5, expiringWarranties: rows(1) }));
+
+    render(<GlobalAdminBell />);
+    await waitFor(() => expect(badgeText()).toBe('1'));
+  });
+
   it('falls back to customerCallFollowUps.length when the total is absent', async () => {
     const body = payload({ customerCallFollowUps: rows(3) });
     delete (body as Record<string, unknown>).customerCallFollowUpsTotal;

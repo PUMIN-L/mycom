@@ -501,3 +501,74 @@ describe("/crm/alerts — every card can be opened with the keyboard", () => {
     }
   });
 });
+
+// A snoozed call is not in the feed; without a word about it the owner thought
+// it was gone.
+describe("/crm/alerts — says how many customer calls are snoozed", () => {
+  const line = (n: number) =>
+    `⏱️ เลื่อนนัดโทรลูกค้าไว้ ${n} นัด — จะกลับมาแจ้งเมื่อถึงเวลาที่เลื่อน`;
+  const anyLine = () => screen.queryByText(/เลื่อนนัดโทรลูกค้าไว้/);
+  const tab = (label: string) => screen.getByRole("button", { name: new RegExp(`^${label}`) });
+
+  it("under the list on ทั้งหมด and นัดโทรลูกค้า only, and the tab counts do not include it", async () => {
+    stubFetch(
+      alertsPayload({
+        customerCallFollowUps: [call()],
+        customerCallFollowUpsTotal: 1,
+        customerCallSnoozedTotal: 2,
+      })
+    );
+    render(<AlertsPage />);
+    await screen.findByText("คุณนัดโทร");
+    expect(screen.getByText(line(2))).toBeInTheDocument();
+    expect(tab("ทั้งหมด").textContent).toBe("ทั้งหมด1");
+    expect(tab("นัดโทรลูกค้า").textContent).toBe("นัดโทรลูกค้า1");
+    fireEvent.click(tab("นัดโทรลูกค้า"));
+    expect(screen.getByText(line(2))).toBeInTheDocument();
+    fireEvent.click(tab("กำหนดการ"));
+    expect(anyLine()).not.toBeInTheDocument();
+  });
+
+  it("shows under the empty box too, on both tabs", async () => {
+    stubFetch(alertsPayload({ customerCallSnoozedTotal: 1 }));
+    render(<AlertsPage />);
+    await screen.findByText("ไม่มีแจ้งเตือน");
+    expect(screen.getByText(line(1))).toBeInTheDocument();
+    fireEvent.click(tab("นัดโทรลูกค้า"));
+    expect(screen.getByText("ไม่มีแจ้งเตือน")).toBeInTheDocument();
+    expect(screen.getByText(line(1))).toBeInTheDocument();
+  });
+
+  it.each([
+    ["0", 0],
+    ["missing (an older server)", undefined],
+    ["null", null],
+    ["not a number", "abc"],
+    ["a string", "3"],
+  ])("says nothing when the number is %s", async (_name, value) => {
+    stubFetch(alertsPayload({ customerCallSnoozedTotal: value }));
+    render(<AlertsPage />);
+    await screen.findByText("ไม่มีแจ้งเตือน");
+    expect(anyLine()).not.toBeInTheDocument();
+  });
+
+  it("says nothing when the calls category failed", async () => {
+    stubFetch(alertsPayload({ customerCallFollowUps: undefined, customerCallSnoozedTotal: 2 }));
+    render(<AlertsPage />);
+    await screen.findByText(/โหลดรายการ “นัดโทรลูกค้า” ไม่สำเร็จ/);
+    expect(anyLine()).not.toBeInTheDocument();
+    fireEvent.click(tab("นัดโทรลูกค้า"));
+    expect(anyLine()).not.toBeInTheDocument();
+  });
+
+  it("says nothing while loading or when the whole load failed", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({ ok: false, status: 500, json: async () => ({}) }) as unknown as Response)
+    );
+    render(<AlertsPage />);
+    expect(anyLine()).not.toBeInTheDocument();
+    await screen.findByText("โหลดข้อมูลแจ้งเตือนไม่สำเร็จ");
+    expect(anyLine()).not.toBeInTheDocument();
+  });
+});

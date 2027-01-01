@@ -615,6 +615,12 @@ export default function AlertsPage() {
     : 0;
   const callFollowUpsHiddenCount = Math.max(0, callFollowUpsTotal - (callFollowUps?.length || 0));
 
+  // Snoozed calls are not in the feed or any count; one line says they exist. An
+  // older server (during a deploy) sends no number, so nothing is said.
+  const snoozedTotal: unknown = alerts?.customerCallSnoozedTotal;
+  const callsSnoozedCount =
+    !isLoading && !callFollowUpsFailed && typeof snoozedTotal === "number" && snoozedTotal > 0 ? snoozedTotal : 0;
+
   // `null` count = "we do not know", rendered as "–". A tab must never show 0
   // for a list that failed to load or has not arrived yet — 0 has to keep
   // meaning "ไม่มีรายการ" (task 11.16). A payload we DO have is still shown
@@ -1284,6 +1290,12 @@ export default function AlertsPage() {
         {(activeTab === "all" || activeTab === "customer_call") && callFollowUpsHiddenCount > 0 && (
           <p className="text-center text-sm text-gray-500 mt-3">
             และอีก {callFollowUpsHiddenCount} รายการนัดโทรลูกค้า (แสดงผลสูงสุด {ALERT_ROW_CAP} รายการ)
+          </p>
+        )}
+        {/* Also under the empty box: a snoozed call must not look deleted. */}
+        {(activeTab === "all" || activeTab === "customer_call") && callsSnoozedCount > 0 && (
+          <p className="text-center text-sm text-gray-500 mt-3">
+            ⏱️ เลื่อนนัดโทรลูกค้าไว้ {callsSnoozedCount} นัด — จะกลับมาแจ้งเมื่อถึงเวลาที่เลื่อน
           </p>
         )}
         {/* Same treatment again, for the same reason. */}
