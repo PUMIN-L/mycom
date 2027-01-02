@@ -36,6 +36,7 @@ const sameSerial = (a: string, b: string) => a.trim().toLowerCase() === b.trim()
 interface Props {
   /** Non-null while the form is open; `name` fills the name box. */
   draft: { name: string; key: number } | null;
+  /** A locked sheet only: with no contact yet the press goes to `onOpen`, which says what to choose. */
   disabled: boolean;
   customerId: string;
   customerName: string;

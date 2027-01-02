@@ -7188,8 +7188,10 @@ register — removing it from the sheet deletes nothing.
   are offered ("ใช้เครื่องเดิม") beside "เป็นคนละเครื่อง เพิ่มใหม่".
 - **A late answer** goes on the sheet only if the contact is the same and the
   sheet is not locked (`sheetRef`); the machine is registered either way.
-- The button is off without a contact, on a locked sheet, and while the register
-  loads (that answer would replace the list without the new row).
+- The button is off only on a locked sheet. With no main contact the press opens
+  nothing: a toast says what to choose and `jumpTo("customer")` goes to the box
+  (no red marks). It works while the register loads — that answer (or its
+  failure) is merged with the rows already on the page, never replacing them.
 - A machine added with the box ticked is not warned about for the rest of the
   visit (`serialNotExpected` in `jobChecks`' input); reopened later it warns as
   usual. Tests: `pages/serviceJobNewMachine.test.tsx`.

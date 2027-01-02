@@ -375,7 +375,9 @@ export default function ServiceJobPage() {
 
   // ── Lookup: all machines in the system ────────────────────────────────────
   // We now load all equipments so the user can pick any machine in the system,
-  // even if it belongs to another customer.
+  // even if it belongs to another customer. A machine added with "+ เครื่องใหม่"
+  // while this is on its way is kept: the answer (or its failure) never drops a
+  // row the page already has.
   useEffect(() => {
     if (!isLoggedIn) {
       setEquipments([]);
@@ -387,11 +389,13 @@ export default function ServiceJobPage() {
       .then((r) => (r.ok ? r.json() : []))
       .then((list) => {
         if (cancelled) return;
-        setEquipments(Array.isArray(list) ? list : []);
+        const rows: EquipmentRow[] = Array.isArray(list) ? list : [];
+        setEquipments((prev) => {
+          const ids = new Set(rows.map((r) => r.id));
+          return [...rows, ...prev.filter((p) => !ids.has(p.id))];
+        });
       })
-      .catch(() => {
-        if (!cancelled) setEquipments([]);
-      })
+      .catch(() => { })
       .finally(() => {
         if (!cancelled) setEquipmentsLoading(false);
       });
@@ -713,7 +717,18 @@ export default function ServiceJobPage() {
     [equipments, customers]
   );
 
+  /** The button is always pressable on an editable sheet: with no contact it says what to choose first and goes there. */
   function openNewMachine(name = "") {
+    if (!customerId) {
+      showToast(
+        companyId
+          ? "เลือกผู้ติดต่อก่อน แล้วกด “+ เครื่องใหม่” อีกครั้ง"
+          : "เลือกบริษัทลูกค้าและผู้ติดต่อก่อน แล้วกด “+ เครื่องใหม่” อีกครั้ง",
+        "error"
+      );
+      jumpTo("customer");
+      return;
+    }
     setNewMachine((prev) => ({ customerId, name, key: (prev?.key ?? 0) + 1 }));
   }
 
@@ -1463,10 +1478,9 @@ export default function ServiceJobPage() {
                       ยังไม่มีเครื่องในระบบ กด “+ เครื่องใหม่” เพื่อเพิ่มได้เลย
                     </p>
                   )}
-                  {/* Also off while the register loads: its answer would replace the list without the new row. */}
                   <NewMachineForm
                     draft={newMachine}
-                    disabled={!customerId || locked || equipmentsLoading}
+                    disabled={locked}
                     customerId={customerId}
                     customerName={customerName}
                     knownMachines={knownMachines}

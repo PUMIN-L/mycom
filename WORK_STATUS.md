@@ -7,11 +7,11 @@ It exists so an AI that picks up the work later is not confused about what was l
 
 The owner is not technical and works in Thai. Report to them in Thai, plainly.
 
-Last updated: 2027-01-02 (Bangkok). Items 15 to 21 are on `main` and LIVE (`95de602`, 2027-01-01 18:47). Items 22 and 23 are done; the owner said "push main when the new machine button tests pass" (2027-01-02): if you read this on `main`, they are pushed.
+Last updated: 2027-01-02 (Bangkok). Items 15 to 21 are on `main` and LIVE (`95de602`, 2027-01-01 18:47). Items 22 and 23 are LIVE (`1f394af`, 2027-01-02 18:14).
 
 - **Everything in the queue below, items 1 to 14, is pushed and live.** The push of 2026-12-23 00:17 (`fa26006`) carried items 7 to 10 and item 11's step 1; the push of 17:41 carried item 11's steps 2 to 4 and items 12, 13 and 14.
 - **The only finished work that is NOT pushed is the maintenance-mode removal** (`073db04`, branch `remove-maintenance-mode`). On 2026-12-31 that branch was not on GitHub and not in the clone checked that day, so it is most likely only on the computer where it was made (not checked). Do not delete that computer's copy of the project before the branch is safe. See "Planned" item 1.
-- **Item 15 (customers: LINE ID, other contact, long notes) is live. Item 16 (the wait for an e-mailed code) is live. Item 17 (call appointments above the note) is live. Items 18 to 21 are live (2027-01-01). Items 22 (the quotation's item picture) and 23 (+ เครื่องใหม่ on the job sheet) are DONE and go out in one push.**
+- **Item 15 (customers: LINE ID, other contact, long notes) is live. Item 16 (the wait for an e-mailed code) is live. Item 17 (call appointments above the note) is live. Items 18 to 21 are live (2027-01-01). Items 22 (the quotation's item picture) and 23 (+ เครื่องใหม่ on the job sheet) are live (2027-01-02).**
 - Nothing is in progress.
 
 ---
@@ -273,6 +273,7 @@ The owner asked for these two plans on 2026-12-18 and said "เก็บแผ�
    - Looked at in Chrome with made-up data, no database: the three places, a spec over three sheets, the print and the downloaded PDF. Not checked: saving on a test database (there is none).
 
 23. **"+ เครื่องใหม่" on the job sheet. DONE 2027-01-02.** Asked: a customer's machine not bought from us and not in the system should be addable right on /service-job, and be kept in the customer's history. Name + serial (or "ไม่มี / อ่านหมายเลขไม่ได้"), a serial already registered is offered first. It is stored as "ลูกค้าซื้อมาเอง เราดูแลให้" with the warranty alert off.
+   - Same day, asked "แก้ปุ่มให้กดได้ตลอด" (the grey button gave no reason): it is off only on a locked sheet. With no contact it says what to choose and goes to that box. If you read this on `main`, it is pushed.
    - Alerts: "ข้อมูลไม่ครบ" no longer asks for a warranty start date on a customer's own machine whose warranty alert is off (older machines set that way too). A missing serial still counts.
    - Fixed on the way: a saved machine with no catalog product could not be saved from the edit window.
    - Known, not fixed: a machine added while the sheet itself is still being saved can drop off the sheet (it stays in the register), as picking one from the list already could.

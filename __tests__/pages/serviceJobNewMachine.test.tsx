@@ -40,6 +40,9 @@ let equipmentList: unknown[] = [MACHINE];
 let serialMatches: unknown[] = [];
 let lookupFails = false;
 let lookupGate: Promise<void> | null = null;
+/** Holds the register's answer back, or makes it fail. */
+let listGate: Promise<void> | null = null;
+let listFails = false;
 let postAnswer: () => Promise<Res> = async () => ok(CREATED);
 let reopenedJob: Record<string, unknown> | null = null;
 let posts: { url: string; body: Record<string, unknown> }[] = [];
@@ -61,7 +64,11 @@ function mockFetch() {
         posts.push({ url, body: JSON.parse(String(init.body)) });
         return postAnswer();
       }
-      if (url === '/api/admin/equipments') return ok(equipmentList);
+      if (url === '/api/admin/equipments') {
+        await listGate;
+        if (listFails) throw new TypeError('Failed to fetch');
+        return ok(equipmentList);
+      }
       if (url.startsWith('/api/service-jobs/next-no')) return ok({ jobNo: '120926-30' });
       if (url.startsWith('/api/service-jobs/') && !init) return ok(reopenedJob);
       return ok([]);
@@ -74,6 +81,8 @@ beforeEach(() => {
   serialMatches = [];
   lookupFails = false;
   lookupGate = null;
+  listGate = null;
+  listFails = false;
   postAnswer = async () => ok(CREATED);
   reopenedJob = null;
   posts = [];
@@ -124,10 +133,71 @@ async function openForm(name = '', serial = '') {
 }
 
 describe('ใบงานบริการ — + เครื่องใหม่', () => {
-  it('is disabled until a contact is chosen', () => {
+  it('with no company: can be pressed, says what to choose and goes to the company box', async () => {
     render(<ServiceJobPage />);
-    expect(newButton()).toBeDisabled();
+    expect(newButton()).toBeEnabled();
     expect(newButton().id).toBe('job-new-machine');
+    fireEvent.click(newButton());
+    expect(screen.getByText(/เลือกบริษัทลูกค้าและผู้ติดต่อก่อน แล้วกด “\+ เครื่องใหม่” อีกครั้ง/)).toBeInTheDocument();
+    expect(formEl()).toBeNull();
+    expect(posts).toHaveLength(0);
+    await waitFor(() => expect(document.getElementById('job-company')).toHaveFocus());
+    // Only a way there: the sheet's other boxes are not marked red.
+    expect(screen.queryByTestId('problem-company')).toBeNull();
+  });
+
+  it('with a company but no contact: goes to the contact box, then opens once one is chosen', async () => {
+    render(<ServiceJobPage />);
+    await waitFor(() => expect(lookupsReady()).toBe(true));
+    pick('เลือกบริษัท...', 'บจก. ตัวอย่าง');
+    fireEvent.click(newButton());
+    expect(screen.getByText(/^❌ เลือกผู้ติดต่อก่อน แล้วกด “\+ เครื่องใหม่” อีกครั้ง$/)).toBeInTheDocument();
+    expect(formEl()).toBeNull();
+    await waitFor(() => expect(document.getElementById('job-contact')).toHaveFocus());
+    pick('เลือกผู้ติดต่อ...', 'คุณสมชาย');
+    expect(formEl()).toBeNull();
+    fireEvent.click(newButton());
+    expect(nameBox()).toHaveFocus();
+  });
+
+  /** The contact is chosen while the register's answer is still held back. */
+  async function chooseContactWhileLoading() {
+    let release!: () => void;
+    listGate = new Promise<void>((resolve) => { release = resolve; });
+    render(<ServiceJobPage />);
+    await waitFor(() => expect(lookupsReady()).toBe(true));
+    pick('เลือกบริษัท...', 'บจก. ตัวอย่าง');
+    pick('เลือกผู้ติดต่อ...', 'คุณสมชาย');
+    expect(screen.getByRole('button', { name: /กำลังโหลดเครื่อง/ })).toBeInTheDocument();
+    return () => act(async () => release());
+  }
+
+  it.each([
+    ['answers', false],
+    ['fails', true],
+  ])('a machine added while the register loads stays when the load %s', async (_how, fails) => {
+    listFails = fails;
+    const release = await chooseContactWhileLoading();
+    fireEvent.click(newButton());
+    type(nameBox(), 'ปั๊มเก่า');
+    type(serialBox(), 'AB-9');
+    fireEvent.click(addButton());
+    await screen.findByText(ADDED_TOAST);
+    await release();
+    expect(card('eq-new')).toHaveTextContent('ปั๊มเก่า');
+    fireEvent.click(screen.getByRole('button', { name: literal(DROPDOWN) }));
+    expect(screen.getByRole('button', { name: /ปั๊มเก่า — อยู่ในใบนี้แล้ว/ })).toBeDisabled();
+    if (!fails) expect(screen.getByRole('button', { name: /เครื่องชั่ง XYZ/ })).toBeEnabled();
+  });
+
+  it('the open form keeps its text when the register arrives', async () => {
+    const release = await chooseContactWhileLoading();
+    fireEvent.click(newButton());
+    type(nameBox(), 'ปั๊มเก่า');
+    const box = nameBox();
+    await release();
+    expect(nameBox()).toBe(box);
+    expect(box.value).toBe('ปั๊มเก่า');
   });
 
   it('opens inline with the cursor in the name, and says whose history it goes to', async () => {
