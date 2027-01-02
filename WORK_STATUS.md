@@ -20,12 +20,13 @@ Last updated: 2027-01-02 (Bangkok). Items 15 to 21 are on `main` and LIVE (`95de
 
 - `main` is the live site (Vercel deploys it). Push only when the owner says "push main". The pre-push hook runs the whole suite with coverage.
 - Working branch: `work-queue-dec10`, on the computer the December work was done on. It is pushed with `git push origin work-queue-dec10:refs/heads/main`. It is not on GitHub under its own name (only `main` and `accounting` are): a fresh clone has `main`, which holds the same work up to `bb5f8a6`.
-- `SCHEMA_VERSION` = **72** (`app/lib/db.ts`), on `main` since 2026-12-31:
+- `SCHEMA_VERSION` = **73** (`app/lib/db.ts`):
   - v69 = `suppliers.email`;
   - v70 = `sales_records.creditProfitLoss`;
   - v71 = `service_job_contacts` (the audit plan's step 3). The live database gets it at the first cold start after the push.
   - v72 = `customers.lineId` and `customers.otherContact` (item 15), pushed 2026-12-31. The live database gets it at the first cold start after that push (not checked: nobody connects to it).
-  - A new schema change is v73.
+  - v73 = `service_job_equipments.workNote` (item 24), 2027-01-02. Added at the first cold start after its push.
+  - A new schema change is v74.
 - There is **no test database**. Step 7 of the work loop (try it on a test DB) is always skipped, and the report must say so. `.env.local` may point at the LIVE database: never run `next dev`, `next start` or `next build` against it, and never connect to it.
 - Full suite on `bb5f8a6`: 637 files / 16,282 tests. Run again on 2026-12-31 in a fresh clone (Windows, Node 26, 8 GB of RAM): `tsc` 0 errors, every test passed, but over two runs. In the first, split in 4 at once, 4 files failed and 13 never started; those 17 passed when run again on their own. See "Known test quirk" for Node 26 and for memory.
 
@@ -273,11 +274,18 @@ The owner asked for these two plans on 2026-12-18 and said "เก็บแผ�
    - Looked at in Chrome with made-up data, no database: the three places, a spec over three sheets, the print and the downloaded PDF. Not checked: saving on a test database (there is none).
 
 23. **"+ เครื่องใหม่" on the job sheet. DONE 2027-01-02.** Asked: a customer's machine not bought from us and not in the system should be addable right on /service-job, and be kept in the customer's history. Name + serial (or "ไม่มี / อ่านหมายเลขไม่ได้"), a serial already registered is offered first. It is stored as "ลูกค้าซื้อมาเอง เราดูแลให้" with the warranty alert off.
-   - Same day, asked "แก้ปุ่มให้กดได้ตลอด" (the grey button gave no reason): it is off only on a locked sheet. With no contact it says what to choose and goes to that box. If you read this on `main`, it is pushed.
+   - Same day, asked "แก้ปุ่มให้กดได้ตลอด" (the grey button gave no reason): it is off only on a locked sheet. With no contact it says what to choose and goes to that box. Live 2027-01-02 (`9712681`).
    - Alerts: "ข้อมูลไม่ครบ" no longer asks for a warranty start date on a customer's own machine whose warranty alert is off (older machines set that way too). A missing serial still counts.
    - Fixed on the way: a saved machine with no catalog product could not be saved from the edit window.
    - Known, not fixed: a machine added while the sheet itself is still being saved can drop off the sheet (it stays in the register), as picking one from the list already could.
    - Not checked: a test database (there is none); the changed SQL of `getAlerts` ran only against mocks.
+
+24. **"งานที่ทำ" can be typed on the job sheet, and a finished job saved as a PDF. DONE 2027-01-02.** Asked: "do all 1 and 2", then "and can save to pdf when finish job", then "push main when งานที่ทำ and PDF tests pass": if you read this on `main`, it is pushed.
+   - Before issuing: an optional box per machine (500 characters, 10 lines). It prints in the งานที่ทำ column; blank stays blank for handwriting.
+   - ปิดงาน: an optional summary per machine, prefilled from the box above, kept in the machine's history and shown in the machine's window. The sheet itself is not changed by it: a reprint matches the paper the customer signed.
+   - "⬇️ บันทึก PDF" after closing and "⬇️ PDF สรุปงาน" on a closed sheet in the list: the same paper with the summary. It has no customer signature (that is on the paper).
+   - Looked at in Chrome with made-up data: the paper, long texts over two sheets, the dialog (wide and narrow), the PDF. Not checked: a test database (there is none), a real phone.
+   - Older behaviour, offered to the owner and not changed: deleting the appointment linked to a closed sheet also deletes that sheet's service log (`ON DELETE CASCADE`), so the summary goes with it.
 
 ## Fixes from the code audit of 2026-12-20: all 4 steps DONE and pushed 2026-12-21
 

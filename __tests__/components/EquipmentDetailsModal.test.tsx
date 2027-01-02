@@ -245,3 +245,34 @@ describe("EquipmentDetailsModal — ปุ่ม สร้างสิ่งท�
     expect(screen.getByText("รายละเอียดอุปกรณ์")).toBeInTheDocument();
   });
 });
+
+describe("EquipmentDetailsModal — งานที่ทำ in the job history", () => {
+  const sheet = { id: "job-1", jobNo: "050926-22", jobDate: "2026-09-05", technicianName: "", status: "completed", equipmentCount: 1 };
+
+  function renderWith(jobs: unknown[]) {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => ({
+      ok: true,
+      status: 200,
+      json: async () => (String(input).startsWith("/api/service-jobs") ? jobs : []),
+    })));
+    render(<EquipmentDetailsModal equipment={EQUIPMENT} onClose={() => {}} onEditEquipment={() => {}} />);
+  }
+
+  it("shows the recorded work under a closed sheet, line breaks kept", async () => {
+    renderWith([{ ...sheet, workDone: "สอบเทียบ\nเปลี่ยนจอ" }]);
+    const line = await screen.findByText(/งานที่ทำ:/);
+    expect(line.textContent).toBe("งานที่ทำ: สอบเทียบ\nเปลี่ยนจอ");
+    expect(line.className).toContain("whitespace-pre-line");
+    expect(line.className).toContain("break-words");
+  });
+
+  it.each([
+    ["a blank text", { workDone: "  " }],
+    ["no log", { workDone: null }],
+    ["a sheet that is not closed", { status: "issued", workDone: "x" }],
+  ])("shows nothing for %s", async (_what, over) => {
+    renderWith([{ ...sheet, ...over }]);
+    await screen.findByText("050926-22");
+    expect(screen.queryByText(/งานที่ทำ:/)).toBeNull();
+  });
+});

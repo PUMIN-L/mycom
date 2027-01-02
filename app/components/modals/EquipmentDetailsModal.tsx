@@ -413,6 +413,11 @@ export default function EquipmentDetailsModal({
                         {job.technicianName ? ` · ช่าง ${job.technicianName}` : ""}
                         {job.equipmentCount > 1 ? ` · ${job.equipmentCount} เครื่องในใบเดียว` : ""}
                       </div>
+                      {job.status === "completed" && job.workDone?.trim() && (
+                        <div className="text-sm text-gray-600 mt-1 whitespace-pre-line break-words">
+                          งานที่ทำ: {displayText(job.workDone)}
+                        </div>
+                      )}
                     </div>
                     {jobStatusBadge(job.status)}
                   </Link>
@@ -515,7 +520,7 @@ export default function EquipmentDetailsModal({
                               <span className="text-gray-300">|</span>
                               <span className="text-gray-500">{log.actionDate}</span>
                             </div>
-                            {log.resultDetails && <p className="text-gray-600">{log.resultDetails}</p>}
+                            {log.resultDetails && <p className="text-gray-600 whitespace-pre-line break-words">{log.resultDetails}</p>}
                             {log.customerFeedback && (
                               <p className="text-blue-600 mt-1">💡 Feedback: {log.customerFeedback}</p>
                             )}

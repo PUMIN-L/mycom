@@ -37,10 +37,11 @@ import type {
 //    writing the logs at creation time: that is the bug, not the simplification.
 //
 // ⚠️ NOTHING HERE TOUCHES `customer_equipments.calibrationDate`. The work
-//    description is handwriting on paper; the system cannot know whether the
-//    visit was a calibration or a five-minute lamp check. Guessing would push
-//    the next calibration reminder out — i.e. silence an alert that should
-//    ring, on a machine nobody has actually calibrated.
+//    description is handwriting on paper, or free text typed on closing; the
+//    system cannot know whether the visit was a calibration or a five-minute
+//    lamp check. Guessing would push the next calibration reminder out — i.e.
+//    silence an alert that should ring, on a machine nobody has actually
+//    calibrated.
 
 export type {
   ServiceJob,
@@ -203,8 +204,10 @@ const JOB_SELECT = `
 const JOB_EQUIPMENT_SELECT = `
   SELECT sje.equipmentId, sje.sortOrder, sje.workNote,
          e.serialNumber, e.warrantyEndDate, e.customerId,
-         COALESCE(NULLIF(e.productName, ''), p.title_th) AS productName
+         COALESCE(NULLIF(e.productName, ''), p.title_th) AS productName,
+         sl.resultDetails AS workDone
   FROM service_job_equipments sje
+  LEFT JOIN service_logs sl ON sl.jobId = sje.jobId AND sl.equipmentId = sje.equipmentId
   LEFT JOIN customer_equipments e ON sje.equipmentId = e.id
   LEFT JOIN products p ON e.productId = p.id`;
 
@@ -265,6 +268,7 @@ function rowToEquipment(row: RowDataPacket): ServiceJobEquipment {
     equipmentId: String(row.equipmentId),
     sortOrder: Number(row.sortOrder ?? 0),
     workNote: String(row.workNote ?? ""),
+    workDone: row.workDone == null ? null : String(row.workDone),
     productName: row.productName ?? null,
     serialNumber: row.serialNumber ?? null,
     warrantyEndDate: row.warrantyEndDate ?? null,
@@ -285,6 +289,8 @@ function rowToSummary(row: RowDataPacket): ServiceJobSummary {
     equipmentCount: Number(row.equipmentCount ?? 0),
     customerName: row.customerName ?? null,
     companyName: row.companyName ?? null,
+    // Only the one-machine list selects it.
+    ...(row.workDone === undefined ? {} : { workDone: row.workDone === null ? null : String(row.workDone) }),
   };
 }
 
@@ -323,12 +329,12 @@ export async function getJob(id: string): Promise<ServiceJob | null> {
 
 // `equipmentCount` as a correlated subquery keeps this ONE statement with no
 // GROUP BY, so adding a filter below can never silently change the count.
-const JOB_SUMMARY_SELECT = `
+const jobSummarySelect = (extraColumns = "") => `
   SELECT j.id, j.jobNo, j.companyId, j.customerId, j.jobDate, j.technicianName,
          j.status, j.completedAt, j.createdAt,
          c.name AS customerName, co.name AS companyName,
          (SELECT COUNT(*) FROM service_job_equipments sje WHERE sje.jobId = j.id)
-           AS equipmentCount
+           AS equipmentCount${extraColumns}
   FROM service_jobs j
   LEFT JOIN customers c ON j.customerId = c.id
   LEFT JOIN companies co ON j.companyId = co.id`;
@@ -382,7 +388,7 @@ export async function listJobs(
   }
 
   const sql =
-    `${JOB_SUMMARY_SELECT}` +
+    jobSummarySelect() +
     (where.length > 0 ? ` WHERE ${where.join(" AND ")}` : "") +
     ` ORDER BY j.createdAt DESC LIMIT ${clampListLimit(options.limit)}`;
   const [rows] =
@@ -394,7 +400,8 @@ export async function listJobs(
 
 /**
  * Every job sheet this machine has ever been on, newest first — the service
- * history of one unit, which is the whole reason the sheet exists.
+ * history of one unit, which is the whole reason the sheet exists. `workDone`
+ * is what was recorded for THIS machine when that sheet was closed.
  *
  * Includes sheets that are still `issued`. They are NOT evidence of a visit
  * (only `completed` is), so a caller rendering history must show the status
@@ -404,8 +411,9 @@ export async function listJobsForEquipment(
   equipmentId: string
 ): Promise<ServiceJobSummary[]> {
   const [rows] = await query<RowDataPacket[]>(
-    `${JOB_SUMMARY_SELECT}
+    `${jobSummarySelect(", sl.resultDetails AS workDone")}
      JOIN service_job_equipments sjel ON sjel.jobId = j.id
+     LEFT JOIN service_logs sl ON sl.jobId = j.id AND sl.equipmentId = sjel.equipmentId
      WHERE sjel.equipmentId = ?
      ORDER BY j.createdAt DESC
      LIMIT ${LIST_SAFETY_LIMIT}`,
@@ -415,6 +423,24 @@ export async function listJobsForEquipment(
 }
 
 // ── Validation ───────────────────────────────────────────────────────────────
+
+/** A per-machine map (equipmentId → text) as it came in, or `undefined` when it is not a map. */
+function asTextMap(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+/** The text of each machine of `equipmentIds`, in that order ("" = none). One over the limits is refused in Thai — not `text()`: that one cuts. */
+function machineTexts(map: Record<string, unknown>, equipmentIds: string[]): string[] {
+  return equipmentIds.map((equipmentId, index) => {
+    const raw = ownWorkNote(map, equipmentId);
+    const note = normalizeWorkNote(sanitizePlainText(typeof raw === "string" ? raw : ""));
+    const problem = workNoteProblem(note, index + 1);
+    if (problem) throw new ServiceJobValidationError(problem);
+    return note;
+  });
+}
 
 interface NormalizedInput {
   companyId: string;
@@ -510,20 +536,10 @@ function normalizeInput(input: ServiceJobInput): NormalizedInput {
     }
   }
 
-  // Per machine, in the order of `equipmentIds`. Anything that is not a map
-  // reads as no key at all: it must not erase what is saved.
-  let workNotes: string[] | undefined;
-  const noteMap: unknown = input.workNotes;
-  if (noteMap !== null && typeof noteMap === "object" && !Array.isArray(noteMap)) {
-    workNotes = equipmentIds.map((equipmentId, index) => {
-      const raw = ownWorkNote(noteMap as Record<string, unknown>, equipmentId);
-      // Not `text()`: that one cuts, and a note that is too long is refused.
-      const note = normalizeWorkNote(sanitizePlainText(typeof raw === "string" ? raw : ""));
-      const problem = workNoteProblem(note, index + 1);
-      if (problem) throw new ServiceJobValidationError(problem);
-      return note;
-    });
-  }
+  // Anything that is not a map reads as no key at all: it must not erase what
+  // is saved.
+  const noteMap = asTextMap(input.workNotes);
+  const workNotes = noteMap && machineTexts(noteMap, equipmentIds);
 
   return {
     companyId,
@@ -932,7 +948,14 @@ export async function updateJob(
  *   • `status` → `completed` + `completedAt`
  *   • one `service_logs` row PER MACHINE on the sheet, with
  *     `serviceReportNumber` = `jobNo` — the meaning that column has been
- *     waiting for since add-crm-service-tracking created it
+ *     waiting for since add-crm-service-tracking created it — and in
+ *     `resultDetails` the work done on that machine: with `results`
+ *     (equipmentId → text) exactly that text, "" when the machine is missing
+ *     from it; without (an older tab, or a dialog that could not load the
+ *     machines) `workSummary` if given, else the machine's own `workNote`.
+ *     A text over the limits of serviceJobNote.ts is refused before anything
+ *     is written. `workNote` itself is never changed: a reprint of the sheet
+ *     must match the paper the customer signed.
  *   • the linked appointment closed, IF it still exists
  *
  * CLOSING TWICE WRITES NOTHING THE SECOND TIME. Three independent guards, in
@@ -942,11 +965,16 @@ export async function updateJob(
  * The first two also make the callback safe to REPLAY, which withTransaction
  * does up to 3 times on a dropped connection — and every UUID here is minted
  * inside the callback for the same reason.
+ *
+ * `alreadyClosed: true` on the answer = this call wrote nothing because the sheet
+ * was closed before it — so whatever texts it carried were not recorded, unless
+ * they are the ones already there (a retry after a lost answer).
  */
 export async function completeJob(
   id: string,
-  options: { workSummary?: string | null } = {}
-): Promise<ServiceJob | null> {
+  options: { workSummary?: string | null; results?: Record<string, string> } = {}
+): Promise<(ServiceJob & { alreadyClosed?: true }) | null> {
+  const results = asTextMap(options.results);
   const workSummary =
     options.workSummary === undefined || options.workSummary === null
       ? null
@@ -970,9 +998,15 @@ export async function completeJob(
     if (status === "completed") return "already";
 
     const [equipmentRows] = await conn.query<RowDataPacket[]>(
-      "SELECT equipmentId FROM service_job_equipments WHERE jobId = ? ORDER BY sortOrder ASC, equipmentId ASC",
+      "SELECT equipmentId, workNote FROM service_job_equipments WHERE jobId = ? ORDER BY sortOrder ASC, equipmentId ASC",
       [id]
     );
+
+    // Read, and refused when too long, before anything is written.
+    const equipmentIds = equipmentRows.map((row) => String(row.equipmentId));
+    const details = results
+      ? machineTexts(results, equipmentIds)
+      : equipmentRows.map((row) => workSummary ?? String(row.workNote ?? ""));
 
     // The appointment may have been deleted since the sheet was issued — that
     // is an ordinary state (no FK, on purpose). `service_logs.scheduleId` DOES
@@ -1001,7 +1035,7 @@ export async function completeJob(
 
     const jobNo = String(job.jobNo ?? "");
     const actionDate = String(job.jobDate ?? "") || now;
-    for (const row of equipmentRows) {
+    for (const [index, equipmentId] of equipmentIds.entries()) {
       await conn.query(
         `INSERT INTO service_logs
            (id, scheduleId, equipmentId, jobId, serviceReportNumber, actionDate,
@@ -1010,11 +1044,11 @@ export async function completeJob(
         [
           crypto.randomUUID(),
           scheduleId,
-          String(row.equipmentId),
+          equipmentId,
           id,
           jobNo,
           actionDate,
-          workSummary ?? "",
+          details[index],
           now,
         ]
       );
@@ -1035,7 +1069,8 @@ export async function completeJob(
   });
 
   if (outcome === "missing") return null;
-  return getJob(id);
+  const job = await getJob(id);
+  return job && outcome === "already" ? { ...job, alreadyClosed: true } : job;
 }
 
 /**

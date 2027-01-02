@@ -220,3 +220,11 @@ describe('ใบงานบริการ — งานที่ทำ', () =>
     expect(SHEET_HANDWRITING_CSS).toContain('.billing-paper .bn-docs.bn-job .bn-docrow td { height: 17mm; white-space: pre-line; }');
   });
 });
+
+describe('ใบงานบริการ — the sheet as issued', () => {
+  it('prints workNote, never the workDone recorded when the job was closed', async () => {
+    await reopen({ ...JOB, status: 'completed', equipments: [{ ...row(M1, 'ที่พิมพ์ก่อนออกใบ'), workDone: 'สรุปตอนปิดงาน' }] });
+    await waitFor(() => expect(cells()).toEqual(['ที่พิมพ์ก่อนออกใบ']));
+    expect(document.querySelector('[data-testid="job-paper"]')!.textContent).not.toContain('สรุปตอนปิดงาน');
+  });
+});

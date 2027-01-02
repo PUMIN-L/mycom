@@ -7024,6 +7024,7 @@ owner's explicit decision.
 | Builder + A4 sheet + PDF download | `app/service-job/page.tsx` (the form, and the save-first พิมพ์ / ดาวน์โหลด PDF buttons); the A4 sheet itself is `app/service-job/JobSheetPaper.tsx` + `jobSheetParts.ts` (the pure parts) on the shared `SheetPaper` (§8g) |
 | What is missing, the bar and the pop-up (S.1) | `app/service-job/jobChecks.ts` (pure), `app/components/MissingListBar.tsx`, `app/components/RequiredDialog.tsx` |
 | Register of issued sheets, and the **only** ปิดงาน button | `app/service-job/saved/page.tsx` |
+| Closing (the work done per machine) and the PDF of a finished sheet | `app/service-job/CloseJobDialog.tsx`, `useFinishedJobPdf.tsx`; shared with the builder: `WorkTextBox.tsx`, `jobSheetShared.ts` |
 | Store | `app/lib/serviceJobStore.ts` |
 | Number (`JOB<DDMMYY>-NN`, shared `used_docnos` ledger) | `app/lib/serviceJobNumber.ts` |
 | Routes | `app/api/service-jobs/` (`route.ts`, `[id]/`, `[id]/complete/`, `[id]/cancel/`) |
@@ -7049,7 +7050,7 @@ a walk-in repair is a real visit with no appointment behind it.
 
 > ⚠️ **Nothing in this feature touches `customer_equipments.calibrationDate`** —
 > the store never issues a write against that table at all, and two tests assert
-> it. The work description is handwriting on paper; the system cannot know
+> it. The work description is handwriting on paper, or free text typed on closing; the system cannot know
 > whether the visit was a calibration or a five-minute lamp check, and guessing
 > would push the next calibration reminder out — silencing an alert that should
 > ring (see §Recent Changes, calibration reminders).
@@ -7204,7 +7205,7 @@ so company A's people never print on company B's sheet. Picking the company alre
 
 **"งานที่ทำ" typed by the office (schema v73; the owner's order).** Each machine card of the form has an optional textarea (`job-work-note-<equipmentId>`). What is typed prints in that
 machine's งานที่ทำ cell (line breaks kept: `white-space: pre-line`, scoped to `.bn-docs.bn-job`); blank prints as before, 17 mm for the technician's pen.
-- **Column** `service_job_equipments.workNote TEXT NULL` (read as `""`). Removed with its machine; not in history — `completeJob` does not read it.
+- **Column** `service_job_equipments.workNote TEXT NULL` (read as `""`). Removed with its machine. Closing never changes it (a reprint must match the paper the customer signed).
 - **Contract** — `ServiceJobInput.workNotes?: Record<equipmentId, string>`: **`undefined` = the caller does not know about notes, an edit leaves the saved ones alone** (an older open tab;
   the upsert then does not name `workNote`); a map is the full replacement for the sheet's machines (missing = empty). Something that is not a map reads as no key. Keys are looked up as own properties.
 - **Limits** in [`lib/serviceJobNote.ts`](./app/lib/serviceJobNote.ts) (page, API, store): 500 characters and 10 lines after CRLF → LF and trimming the ends. Longer is **refused** in Thai, never cut.
@@ -7212,6 +7213,25 @@ machine's งานที่ทำ cell (line breaks kept: `white-space: pre-lin
 - **Page** — `workNotes` is in `formData` and every `setSnapshot`, and `save()` always sends it.
 - **Paper** — long notes make rows taller, so the reserved ruled lines give way (`reservedLines`, `jobSheetParts.ts`): a note's printed lines are estimated (breaks + wrapping at ~38 characters),
   and one line is given back per 1.6 beyond the 3 that fit a 17 mm row, never below `MIN_DESCRIPTION_LINES`. With no notes the count is `descriptionLines(n)`.
+
+**The work done, recorded on closing (no schema change).** ปิดงาน on `/service-job/saved` opens [`CloseJobDialog`](./app/service-job/CloseJobDialog.tsx): the confirm's warning, then one
+box "สรุปงานที่ทำ (ไม่ใส่ก็ได้)" per registered machine, prefilled with its `workNote` (same limits as above). ยกเลิก and ลบ keep `ConfirmDialog`.
+- **Dialog** — the sheet is loaded from `GET /api/service-jobs/[id]` (the close button waits; a failed load offers ลองใหม่ and still closes, sending no `results`). A failure keeps the
+  typed text and shows the server's sentence; Esc / ยกเลิก ask once before dropping changed text; a backdrop click does nothing; it is keyed by the sheet's id. After success the same
+  dialog offers "⬇️ บันทึก PDF", and stays although the list reloads behind it.
+- **Contract** — `POST …/complete` takes an optional `results: Record<equipmentId, string>` (not a map = absent). `completeJob` writes each machine's `service_logs.resultDetails`: with
+  `results`, exactly that machine's text (`""` when missing or cleared); without, `workSummary` if given, else the machine's `workNote`. Over the limits = a Thai 400 before anything is
+  written. One transaction, idempotent and replay-safe as before: closing a closed sheet writes nothing (a second set of texts is not saved).
+- **Closed elsewhere** — `completeJob` answers a closed sheet with `alreadyClosed: true`: the dialog then says the typed texts were NOT saved (kept readable) unless every returned `workDone` equals what it sent (its own retry). A sheet no longer `issued` when the dialog loads gets no boxes and no ปิดงาน.
+- **Read back** — `ServiceJobEquipment.workDone` is this sheet's own log of the machine (`LEFT JOIN service_logs` on `jobId` + `equipmentId`), `null` when there is none;
+  `listJobsForEquipment` summaries carry it too (`listJobs` does not), and `EquipmentDetailsModal` shows "งานที่ทำ: …" under a closed sheet. ⚠️ Logs linked to an appointment are
+  removed with it (`fk_sl_schedule` is `ON DELETE CASCADE`), and `workDone` is then `null`.
+- **PDF of a finished sheet** — "⬇️ PDF สรุปงาน" on a completed row (and the dialog's button), [`useFinishedJobPdf`](./app/service-job/useFinishedJobPdf.tsx): the sheet, companies,
+  customers and company profile fetched fresh (a missing sheet, list or customer fails it; only the profile has a fallback), `JobSheetPaper` with `printable={false}` mounted off-screen
+  (never `display:none`), `paperToPdf` of that element, saved as `ServiceJob-<number>-สรุปงาน.pdf`. The งานที่ทำ cell is `workDone`, else `workNote`. One at a time. The builder's own
+  พิมพ์ / ดาวน์โหลด PDF still print the sheet as issued (`workNote` only).
+- Tests: `pages/serviceJobClose.test.tsx`, `lib/jobSheetShared.test.ts`, `lib/serviceJobStore.test.ts` ("the work done, per machine"), `api/serviceJobs.test.ts`,
+  `components/EquipmentDetailsModal.test.tsx`, `pages/serviceJobWorkNote.test.tsx` ("the sheet as issued").
 
 **The people under the main contact are saved (schema v71; the owner decided it on 2026-12-20).** The "ผู้ติดต่อเพิ่มเติม" picked under the main contact
 used to be on the screen and the paper only: reopen the sheet and they were gone, so a reprint differed from the paper the customer had signed. They are now part of the document.

@@ -112,6 +112,8 @@ describe('ใบ Job ที่ออกแล้ว', () => {
     ).toHaveLength(0);
 
     listResponse = [{ ...OPEN_JOB, status: 'completed', completedAt: '2026-09-08T02:00:00.000Z' }];
+    // The dialog loads the sheet's machines first. This mock answers no sheet, so the load fails — closing is still possible, with no texts (no body).
+    await screen.findByRole('button', { name: 'ลองใหม่' });
     fireEvent.click(screen.getByRole('button', { name: 'ปิดงาน' }));
 
     await waitFor(() =>
@@ -119,7 +121,7 @@ describe('ใบ Job ที่ออกแล้ว', () => {
         method: 'POST',
       })
     );
-    expect(await screen.findByText(/ปิดงาน JOB050926-22 แล้ว/)).toBeInTheDocument();
+    expect(await screen.findByText('ปิดงาน JOB050926-22 เรียบร้อย')).toBeInTheDocument();
   });
 
   it("shows the store's own Thai refusal instead of a generic failure", async () => {

@@ -54,15 +54,16 @@ export function sanitizeJobBody(data: unknown): ServiceJobInput {
     // somebody off the paper instead of saying so.
     additionalContactIds: cleanContactIds(body.additionalContactIds),
     // And for the "งานที่ทำ" notes: no key → `undefined`, the saved ones stay.
-    workNotes: cleanWorkNotes(body.workNotes),
+    workNotes: cleanWorkTexts(body.workNotes),
   };
 }
 
-/** The work notes off the wire, equipmentId → text, sanitized (line breaks
- *  kept) — or `undefined` when the caller sent no such key, or something that
- *  is not a map: that must not erase the saved notes. Not cut to the limit:
- *  too long is refused. `fromEntries` keeps a "__proto__" key an ordinary one. */
-function cleanWorkNotes(raw: unknown): Record<string, string> | undefined {
+/** A per-machine map off the wire (the sheet's work notes, and the work done
+ *  sent on closing), equipmentId → text, sanitized (line breaks kept) — or
+ *  `undefined` when the caller sent no such key, or something that is not a
+ *  map. Not cut to the limit: too long is refused. `fromEntries` keeps a
+ *  "__proto__" key an ordinary one. */
+export function cleanWorkTexts(raw: unknown): Record<string, string> | undefined {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return undefined;
   return Object.fromEntries(
     Object.entries(raw as Record<string, unknown>).map(([id, note]) => [

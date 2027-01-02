@@ -556,3 +556,53 @@ describe('work notes off the wire', () => {
     expect(res.status).toBe(201);
   });
 });
+
+// ── สรุปงานที่ทำ sent when closing ────────────────────────────────────────────
+
+describe('the work done off the wire (ปิดงาน)', () => {
+  const close = async (body?: unknown) => {
+    vi.mocked(completeJob).mockResolvedValue(job as never);
+    return completeRoute(mutReq(`${BASE}/job-1/complete`, 'POST', body), ctx('job-1'));
+  };
+  const options = () => vi.mocked(completeJob).mock.calls[0][1]!;
+
+  it('passes a map on, sanitised, line breaks kept; a value that is not text is empty', async () => {
+    await close({ results: { 'eq-1': ' ล้าง<script>alert(1)</script>\r\n<b>ตรวจ</b> A&B ', 'eq-2': 7 } });
+    expect(options().results).toEqual({ 'eq-1': 'ล้าง\nตรวจ A&B', 'eq-2': '' });
+  });
+
+  it('an empty map stays an empty map', async () => {
+    await close({ results: {} });
+    expect(options().results).toEqual({});
+  });
+
+  it.each([null, 'x', 5, ['a']])('something that is not a map (%j) is absent', async (raw) => {
+    const res = await close({ results: raw });
+    expect(res.status).toBe(200);
+    expect(options().results).toBeUndefined();
+  });
+
+  it.each([null, 5, 'x'])('a body that is %j still closes', async (body) => {
+    const res = await close(body);
+    expect(res.status).toBe(200);
+    expect(options()).toEqual({ workSummary: null });
+  });
+
+  it('answers 400 with the store\'s Thai refusal of a text that is too long', async () => {
+    vi.mocked(completeJob).mockRejectedValue(new ServiceJobValidationError('เครื่องที่ 1: งานที่ทำต้องไม่เกิน 500 ตัวอักษร'));
+    const res = await completeRoute(mutReq(`${BASE}/job-1/complete`, 'POST', { results: { 'eq-1': 'ก'.repeat(501) } }), ctx('job-1'));
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toContain('ไม่เกิน 500 ตัวอักษร');
+    // Not cut on the way: the store sees the whole text and refuses it.
+    expect(vi.mocked(completeJob).mock.calls[0][1]!.results!['eq-1']).toHaveLength(501);
+  });
+});
+
+describe('ปิดงาน — alreadyClosed on the wire', () => {
+  it('carries the store\'s flag', async () => {
+    vi.mocked(completeJob).mockResolvedValue({ ...job, status: 'completed', alreadyClosed: true } as never);
+    const res = await completeRoute(mutReq(`${BASE}/job-1/complete`, 'POST'), ctx('job-1'));
+    expect(res.status).toBe(200);
+    expect((await res.json()).alreadyClosed).toBe(true);
+  });
+});

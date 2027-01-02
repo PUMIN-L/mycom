@@ -281,6 +281,9 @@ export interface ServiceJobEquipment {
   /** "งานที่ทำ" typed by the office before issuing (v73); "" = left for the
    * technician to write by hand. */
   workNote: string;
+  /** The work done as recorded when the job was closed (this sheet's own
+   * service log of this machine); null = no log (not closed). */
+  workDone: string | null;
   // Joined display fields (present on reads)
   productName?: string | null;
   serialNumber?: string | null;
@@ -344,6 +347,9 @@ export interface ServiceJobSummary {
   equipmentCount: number;
   customerName?: string | null;
   companyName?: string | null;
+  /** Only in one machine's job list (`listJobsForEquipment`): the work
+   * recorded for THAT machine when this sheet was closed; null = no log. */
+  workDone?: string | null;
 }
 
 /** The accounting document a /dashboard sale was made by (`acc_documents.salesRecordId`). */

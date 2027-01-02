@@ -41,6 +41,7 @@ let jobEquipmentIds: string[]; // rows in service_job_equipments for that job
 let jobContactIds: string[]; // rows in service_job_contacts for that job, in the order the database returns them
 let knownCustomers: string[]; // the ids that exist in `customers`
 let jobNotes: Record<string, string | null>; // workNote of each machine row, by equipmentId
+let jobDone: Record<string, string>; // resultDetails of this sheet's own log, by equipmentId
 let scheduleExists: boolean; // is the linked appointment still there?
 let statusFlipRows: number; // affectedRows of the guarded status UPDATE
 
@@ -67,6 +68,7 @@ beforeEach(() => {
   jobEquipmentIds = ['eq-1', 'eq-2'];
   jobContactIds = [];
   jobNotes = {};
+  jobDone = {};
   knownCustomers = [CUSTOMER, 'cust-2', 'cust-3', 'cust-4'];
   scheduleExists = true;
   statusFlipRows = 1;
@@ -97,8 +99,8 @@ beforeEach(() => {
     if (sql.includes('FROM service_jobs WHERE id = ?')) {
       return [jobRow ? [jobRow] : []];
     }
-    if (sql.includes('SELECT equipmentId FROM service_job_equipments')) {
-      return [jobEquipmentIds.map((equipmentId, sortOrder) => ({ equipmentId, sortOrder }))];
+    if (sql.includes('SELECT equipmentId, workNote FROM service_job_equipments')) {
+      return [jobEquipmentIds.map((equipmentId, sortOrder) => ({ equipmentId, sortOrder, workNote: jobNotes[equipmentId] ?? null }))];
     }
     if (sql.includes('FROM service_schedules WHERE id = ?')) {
       return [scheduleExists ? [{ id: params[0] }] : []];
@@ -122,6 +124,7 @@ beforeEach(() => {
           serialNumber: `SN-${equipmentId}`,
           productName: 'เครื่องชั่ง XYZ',
           workNote: jobNotes[equipmentId] ?? null,
+          workDone: jobDone[equipmentId] ?? null,
           warrantyEndDate: null,
         }))];
       }
@@ -1010,5 +1013,133 @@ describe('work notes per machine', () => {
     expect(job!.equipments.map((e) => e.workNote)).toEqual(['บรรทัด 1\nบรรทัด 2', '']);
     const select = (query as unknown as ReturnType<typeof vi.fn>).mock.calls.map((c) => String(c[0])).find((s) => s.includes('FROM service_job_equipments'));
     expect(select).toContain('sje.workNote');
+  });
+});
+
+// ── สรุปงานที่ทำ typed when closing ───────────────────────────────────────────
+
+describe('completeJob — the work done, per machine', () => {
+  const logs = () => callsMatching('INSERT INTO service_logs').map((c) => c[1] as unknown[]);
+  /** [equipmentId, resultDetails] of each log written. */
+  const written = () => logs().map((p) => [p[2], p[6]]);
+  const pool = () => (query as unknown as ReturnType<typeof vi.fn>).mock.calls.map((c) => String(c[0]));
+
+  it('writes each machine\'s own text exactly into its log', async () => {
+    jobNotes = { 'eq-1': 'ก่อนไป', 'eq-2': 'ก่อนไป 2' };
+    await completeJob('job-1', { results: { 'eq-1': 'สอบเทียบแล้ว', 'eq-2': 'เปลี่ยนจอ' } });
+    expect(written()).toEqual([['eq-1', 'สอบเทียบแล้ว'], ['eq-2', 'เปลี่ยนจอ']]);
+  });
+
+  it('with `results`, a missing or cleared machine records "" — never the workNote or the summary', async () => {
+    jobNotes = { 'eq-1': 'ก่อนไป', 'eq-2': 'ก่อนไป 2' };
+    await completeJob('job-1', { results: { 'eq-1': '' }, workSummary: 'รวม' });
+    expect(written()).toEqual([['eq-1', ''], ['eq-2', '']]);
+  });
+
+  it('without `results`, each machine records its own workNote ("" when none)', async () => {
+    jobNotes = { 'eq-1': 'บรรทัด 1\nบรรทัด 2' };
+    await completeJob('job-1');
+    expect(written()).toEqual([['eq-1', 'บรรทัด 1\nบรรทัด 2'], ['eq-2', '']]);
+  });
+
+  it('without `results`, a given workSummary wins over the workNote', async () => {
+    jobNotes = { 'eq-1': 'ก่อนไป' };
+    await completeJob('job-1', { workSummary: 'รวม' });
+    expect(written()).toEqual([['eq-1', 'รวม'], ['eq-2', 'รวม']]);
+  });
+
+  it.each(['constructor', '__proto__', 'toString'])('a machine id "%s" with no text of its own records ""', async (id) => {
+    jobEquipmentIds = [id];
+    await completeJob('job-1', { results: {} });
+    expect(written()).toEqual([[id, '']]);
+  });
+
+  it('turns CRLF into LF, trims, strips tags, keeps < and &; a value that is not text is ""', async () => {
+    await completeJob('job-1', { results: { 'eq-1': '  ก\r\nข <b>หนา</b> 5 < 10 & ok ', 'eq-2': 7 as unknown as string } });
+    expect(written()).toEqual([['eq-1', 'ก\nข หนา 5 < 10 & ok'], ['eq-2', '']]);
+  });
+
+  it('something that is not a map reads as no `results`', async () => {
+    jobNotes = { 'eq-1': 'ก่อนไป' };
+    await completeJob('job-1', { results: ['x'] as unknown as Record<string, string> });
+    expect(written()).toEqual([['eq-1', 'ก่อนไป'], ['eq-2', '']]);
+  });
+
+  it.each([
+    ['501 characters', 'ก'.repeat(501), 'เครื่องที่ 2: งานที่ทำต้องไม่เกิน 500 ตัวอักษร'],
+    ['11 lines', Array(11).fill('ก').join('\n'), 'เครื่องที่ 2: งานที่ทำต้องไม่เกิน 10 บรรทัด'],
+  ])('refuses %s in Thai before anything is written', async (_what, value, message) => {
+    jobRow = { ...jobRow!, scheduleId: 'sch-1' };
+    const promise = completeJob('job-1', { results: { 'eq-1': 'ok', 'eq-2': value } });
+    await expect(promise).rejects.toThrow(ServiceJobValidationError);
+    await expect(completeJob('job-1', { results: { 'eq-2': value } })).rejects.toThrow(message);
+    expect(conn.query.mock.calls.filter((c) => /^\s*(INSERT|UPDATE|DELETE)/.test(sqlOf(c)))).toHaveLength(0);
+  });
+
+  it('closing a closed sheet again writes nothing', async () => {
+    jobRow = { ...jobRow!, status: 'completed' };
+    await completeJob('job-1', { results: { 'eq-1': 'ใหม่' } });
+    expect(logs()).toHaveLength(0);
+    expect(callsMatching('UPDATE service_jobs')).toHaveLength(0);
+  });
+
+  it('a replayed transaction writes the same texts again, with no leftovers', async () => {
+    runTransaction = async (fn) => {
+      await fn(conn);
+      conn.query.mockClear();
+      return fn(conn);
+    };
+    await completeJob('job-1', { results: { 'eq-1': 'ก', 'eq-2': 'ข' } });
+    expect(written()).toEqual([['eq-1', 'ก'], ['eq-2', 'ข']]);
+  });
+
+  it('never changes workNote — a reprint must match the paper the customer signed', async () => {
+    await completeJob('job-1', { results: { 'eq-1': 'ก' } });
+    expect(callsMatching('UPDATE service_job_equipments')).toHaveLength(0);
+    expect(callsMatching('INSERT INTO service_job_equipments')).toHaveLength(0);
+  });
+
+  it('getJob reads this sheet\'s own log of each machine as workDone, null when there is none', async () => {
+    jobDone = { 'eq-1': 'ทำแล้ว' };
+    const job = await getJob('job-1');
+    expect(job!.equipments.map((e) => e.workDone)).toEqual(['ทำแล้ว', null]);
+    const select = pool().find((s) => s.includes('FROM service_job_equipments'))!;
+    expect(select).toMatch(/LEFT JOIN service_logs sl ON sl\.jobId = sje\.jobId AND sl\.equipmentId = sje\.equipmentId/);
+    expect(select).toContain('sl.resultDetails AS workDone');
+  });
+
+  it('an empty recorded text reads back as "", not null', async () => {
+    jobDone = { 'eq-1': '' };
+    expect((await getJob('job-1'))!.equipments[0].workDone).toBe('');
+  });
+
+  it('listJobsForEquipment carries this machine\'s log on each sheet; listJobs does not ask for it', async () => {
+    const row = { id: 'job-1', jobNo: '050926-22', status: 'completed', equipmentCount: 2 };
+    (query as unknown as ReturnType<typeof vi.fn>).mockResolvedValue([[{ ...row, workDone: 'ทำแล้ว' }, { ...row, id: 'job-2', workDone: null }]]);
+    expect((await listJobsForEquipment('eq-1')).map((j) => j.workDone)).toEqual(['ทำแล้ว', null]);
+    expect(pool()[0]).toMatch(/LEFT JOIN service_logs sl ON sl\.jobId = j\.id AND sl\.equipmentId = sjel\.equipmentId/);
+    await listJobs();
+    expect(pool()[1]).not.toContain('service_logs');
+  });
+});
+
+describe('completeJob — says when it wrote nothing because the sheet was already closed', () => {
+  it('no flag on the request that closes the sheet', async () => {
+    expect(await completeJob('job-1', { results: {} })).not.toHaveProperty('alreadyClosed');
+  });
+
+  it('alreadyClosed on a sheet that is closed already', async () => {
+    jobRow = { ...jobRow!, status: 'completed' };
+    expect(await completeJob('job-1', { results: { 'eq-1': 'ใหม่' } })).toMatchObject({ id: 'job-1', alreadyClosed: true });
+  });
+
+  it('alreadyClosed when another writer closed it between the read and the flip', async () => {
+    statusFlipRows = 0;
+    expect(await completeJob('job-1')).toMatchObject({ alreadyClosed: true });
+  });
+
+  it('getJob never carries it', async () => {
+    jobRow = { ...jobRow!, status: 'completed' };
+    expect(await getJob('job-1')).not.toHaveProperty('alreadyClosed');
   });
 });

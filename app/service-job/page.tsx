@@ -15,11 +15,13 @@ import SectionHeading from "../quotation/SectionHeading";
 import { paperToPdf } from "../quotation/paperPdf";
 import { usePrintFileTitle } from "../accounting/usePrintFileTitle";
 import JobSheetPaper, { type JobSheetPaperHandle } from "./JobSheetPaper";
+import WorkTextBox from "./WorkTextBox";
+import { SHEET_COMPANY_FALLBACK as COMPANY, jobFileBase, nextPaint, sheetContacts } from "./jobSheetShared";
 import NewMachineForm, { NEW_MACHINE_LABEL, type RegisteredMachine, type SerialMatch } from "./NewMachineForm";
 import { jobBlockers, jobProblems, type JobProblem } from "./jobChecks";
 import { toLocalDateString, isValidDateString } from "../lib/dateFormat";
 import { displayText } from "../lib/stripHtml";
-import { WORK_NOTE_MAX_CHARS, workNoteProblem } from "../lib/serviceJobNote";
+import { workNoteProblem } from "../lib/serviceJobNote";
 import type { ServiceJob, ServiceJobStatus } from "../lib/types";
 import { LOGIN_PATH } from "../lib/loginPath";
 
@@ -88,35 +90,6 @@ import { LOGIN_PATH } from "../lib/loginPath";
 //   • below xl a tablist — แก้ไข | ดูตัวอย่าง — shows the form or the paper, one at a time (`view`, `switchView`): only CSS classes hide the other pane, the
 //     paper is never display:none (it measures its own copy), and a jump (`jumpTo`) brings the form back. A locked sheet has the tabs too — its form
 //     (read-only) still sits beside its paper — and the paper's column keeps its sticky scroll at xl and up.
-
-// Our ADDRESS and PHONE as the sheet prints them are the admin-editable ones
-// from the company profile in /settings (GET /api/settings/company-profile);
-// these are the fallback for the seconds before that fetch lands or if it
-// fails — a job sheet must print with an address either way. (Our NAME, tax id
-// and logo are fixed, and live with the paper: jobSheetParts / quoteCompany.)
-const COMPANY = {
-  address:
-    "93 ซอยงามวงศ์วาน 6 แยก 19 ถนนงามวงศ์วาน ตำบลบางเขน อำเภอเมืองนนทบุรี จ.นนทบุรี 11000",
-  phone: "062-012-9895",
-};
-
-/** The name the sheet goes by as a file — `ServiceJob-<number>`, made safe for a
- *  file system. The PDF is saved as `<it>.pdf`, and the print dialog's "Save as
- *  PDF" suggests the same name (usePrintFileTitle below). */
-function jobFileBase(docNo: string): string {
-  return `ServiceJob-${(docNo || "document").replace(/[^\w.-]/g, "_")}`;
-}
-
-/** Two animation frames: a state change made just before has been committed
- *  AND painted by the time this resolves. */
-function nextPaint(): Promise<void> {
-  return new Promise<void>((resolve) =>
-    requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
-  );
-}
-
-/** The counter under a "งานที่ทำ" box shows from this length on. */
-const WORK_NOTE_COUNT_FROM = WORK_NOTE_MAX_CHARS - 50;
 
 /** What the admin pressed: the save, the print dialog or the image PDF. Each asks first when the press will save and something is missing (`requestAction`). */
 type JobAction = "save" | "print" | "pdf";
@@ -636,18 +609,10 @@ export default function ServiceJobPage() {
   );
 
   /** All contacts to display on the sheet: primary + additional. */
-  const allContacts = useMemo(() => {
-    const ids = [customerId, ...additionalContacts].filter(Boolean);
-    const seen = new Set<string>();
-    const result: { name: string; phone: string }[] = [];
-    for (const id of ids) {
-      if (seen.has(id)) continue;
-      seen.add(id);
-      const c = customers.find((r) => r.id === id);
-      if (c) result.push({ name: c.name || "", phone: c.phone || "" });
-    }
-    return result;
-  }, [customerId, additionalContacts, customers]);
+  const allContacts = useMemo(
+    () => sheetContacts(customerId, additionalContacts, customers),
+    [customerId, additionalContacts, customers]
+  );
 
   /** The machines as the paper wants them: the name, the serial number and the typed
    *  "งานที่ทำ", in the order picked. The serial is the machine row's own — the paper never types one.
@@ -1554,34 +1519,15 @@ export default function ServiceJobPage() {
                             หมายเลขเครื่อง: {p.serialNumber || "—"}
                           </div>
                           {redLine(`serial:${p.equipmentId}`)}
-                          <label htmlFor={`job-work-note-${p.equipmentId}`} className={`${LABEL} mt-2`}>
-                            งานที่ทำ (ไม่ใส่ก็ได้)
-                          </label>
-                          <textarea
+                          <WorkTextBox
                             id={`job-work-note-${p.equipmentId}`}
-                            className={`${INPUT} resize-y ${noteProblems[idx] ? PROBLEM_BOX : ""}`}
-                            rows={2}
-                            maxLength={WORK_NOTE_MAX_CHARS}
+                            label="งานที่ทำ (ไม่ใส่ก็ได้)"
                             value={p.workNote}
-                            onChange={(e) => setWorkNote(p.equipmentId, e.target.value)}
-                            aria-invalid={noteProblems[idx] ? true : undefined}
-                            aria-describedby={`job-work-note-hint-${p.equipmentId}`}
+                            onChange={(value) => setWorkNote(p.equipmentId, value)}
+                            hint="เว้นว่างไว้ = เว้นที่ให้ช่างเขียนด้วยลายมือ"
+                            problem={noteProblems[idx]}
+                            errorTestId={`work-note-error-${p.equipmentId}`}
                           />
-                          <div className="flex items-start justify-between gap-2">
-                            <p id={`job-work-note-hint-${p.equipmentId}`} className={HINT}>
-                              เว้นว่างไว้ = เว้นที่ให้ช่างเขียนด้วยลายมือ
-                            </p>
-                            {p.workNote.length >= WORK_NOTE_COUNT_FROM && (
-                              <span className={`${HINT} shrink-0`}>
-                                {p.workNote.length}/{WORK_NOTE_MAX_CHARS}
-                              </span>
-                            )}
-                          </div>
-                          {noteProblems[idx] && (
-                            <p className={PROBLEM_TEXT} data-testid={`work-note-error-${p.equipmentId}`}>
-                              {noteProblems[idx]}
-                            </p>
-                          )}
                         </div>
                         <div className="flex items-center gap-1 shrink-0">
                           <button

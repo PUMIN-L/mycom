@@ -1,5 +1,7 @@
 "use client";
 import { useState, useEffect, useCallback, useMemo } from "react";
+import CloseJobDialog from "../CloseJobDialog";
+import { useFinishedJobPdf } from "../useFinishedJobPdf";
 import AdminHomeButton from "../../components/AdminHomeButton";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -21,13 +23,17 @@ import { LOGIN_PATH } from "../../lib/loginPath";
 //    the customer signed, plus the linked appointment closed. Issuing the sheet
 //    wrote none of that on purpose: a sheet printed but never taken is not a
 //    visit, and a service record claiming otherwise can never be told from a
-//    true one afterwards. That is why the button sits behind a ConfirmDialog
-//    that says out loud what it is about to record, and why the confirmation
-//    text names the machines it will touch.
+//    true one afterwards. That is why the button sits behind a dialog
+//    (CloseJobDialog) that says out loud what it is about to record — how many
+//    machines, under which number — and takes the summary of the work done on
+//    each.
 //
 // Pressing it twice is harmless (completeJob stands down on an already-closed
 // sheet), but the dialog is not there for safety against a double click — it is
 // there so nobody closes a sheet whose paper has not actually come back.
+//
+// A closed sheet can be saved as a PDF at any time (useFinishedJobPdf): the
+// job sheet paper with the work recorded on closing.
 
 const STATUS_FILTERS: { value: string; label: string }[] = [
   { value: "", label: "สถานะ: ทั้งหมด" },
@@ -57,7 +63,7 @@ function StatusBadge({ status }: { status: ServiceJobStatus }) {
 }
 
 type PendingAction = {
-  kind: "complete" | "cancel" | "delete";
+  kind: "cancel" | "delete";
   job: ServiceJobSummary;
 };
 
@@ -80,7 +86,12 @@ export default function SavedServiceJobsPage() {
 
   const [pending, setPending] = useState<PendingAction | null>(null);
   const [busy, setBusy] = useState(false);
+  /** The sheet whose ปิดงาน dialog is open. Kept apart from the list: the dialog stays when a reload takes its row away. */
+  const [closing, setClosing] = useState<ServiceJobSummary | null>(null);
   const { toast, show: showToast, close: closeToast } = useToastMessage();
+  const { busyId: pdfId, savePdf, paperNode } = useFinishedJobPdf(() =>
+    showToast("สร้าง PDF ไม่สำเร็จ กรุณาลองใหม่", "error")
+  );
 
   // Same client auth gate as every other admin page, with the early-return
   // spinner below — without it the list paints customer names for a frame
@@ -126,7 +137,7 @@ export default function SavedServiceJobsPage() {
     [jobs]
   );
 
-  // ── The three actions ─────────────────────────────────────────────────────
+  // ── ยกเลิก and ลบ (ปิดงาน is CloseJobDialog's) ─────────────────────────────
 
   async function runPending() {
     if (!pending || busy) return;
@@ -147,14 +158,7 @@ export default function SavedServiceJobsPage() {
         showToast(data?.error || "ทำรายการไม่สำเร็จ", "error");
         return;
       }
-      showToast(
-        kind === "complete"
-          ? `ปิดงาน ${job.jobNo} แล้ว — บันทึกลงประวัติเครื่อง ${job.equipmentCount} เครื่องเรียบร้อย`
-          : kind === "cancel"
-            ? `ยกเลิกใบ ${job.jobNo} แล้ว`
-            : `ลบใบ ${job.jobNo} แล้ว`,
-        "success"
-      );
+      showToast(kind === "cancel" ? `ยกเลิกใบ ${job.jobNo} แล้ว` : `ลบใบ ${job.jobNo} แล้ว`, "success");
       setPending(null);
       await load();
     } catch {
@@ -165,14 +169,6 @@ export default function SavedServiceJobsPage() {
   }
 
   const confirmCopy = (action: PendingAction) => {
-    const machines = `${action.job.equipmentCount} เครื่อง`;
-    if (action.kind === "complete")
-      return {
-        title: "ยืนยันการปิดงาน",
-        message: `กระดาษที่เซ็นแล้วของใบ ${action.job.jobNo} กลับมาถึงออฟฟิศแล้วใช่หรือไม่?\n\nเมื่อปิดงาน ระบบจะบันทึกการเข้าบริการครั้งนี้ลงในประวัติของเครื่องทั้ง ${machines} ในใบนี้ (อ้างอิงเลขที่ใบ ${action.job.jobNo}) และปิดนัดหมายที่ผูกไว้ให้ด้วย\n\nใบที่ปิดแล้วจะแก้ไข ยกเลิก หรือลบไม่ได้อีก`,
-        confirmText: "ปิดงาน",
-        loadingText: "กำลังปิดงาน...",
-      };
     if (action.kind === "cancel")
       return {
         title: "ยกเลิกใบงานนี้?",
@@ -424,10 +420,19 @@ export default function SavedServiceJobsPage() {
                         >
                           เปิด / พิมพ์
                         </Link>
+                        {job.status === "completed" && (
+                          <button
+                            onClick={() => savePdf(job.id)}
+                            disabled={pdfId !== ""}
+                            className="px-3 py-1.5 bg-white border border-orange-300 text-orange-700 text-xs font-semibold rounded-lg hover:bg-orange-50 transition disabled:opacity-60"
+                          >
+                            {pdfId === job.id ? "กำลังสร้าง PDF..." : "⬇️ PDF สรุปงาน"}
+                          </button>
+                        )}
                         {job.status === "issued" && (
                           <>
                             <button
-                              onClick={() => setPending({ kind: "complete", job })}
+                              onClick={() => setClosing(job)}
                               className="px-3 py-1.5 bg-green-500 text-white text-xs font-semibold rounded-lg hover:bg-green-600 transition"
                             >
                               ✅ ปิดงาน
@@ -479,6 +484,20 @@ export default function SavedServiceJobsPage() {
           </table>
         </div>
       </div>
+
+      {closing && (
+        <CloseJobDialog
+          key={closing.id}
+          job={closing}
+          pdfBusy={pdfId !== ""}
+          pdfMaking={pdfId === closing.id}
+          onSavePdf={() => savePdf(closing.id)}
+          onClosed={load}
+          onClose={() => setClosing(null)}
+        />
+      )}
+
+      {paperNode}
 
       {pending && (
         <ConfirmDialog

@@ -3,7 +3,8 @@
 // printed, never how it is drawn. The pattern is the quotation's (`quotation/quotePaper.ts`).
 //
 // The sheet is a piece of paper the technician fills in BY HAND, on site: the งานที่ทำ column of the machine table is EMPTY (and tall) unless the
-// office typed something for that machine before issuing (v73), the
+// office typed something for that machine before issuing (v73) — the PDF of a CLOSED sheet (useFinishedJobPdf) hands the work recorded on
+// closing in the same field —, the
 // handwriting area is RULED, a blank technician is a LINE to write on, the serial number is the machine row's own (it is never typed on the
 // sheet), and the foot has ONE signature block — the customer's (the technician's block was removed on purpose, 2026-09). The number shows
 // only once it is minted. Nothing is in English (the owner dropped "SERVICE REPORT" and the English company name, 2026-12-17).
