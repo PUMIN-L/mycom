@@ -117,13 +117,16 @@ export default function EquipmentEditModal({
   const ownershipSource = normalizeOwnershipSource(editing?.ownershipSource);
   const warrantyAlertEnabled = normalizeWarrantyAlert(editing?.warrantyAlertEnabled);
   const isCustomerOwned = ownershipSource === "customer_owned";
+  // A saved machine with no catalog product (hand-named: "+ เครื่องใหม่" on the
+  // job sheet, or an old row) is the "own name" choice, not a missing product.
+  const productValue = editing?.productId || (editing?.id ? "_custom" : "");
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSaving) return;
     setSubmitAttempted(true);
     
-    if (!editing?.customerId || !editing?.productId) {
+    if (!editing?.customerId || !productValue) {
       // Basic validation handled by UI
       return;
     }
@@ -140,7 +143,7 @@ export default function EquipmentEditModal({
       // as a real productId.
       const payload = {
         ...editing,
-        productId: editing.productId === "_custom" ? "" : editing.productId,
+        productId: productValue === "_custom" ? "" : productValue,
         // Always explicit: a row saved from this form states its source and its
         // alert switch outright, so a legacy row that never had them stops
         // depending on the column default the moment anyone edits it.
@@ -199,11 +202,11 @@ export default function EquipmentEditModal({
             <label className="block text-sm font-semibold text-gray-700 mb-1.5">สินค้า <span className="text-red-500">*</span></label>
             <SearchableDropdown
               options={productOptions}
-              value={editing?.productId || ""}
+              value={productValue}
               onChange={(v) => setEditing((prev) => ({ ...prev, productId: v }))}
               placeholder="เลือกสินค้า..."
             />
-            {submitAttempted && !editing?.productId && <p className="text-red-500 text-xs mt-1">กรุณาเลือกสินค้า</p>}
+            {submitAttempted && !productValue && <p className="text-red-500 text-xs mt-1">กรุณาเลือกสินค้า</p>}
           </div>
 
           {/* Serial Number */}
@@ -353,6 +356,7 @@ export default function EquipmentEditModal({
                 </span>
                 <span className="block text-xs text-gray-400 mt-1 leading-relaxed">
                   ไม่มีผลกับการเตือน &quot;ใกล้ถึงกำหนดสอบเทียบ&quot; และ &quot;ข้อมูลไม่ครบ&quot; — สองรายการนั้นยังเตือนตามปกติ
+                  (ยกเว้นเครื่องที่ลูกค้าซื้อมาเองและปิดสวิตช์นี้ จะไม่ถูกถามหาวันเริ่มประกัน)
                 </span>
               </span>
             </div>

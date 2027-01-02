@@ -42,6 +42,9 @@ interface SearchableDropdownProps {
    * second search field of its own. Omitting it leaves behaviour unchanged.
    */
   onSearchChange?: (search: string) => void;
+  /** Optional: a button under "ไม่พบข้อมูลที่ค้นหา". Pressing it closes the list,
+   *  then calls `onClick` with the search text. */
+  noResultsAction?: { label: string; onClick: (search: string) => void };
   /**
    * Optional: set to `false` when the caller already narrowed `options` for the
    * current search text (see `onSearchChange`) — the panel then renders them as
@@ -67,6 +70,7 @@ export default function SearchableDropdown({
   buttonClassName = "",
   searchable = true,
   onSearchChange,
+  noResultsAction,
   filterOptions = true,
   id,
   describedBy,
@@ -292,6 +296,18 @@ export default function SearchableDropdown({
               <div className="px-3 py-6 text-center text-sm text-gray-500 flex flex-col items-center gap-2">
                 <svg className="w-6 h-6 text-gray-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9.172 16.172a4 4 0 015.656 0M9 10h.01M15 10h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
                 ไม่พบข้อมูลที่ค้นหา
+                {noResultsAction && (
+                  <button
+                    type="button"
+                    className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm font-semibold text-gray-700 hover:bg-gray-50"
+                    onClick={() => {
+                      setIsOpen(false);
+                      noResultsAction.onClick(search);
+                    }}
+                  >
+                    {noResultsAction.label}
+                  </button>
+                )}
               </div>
             )}
           </div>

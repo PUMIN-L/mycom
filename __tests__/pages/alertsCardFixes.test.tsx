@@ -572,3 +572,21 @@ describe("/crm/alerts — says how many customer calls are snoozed", () => {
     expect(anyLine()).not.toBeInTheDocument();
   });
 });
+
+describe("ข้อมูลไม่ครบ — the customer's own machine with the warranty alert off", () => {
+  it("does not say the warranty date is missing, on the card or in its details", async () => {
+    stubFetch(
+      alertsPayload({
+        incompleteEquipments: [incomplete({ ownershipSource: "customer_owned", warrantyAlertEnabled: 0 })],
+        incompleteEquipmentsTotal: 1,
+      })
+    );
+    render(<AlertsPage />);
+    const name = await screen.findByRole("button", { name: "คุณข้อมูลขาด" });
+    expect(screen.getByText("ยังไม่ได้ใส่ Serial Number")).toBeInTheDocument();
+    expect(screen.queryByText("ยังไม่ได้ใส่วันเริ่มประกัน")).toBeNull();
+    fireEvent.click(name);
+    expect(await screen.findByText(/ยังไม่ได้ใส่ Serial Number ของเครื่องนี้/)).toBeInTheDocument();
+    expect(screen.queryByText(/ยังไม่ได้ใส่วันเริ่มประกัน/)).toBeNull();
+  });
+});

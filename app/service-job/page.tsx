@@ -15,6 +15,7 @@ import SectionHeading from "../quotation/SectionHeading";
 import { paperToPdf } from "../quotation/paperPdf";
 import { usePrintFileTitle } from "../accounting/usePrintFileTitle";
 import JobSheetPaper, { type JobSheetPaperHandle } from "./JobSheetPaper";
+import NewMachineForm, { NEW_MACHINE_LABEL, type RegisteredMachine, type SerialMatch } from "./NewMachineForm";
 import { jobBlockers, jobProblems, type JobProblem } from "./jobChecks";
 import { toLocalDateString, isValidDateString } from "../lib/dateFormat";
 import { displayText } from "../lib/stripHtml";
@@ -36,12 +37,14 @@ import { LOGIN_PATH } from "../lib/loginPath";
 //
 // Three rules the layout exists to serve, and which are easy to "tidy away":
 //
-//  1. THE SERIAL NUMBER IS NEVER TYPED. It is read off the machine row the
-//     admin picked (`customer_equipments.serialNumber`) and there is no input
-//     for it anywhere on this page. The serial is what binds a service history
+//  1. THE SERIAL NUMBER IS NEVER TYPED ONTO THE SHEET. It is read off the
+//     machine row the admin picked (`customer_equipments.serialNumber`). The one
+//     place it is typed is "+ เครื่องใหม่" (NewMachineForm), which REGISTERS a
+//     machine we did not sell — after checking the serial is not registered
+//     already — and then picks that row. The serial is what binds a service history
 //     to one physical unit; a typo binds that history to the wrong machine and
-//     nobody ever finds out. Same reason the machine dropdown is filtered to
-//     the chosen customer: one sheet is one visit to one site.
+//     nobody ever finds out. The chosen customer's machines are listed first
+//     and any other owner is named: one sheet is one visit to one site.
 //
 //  2. THE "งานที่ทำ" COLUMN IS DELIBERATELY EMPTY, and the description area
 //     below it is DELIBERATELY RULED (real bordered lines — the owner prints
@@ -211,6 +214,12 @@ export default function ServiceJobPage() {
    *  they exist). Names and phones are read live from the customer list, as the main contact's are. */
   const [additionalContacts, setAdditionalContacts] = useState<string[]>([]);
 
+  // ── "+ เครื่องใหม่" ─────────────────────────────────────────────────────────
+  /** The open form: the contact it was opened for, the name to start with, and a key so reopening starts afresh. */
+  const [newMachine, setNewMachine] = useState<{ customerId: string; name: string; key: number } | null>(null);
+  /** Machines registered here with "ไม่มี / อ่านหมายเลขไม่ได้" ticked: not warned about for the rest of this visit. */
+  const [noSerialIds, setNoSerialIds] = useState<Set<string>>(new Set());
+
   // ── Lookups ───────────────────────────────────────────────────────────────
   const [companies, setCompanies] = useState<CompanyRow[]>([]);
   const [customers, setCustomers] = useState<CustomerRow[]>([]);
@@ -294,6 +303,13 @@ export default function ServiceJobPage() {
     useLeaveGuard(formData);
 
   const locked = status !== "issued";
+  // The form belongs to one contact of an editable sheet.
+  if (newMachine && (newMachine.customerId !== customerId || locked)) setNewMachine(null);
+  /** The sheet as it is NOW, for an answer that arrives after the press. */
+  const sheetRef = useRef({ customerId, locked });
+  useEffect(() => {
+    sheetRef.current = { customerId, locked };
+  }, [customerId, locked]);
   /** Whether putting the sheet on paper SAVES it first: a sheet not saved yet, or one changed since it was saved. A locked sheet is never saved. The ONE condition
    *  behind both `saveBeforePaper` and the question "ยังขาดข้อมูลบางอย่าง" (a press that will not save never asks). */
   const savesBeforePaper = !locked && (isDirty || !jobId);
@@ -633,7 +649,7 @@ export default function ServiceJobPage() {
     companyId,
     customerId,
     jobDate,
-    machines: picked.map((p) => ({ equipmentId: p.equipmentId, serialNumber: p.serialNumber })),
+    machines: picked.map((p) => ({ equipmentId: p.equipmentId, serialNumber: p.serialNumber, serialNotExpected: noSerialIds.has(p.equipmentId) })),
     mainContact: mainContactFound ? { name: customerName, phone: customerPhone } : undefined,
   };
   const problems = jobProblems(checkInput);
@@ -683,6 +699,50 @@ export default function ServiceJobPage() {
         serialNumber: String(row.serialNumber || ""),
       },
     ]);
+  }
+
+  /** The register as the new-machine form's duplicate check reads it. */
+  const knownMachines = useMemo<SerialMatch[]>(
+    () =>
+      equipments.map((e) => ({
+        id: e.id,
+        serialNumber: String(e.serialNumber || ""),
+        productName: String(e.productName || ""),
+        customerName: customers.find((c) => c.id === e.customerId)?.name || "",
+      })),
+    [equipments, customers]
+  );
+
+  function openNewMachine(name = "") {
+    setNewMachine((prev) => ({ customerId, name, key: (prev?.key ?? 0) + 1 }));
+  }
+
+  /** Put a machine on the sheet (once) and take the admin to its card. */
+  function putOnSheet(id: string, productName: string, serialNumber: string) {
+    setPicked((prev) =>
+      prev.some((p) => p.equipmentId === id)
+        ? prev
+        : [...prev, { equipmentId: id, productName: displayText(productName), serialNumber }]
+    );
+    setFocusRequest({ id: `job-machine-${id}`, section: "job-section-machines" });
+  }
+
+  function pickExistingMachine(match: SerialMatch) {
+    putOnSheet(match.id, match.productName, match.serialNumber);
+    setNewMachine(null);
+  }
+
+  /** The new machine is in the register. It goes on the sheet only if the sheet is still the one it was added from. Called after an await: read `sheetRef`, not state. */
+  function onMachineCreated(row: RegisteredMachine, forCustomerId: string, noSerial: boolean) {
+    setEquipments((prev) => [...prev, { ...row, customerId: row.customerId || forCustomerId }]);
+    if (noSerial) setNoSerialIds((prev) => new Set(prev).add(row.id));
+    const sheet = sheetRef.current;
+    if (sheet.customerId !== forCustomerId || sheet.locked) {
+      showToast("เก็บเครื่องไว้ในประวัติลูกค้าแล้ว แต่ไม่ได้เพิ่มลงในใบนี้", "success");
+      return;
+    }
+    putOnSheet(row.id, row.productName || "", String(row.serialNumber || ""));
+    showToast("เพิ่มเครื่องลงในใบ และเก็บไว้ในประวัติลูกค้าแล้ว", "success");
   }
 
   const removeEquipment = (equipmentId: string) =>
@@ -1394,14 +1454,29 @@ export default function ServiceJobPage() {
                             : "เลือกเครื่องเพื่อเพิ่มลงในใบ..."
                       }
                       buttonClassName={`${PICKER} ${redBox("machines")}`}
+                      noResultsAction={{ label: NEW_MACHINE_LABEL, onClick: openNewMachine }}
                     />
                   </fieldset>
                   {redLine("machines")}
                   {customerId && !equipmentsLoading && equipments.length === 0 && (
                     <p className="text-xs text-amber-600 mt-1">
-                      ลูกค้ารายนี้ยังไม่มีเครื่องในระบบ — เพิ่มเครื่องได้ที่หน้าจัดการลูกค้า
+                      ยังไม่มีเครื่องในระบบ กด “+ เครื่องใหม่” เพื่อเพิ่มได้เลย
                     </p>
                   )}
+                  {/* Also off while the register loads: its answer would replace the list without the new row. */}
+                  <NewMachineForm
+                    draft={newMachine}
+                    disabled={!customerId || locked || equipmentsLoading}
+                    customerId={customerId}
+                    customerName={customerName}
+                    knownMachines={knownMachines}
+                    pickedIds={pickedIds}
+                    onOpen={() => openNewMachine()}
+                    onClose={() => setNewMachine(null)}
+                    onUseExisting={pickExistingMachine}
+                    onCreated={onMachineCreated}
+                    onLateError={(message) => showToast(message, "error")}
+                  />
                 </div>
 
                 {picked.length === 0 ? (
@@ -1465,7 +1540,7 @@ export default function ServiceJobPage() {
                 )}
                 <p className="text-xs text-gray-500 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2">
                   ℹ️ ลำดับนี้คือลำดับที่พิมพ์บนกระดาษ — พิมพ์ซ้ำอีกครั้งก็จะเรียงเหมือนเดิม
-                  หมายเลขเครื่องมาจากทะเบียนเครื่องของลูกค้าเสมอ ไม่มีช่องให้พิมพ์เอง
+                  หมายเลขเครื่องมาจากทะเบียนเครื่องของลูกค้าเสมอ เครื่องที่ยังไม่มีในทะเบียนให้กด “+ เครื่องใหม่”
                 </p>
               </fieldset>
             </section>

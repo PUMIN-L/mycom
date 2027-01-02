@@ -65,6 +65,7 @@ import {
 import { daysBetweenDateStrings, daysUntil } from "../../lib/dateFormat";
 import { formatSatang } from "../../lib/accounting/money";
 import { LOGIN_PATH } from "../../lib/loginPath";
+import { expectsWarrantyStart } from "../../lib/equipmentIncomplete";
 
 /** The snooze durations, in the order the old <select> listed them. Module
  *  scope so the array identity never changes between renders. */
@@ -881,7 +882,7 @@ export default function AlertsPage() {
           // the right physical unit when it has no serial to look up), and when.
           detail={[
             missingSerial && <span key="s" className="font-semibold text-gray-600">ยังไม่ได้ใส่ Serial Number</span>,
-            !alert.data.warrantyStartDate && (
+            !alert.data.warrantyStartDate && expectsWarrantyStart(alert.data) && (
               <span key="w" className="font-semibold text-gray-600">ยังไม่ได้ใส่วันเริ่มประกัน</span>
             ),
             alert.data.quotationNumber
@@ -1659,7 +1660,7 @@ export default function AlertsPage() {
                       <div className="text-gray-500 mb-1">สิ่งที่ขาด</div>
                       <div className="flex flex-col gap-1.5 mt-1">
                         {!selectedAlert.data.serialNumber && <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-white border border-rose-100 text-rose-700 w-fit">❌ ยังไม่ได้ใส่ Serial Number ของเครื่องนี้</span>}
-                        {!selectedAlert.data.warrantyStartDate && <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-white border border-rose-100 text-rose-700 w-fit">❌ ยังไม่ได้ใส่วันเริ่มประกัน</span>}
+                        {!selectedAlert.data.warrantyStartDate && expectsWarrantyStart(selectedAlert.data) && <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-white border border-rose-100 text-rose-700 w-fit">❌ ยังไม่ได้ใส่วันเริ่มประกัน</span>}
                       </div>
                       <div className="text-xs text-gray-500 mt-2">
                         กด «ไปแก้ไขข้อมูล» เพื่อเติมข้อมูลเครื่องนี้ — เมื่อใส่ครบแล้ว

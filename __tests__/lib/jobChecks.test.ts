@@ -197,3 +197,19 @@ describe("jobProblems / jobBlockers — never throw on an odd value", () => {
     expect(jobProblems(odd({ mainContact: { phone: "" } }))[0].text).toContain("(ไม่มีชื่อ)");
   });
 });
+
+describe("a machine that has no serial number to give", () => {
+  const input = (serialNotExpected?: boolean) => ({
+    companyId: "c",
+    customerId: "u",
+    jobDate: "2026-09-12",
+    machines: [{ equipmentId: "eq-1", serialNumber: "", serialNotExpected }],
+  });
+  it("is not warned about when flagged", () => {
+    expect(jobProblems(input(true))).toEqual([]);
+  });
+  it("is warned about as before without the flag", () => {
+    expect(jobProblems(input()).map((p) => p.key)).toEqual(["serial:eq-1"]);
+    expect(jobProblems(input(false)).map((p) => p.key)).toEqual(["serial:eq-1"]);
+  });
+});

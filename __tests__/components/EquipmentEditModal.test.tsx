@@ -175,3 +175,27 @@ describe('EquipmentEditModal — its lists', () => {
     expect([asked('customers'), asked('companies'), asked('products')]).toEqual([2, 1, 3]);
   });
 });
+
+describe('EquipmentEditModal — a machine with no catalog product', () => {
+  it.each(['', '_custom'])('saves (productId %j) keeping its name, source and alert switch', async (productId) => {
+    const onSaveSuccess = vi.fn();
+    const posted: Record<string, unknown>[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'PUT') posted.push(JSON.parse(String(init.body)));
+      return { ok: true, status: 200, json: async () => [] } as Response;
+    }));
+    const { container } = renderModal({
+      initialData: {
+        id: 'eq-1', customerId: 'c-1', productId, productName: 'ปั๊มเก่า', serialNumber: '',
+        ownershipSource: 'customer_owned', warrantyAlertEnabled: 0 as unknown as boolean,
+      },
+      onSaveSuccess,
+    });
+    fireEvent.submit(container.querySelector('form')!);
+    await waitFor(() => expect(onSaveSuccess).toHaveBeenCalled());
+    expect(posted[0]).toMatchObject({
+      productId: '', productName: 'ปั๊มเก่า', ownershipSource: 'customer_owned', warrantyAlertEnabled: false,
+    });
+    expect(screen.queryByText('กรุณาเลือกสินค้า')).toBeNull();
+  });
+});

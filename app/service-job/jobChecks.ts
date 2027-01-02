@@ -30,8 +30,8 @@ export interface JobCheckInput {
   customerId: string;
   /** The date of service, yyyy-mm-dd. */
   jobDate: string;
-  /** The machines picked, in the order picked. `serialNumber` is the register row's own. */
-  machines: { equipmentId: string; serialNumber: string }[];
+  /** The machines picked, in the order picked. `serialNumber` is the register row's own. `serialNotExpected`: the admin has just said there is none to give. */
+  machines: { equipmentId: string; serialNumber: string; serialNotExpected?: boolean }[];
   /**
    * The MAIN contact as the customer list has it — left out when none is chosen or the list has not arrived yet (nothing is then asked about a phone
    * the page cannot see).
@@ -87,7 +87,7 @@ export function jobProblems(input: JobCheckInput): JobProblem[] {
     const machine: Partial<Machine> = entry !== null && typeof entry === "object" ? (entry as Partial<Machine>) : {};
     const id = typeof machine.equipmentId === "string" && machine.equipmentId !== "" && !seen.has(machine.equipmentId) ? machine.equipmentId : `#${n}`;
     seen.add(id);
-    if (isBlank(machine.serialNumber)) {
+    if (isBlank(machine.serialNumber) && machine.serialNotExpected !== true) {
       out.push({
         key: `serial:${id}`,
         text: `เครื่องที่ ${n}: ไม่มีหมายเลขเครื่องในทะเบียน (แก้ได้ที่หน้าจัดการลูกค้า)`,

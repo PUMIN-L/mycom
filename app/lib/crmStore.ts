@@ -1157,8 +1157,9 @@ export async function getAlerts(
 
   const nowIso = new Date().toISOString();
 
-  // warrantyAlertEnabled silences THIS alert only — the calibration and
-  // incomplete-data queries below deliberately ignore it, so switching off a
+  // warrantyAlertEnabled silences THIS alert — the calibration query below
+  // ignores it, and so does the incomplete-data one except for the warranty
+  // date of the customer's own machine (INCOMPLETE_WHERE), so switching off a
   // machine's warranty reminder never hides the machine itself.
   const [warrantyRows] = await query<RowDataPacket[]>(
     `${EQUIPMENT_SELECT}
@@ -1230,11 +1231,19 @@ export async function getAlerts(
   );
   const nearingCalibrationTotal = Number(calibrationCountRows[0]?.cnt) || 0;
 
+  // One WHERE for the list and its count. A missing serial counts for every
+  // machine; a missing warranty date does not for the customer's own machine
+  // with the warranty alert off (twin of lib/equipmentIncomplete.ts).
+  const INCOMPLETE_WHERE = `
+     WHERE (e.serialNumber = '' OR e.serialNumber IS NULL
+            OR (e.warrantyStartDate IS NULL
+                AND NOT (COALESCE(e.ownershipSource, 'sold_by_us') = 'customer_owned' AND COALESCE(e.warrantyAlertEnabled, 1) = 0)))
+       AND (sno.snoozeUntil IS NULL OR sno.snoozeUntil <= ?)`;
+
   const [incompleteRows] = await query<RowDataPacket[]>(
     `${EQUIPMENT_SELECT}
      LEFT JOIN alert_snoozes sno ON sno.alertType = 'incomplete' AND sno.referenceId = e.id
-     WHERE (e.serialNumber = '' OR e.serialNumber IS NULL OR e.warrantyStartDate IS NULL)
-       AND (sno.snoozeUntil IS NULL OR sno.snoozeUntil <= ?)
+     ${INCOMPLETE_WHERE}
      ORDER BY e.createdAt DESC LIMIT ${ALERT_LIST_DISPLAY_LIMIT}`,
     [nowIso]
   );
@@ -1246,8 +1255,7 @@ export async function getAlerts(
     `SELECT COUNT(*) AS cnt
      FROM customer_equipments e
      LEFT JOIN alert_snoozes sno ON sno.alertType = 'incomplete' AND sno.referenceId = e.id
-     WHERE (e.serialNumber = '' OR e.serialNumber IS NULL OR e.warrantyStartDate IS NULL)
-       AND (sno.snoozeUntil IS NULL OR sno.snoozeUntil <= ?)`,
+     ${INCOMPLETE_WHERE}`,
     [nowIso]
   );
   const incompleteEquipmentsTotal = Number(incompleteCountRows[0]?.cnt) || 0;

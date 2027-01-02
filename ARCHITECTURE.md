@@ -7055,8 +7055,8 @@ a walk-in repair is a real visit with no appointment behind it.
 > ring (see §Recent Changes, calibration reminders).
 
 Two more rules that look like styling and are not: **the serial number is never
-typed** (it is read off the chosen `customer_equipments` row; there is no input
-for it anywhere), and **the sheet's blank areas are the product** — the งานที่ทำ
+typed onto the sheet** (it is read off the chosen `customer_equipments` row; the
+only box for it is "+ เครื่องใหม่", which registers a machine first — below), and **the sheet's blank areas are the product** — the งานที่ทำ
 column stays empty, the description block is *ruled* — real bordered lines, not
 a gradient, because "Background graphics" is off when the owner prints (unlined
 paper makes handwriting drift) — and the number of ruled lines grows as the
@@ -7172,6 +7172,27 @@ every rule above, and every id, `aria-label` and test id of S.1, is untouched.
   `@media print { #job-preview-pane { position: static !important; left/top/width: auto; max-height: none; overflow: visible } }`, the quotation's `#quote-preview-pane` rule.
 - Tests: `pages/serviceJobLayout.test.tsx` (S.2: the numbered headings and badges and the shared styles; the tabs — classes, keys, scroll memory, a jump from the preview back to
   แก้ไข by a click on the paper and by the pop-up's ไปกรอก, the toolbar, the print rule; the paper's sticky classes; a locked sheet's layout, tabs and no jumps).
+
+**"+ เครื่องใหม่" — a machine not bought from us, added from the sheet
+(`NewMachineForm.tsx`).** The button (`job-new-machine`) under the add-machine
+dropdown, and the same offer under the dropdown's "ไม่พบข้อมูลที่ค้นหา"
+(`SearchableDropdown`'s optional `noResultsAction`, which passes the search text
+as the name), open an inline form: name (required) and serial (required unless
+"ไม่มี / อ่านหมายเลขไม่ได้" is ticked). It `POST`s `/api/admin/equipments` with
+the MAIN contact of the moment of the press, `productId: "_custom"` (stored
+`""`), `ownershipSource: "customer_owned"`, `warrantyAlertEnabled: false`; the
+row joins the page's machine list and the sheet. The machine stays in the
+register — removing it from the sheet deletes nothing.
+- **Same serial first.** `serial-check` plus the machines already loaded (the
+  lookup is advisory and splits on commas), trimmed and case-insensitive; matches
+  are offered ("ใช้เครื่องเดิม") beside "เป็นคนละเครื่อง เพิ่มใหม่".
+- **A late answer** goes on the sheet only if the contact is the same and the
+  sheet is not locked (`sheetRef`); the machine is registered either way.
+- The button is off without a contact, on a locked sheet, and while the register
+  loads (that answer would replace the list without the new row).
+- A machine added with the box ticked is not warned about for the rest of the
+  visit (`serialNotExpected` in `jobChecks`' input); reopened later it warns as
+  usual. Tests: `pages/serviceJobNewMachine.test.tsx`.
 
 **Another company, no contacts left over (2026-12-20).** `requestCompany` (`service-job/page.tsx`) changes the company at once when no machine is
 picked and now clears `additionalContacts` as well as the main contact — `applyPartySwitch` (a machine is picked, after the question) always did —
@@ -7977,7 +7998,7 @@ talking to the old build):
 `customer_equipments` gained two columns:
 - `ownershipSource VARCHAR(20) NOT NULL DEFAULT 'sold_by_us'` —
   `sold_by_us` | `customer_owned` (`EQUIPMENT_OWNERSHIP_SOURCES` in `types.ts`).
-  Descriptive metadata: it changes no alert.
+  Descriptive metadata: on its own it changes no alert (with the switch below off, see the note on incomplete records).
 - `warrantyAlertEnabled TINYINT(1) NOT NULL DEFAULT 1` — the per-unit off switch.
 
 The migration is **additive only — no `UPDATE` of existing rows anywhere on that
@@ -7994,8 +8015,11 @@ decision.
 > `warrantyAlertEnabled` first.** The `expiringWarranties` query ANDs
 > `e.warrantyAlertEnabled = 1`, so a machine that is well inside the 30-day
 > window still shows nothing when the switch is off. It silences the **warranty**
-> alert only: the calibration and incomplete-record queries deliberately ignore
-> it, so a silenced machine still surfaces there. The older suspects are still
+> alert: the calibration query deliberately ignores it, and so does the
+> incomplete-record one — except that a `customer_owned` machine with the switch
+> off is not "incomplete" for a missing `warrantyStartDate` (a missing serial
+> still counts). The list and its count share `INCOMPLETE_WHERE` in `getAlerts`;
+> the alert page's "what is missing" text uses `lib/equipmentIncomplete.ts`. The older suspects are still
 > worth a look after that — `status = 'Expired'` (also excluded), a live row in
 > `alert_snoozes` for `('warranty', <equipmentId>)`, or simply no
 > `warrantyEndDate`.

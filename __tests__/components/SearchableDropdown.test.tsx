@@ -238,3 +238,35 @@ describe('SearchableDropdown — an optional thumbnail on a row', () => {
     expect(document.querySelector('img')).toBeNull();
   });
 });
+
+describe('SearchableDropdown — noResultsAction', () => {
+  const search = (text: string) => {
+    fireEvent.click(screen.getByRole('button', { name: /select/i }));
+    fireEvent.change(screen.getByPlaceholderText('ค้นหา...'), { target: { value: text } });
+  };
+
+  it('offers the action under "not found"; pressing it closes the list and hands over the search', () => {
+    mockTriggerRect({ top: 100, bottom: 140 }, 800);
+    const onClick = vi.fn();
+    render(<SearchableDropdown options={options} value="" onChange={vi.fn()} noResultsAction={{ label: '+ ใหม่', onClick }} />);
+    search('zzz');
+    expect(screen.getByText('ไม่พบข้อมูลที่ค้นหา')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '+ ใหม่' }));
+    expect(onClick).toHaveBeenCalledTimes(1);
+    expect(onClick).toHaveBeenCalledWith('zzz');
+    expect(screen.queryByPlaceholderText('ค้นหา...')).toBeNull();
+  });
+
+  it('is not shown while something matches, nor without the prop', () => {
+    mockTriggerRect({ top: 100, bottom: 140 }, 800);
+    const { unmount } = render(
+      <SearchableDropdown options={options} value="" onChange={vi.fn()} noResultsAction={{ label: '+ ใหม่', onClick: vi.fn() }} />
+    );
+    search('ค่า');
+    expect(screen.queryByRole('button', { name: '+ ใหม่' })).toBeNull();
+    unmount();
+    render(<SearchableDropdown options={options} value="" onChange={vi.fn()} />);
+    search('zzz');
+    expect(screen.getByText('ไม่พบข้อมูลที่ค้นหา').parentElement!.querySelector('button')).toBeNull();
+  });
+});

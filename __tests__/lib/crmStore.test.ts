@@ -2182,6 +2182,7 @@ type FakeEquipment = {
   /** Left undefined for a row written before the column existed — the real
    * SELECT COALESCEs those to 1. */
   warrantyAlertEnabled?: number;
+  ownershipSource?: string;
 };
 type AlertWorld = {
   schedules?: FakeSchedule[];
@@ -2242,7 +2243,12 @@ function equipmentMatches(
     return addMonths(e.calibrationDate, Number(params[0])) <= String(params[1]);
   }
   if (/e\.serialNumber = ''/.test(sql)) {
-    return !e.serialNumber || !e.warrantyStartDate;
+    // A date nobody expects: the customer's own machine with the alert off.
+    const noDateExpected =
+      /e\.ownershipSource, 'sold_by_us'\) = 'customer_owned' AND COALESCE\(e\.warrantyAlertEnabled, 1\) = 0/.test(sql) &&
+      e.ownershipSource === 'customer_owned' &&
+      e.warrantyAlertEnabled === 0;
+    return !e.serialNumber || (!e.warrantyStartDate && !noDateExpected);
   }
   return false;
 }
@@ -2628,6 +2634,37 @@ describe('getAlerts — warrantyAlertEnabled silences the warranty alert ONLY', 
     expect(alerts.expiringWarranties.map((e) => e.id)).toEqual(['eq-1']);
     expect(alerts.nearingCalibration.map((e) => e.id)).toEqual(['eq-1']);
     expect(alerts.incompleteEquipments.map((e) => e.id)).toEqual(['eq-1']);
+  });
+
+  it("the customer's own machine with the alert off is not incomplete for a missing warranty date only", async () => {
+    const own = { warrantyStartDate: null, ownershipSource: 'customer_owned', warrantyAlertEnabled: 0 };
+    mockAlertWorld({
+      equipments: [
+        { id: 'own-complete', serialNumber: 'SN-1', ...own },
+        { id: 'own-no-serial', serialNumber: '', ...own },
+        { id: 'own-alert-on', serialNumber: 'SN-2', ...own, warrantyAlertEnabled: 1 },
+        { id: 'ours-alert-off', serialNumber: 'SN-3', ...own, ownershipSource: 'sold_by_us' },
+      ],
+    });
+
+    const alerts = await getAlerts();
+
+    expect(alerts.incompleteEquipments.map((e) => e.id)).toEqual(['own-no-serial', 'own-alert-on', 'ours-alert-off']);
+    expect(alerts.incompleteEquipmentsTotal).toBe(3);
+  });
+
+  it('the incomplete list and its count ask with the very same WHERE', async () => {
+    mockAlertWorld({});
+
+    await getAlerts();
+
+    const wheres = topQuery.mock.calls
+      .map(([sql]) => String(sql))
+      .filter((sql) => sql.includes("sno.alertType = 'incomplete'"))
+      .map((sql) => sql.slice(sql.indexOf('WHERE')).split('ORDER BY')[0].trim());
+    expect(wheres).toHaveLength(2);
+    expect(wheres[0]).toBe(wheres[1]);
+    expect(wheres[0]).toContain("= 'customer_owned'");
   });
 
   it('a pre-existing unit that never set the column still alerts exactly as it did before v35', async () => {
