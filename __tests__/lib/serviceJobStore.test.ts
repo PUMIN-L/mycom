@@ -40,6 +40,7 @@ let jobRow: Record<string, unknown> | null; // the row a FOR UPDATE read returns
 let jobEquipmentIds: string[]; // rows in service_job_equipments for that job
 let jobContactIds: string[]; // rows in service_job_contacts for that job, in the order the database returns them
 let knownCustomers: string[]; // the ids that exist in `customers`
+let jobNotes: Record<string, string | null>; // workNote of each machine row, by equipmentId
 let scheduleExists: boolean; // is the linked appointment still there?
 let statusFlipRows: number; // affectedRows of the guarded status UPDATE
 
@@ -65,6 +66,7 @@ beforeEach(() => {
   };
   jobEquipmentIds = ['eq-1', 'eq-2'];
   jobContactIds = [];
+  jobNotes = {};
   knownCustomers = [CUSTOMER, 'cust-2', 'cust-3', 'cust-4'];
   scheduleExists = true;
   statusFlipRows = 1;
@@ -119,6 +121,7 @@ beforeEach(() => {
           sortOrder,
           serialNumber: `SN-${equipmentId}`,
           productName: 'เครื่องชั่ง XYZ',
+          workNote: jobNotes[equipmentId] ?? null,
           warrantyEndDate: null,
         }))];
       }
@@ -930,5 +933,82 @@ describe('peekNextJobNo', () => {
     for (const bad of ['', '05/09/2026', '2026-9-5', 'tomorrow']) {
       await expect(peekNextJobNo(bad)).rejects.toBeInstanceOf(ServiceJobValidationError);
     }
+  });
+});
+
+// ── งานที่ทำ typed in the office before issuing (v73) ─────────────────────────
+
+describe('work notes per machine', () => {
+  const inserted = () => callsMatching('INSERT INTO service_job_equipments')[0];
+  const newId = () => (callsMatching('INSERT INTO service_jobs')[0][1] as unknown[])[0];
+
+  it('writes each machine\'s note in the same multi-row upsert, in print order; a machine missing from the map gets none', async () => {
+    await createJob(input({ equipmentIds: ['eq-3', 'eq-1'], workNotes: { 'eq-1': 'สอบเทียบ' } }));
+    const rows = callsMatching('INSERT INTO service_job_equipments');
+    expect(rows).toHaveLength(1);
+    expect(sqlOf(rows[0])).toContain('workNote = VALUES(workNote)');
+    expect(rows[0][1]).toEqual([newId(), 'eq-3', 0, null, newId(), 'eq-1', 1, 'สอบเทียบ']);
+  });
+
+  it('with NO map the statement does not touch workNote — an older tab cannot erase saved notes', async () => {
+    await updateJob('job-1', input());
+    expect(sqlOf(inserted())).not.toContain('workNote');
+    expect(inserted()[1]).toEqual(['job-1', 'eq-1', 0, 'job-1', 'eq-2', 1]);
+  });
+
+  it('with a map on an edit it is the full replacement — an empty map clears every note', async () => {
+    await updateJob('job-1', input({ workNotes: {} }));
+    expect(sqlOf(inserted())).toContain('workNote = VALUES(workNote)');
+    expect(inserted()[1]).toEqual(['job-1', 'eq-1', 0, null, 'job-1', 'eq-2', 1, null]);
+  });
+
+  it('stores only the notes of machines on the sheet', async () => {
+    await createJob(input({ equipmentIds: ['eq-1'], workNotes: { 'eq-1': 'a', 'eq-2': 'b' } }));
+    expect(inserted()[1]).toEqual([newId(), 'eq-1', 0, 'a']);
+  });
+
+  it.each(['constructor', '__proto__', 'toString'])('a machine id "%s" with no note of its own stores none', async (id) => {
+    equipmentOwners = Object.fromEntries([[id, CUSTOMER]]);
+    await createJob(input({ equipmentIds: [id], workNotes: {} }));
+    expect(inserted()[1]).toEqual([newId(), id, 0, null]);
+  });
+
+  it('an OWN "__proto__" key is an ordinary note', async () => {
+    equipmentOwners = Object.fromEntries([['__proto__', CUSTOMER]]);
+    await createJob(input({ equipmentIds: ['__proto__'], workNotes: JSON.parse('{"__proto__":"x"}') }));
+    expect(inserted()[1]).toEqual([newId(), '__proto__', 0, 'x']);
+  });
+
+  it('turns CRLF into LF, trims the ends, keeps inner line breaks, strips tags, keeps < and &', async () => {
+    await createJob(input({ equipmentIds: ['eq-1'], workNotes: { 'eq-1': '  ก\r\n\r\nข <b>หนา</b> 5 < 10 & ok\r\n ' } }));
+    expect((inserted()[1] as unknown[])[3]).toBe('ก\n\nข หนา 5 < 10 & ok');
+  });
+
+  it('accepts exactly 500 characters and 10 lines', async () => {
+    const long = 'ก'.repeat(500);
+    const ten = Array.from({ length: 10 }, (_, i) => String(i)).join('\r\n');
+    await createJob(input({ workNotes: { 'eq-1': long, 'eq-2': `${ten}\r\n` } }));
+    const params = inserted()[1] as unknown[];
+    expect(params[3]).toBe(long);
+    expect(String(params[7]).split('\n')).toHaveLength(10);
+  });
+
+  it.each([
+    ['501 characters', 'ก'.repeat(501), 'ไม่เกิน 500 ตัวอักษร'],
+    ['11 lines', Array(11).fill('ก').join('\n'), 'ไม่เกิน 10 บรรทัด'],
+  ])('refuses %s in Thai — nothing cut, nothing written', async (_what, note, message) => {
+    const promise = createJob(input({ workNotes: { 'eq-2': note } }));
+    await expect(promise).rejects.toThrow(ServiceJobValidationError);
+    await expect(createJob(input({ workNotes: { 'eq-2': note } }))).rejects.toThrow(message);
+    await expect(updateJob('job-1', input({ workNotes: { 'eq-2': note } }))).rejects.toThrow('เครื่องที่ 2');
+    expect(conn.query).not.toHaveBeenCalled();
+  });
+
+  it('reads the note back with the machine, "" when there is none', async () => {
+    jobNotes = { 'eq-1': 'บรรทัด 1\nบรรทัด 2' };
+    const job = await getJob('job-1');
+    expect(job!.equipments.map((e) => e.workNote)).toEqual(['บรรทัด 1\nบรรทัด 2', '']);
+    const select = (query as unknown as ReturnType<typeof vi.fn>).mock.calls.map((c) => String(c[0])).find((s) => s.includes('FROM service_job_equipments'));
+    expect(select).toContain('sje.workNote');
   });
 });

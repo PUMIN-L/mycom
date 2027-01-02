@@ -665,7 +665,8 @@ describe("SHEET_HANDWRITING_CSS — the job sheet's rules, in a constant of thei
 
   it("the machine table: a row 17 mm tall (two handwriting lines in the งานที่ทำ column) and a rule left of the last column — scoped to `.bn-job`", () => {
     expect(rulesOf(".bn-job")).toEqual([
-      ".billing-paper .bn-docs.bn-job .bn-docrow td { height: 17mm; }",
+      // pre-line (v73): a "งานที่ทำ" typed by the office keeps its line breaks.
+      ".billing-paper .bn-docs.bn-job .bn-docrow td { height: 17mm; white-space: pre-line; }",
       `.billing-paper .bn-docs.bn-job th:last-child, .billing-paper .bn-docs.bn-job td:last-child { border-left: 1px solid ${BILLING_LINE}; }`,
     ]);
   });

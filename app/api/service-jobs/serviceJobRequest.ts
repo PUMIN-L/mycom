@@ -1,6 +1,7 @@
 import { jsonError } from "../../lib/apiHelpers";
 import { sanitizePlainText } from "../../lib/sanitizeHtml";
 import { isValidDateString } from "../../lib/dateFormat";
+import { normalizeWorkNote, ownWorkNote, workNoteProblem } from "../../lib/serviceJobNote";
 import { ServiceJobValidationError } from "../../lib/serviceJobStore";
 import type { ServiceJobInput } from "../../lib/serviceJobStore";
 
@@ -52,7 +53,23 @@ export function sanitizeJobBody(data: unknown): ServiceJobInput {
     // limit in Thai, and cutting it here would save a sheet that quietly leaves
     // somebody off the paper instead of saying so.
     additionalContactIds: cleanContactIds(body.additionalContactIds),
+    // And for the "งานที่ทำ" notes: no key → `undefined`, the saved ones stay.
+    workNotes: cleanWorkNotes(body.workNotes),
   };
+}
+
+/** The work notes off the wire, equipmentId → text, sanitized (line breaks
+ *  kept) — or `undefined` when the caller sent no such key, or something that
+ *  is not a map: that must not erase the saved notes. Not cut to the limit:
+ *  too long is refused. `fromEntries` keeps a "__proto__" key an ordinary one. */
+function cleanWorkNotes(raw: unknown): Record<string, string> | undefined {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  return Object.fromEntries(
+    Object.entries(raw as Record<string, unknown>).map(([id, note]) => [
+      clean(id, 36),
+      normalizeWorkNote(sanitizePlainText(typeof note === "string" ? note : "")),
+    ])
+  );
 }
 
 /** The ids of the people under the main contact off the wire, sanitized and
@@ -84,7 +101,7 @@ function cleanCustomEquipments(
 }
 
 /**
- * The two shape checks worth answering before the store does, so the client
+ * The shape checks worth answering before the store does, so the client
  * gets the same Thai 400 whether or not the request ever reaches a transaction.
  * Returns a response to send, or null to continue.
  */
@@ -100,6 +117,11 @@ export function badRequestForShape(input: ServiceJobInput): Response | null {
     (input.equipmentIds?.length ?? 0) + (input.customEquipments?.length ?? 0);
   if (machineCount === 0) {
     return jsonError("กรุณาเลือกหรือเพิ่มเครื่องอย่างน้อย 1 เครื่อง", 400);
+  }
+  // Only the notes of machines on the sheet are stored, so only they count.
+  for (const [index, id] of (input.equipmentIds ?? []).entries()) {
+    const problem = workNoteProblem(ownWorkNote(input.workNotes, id), index + 1);
+    if (problem) return jsonError(problem, 400);
   }
   return null;
 }

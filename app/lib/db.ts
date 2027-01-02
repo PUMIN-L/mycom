@@ -13,7 +13,7 @@ import { repairTruncatedRichText } from "./sanitizeHtml";
 // did not lower the 33 already written to `settings`, so the next change to
 // reuse 33 was skipped entirely and its tables were never created in
 // production. Reverting a migration means moving FORWARD to a new number.
-const SCHEMA_VERSION = 72;
+const SCHEMA_VERSION = 73;
 
 type DbPool = ReturnType<typeof mysql.createPool>;
 
@@ -1085,6 +1085,7 @@ async function bootstrapSchemaOnce(): Promise<void> {
           jobId VARCHAR(36) NOT NULL,
           equipmentId VARCHAR(36) NOT NULL,
           sortOrder INT NOT NULL DEFAULT 0,
+          workNote TEXT NULL,
           PRIMARY KEY (jobId, equipmentId),
           INDEX idx_sje_equipment (equipmentId)
         )
@@ -1095,6 +1096,15 @@ async function bootstrapSchemaOnce(): Promise<void> {
     try {
       await connection.query(
         `CREATE INDEX idx_sje_equipment ON service_job_equipments (equipmentId)`
+      );
+    } catch (error) {
+      if (!isBenignSchemaError(error)) throw error;
+    }
+    // v73: "งานที่ทำ", typed by the office per machine before the sheet is
+    // issued. NULL (every earlier sheet) prints as the empty cell it always was.
+    try {
+      await connection.query(
+        `ALTER TABLE service_job_equipments ADD COLUMN IF NOT EXISTS workNote TEXT NULL`
       );
     } catch (error) {
       if (!isBenignSchemaError(error)) throw error;

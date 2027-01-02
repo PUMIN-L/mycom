@@ -507,3 +507,52 @@ describe('GET /api/service-jobs/next-no', () => {
     expect(peekNextJobNo).toHaveBeenCalledWith('2026-09-05');
   });
 });
+
+// ── งานที่ทำ per machine (v73) ─────────────────────────────────────────────────
+
+describe('work notes off the wire', () => {
+  const post = async (over: Record<string, unknown>) => {
+    vi.mocked(createJob).mockResolvedValue(job as never);
+    return createRoute(mutReq(BASE, 'POST', { ...validBody, ...over }));
+  };
+  const sent = () => vi.mocked(createJob).mock.calls[0][0].workNotes;
+
+  it('no key → undefined, so the store leaves saved notes alone', async () => {
+    await post({});
+    expect(sent()).toBeUndefined();
+  });
+
+  it.each([null, 'x', 5, ['a']])('something that is not a map (%j) is read as no key — it erases nothing', async (raw) => {
+    const res = await post({ workNotes: raw });
+    expect(res.status).toBe(201);
+    expect(sent()).toBeUndefined();
+  });
+
+  it('sanitizes each note, keeping line breaks; a value that is not text is empty', async () => {
+    await post({ workNotes: { 'eq-1': ' ล้าง<script>alert(1)</script>\r\n<b>ตรวจ</b> A&B ', 'eq-2': 7 } });
+    expect(sent()).toEqual({ 'eq-1': 'ล้าง\nตรวจ A&B', 'eq-2': '' });
+  });
+
+  it('an empty map stays an empty map', async () => {
+    await post({ workNotes: {} });
+    expect(sent()).toEqual({});
+  });
+
+  it.each([
+    ['ก'.repeat(501), 'ไม่เกิน 500 ตัวอักษร'],
+    [Array(11).fill('ก').join('\n'), 'ไม่เกิน 10 บรรทัด'],
+  ])('answers 400 in Thai for a note that is too long, on POST and PUT', async (note, message) => {
+    const res = await post({ workNotes: { 'eq-2': note } });
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toContain(message);
+    const put = await putRoute(mutReq(`${BASE}/job-1`, 'PUT', { ...validBody, workNotes: { 'eq-2': note } }), ctx('job-1'));
+    expect(put.status).toBe(400);
+    expect(createJob).not.toHaveBeenCalled();
+    expect(updateJob).not.toHaveBeenCalled();
+  });
+
+  it('does not refuse over the note of a machine that is not on the sheet', async () => {
+    const res = await post({ workNotes: { 'eq-9': 'ก'.repeat(501) } });
+    expect(res.status).toBe(201);
+  });
+});

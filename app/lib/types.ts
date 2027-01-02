@@ -278,6 +278,9 @@ export type ServiceJobStatus = (typeof SERVICE_JOB_STATUSES)[number];
 export interface ServiceJobEquipment {
   equipmentId: string;
   sortOrder: number;
+  /** "งานที่ทำ" typed by the office before issuing (v73); "" = left for the
+   * technician to write by hand. */
+  workNote: string;
   // Joined display fields (present on reads)
   productName?: string | null;
   serialNumber?: string | null;

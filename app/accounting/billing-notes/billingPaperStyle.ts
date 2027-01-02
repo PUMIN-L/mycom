@@ -392,7 +392,8 @@ ${PAPER_FONT_FACE_CSS}
  *  · `.bn-blank` — a blank value drawn as a line to write on (a details row with `blank`): the technician's name when the office leaves it
  *    empty. 140 px wide at the most, a text line high, standing on the baseline as the text it stands for would.
  *  · `.bn-job` — the machine table's class (`bn-docs bn-job`): its rows are 17 mm tall, so the blank งานที่ทำ column holds two lines of
- *    handwriting, and a rule on the LEFT of the last column marks where to write (the one vertical rule of the paper stylesheets).
+ *    handwriting, and a rule on the LEFT of the last column marks where to write (the one vertical rule of the paper stylesheets). A cell may
+ *    instead hold what the office typed (v73): `pre-line` keeps its line breaks, and the row grows (a `height` on a td is a minimum).
  *
  * Kept OUT of `BILLING_PAPER_CSS` on purpose: that text is what every other paper prints with, guarded byte for byte, and it must not change
  * for a paper that never writes by hand. `SheetPaper` renders this in its own `<style>` right after `BILLING_PAPER_CSS`, and only when the paper
@@ -402,6 +403,6 @@ ${PAPER_FONT_FACE_CSS}
 export const SHEET_HANDWRITING_CSS = `
 .billing-paper .bn-blank { display: inline-block; width: 140px; max-width: 100%; height: 1.15em; border-bottom: 1px solid ${BILLING_LINE}; vertical-align: bottom; }
 .billing-paper .bn-note-ruled .bn-rule-line { height: 8.5mm; border-bottom: 1px solid ${BILLING_LINE}; }
-.billing-paper .bn-docs.bn-job .bn-docrow td { height: 17mm; }
+.billing-paper .bn-docs.bn-job .bn-docrow td { height: 17mm; white-space: pre-line; }
 .billing-paper .bn-docs.bn-job th:last-child, .billing-paper .bn-docs.bn-job td:last-child { border-left: 1px solid ${BILLING_LINE}; }
 `;

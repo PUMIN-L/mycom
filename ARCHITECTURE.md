@@ -7057,7 +7057,8 @@ a walk-in repair is a real visit with no appointment behind it.
 Two more rules that look like styling and are not: **the serial number is never
 typed onto the sheet** (it is read off the chosen `customer_equipments` row; the
 only box for it is "+ เครื่องใหม่", which registers a machine first — below), and **the sheet's blank areas are the product** — the งานที่ทำ
-column stays empty, the description block is *ruled* — real bordered lines, not
+column stays empty unless the office typed something for that machine before
+issuing ("งานที่ทำ typed by the office", below), the description block is *ruled* — real bordered lines, not
 a gradient, because "Background graphics" is off when the owner prints (unlined
 paper makes handwriting drift) — and the number of ruled lines grows as the
 machine table shrinks so a one-machine sheet does not print a third of an A4 page
@@ -7085,8 +7086,8 @@ serialNumber }`, the serial always the machine row's own).
 - **Customer:** the company, then ONE "ผู้ติดต่อ คุณ… โทร. …" line per contact
   (the คุณ is display only).
 - **Machine table** (`bn-docs bn-job`): ลำดับ / ชื่อเครื่อง / หมายเลขเครื่อง / งานที่ทำ,
-  one row per machine in the picked order, each **17 mm tall**, the งานที่ทำ cell
-  **blank** with a rule down its left edge. With many machines the table runs
+  one row per machine in the picked order, each **17 mm tall** (at least), the งานที่ทำ cell
+  **blank** — or the note the office typed, below — with a rule down its left edge. With many machines the table runs
   over a second sheet, the heading repeated; the signature always goes with a
   listed machine (§8g, `closingWithLastRow`).
 - **Ruled area** under the table — "รายละเอียดงานที่ทำ / หมายเหตุ": **at least
@@ -7200,6 +7201,17 @@ register — removing it from the sheet deletes nothing.
 picked and now clears `additionalContacts` as well as the main contact — `applyPartySwitch` (a machine is picked, after the question) always did —
 so company A's people never print on company B's sheet. Picking the company already chosen changes nothing. Test: `serviceJobSheet.test.tsx`
 ("changing the company with no machine picked").
+
+**"งานที่ทำ" typed by the office (schema v73; the owner's order).** Each machine card of the form has an optional textarea (`job-work-note-<equipmentId>`). What is typed prints in that
+machine's งานที่ทำ cell (line breaks kept: `white-space: pre-line`, scoped to `.bn-docs.bn-job`); blank prints as before, 17 mm for the technician's pen.
+- **Column** `service_job_equipments.workNote TEXT NULL` (read as `""`). Removed with its machine; not in history — `completeJob` does not read it.
+- **Contract** — `ServiceJobInput.workNotes?: Record<equipmentId, string>`: **`undefined` = the caller does not know about notes, an edit leaves the saved ones alone** (an older open tab;
+  the upsert then does not name `workNote`); a map is the full replacement for the sheet's machines (missing = empty). Something that is not a map reads as no key. Keys are looked up as own properties.
+- **Limits** in [`lib/serviceJobNote.ts`](./app/lib/serviceJobNote.ts) (page, API, store): 500 characters and 10 lines after CRLF → LF and trimming the ends. Longer is **refused** in Thai, never cut.
+  The page holds a save / print / PDF back with a toast and jumps to the box (`holdBackForNotes`).
+- **Page** — `workNotes` is in `formData` and every `setSnapshot`, and `save()` always sends it.
+- **Paper** — long notes make rows taller, so the reserved ruled lines give way (`reservedLines`, `jobSheetParts.ts`): a note's printed lines are estimated (breaks + wrapping at ~38 characters),
+  and one line is given back per 1.6 beyond the 3 that fit a 17 mm row, never below `MIN_DESCRIPTION_LINES`. With no notes the count is `descriptionLines(n)`.
 
 **The people under the main contact are saved (schema v71; the owner decided it on 2026-12-20).** The "ผู้ติดต่อเพิ่มเติม" picked under the main contact
 used to be on the screen and the paper only: reopen the sheet and they were gone, so a reprint differed from the paper the customer had signed. They are now part of the document.
@@ -7763,6 +7775,7 @@ the public pages follow; `__tests__/components/MobileLayout.test.tsx` pins them:
 - **v69** adds the column `suppliers.email VARCHAR(255) DEFAULT NULL` (§8e "E-mail", §8i "The supplier's half of a save": a supplier's e-mail, which picking the supplier on a purchase order fills the PO's contact e-mail from) — an `ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS`, additive only, nothing existing altered and nothing written by the bootstrap; the base `CREATE TABLE suppliers` is unchanged (as for v41's `address` / `taxId`), so a fresh database gets the column the way an existing one does. Not in `PLAIN_TEXT_COLUMNS` (that is the v44 backfill of rows written before `sanitizePlainText` stopped escaping; a column added after it has no such rows). A preview deploy of the branch never bootstraps (above), so it meets the live database WITHOUT the column until production's first cold start after the merge runs v69 — reading suppliers (`SELECT *`) works, but adding a supplier, or saving one with an e-mail, would fail on that preview until then (a purchase order's own save is not affected: it is saved all the same, and says the supplier list was not updated).
 - **v70** adds the column `sales_records.creditProfitLoss DECIMAL(12,2) DEFAULT NULL` (§8h "A credit note's กำไรลดไปเท่าไหร่": on a credit note's sale — a negative `totalAmount` — how much profit the credit really took, 0 up to its amount ex VAT; NULL = the full credit amount, as before) — an `ALTER TABLE sales_records ADD COLUMN IF NOT EXISTS`, additive only, nothing existing altered and nothing written by the bootstrap, run after the `sales_records` table exists; the base `CREATE TABLE sales_records` is unchanged (as for v33's `quotationId` and v51's `dealId`), so a fresh database gets the column the way an existing one does. A preview deploy of the branch never bootstraps (above), so it meets the live database WITHOUT the column until production's first cold start after the merge runs v70 — and the commission month (`commissionMonth`) and a PO's costs (`commissionCosts` / `commissionCostsFor`) SELECT the column, so on that preview the commission screen fails, not just the new editor, until then.
 - **v71** adds the table `service_job_contacts` (§13 "The people under the main contact are saved": the "ผู้ติดต่อเพิ่มเติม" printed under a job sheet's main contact, saved with the sheet — `jobId VARCHAR(36)`, `customerId VARCHAR(255)` (the size of `service_jobs.customerId`), `sortOrder INT`, `PRIMARY KEY (jobId, customerId)` and an inline `INDEX idx_sjc_customer (customerId)`, no foreign key) — one `CREATE TABLE IF NOT EXISTS`, right after `service_job_equipments`, nothing existing altered and nothing written by the bootstrap (sheets saved before v71 simply have no rows). A preview deploy of the branch never bootstraps (above), so it meets the live database WITHOUT the table until production's first cold start after the merge runs v71 — and `getJob` (opening a job sheet, and the read-back that ends every save, so issuing one too), `updateJob` (the page always sends the list), `deleteJob` and the customer DELETE check (`SELECT … FROM service_job_contacts`) would fail on that preview until then.
+- **v73** adds the column `service_job_equipments.workNote TEXT NULL` (§13 "งานที่ทำ typed by the office") — in the `CREATE TABLE` and as `ALTER TABLE … ADD COLUMN IF NOT EXISTS`, additive only. A preview deploy of the branch never bootstraps (above), so until production's first cold start after the merge, opening or saving a job sheet fails there.
 - Tables (`db.ts` is the authoritative list): `users`, `product_categories`,
   `products`, `product_specs`, `contents`, `documents`, `settings`, `quotations`,
   `used_docnos`, `contact_messages`, `revisions`, plus the CRM/sales family —

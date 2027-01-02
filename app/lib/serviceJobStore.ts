@@ -3,6 +3,7 @@ import type { RowDataPacket, ResultSetHeader } from "mysql2";
 import type { PoolConnection } from "mysql2/promise";
 import { sanitizePlainText } from "./sanitizeHtml";
 import { isValidDateString } from "./dateFormat";
+import { normalizeWorkNote, ownWorkNote, workNoteProblem } from "./serviceJobNote";
 import { serviceJobDocNoPrefixes, nextServiceJobDocNo } from "./serviceJobNumber";
 import { SERVICE_JOB_STATUSES } from "./types";
 import type {
@@ -136,6 +137,15 @@ export interface ServiceJobInput {
    *  refused rather than cut. Like the main contact, a person is not checked
    *  against the company — only that the customer exists. */
   additionalContactIds?: string[];
+  /** "งานที่ทำ" typed per machine (v73), equipmentId → text.
+   *
+   *  ⚠️ The same contract again: `undefined` is "this caller does not know
+   *  about notes" and leaves the saved ones exactly as they are on an edit (an
+   *  older open tab must not erase them); a map is the FULL replacement for the
+   *  sheet's machines — one missing from it gets an empty note. Notes of
+   *  machines not on the sheet are ignored. A note over the limits
+   *  (serviceJobNote.ts) is refused, never cut. */
+  workNotes?: Record<string, string>;
 }
 
 export interface ListServiceJobsOptions {
@@ -191,7 +201,7 @@ const JOB_SELECT = `
 // type it. LEFT JOIN so a machine row that has gone missing degrades to nulls
 // instead of silently dropping a line the printed sheet actually had.
 const JOB_EQUIPMENT_SELECT = `
-  SELECT sje.equipmentId, sje.sortOrder,
+  SELECT sje.equipmentId, sje.sortOrder, sje.workNote,
          e.serialNumber, e.warrantyEndDate, e.customerId,
          COALESCE(NULLIF(e.productName, ''), p.title_th) AS productName
   FROM service_job_equipments sje
@@ -254,6 +264,7 @@ function rowToEquipment(row: RowDataPacket): ServiceJobEquipment {
   return {
     equipmentId: String(row.equipmentId),
     sortOrder: Number(row.sortOrder ?? 0),
+    workNote: String(row.workNote ?? ""),
     productName: row.productName ?? null,
     serialNumber: row.serialNumber ?? null,
     warrantyEndDate: row.warrantyEndDate ?? null,
@@ -420,6 +431,9 @@ interface NormalizedInput {
    *  contact (leave the saved list alone on an edit); an array = the full
    *  replacement list, cleaned: no blanks, no repeats, no main contact. */
   additionalContactIds: string[] | undefined;
+  /** undefined = leave the saved notes alone; else one per `equipmentIds`,
+   *  same order ("" = none). */
+  workNotes: string[] | undefined;
 }
 
 function normalizeInput(input: ServiceJobInput): NormalizedInput {
@@ -496,6 +510,21 @@ function normalizeInput(input: ServiceJobInput): NormalizedInput {
     }
   }
 
+  // Per machine, in the order of `equipmentIds`. Anything that is not a map
+  // reads as no key at all: it must not erase what is saved.
+  let workNotes: string[] | undefined;
+  const noteMap: unknown = input.workNotes;
+  if (noteMap !== null && typeof noteMap === "object" && !Array.isArray(noteMap)) {
+    workNotes = equipmentIds.map((equipmentId, index) => {
+      const raw = ownWorkNote(noteMap as Record<string, unknown>, equipmentId);
+      // Not `text()`: that one cuts, and a note that is too long is refused.
+      const note = normalizeWorkNote(sanitizePlainText(typeof raw === "string" ? raw : ""));
+      const problem = workNoteProblem(note, index + 1);
+      if (problem) throw new ServiceJobValidationError(problem);
+      return note;
+    });
+  }
+
   return {
     companyId,
     customerId,
@@ -509,6 +538,7 @@ function normalizeInput(input: ServiceJobInput): NormalizedInput {
     equipmentIds,
     customEquipments,
     additionalContactIds,
+    workNotes,
   };
 }
 
@@ -679,20 +709,30 @@ const INSERT_JOB_EQUIPMENTS_SQL = `
   VALUES {VALUES}
   ON DUPLICATE KEY UPDATE sortOrder = VALUES(sortOrder)`;
 
+// Used only when the caller sent notes: without them the statement above must
+// not name `workNote`, or an edit would blank what is saved.
+const INSERT_JOB_EQUIPMENTS_WITH_NOTES_SQL = `
+  INSERT INTO service_job_equipments (jobId, equipmentId, sortOrder, workNote)
+  VALUES {VALUES}
+  ON DUPLICATE KEY UPDATE sortOrder = VALUES(sortOrder), workNote = VALUES(workNote)`;
+
 /** One multi-row INSERT, so the machine list can never land half-written.
  * `ON DUPLICATE KEY UPDATE` keeps it re-runnable: withTransaction may replay
  * this whole callback after a dropped connection. */
 async function writeEquipments(
   conn: PoolConnection,
   jobId: string,
-  equipmentIds: string[]
+  equipmentIds: string[],
+  workNotes: string[] | undefined
 ): Promise<void> {
-  const values = equipmentIds.map(() => "(?, ?, ?)").join(", ");
-  const params: (string | number)[] = [];
+  const values = equipmentIds.map(() => (workNotes ? "(?, ?, ?, ?)" : "(?, ?, ?)")).join(", ");
+  const params: (string | number | null)[] = [];
   equipmentIds.forEach((equipmentId, index) => {
     params.push(jobId, equipmentId, index);
+    if (workNotes) params.push(workNotes[index] || null);
   });
-  await conn.query(INSERT_JOB_EQUIPMENTS_SQL.replace("{VALUES}", values), params);
+  const sql = workNotes ? INSERT_JOB_EQUIPMENTS_WITH_NOTES_SQL : INSERT_JOB_EQUIPMENTS_SQL;
+  await conn.query(sql.replace("{VALUES}", values), params);
 }
 
 const INSERT_JOB_CONTACTS_SQL = `
@@ -769,7 +809,7 @@ export async function createJob(input: ServiceJobInput): Promise<ServiceJob> {
       ]
     );
     if (data.equipmentIds.length > 0) {
-      await writeEquipments(conn, id, data.equipmentIds);
+      await writeEquipments(conn, id, data.equipmentIds, data.workNotes);
     }
     if (data.additionalContactIds && data.additionalContactIds.length > 0) {
       await writeContacts(conn, id, data.additionalContactIds);
@@ -855,7 +895,7 @@ export async function updateJob(
          WHERE jobId = ? AND equipmentId NOT IN (${placeholders})`,
         [id, ...data.equipmentIds]
       );
-      await writeEquipments(conn, id, data.equipmentIds);
+      await writeEquipments(conn, id, data.equipmentIds, data.workNotes);
     } else {
       // No system equipment — remove all
       await conn.query("DELETE FROM service_job_equipments WHERE jobId = ?", [id]);

@@ -40,7 +40,8 @@ const NO_FIGURES: BillingPaperFigures = {
  * `QuotationPaper`).
  *
  * The sheet is a paper the technician fills in BY HAND, and every rule of ARCHITECTURE §13 is kept:
- *  · the งานที่ทำ column of the machine table is BLANK and tall (`bn-job`: 17 mm a row) — it is never filled in from the system;
+ *  · the งานที่ทำ column of the machine table is tall (`bn-job`: 17 mm a row at least) and BLANK unless the office typed something for that
+ *    machine before issuing (v73) — nothing else from the system ever fills it in;
  *  · the handwriting area is RULED, with at least `descriptionLines(machines)` lines (3 to 12 — it takes back what the machine table does not
  *    use) and, on the CLOSING sheet, up to 12 when the room above the signature is there (`ruledNote.fillTo`: SheetPaper grows the area into
  *    it, so a closing sheet with one machine and a lot of white is paper the technician can write on);

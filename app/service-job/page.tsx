@@ -19,6 +19,7 @@ import NewMachineForm, { NEW_MACHINE_LABEL, type RegisteredMachine, type SerialM
 import { jobBlockers, jobProblems, type JobProblem } from "./jobChecks";
 import { toLocalDateString, isValidDateString } from "../lib/dateFormat";
 import { displayText } from "../lib/stripHtml";
+import { WORK_NOTE_MAX_CHARS, workNoteProblem } from "../lib/serviceJobNote";
 import type { ServiceJob, ServiceJobStatus } from "../lib/types";
 import { LOGIN_PATH } from "../lib/loginPath";
 
@@ -46,9 +47,10 @@ import { LOGIN_PATH } from "../lib/loginPath";
 //     nobody ever finds out. The chosen customer's machines are listed first
 //     and any other owner is named: one sheet is one visit to one site.
 //
-//  2. THE "งานที่ทำ" COLUMN IS DELIBERATELY EMPTY, and the description area
-//     below it is DELIBERATELY RULED (real bordered lines — the owner prints
-//     with "Background graphics" off). The owner asked for room to write, not
+//  2. THE "งานที่ทำ" COLUMN IS EMPTY unless the office typed something for
+//     that machine before issuing (v73, the box on its card), and the
+//     description area below it is DELIBERATELY RULED (real bordered lines —
+//     the owner prints with "Background graphics" off). The owner asked for room to write, not
 //     a checklist to tick ("แค่เว้นช่องไว้ให้ช่างไปเขียนเองหน้างาน"). Blank white
 //     space makes handwriting drift and scans back badly; the lines are the
 //     difference between a form and a sheet of paper. How many lines
@@ -113,6 +115,9 @@ function nextPaint(): Promise<void> {
   );
 }
 
+/** The counter under a "งานที่ทำ" box shows from this length on. */
+const WORK_NOTE_COUNT_FROM = WORK_NOTE_MAX_CHARS - 50;
+
 /** What the admin pressed: the save, the print dialog or the image PDF. Each asks first when the press will save and something is missing (`requestAction`). */
 type JobAction = "save" | "print" | "pdf";
 /** What the question says it is about to do ("จะ…ต่อเลยก็ได้"). */
@@ -175,6 +180,8 @@ interface PickedEquipment {
   equipmentId: string;
   productName: string;
   serialNumber: string;
+  /** "งานที่ทำ" typed for this machine; "" = written by hand on the paper. */
+  workNote: string;
 }
 
 const STATUS_LABELS: Record<ServiceJobStatus, string> = {
@@ -296,6 +303,8 @@ export default function ServiceJobPage() {
       scheduleId,
       equipmentIds: picked.map((p) => p.equipmentId),
       additionalContactIds: additionalContacts,
+      // Beside `equipmentIds`, in the same order.
+      workNotes: picked.map((p) => p.workNote),
     }),
     [companyId, customerId, jobDate, technicianName, scheduleId, picked, additionalContacts]
   );
@@ -412,6 +421,8 @@ export default function ServiceJobPage() {
         equipmentId: e.equipmentId,
         productName: displayText(e.productName || ""),
         serialNumber: e.serialNumber || "",
+        // An answer without the key opens as "".
+        workNote: displayText(e.workNote || ""),
       }));
       setJobId(job.id);
       setJobNo(job.jobNo || "");
@@ -434,6 +445,7 @@ export default function ServiceJobPage() {
         scheduleId: job.scheduleId || null,
         equipmentIds: rows.map((r) => r.equipmentId),
         additionalContactIds: people,
+        workNotes: rows.map((r) => r.workNote),
       });
     },
     [setSnapshot]
@@ -490,6 +502,7 @@ export default function ServiceJobPage() {
         scheduleId: null,
         equipmentIds: [],
         additionalContactIds: [],
+        workNotes: [],
       });
       return;
     }
@@ -528,6 +541,7 @@ export default function ServiceJobPage() {
             equipmentId: String(eq.id),
             productName: displayText(eq.productName || ""),
             serialNumber: String(eq.serialNumber || ""),
+            workNote: "",
           },
         ]);
       } catch {
@@ -635,12 +649,12 @@ export default function ServiceJobPage() {
     return result;
   }, [customerId, additionalContacts, customers]);
 
-  /** The machines as the paper wants them: the name and the serial number, in the
-   *  order picked. The serial is the machine row's own — the paper never types one.
+  /** The machines as the paper wants them: the name, the serial number and the typed
+   *  "งานที่ทำ", in the order picked. The serial is the machine row's own — the paper never types one.
    *  (The paper itself takes back what the machine table does not use for its ruled
    *  writing area — `descriptionLines`, in jobSheetParts.ts.) */
   const sheetMachines = useMemo(
-    () => picked.map((p) => ({ productName: p.productName, serialNumber: p.serialNumber, equipmentId: p.equipmentId })),
+    () => picked.map((p) => ({ productName: p.productName, serialNumber: p.serialNumber, equipmentId: p.equipmentId, workNote: p.workNote })),
     [picked]
   );
 
@@ -701,6 +715,7 @@ export default function ServiceJobPage() {
         productName: displayText(row.productName || ""),
         // NEVER typed. Straight off the machine row — see the header note.
         serialNumber: String(row.serialNumber || ""),
+        workNote: "",
       },
     ]);
   }
@@ -737,7 +752,7 @@ export default function ServiceJobPage() {
     setPicked((prev) =>
       prev.some((p) => p.equipmentId === id)
         ? prev
-        : [...prev, { equipmentId: id, productName: displayText(productName), serialNumber }]
+        : [...prev, { equipmentId: id, productName: displayText(productName), serialNumber, workNote: "" }]
     );
     setFocusRequest({ id: `job-machine-${id}`, section: "job-section-machines" });
   }
@@ -758,6 +773,22 @@ export default function ServiceJobPage() {
     }
     putOnSheet(row.id, row.productName || "", String(row.serialNumber || ""));
     showToast("เพิ่มเครื่องลงในใบ และเก็บไว้ในประวัติลูกค้าแล้ว", "success");
+  }
+
+  const setWorkNote = (equipmentId: string, workNote: string) =>
+    setPicked((prev) => prev.map((p) => (p.equipmentId === equipmentId ? { ...p, workNote } : p)));
+
+  /** Per machine: why its note is over the limits, or null (`maxLength` stops the characters, not the lines). */
+  const noteProblems = picked.map((p, idx) => workNoteProblem(p.workNote, idx + 1));
+  const longNoteAt = noteProblems.findIndex((problem) => problem !== null);
+
+  /** Say which note is too long and go to its box. true = nothing may be saved. */
+  function holdBackForNotes(): boolean {
+    if (longNoteAt < 0) return false;
+    const { equipmentId } = picked[longNoteAt];
+    showToast(noteProblems[longNoteAt]!, "error");
+    jumpTo(`machine:${equipmentId}`, `job-work-note-${equipmentId}`);
+    return true;
   }
 
   const removeEquipment = (equipmentId: string) =>
@@ -831,6 +862,7 @@ export default function ServiceJobPage() {
       setShowRequired(true);
       return null;
     }
+    if (holdBackForNotes()) return null;
     setSaving(true);
     const body = {
       companyId,
@@ -842,6 +874,8 @@ export default function ServiceJobPage() {
       // Always sent, `[]` when there are none: the server reads an absent key as "leave them
       // alone", so only an explicit empty list can clear the ones a sheet had.
       additionalContactIds: additionalContacts,
+      // Always sent, for the same reason.
+      workNotes: Object.fromEntries(picked.map((p) => [p.equipmentId, p.workNote])),
       // jobNo is deliberately absent: the server owns it. It is also why the
       // leave-guard fingerprint above does not track it — there is nothing
       // about the number for the admin to change, and so nothing to lose.
@@ -974,6 +1008,7 @@ export default function ServiceJobPage() {
         setShowRequired(true);
         return;
       }
+      if (holdBackForNotes()) return;
       if (problems.length > 0 && (action === "save" || savesBeforePaper)) {
         setAskFor(action);
         return;
@@ -1519,6 +1554,34 @@ export default function ServiceJobPage() {
                             หมายเลขเครื่อง: {p.serialNumber || "—"}
                           </div>
                           {redLine(`serial:${p.equipmentId}`)}
+                          <label htmlFor={`job-work-note-${p.equipmentId}`} className={`${LABEL} mt-2`}>
+                            งานที่ทำ (ไม่ใส่ก็ได้)
+                          </label>
+                          <textarea
+                            id={`job-work-note-${p.equipmentId}`}
+                            className={`${INPUT} resize-y ${noteProblems[idx] ? PROBLEM_BOX : ""}`}
+                            rows={2}
+                            maxLength={WORK_NOTE_MAX_CHARS}
+                            value={p.workNote}
+                            onChange={(e) => setWorkNote(p.equipmentId, e.target.value)}
+                            aria-invalid={noteProblems[idx] ? true : undefined}
+                            aria-describedby={`job-work-note-hint-${p.equipmentId}`}
+                          />
+                          <div className="flex items-start justify-between gap-2">
+                            <p id={`job-work-note-hint-${p.equipmentId}`} className={HINT}>
+                              เว้นว่างไว้ = เว้นที่ให้ช่างเขียนด้วยลายมือ
+                            </p>
+                            {p.workNote.length >= WORK_NOTE_COUNT_FROM && (
+                              <span className={`${HINT} shrink-0`}>
+                                {p.workNote.length}/{WORK_NOTE_MAX_CHARS}
+                              </span>
+                            )}
+                          </div>
+                          {noteProblems[idx] && (
+                            <p className={PROBLEM_TEXT} data-testid={`work-note-error-${p.equipmentId}`}>
+                              {noteProblems[idx]}
+                            </p>
+                          )}
                         </div>
                         <div className="flex items-center gap-1 shrink-0">
                           <button
@@ -1622,7 +1685,7 @@ export default function ServiceJobPage() {
         show={showModal}
         documentLabel="ใบงานบริการ"
         saving={saving}
-        saveDisabled={locked || blockers.length > 0}
+        saveDisabled={locked || blockers.length > 0 || longNoteAt >= 0}
         onSave={async () => {
           if (await save()) confirmLeave();
         }}

@@ -377,3 +377,45 @@ describe("jobSheetJump — where a click on each part of the paper leads (step S
     expect(JSON.stringify(machines)).toBe(before);
   });
 });
+
+// ── งานที่ทำ typed in the office (v73) ─────────────────────────────────────────
+
+describe("jobSheetParts — a work note typed in the office", () => {
+  const noted = (n: number, workNote: string) => ({ ...machine(n), workNote });
+  const lines = (machines: JobSheetInput["machines"]) => jobSheetParts(input({ machines })).ruledNote.lines;
+
+  it("prints in that machine's งานที่ทำ cell, trimmed, its line breaks kept (CRLF → LF)", () => {
+    const rows = jobSheetParts(input({ machines: [noted(1, "  ล้าง\r\n\r\nสอบเทียบ \n"), machine(2)] })).table.rows;
+    expect(rows).toMatchObject([{ cells: ["1", "เครื่อง 1", "SN-1", "ล้าง\n\nสอบเทียบ"] }, { cells: ["2", "เครื่อง 2", "SN-2", ""] }]);
+  });
+
+  it("only white space is blank", () => {
+    expect(jobSheetParts(input({ machines: [noted(1, " \n ")] })).table.rows).toMatchObject([{ cells: ["1", "เครื่อง 1", "SN-1", ""] }]);
+  });
+
+  it("without notes the reserved ruled lines are what they always were, for every machine count", () => {
+    for (let n = 0; n <= 20; n++) {
+      const machines = Array.from({ length: n }, (_, i) => noted(i + 1, ""));
+      expect(lines(machines), `${n} machines`).toBe(descriptionLines(n));
+    }
+  });
+
+  it("a note that fits the 17mm row (3 lines) takes nothing back", () => {
+    expect(lines([noted(1, "a\nb\nc")])).toBe(12);
+    expect(lines([noted(1, "x".repeat(38 * 3))])).toBe(12);
+  });
+
+  it("each 1.6 lines beyond 3 take one ruled line back — explicit breaks and wrapping both count", () => {
+    expect(lines([noted(1, "a\nb\nc\nd")])).toBe(11);
+    expect(lines([noted(1, Array(10).fill("a").join("\n"))])).toBe(12 - Math.ceil(7 / 1.6));
+    expect(lines([noted(1, "x".repeat(38 * 8))])).toBe(12 - Math.ceil(5 / 1.6));
+    // The extra lines of all machines are added up.
+    expect(lines([noted(1, "a\nb\nc\nd\ne"), noted(2, "a\nb\nc\nd\ne")])).toBe(10 - Math.ceil(4 / 1.6));
+  });
+
+  it("never below the minimum, and the area can still grow to the most", () => {
+    const long = Array.from({ length: 5 }, (_, i) => noted(i + 1, Array(10).fill("a").join("\n")));
+    expect(lines(long)).toBe(MIN_DESCRIPTION_LINES);
+    expect(jobSheetParts(input({ machines: long })).ruledNote.fillTo).toBe(MAX_DESCRIPTION_LINES);
+  });
+});

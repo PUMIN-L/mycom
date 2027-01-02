@@ -40,14 +40,14 @@ process.env.DB_USER = 'tester';
 process.env.DB_PASSWORD = 'pw';
 process.env.DB_NAME = 'testdb';
 
-// A version SELECT result that MATCHES SCHEMA_VERSION (72) → bootstrap fast-path,
+// A version SELECT result that MATCHES SCHEMA_VERSION (73) → bootstrap fast-path,
 // skipping DDL. Value is a string because settings stores VARCHAR values.
 //
 // ⚠️ This constant only ever goes UP, in step with db.ts. The bootstrap's fast
 // path is `stored >= SCHEMA_VERSION`, so a number the live database has already
 // recorded can never trigger a migration again — reusing one silently skips the
 // entire migration in production (that is how v33 was burned).
-const SCHEMA_VERSION = '72';
+const SCHEMA_VERSION = '73';
 const SCHEMA_MATCH: [Array<{ value: string }>, unknown[]] = [[{ value: SCHEMA_VERSION }], []];
 // An empty result → no schema_version row / no admin row → full bootstrap.
 const EMPTY: [unknown[], unknown[]] = [[], []];
@@ -3131,5 +3131,53 @@ describe('v48 documents.isPublished', () => {
     const create = sql.find((s) => s.includes('CREATE TABLE IF NOT EXISTS documents ('))!;
     expect(create).toMatch(/isPublished BOOLEAN NOT NULL DEFAULT TRUE/);
     expect(mockConnection.query).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO settings'), [SCHEMA_VERSION]);
+  });
+});
+
+// ── v73: the งานที่ทำ a job sheet's machine can carry before it is issued ─────
+describe('v73 — a work note per machine of a job sheet', () => {
+  const normalised = () => bootstrapSql().map((s) => s.replace(/\s+/g, ' ').trim());
+  const ALTER = 'ALTER TABLE service_job_equipments ADD COLUMN IF NOT EXISTS workNote TEXT NULL';
+
+  it('is in the CREATE TABLE, and added to an existing table after it', async () => {
+    const db = await freshImport();
+    mockConnection.query.mockResolvedValue(EMPTY);
+    await db.getDbConnection();
+    const sql = normalised();
+    const create = sql.findIndex((s) => /^CREATE TABLE IF NOT EXISTS service_job_equipments \(/.test(s));
+    expect(sql[create]).toContain('workNote TEXT NULL');
+    expect(sql.indexOf(ALTER)).toBeGreaterThan(create);
+    expect(sql.filter((s) => /\bworkNote\b/.test(s))).toEqual([sql[create], ALTER]);
+  });
+
+  it('is not in the v44 plain-text backfill — no such row existed before v44', async () => {
+    const db = await freshImport();
+    expect(db.PLAIN_TEXT_COLUMNS.service_job_equipments).toBeUndefined();
+  });
+
+  it('a duplicate column goes on to the version stamp; any other error is thrown and nothing is stamped', async () => {
+    const db = await freshImport();
+    mockConnection.query.mockImplementation((sql: string) =>
+      String(sql).includes(ALTER) ? Promise.reject({ code: 'ER_DUP_FIELDNAME', message: 'Duplicate column name' }) : Promise.resolve(EMPTY),
+    );
+    await db.getDbConnection();
+    expect(mockConnection.query).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO settings'), [SCHEMA_VERSION]);
+
+    mockConnection.query.mockClear();
+    const fatal = { code: 'ER_ACCESS_DENIED_ERROR', message: 'denied' };
+    const db2 = await freshImport();
+    mockConnection.query.mockImplementation((sql: string) => (String(sql).includes(ALTER) ? Promise.reject(fatal) : Promise.resolve(EMPTY)));
+    await expect(db2.getDbConnection()).rejects.toBe(fatal);
+    expect(mockConnection.query).not.toHaveBeenCalledWith(expect.stringContaining('INSERT INTO settings'), [SCHEMA_VERSION]);
+  });
+
+  it('a database at 72 runs it', async () => {
+    expect(Number(SCHEMA_VERSION)).toBeGreaterThanOrEqual(73);
+    const db = await freshImport();
+    mockConnection.query.mockImplementation((sql: string) =>
+      /FROM settings WHERE name = 'schema_version'/.test(String(sql)) ? Promise.resolve([[{ value: '72' }], []]) : Promise.resolve(EMPTY),
+    );
+    await db.getDbConnection();
+    expect(normalised()).toContain(ALTER);
   });
 });

@@ -2,13 +2,15 @@
 // instead of being read off a rendered page. `JobSheetPaper.tsx` hands these parts to the shared SheetPaper; this file only decides WHAT is
 // printed, never how it is drawn. The pattern is the quotation's (`quotation/quotePaper.ts`).
 //
-// The sheet is a piece of paper the technician fills in BY HAND, on site: the งานที่ทำ column of the machine table stays EMPTY (and tall), the
+// The sheet is a piece of paper the technician fills in BY HAND, on site: the งานที่ทำ column of the machine table is EMPTY (and tall) unless the
+// office typed something for that machine before issuing (v73), the
 // handwriting area is RULED, a blank technician is a LINE to write on, the serial number is the machine row's own (it is never typed on the
 // sheet), and the foot has ONE signature block — the customer's (the technician's block was removed on purpose, 2026-09). The number shows
 // only once it is minted. Nothing is in English (the owner dropped "SERVICE REPORT" and the English company name, 2026-12-17).
 import type { SheetPaperJump, SheetPaperRow, SheetPaperRuledNote, SheetPaperSignature, SheetPaperTable } from "../accounting/SheetPaper";
 import type { SellerProfile } from "../lib/accounting/types";
 import { formatSlashDate, isValidDateString } from "../lib/dateFormat";
+import { normalizeWorkNote } from "../lib/serviceJobNote";
 import { withKhun } from "../lib/personName";
 import { COMPANY } from "../quotation/quoteCompany";
 import { formatPhone } from "../quotation/formatPhone";
@@ -40,6 +42,24 @@ export function descriptionLines(machineCount: number): number {
   return Math.min(MAX_DESCRIPTION_LINES, Math.max(MIN_DESCRIPTION_LINES, forMachines));
 }
 
+// A typed "งานที่ทำ" makes its row taller than the 17mm it always was, and the rows, the reserved ruled lines and the signature must still fit
+// one A4. So the reserved MINIMUM gives way: a note's printed lines are estimated (its own breaks plus wrapping at the column's width), what goes
+// beyond the lines 17mm holds is added up, and one 8.5mm ruled line is given back per 1.6 of those text lines. The area still grows by `fillTo`.
+const NOTE_CHARS_PER_LINE = 38;
+const NOTE_LINES_IN_ROW = 3;
+const NOTE_LINES_PER_RULED_LINE = 1.6;
+
+function reservedLines(machines: JobSheetInput["machines"]): number {
+  let extra = 0;
+  for (const m of machines) {
+    const note = normalizeWorkNote(m.workNote);
+    if (!note) continue;
+    const printed = note.split("\n").reduce((n, line) => n + Math.max(1, Math.ceil(line.length / NOTE_CHARS_PER_LINE)), 0);
+    extra += Math.max(0, printed - NOTE_LINES_IN_ROW);
+  }
+  return Math.max(MIN_DESCRIPTION_LINES, descriptionLines(machines.length) - Math.ceil(extra / NOTE_LINES_PER_RULED_LINE));
+}
+
 /** What the paper is made of: the sheet's own data and our address / phone (the page's company profile from /settings). */
 export interface JobSheetInput {
   /** The number the server minted — "" until the sheet is saved. */
@@ -54,7 +74,7 @@ export interface JobSheetInput {
    * `serialNumber` is read off the machine's own row; the sheet never types one. `equipmentId` (OPTIONAL — the page passes it) is the machine's
    * registry id: it is never printed, it only tells a click on the machine's row which card of the form to go to (`jobSheetJump`).
    */
-  machines: { productName: string; serialNumber: string; equipmentId?: string }[];
+  machines: { productName: string; serialNumber: string; equipmentId?: string; workNote?: string }[];
   /** Our address and phone, as /settings holds them (the page passes its `profile`). */
   profile: { address: string; phone: string };
   status: "issued" | "completed" | "cancelled";
@@ -68,9 +88,9 @@ export interface JobSheetParts {
   seller: SellerProfile;
   /** The customer's block. */
   buyer: { name: string; address: string; taxId: string; branch: string; linesAfterName?: string[] };
-  /** The machine table (the งานที่ทำ column stays empty). */
+  /** The machine table (the งานที่ทำ column is empty unless the office typed something). */
   table: SheetPaperTable;
-  /** The handwriting area, ruled: at least `descriptionLines(machines)` lines, and on the closing sheet up to `MAX_DESCRIPTION_LINES` when the room is there. */
+  /** The handwriting area, ruled: at least `descriptionLines(machines)` lines (fewer for long typed notes), and on the closing sheet up to `MAX_DESCRIPTION_LINES` when the room is there. */
   ruledNote: SheetPaperRuledNote;
   /** ONE block — the customer's. */
   signatures: readonly [SheetPaperSignature];
@@ -133,7 +153,7 @@ export function jobSheetParts(input: JobSheetInput): JobSheetParts {
     ...(contactLines.length > 0 ? { linesAfterName: contactLines } : {}),
   };
 
-  // ── The machine table. The last cell of a machine's row is EMPTY — the technician writes the work in it by hand.
+  // ── The machine table. The last cell of a machine's row is what the office typed, or EMPTY — then the technician writes the work in it by hand.
   const table: SheetPaperTable = {
     className: "bn-docs bn-job",
     columns: [
@@ -146,7 +166,7 @@ export function jobSheetParts(input: JobSheetInput): JobSheetParts {
       machines.length > 0
         ? machines.map((m, i) => ({
             key: `m${i}`,
-            cells: [String(i + 1), m.productName.trim() || "-", m.serialNumber.trim() || "-", ""],
+            cells: [String(i + 1), m.productName.trim() || "-", m.serialNumber.trim() || "-", normalizeWorkNote(m.workNote)],
             ruleAfter: true,
           }))
         : [{ key: "none", cells: ["", NO_MACHINE, "", ""], ruleAfter: true }],
@@ -159,7 +179,7 @@ export function jobSheetParts(input: JobSheetInput): JobSheetParts {
     buyer,
     table,
     // `lines` is the least (what is reserved, and what the measuring copy draws); the closing sheet grows it into the room left, up to `fillTo`.
-    ruledNote: { label: "รายละเอียดงานที่ทำ / หมายเหตุ", lines: descriptionLines(machines.length), fillTo: MAX_DESCRIPTION_LINES },
+    ruledNote: { label: "รายละเอียดงานที่ทำ / หมายเหตุ", lines: reservedLines(machines), fillTo: MAX_DESCRIPTION_LINES },
     // ONE block: the customer who received the service signs (and dates) by hand.
     signatures: [{ party: companyName ? `ในนาม ${companyName}` : "", role: "ผู้รับบริการ" }],
     voided: status === "cancelled",
