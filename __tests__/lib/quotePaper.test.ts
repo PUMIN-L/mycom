@@ -598,6 +598,33 @@ describe("quotePaperParts — the figures", () => {
       expect("imageUrl" in rows[1]).toBe(false);
       expect("imageUrl" in rows[2]).toBe(false);
     });
+
+    const PICTURE = "https://res.cloudinary.com/demo/image/upload/a.jpg";
+    const rowOf = (over: Partial<QuoteItem>) => quotePaperParts(quote({ items: [item({ imageUrl: PICTURE, ...over })] })).figures.groups[0].rows[0];
+
+    it("an item with no position or size (saved before) gives the very parts it gave: no new key", () => {
+      const row = rowOf({});
+      expect("imagePosition" in row).toBe(false);
+      expect("imageSize" in row).toBe(false);
+      expect(rowOf({ imagePosition: "below", imageSize: "large" })).toStrictEqual(row);
+      expect(rowOf({ imagePosition: "left", imageSize: "huge" } as unknown as Partial<QuoteItem>)).toStrictEqual(row);
+    });
+
+    it.each([
+      ["right", "medium", { imagePosition: "right", imageSize: "medium" }],
+      ["right", "large", { imagePosition: "right" }],
+      ["name", "small", { imagePosition: "name", imageSize: "small" }],
+      ["below", "small", { imageSize: "small" }],
+      ["below", "medium", { imageSize: "medium" }],
+    ] as const)("position %s, size %s", (imagePosition, imageSize, keys) => {
+      expect(rowOf({ imagePosition, imageSize })).toStrictEqual({ ...rowOf({}), ...keys });
+    });
+
+    it("with no picture there is neither key, whatever the item says", () => {
+      const row = rowOf({ imageUrl: "", imagePosition: "right", imageSize: "small" });
+      expect("imagePosition" in row).toBe(false);
+      expect("imageSize" in row).toBe(false);
+    });
   });
 });
 

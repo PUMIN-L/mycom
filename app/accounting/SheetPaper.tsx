@@ -436,8 +436,9 @@ function unitsOf(groups: PaperGroup[]): TableUnit[] {
     }
     g.rows.forEach((row, j) => {
       units.push({ key: `row-${row.number}`, subhead: withHeadings && j === 0 ? g : null, row, picture: null });
-      // A picture is a row of its own right under its item (the quotation's paper); an address of blanks is none.
-      if (row.imageUrl && row.imageUrl.trim() !== "") units.push({ key: `pic-${row.number}`, subhead: null, row: null, picture: row });
+      // A picture is a row of its own right under its item (the quotation's paper) — unless it stands inside the item's row
+      // (`imagePosition`); an address of blanks is none.
+      if (!row.imagePosition && row.imageUrl && row.imageUrl.trim() !== "") units.push({ key: `pic-${row.number}`, subhead: null, row: null, picture: row });
     });
   }
   return units;
@@ -548,7 +549,7 @@ const sameTall = (a: Record<number, TallRow> | undefined, b: Record<number, Tall
   return keys.every((k) => {
     const x = a[Number(k)];
     const y = b[Number(k)];
-    return !!y && near(x.pitch, y.pitch) && near(x.pad, y.pad) && x.lines.length === y.lines.length && x.lines.every((line, i) => line === y.lines[i]);
+    return !!y && near(x.pitch, y.pitch) && near(x.pad, y.pad) && x.firstLines === y.firstLines && x.nameLines === y.nameLines && x.lines.length === y.lines.length && x.lines.every((line, i) => line === y.lines[i]);
   });
 };
 
@@ -565,14 +566,16 @@ const sameMeasure = (a: BillingPaperMeasure | null, b: BillingPaperMeasure | nul
   );
 };
 
-/** What the paginator needs of a tall row: how many lines it has, not which. */
+/** What the paginator needs of a tall row: how many lines it has, not which (and how many its first piece needs). */
 const tallCounts = (tall: Record<number, TallRow>) =>
-  Object.fromEntries(Object.entries(tall).map(([i, t]) => [i, { lines: t.lines.length, pitch: t.pitch, pad: t.pad }]));
+  Object.fromEntries(Object.entries(tall).map(([i, t]) => [i, { lines: t.lines.length, pitch: t.pitch, pad: t.pad, ...(t.firstLines !== undefined ? { firstLines: t.firstLines } : {}) }]));
 
 /** What of a row's text a sheet draws when the row is split: those lines, and whether they continue a row begun on the sheet before. */
 interface Piece {
   lines: string[];
   continued: boolean;
+  /** How many of the row's lines are its name's, for a picture drawn under the name. */
+  nameLines?: number;
 }
 
 /**
@@ -588,7 +591,7 @@ function piecesOf(page: PaperPage, tall: Record<number, TallRow> | undefined): R
     if (!row) return;
     const start = unit === page.from && page.fromLine !== undefined ? page.fromLine : 0;
     const end = unit === page.to - 1 && page.toLine !== undefined ? page.toLine : row.lines.length;
-    pieces[unit - page.from] = { lines: row.lines.slice(start, end), continued: start > 0 };
+    pieces[unit - page.from] = { lines: row.lines.slice(start, end), continued: start > 0, nameLines: row.nameLines };
   };
   if (page.fromLine !== undefined) add(page.from);
   if (page.toLine !== undefined) add(page.to - 1);
@@ -1263,8 +1266,7 @@ function ItemsTable({
               <tr className="bn-pic" data-jump={jump?.rows?.[u.picture.number]} {...unitMark}>
                 <td />
                 <td colSpan={span - 1}>
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={u.picture.imageUrl} alt="" data-bn-picture="" className="bn-pic-img" />
+                  {itemPicture(u.picture)}
                 </td>
               </tr>
             )}
@@ -1348,6 +1350,15 @@ const pieceLine = (line: string, i: number) => (
   </span>
 );
 
+/** The size class of an item's picture; none for the full size. */
+const pictureSizeClass = (r: PaperRow) => (r.imageSize ? ` bn-pic-${r.imageSize === "small" ? "s" : "m"}` : "");
+
+/** An item's picture; `place` is where it stands inside the item's row (none = the picture's own row). */
+const itemPicture = (r: PaperRow, place?: "right" | "name") => (
+  // eslint-disable-next-line @next/next/no-img-element
+  <img key="pic" data-bn-picture="" alt="" src={r.imageUrl} className={`bn-pic-img${place ? ` bn-pic-${place}` : ""}${pictureSizeClass(r)}`} />
+);
+
 function ItemRow({
   row: r,
   unitMark,
@@ -1365,15 +1376,30 @@ function ItemRow({
   /** Where a click on the row leads (the quotation's editor): the same on every piece of a row split over sheets. */
   jump?: string;
 }) {
+  // A picture standing inside the row, right of the text or under the name.
+  const place = r.imageUrl && r.imageUrl.trim() !== "" ? r.imagePosition : undefined;
+  const details = r.detailLines?.map((line, i) => (
+    <span key={i} className="block whitespace-pre-line">{line}</span>
+  ));
   const cells: ReactNode[] = [
     r.number,
     // The name, then each detail line (a machine's serial numbers…) on a line of its own; with none, the name alone.
-    r.detailLines && r.detailLines.length > 0 ? (
+    place === "right" ? (
+      <>
+        {itemPicture(r, place)}
+        {r.name}
+        {details}
+      </>
+    ) : place === "name" ? (
+      <>
+        <span className="block" data-bn-name="">{r.name}</span>
+        {itemPicture(r, place)}
+        {details}
+      </>
+    ) : details && details.length > 0 ? (
       <>
         {r.name}
-        {r.detailLines.map((line, i) => (
-          <span key={i} className="block whitespace-pre-line">{line}</span>
-        ))}
+        {details}
       </>
     ) : (
       r.name
@@ -1389,13 +1415,18 @@ function ItemRow({
   if (piece) {
     // A row split over sheets: this sheet's lines of its text; the figures are on the first piece only.
     if (piece.continued) cells.fill("");
-    cells[1] = piece.lines.map(pieceLine);
+    const drawn: ReactNode[] = piece.lines.map(pieceLine);
+    // The picture goes with the name, on the first piece only.
+    if (place && !piece.continued) drawn.splice(place === "name" ? (piece.nameLines ?? 1) : 0, 0, itemPicture(r, place));
+    cells[1] = drawn;
   }
+  // The cell a split row's right-hand picture is placed in (its lines cannot wrap round a float).
+  const pictureCell = piece && !piece.continued && place === "right";
   // A table without some columns (`taxColumns` / `discountColumn` false): the cells of the columns that are gone are not drawn.
   return (
     <tr className={withPicture ? "bn-row bn-row-pic" : "bn-row"} data-jump={jump} {...unitMark}>
       {columns.keep.map((at, i) => (
-        <td key={i} className={columns.cellAlign[i]} style={i === SIXTH_CELL_AT && at > SIXTH_CELL_AT ? LATER_CELL_PADDING : undefined}>
+        <td key={i} className={pictureCell && at === 1 ? `${columns.cellAlign[i]} bn-pic-cell` : columns.cellAlign[i]} style={i === SIXTH_CELL_AT && at > SIXTH_CELL_AT ? LATER_CELL_PADDING : undefined}>
           {cells[at]}
         </td>
       ))}

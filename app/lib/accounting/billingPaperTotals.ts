@@ -107,6 +107,10 @@ export interface PaperRow {
   detailLines?: string[];
   /** The item's picture, printed in a row of its own under the item — absent = none. */
   imageUrl?: string;
+  /** The picture stands inside the item's row instead: right of the text, or under the name. Only the quotation's paper. */
+  imagePosition?: "right" | "name";
+  /** A smaller picture — absent = the full size. Only the quotation's paper. */
+  imageSize?: "small" | "medium";
 }
 
 export interface PaperGroup {

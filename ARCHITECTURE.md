@@ -2241,7 +2241,17 @@ raw-text `NumberInput` so sub-1 values (e.g. `0.5%` discount) are enterable.
       old quotation prints the satang its stored total has. One group (no
       sub-heading); each item: name ("-" when blank), quantity, unit, price, its
       own line discount, value = the line's net amount, the description as a
-      detail line and the picture as the picture row when not blank.
+      detail line and the picture when not blank.
+      **Where the picture prints is each item's choice** (2027-01,
+      [`itemPicture.ts`](./app/quotation/itemPicture.ts)): `imagePosition`
+      "right" (1, right of the spec — the default of a new line) / "name" (2,
+      under the machine's name) / "below" (3, the picture row under the spec),
+      and `imageSize` small 20×16 / medium 30×24 / large 40×32 mm. Both keys are
+      OPTIONAL: absent reads as below + large, so a quotation saved before
+      prints as it did, and opening it adds no key. A picture put on a line
+      that never had one (product or upload) brings right + medium
+      (`withNewPicture`). The item card shows the chips under the picture row
+      (`ItemPictureLayout`) and a guide to the three places (`PictureLayoutGuide`).
       **Since 2026-12-15 (the owner) the table has SEVEN columns — no ภาษี and no
       หัก ณ ที่จ่าย** (#, รายละเอียด, จำนวน, the unit, ราคาต่อหน่วย, ส่วนลด,
       มูลค่า): the paper passes `taxColumns={false}` to `SheetPaper` (§8g), which
@@ -4562,7 +4572,13 @@ see "The old /billing is removed" below). Files:
     `tr.bn-pic` right under the item's row — an empty first cell and one cell over the other eight — kept with that row by
     `keepWithPrevious`, the row giving up its rule (`bn-row-pic`) when the picture follows it on the same sheet; the
     measuring copy measures again when a picture loads or fails, and `prepareForPrint` waits for the pictures still
-    loading — `img[data-bn-picture]` and the signature pictures `img[data-bn-signature]`, never the logo — for 5 s at the most, `PICTURE_WAIT_MS`). The quotation's paper
+    loading — `img[data-bn-picture]` and the signature pictures `img[data-bn-signature]`, never the logo — for 5 s at the most, `PICTURE_WAIT_MS`).
+    A row with `imagePosition` "right" / "name" (the quotation's choice, §8f) has NO picture row and no unit of its own:
+    the `<img>` is inside the รายละเอียด cell (floated right, or between the name and the detail lines); `imageSize` adds
+    `bn-pic-s` / `bn-pic-m` (both also on the picture row). When such a row is split over sheets the picture is on the
+    FIRST piece only (a right one placed absolutely there — `bn-pic-cell` — since the drawn lines cannot wrap round a
+    float); `measureBillingPaper` gives `firstLines` (and `nameLines`) and the paginator starts the row on a begun sheet
+    only if that many lines fit. The quotation's paper
     also gives the customer's block two optional lines — `buyer.linesAfterName` (each its own `<p>` right under the
     customer's name, before the address: its "ผู้ติดต่อ …") and `buyer.linesAtEnd` (each a `<p>` after the tax ID line: its
     "โทร. … · …"); an empty or blank string is skipped, and where they are absent — every accounting paper — the markup is byte

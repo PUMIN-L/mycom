@@ -379,3 +379,71 @@ describe("measureBillingPaper — `tall`, the lines of a unit that is taller tha
     expect(asked).toHaveLength(0);
   });
 });
+
+// ── An item's picture inside its row (the quotation's paper) ─────────────────────────────────────────────────────
+describe("measureBillingPaper — a tall row with a picture beside or under its name", () => {
+  const LINES = 60;
+
+  /** A tall row whose cell holds the picture as the paper draws it; `bottom`: the picture's bottom edge, `height` its height. */
+  function tallRow(mode: "right" | "name", height: number) {
+    stubBoxes();
+    const details = detailLines(LINES);
+    const margins = mode === "name" ? 8 : 0;
+    const rowH = (LINES + 1) * PITCH + 6.7 + (mode === "name" && height > 0 ? height + margins : mode === "name" ? margins : 0);
+    const root = measuringCopy([{ top: 330, details }], 330 + rowH);
+    const cell = root.querySelector<HTMLElement>('td[data-cell="0"]')!;
+    cell.style.paddingTop = "5.7px";
+    cell.setAttribute("data-top", "330");
+    const img = document.createElement("img");
+    img.setAttribute("data-bn-picture", "");
+    img.className = `bn-pic-img bn-pic-${mode}`;
+    const top = mode === "right" ? 330 + 5.7 + 2 : 330 + 5.7 + PITCH + 4;
+    img.setAttribute("data-top", String(top));
+    img.setAttribute("data-bottom", String(top + height));
+    if (mode === "right") cell.prepend(img);
+    else {
+      img.style.margin = "4px 0";
+      const name = document.createElement("span");
+      name.setAttribute("style", "display: block");
+      name.setAttribute("data-bn-name", "");
+      name.append(cell.firstChild!);
+      cell.prepend(name, img);
+    }
+    stubClientRects(layOut(cell, { cols: 30 }));
+    return measureBillingPaper(root)!.tall![0];
+  }
+
+  it("right of the spec: the first piece needs the lines the picture stands beside", () => {
+    const t = tallRow("right", 90);
+    expect(t.lines).toHaveLength(LINES + 1);
+    expect(t.firstLines).toBe(Math.ceil((2 + 90) / PITCH));
+    expect(t.nameLines).toBeUndefined();
+    expect(t.pad).toBeCloseTo(6.7, 6);
+  });
+
+  it("right, not loaded yet (no height): sane numbers", () => {
+    expect(tallRow("right", 0).firstLines).toBe(1);
+  });
+
+  it("under the name: the name's lines and one more, and the pad does not count the picture or its margins", () => {
+    const t = tallRow("name", 90);
+    expect(t.nameLines).toBe(1);
+    expect(t.firstLines).toBe(2);
+    expect(t.lines[0]).toBe("ชื่อ");
+    expect(t.pad).toBeCloseTo(6.7, 6);
+  });
+
+  it("under the name, not loaded yet: the margins alone are left out of the pad", () => {
+    expect(tallRow("name", 0).pad).toBeCloseTo(6.7, 6);
+  });
+
+  it("a row with no picture has neither key", () => {
+    stubBoxes();
+    const root = measuringCopy([{ top: 330, details: detailLines(LINES) }], 330 + 61 * PITCH + 6.7);
+    stubClientRects(layOut(root.querySelector<HTMLElement>('td[data-cell="0"]')!, { cols: 30 }));
+    const t = measureBillingPaper(root)!.tall![0];
+    expect("firstLines" in t).toBe(false);
+    expect("nameLines" in t).toBe(false);
+  });
+});
+

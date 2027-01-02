@@ -7,11 +7,11 @@ It exists so an AI that picks up the work later is not confused about what was l
 
 The owner is not technical and works in Thai. Report to them in Thai, plainly.
 
-Last updated: 2027-01-01 (Bangkok). `762746f` (items 15 to 17) is on `main` and LIVE since 2027-01-01 18:17 (GitHub's status for that commit says Vercel's deployment succeeded). Items 18 to 21 go to `main` in the next push, together with this note: if you read this on `main`, it is pushed.
+Last updated: 2027-01-02 (Bangkok). Items 15 to 21 are on `main` and LIVE (`95de602`, 2027-01-01 18:47). Item 22 is done and waits for the owner's "push main": if you read this on `main`, it is pushed.
 
 - **Everything in the queue below, items 1 to 14, is pushed and live.** The push of 2026-12-23 00:17 (`fa26006`) carried items 7 to 10 and item 11's step 1; the push of 17:41 carried item 11's steps 2 to 4 and items 12, 13 and 14.
 - **The only finished work that is NOT pushed is the maintenance-mode removal** (`073db04`, branch `remove-maintenance-mode`). On 2026-12-31 that branch was not on GitHub and not in the clone checked that day, so it is most likely only on the computer where it was made (not checked). Do not delete that computer's copy of the project before the branch is safe. See "Planned" item 1.
-- **Item 15 (customers: LINE ID, other contact, long notes) is live. Item 16 (the wait for an e-mailed code) is live. Item 17 (call appointments above the note) is live. Items 18 to 21 are DONE;** the owner said "do both, push main when all tests pass" (2027-01-01).
+- **Item 15 (customers: LINE ID, other contact, long notes) is live. Item 16 (the wait for an e-mailed code) is live. Item 17 (call appointments above the note) is live. Items 18 to 21 are live (2027-01-01). Item 22 (the quotation's item picture) is DONE, not pushed yet.**
 - Nothing is in progress.
 
 ---
@@ -268,6 +268,9 @@ The owner asked for these two plans on 2026-12-18 and said "เก็บแผ�
 
 21. **The customer PO list shows every PO still waiting. DONE 2027-01-01 (`81193f0`).** Asked: "no have po anymore why in dashbord also have po". The list opens on "ปีนี้", so the waiting POs of 2026 were gone from it at the new year. Finished and cancelled POs still follow the range. The other accounting lists also open on "ปีนี้" and were not changed.
    - Checks for items 18 to 21: `tsc` 0 errors, lint no file worse, suite 648 files / 16,533 tests. Not checked: a real browser (the phone layouts, the new bottom line) and a test database (there is none; the changed SQL of `customerLinkCounts` and `getAlerts` ran only against mocks).
+
+22. **The quotation's item picture can be placed. DONE 2027-01-02.** Asked: a long spec pushed the picture far down or onto the next page; then "ทำตามที่แนะนำ ให้รูปอยู่ขวาของสเปก" and something to click that explains 1, 2, 3. Each item chooses 1 right of the spec (new items, medium size), 2 under the name, 3 under the spec, and small / medium / large. "ดูว่าแต่ละแบบเป็นยังไง" opens the guide. A quotation saved before has neither key and prints as it did. No free dragging (advised against: it could cover text or prices).
+   - Looked at in Chrome with made-up data, no database: the three places, a spec over three sheets, the print and the downloaded PDF. Not checked: saving on a test database (there is none).
 
 ## Fixes from the code audit of 2026-12-20: all 4 steps DONE and pushed 2026-12-21
 

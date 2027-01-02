@@ -223,6 +223,13 @@ export const PAPER_FONT_FACE_CSS = `@font-face { font-family: "CS ChatThai"; src
  * sheet with no copy (`.bn-single`: the details box rises where there is no copy word; `.bn-sheet-last`: no page break after
  * the last sheet, so no blank page is printed). There is no corner triangle on it (the owner took it off, 2026-12-13).
  *
+ * The owner may put a quotation item's picture INSIDE its row instead (2027-01): `.bn-pic-right` floats it right of the name
+ * and the spec (the text uses the full width below it), `.bn-pic-name` puts it between the name and the spec; `.bn-pic-s` /
+ * `.bn-pic-m` are the small (20 × 16 mm) and medium (30 × 24 mm) sizes, large being the picture's own 40 × 32 mm. On the FIRST
+ * piece of a row split over sheets the lines cannot wrap, and a line a hair too wide would drop below a float, so there the
+ * picture is placed absolutely where the float would stand (`.bn-pic-cell`: the cell's 5.7 px + the 2 px margin from the top,
+ * its 13.33 px padding from the right).
+ *
  * Every paper that prints carries `.bn-logo-above` (the owner's new PROFINLAB logo, ABOVE our company's name as on the owner's FlowAccount sample:
  * the quotation, the purchase order and the job sheet from 2026-12-16 / 17, and since the owner's word of 2026-12-18 the five accounting papers —
  * invoice / tax invoice, receipt, billing note, credit note, debit note — with the built-in logo, fixed). The website's small logo BESIDE the name
@@ -300,6 +307,12 @@ ${PAPER_FONT_FACE_CSS}
 .billing-paper .bn-items td:nth-child(2) { padding: 5.7px 13.33px 0 5.33px; overflow-wrap: anywhere; }
 .billing-paper .bn-items .bn-pic td:nth-child(2) { padding: 4px 0 5.7px 5.33px; }
 .billing-paper .bn-pic-img { display: block; width: auto; height: auto; max-width: 40mm; max-height: 32mm; }
+.billing-paper .bn-pic-s { max-width: 20mm; max-height: 16mm; }
+.billing-paper .bn-pic-m { max-width: 30mm; max-height: 24mm; }
+.billing-paper .bn-pic-right { float: right; margin: 2px 0 4px 8px; }
+.billing-paper .bn-pic-name { margin: 4px 0; }
+.billing-paper .bn-items td.bn-pic-cell { position: relative; }
+.billing-paper .bn-pic-cell .bn-pic-right { position: absolute; top: 7.7px; right: 13.33px; float: none; margin: 0; }
 .billing-paper .bn-items td:nth-child(3) { padding-right: 8px; }
 .billing-paper .bn-items td:nth-child(4) { padding-left: 5.33px; padding-right: 0; }
 .billing-paper .bn-items td:nth-child(5), .billing-paper .bn-items td:nth-child(6) { padding-right: 5.33px; }

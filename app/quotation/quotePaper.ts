@@ -20,6 +20,7 @@ import { withKhun } from "../lib/personName";
 import { VAT_RATE, computeQuoteTotals, round2 } from "../lib/quotationTotals";
 import { COMPANY } from "./quoteCompany";
 import { formatPhone } from "./formatPhone";
+import { pictureLayoutOf } from "./itemPicture";
 import { quoteNoteText } from "./quoteNote";
 import type { QuoteState } from "./quoteTypes";
 import { signatureOf } from "./signatures";
@@ -147,6 +148,7 @@ export function quotePaperParts(q: QuoteState): QuotePaperParts {
     const line = totals.lines[i];
     const description = typeof item.description === "string" ? item.description : "";
     const picture = text(item.imageUrl);
+    const layout = pictureLayoutOf(item);
     return {
       number: i + 1,
       // A line with no name prints "-", as today's sheet does.
@@ -162,6 +164,9 @@ export function quotePaperParts(q: QuoteState): QuotePaperParts {
       // The description under the name, its own line breaks kept; a blank one is none. Likewise the picture's address.
       ...(description.trim() !== "" ? { detailLines: [description] } : {}),
       ...(picture !== "" ? { imageUrl: picture } : {}),
+      // Only what differs from the picture as it always printed (under the spec, large), so an old quotation's parts do not change.
+      ...(picture !== "" && layout.position !== "below" ? { imagePosition: layout.position } : {}),
+      ...(picture !== "" && layout.size !== "large" ? { imageSize: layout.size } : {}),
     };
   });
 

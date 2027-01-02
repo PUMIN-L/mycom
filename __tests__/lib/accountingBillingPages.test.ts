@@ -966,3 +966,41 @@ describe("closingRuledLines — the room a closing sheet leaves, from its own pa
     expect(closingRuledLines(args({ note: CLOSING }))).toBe(3);
   });
 });
+
+// A row with a picture on its first piece (the quotation's paper) asks for more room to begin in than MIN_SPLIT_LINES.
+describe("paginateBillingPaper — `firstLines`: the room a split row needs to begin on a sheet", () => {
+  /** A short row of a height that leaves room for `n` lines (and no more) of the row after it. */
+  const leaving = (n: number) => LIMITS.bodyLimit - base.tableHead - PAD - n * PITCH - 1;
+  const deal = (room: number, firstLines?: number) =>
+    paginateBillingPaper({
+      ...base,
+      units: [leaving(room), rowH(60)],
+      tall: { 1: { ...tallOf(60), ...(firstLines === undefined ? {} : { firstLines }) } },
+    });
+
+  it("absent, unusable, or no more than the least: the same pages as ever", () => {
+    const plain = deal(5);
+    expect(plain[0]).toMatchObject({ from: 0, to: 2, toLine: 5 });
+    for (const n of [1, 3, 5, Number.NaN, 0, -2, Number.POSITIVE_INFINITY]) expect(deal(5, n), String(n)).toEqual(plain);
+  });
+
+  it("too little room for it: the row starts the next sheet, from its first line", () => {
+    const pages = deal(5, 6);
+    expect(pages[0]).toMatchObject({ from: 0, to: 1 });
+    expect(pages[0].toLine).toBeUndefined();
+    expect(pages[1].from).toBe(1);
+    expect(pages[1].fromLine).toBeUndefined();
+  });
+
+  it("enough room: it starts right there", () => {
+    expect(deal(8, 7)).toEqual(deal(8));
+    expect(deal(8, 7)[0]).toMatchObject({ from: 0, to: 2, toLine: 8 });
+  });
+
+  it("the first row of a sheet stays on it, however much it asks for", () => {
+    const pages = paginateBillingPaper({ ...base, units: [rowH(60)], tall: { 0: { ...tallOf(60), firstLines: 500 } } });
+    expect(pages[0]).toMatchObject({ from: 0, to: 1 });
+    expect(pages[0].toLine).toBeGreaterThan(0);
+  });
+});
+

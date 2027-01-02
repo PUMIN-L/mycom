@@ -30,8 +30,12 @@ export interface TallRow {
   lines: string[];
   /** One line's height, px. */
   pitch: number;
-  /** What a row takes besides its lines (the cell's padding, the rule), px. */
+  /** What a row takes besides its lines (the cell's padding, the rule), px — a picture under the name is not in it. */
   pad: number;
+  /** A row with a picture inside it: the lines its first piece must hold. */
+  firstLines?: number;
+  /** A picture under the name: how many of `lines` are the name's (the picture is drawn after them). */
+  nameLines?: number;
 }
 
 export interface BillingPaperMeasure {
@@ -106,6 +110,22 @@ function readTallRow(unitEl: HTMLElement, unitBottom: number): TallRow | null {
   if (!Number.isFinite(pitch) || pitch <= 0) return null;
   const lines = readLines(cell, pitch);
   if (lines.length === 0) return null;
-  const pad = Math.max(0, unitBottom - rowEl.getBoundingClientRect().top - lines.length * pitch);
-  return { lines, pitch, pad };
+  const rest = unitBottom - rowEl.getBoundingClientRect().top - lines.length * pitch;
+
+  // A picture inside the row. One not loaded yet has no height; the load listener measures again.
+  const picture = cell.querySelector<HTMLElement>("img[data-bn-picture]");
+  if (picture?.classList.contains("bn-pic-name")) {
+    const name = cell.querySelector<HTMLElement>("[data-bn-name]");
+    const nameLines = name ? readLines(name, pitch).length : 1;
+    const style = getComputedStyle(picture);
+    // A continued piece has no picture: only the first piece spends its height (the paginator's `lead` holds it).
+    const taken = picture.getBoundingClientRect().height + (parseFloat(style.marginTop) || 0) + (parseFloat(style.marginBottom) || 0);
+    return { lines, pitch, pad: Math.max(0, rest - taken), nameLines, firstLines: nameLines + 1 };
+  }
+  const pad = Math.max(0, rest);
+  if (!picture) return { lines, pitch, pad };
+  const textTop = cell.getBoundingClientRect().top + (parseFloat(getComputedStyle(cell).paddingTop) || 0);
+  // The 0.01: float error must not ask for a line more.
+  const firstLines = Math.max(1, Math.ceil((picture.getBoundingClientRect().bottom - textTop - 0.01) / pitch));
+  return { lines, pitch, pad, firstLines };
 }

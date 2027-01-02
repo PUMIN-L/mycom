@@ -12,7 +12,7 @@ import { render, within, cleanup, fireEvent } from "@testing-library/react";
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import SheetPaper, { type SheetPaperHandle, type SheetPaperProps, type SheetPaperTable, type SheetPaperTableRow } from "@/app/accounting/SheetPaper";
 import { measureBillingPaper, type BillingPaperMeasure } from "@/app/accounting/billing-notes/measureBillingPaper";
-import { billingPaperFigures, type PaperInvoiceIn } from "@/app/lib/accounting/billingPaperTotals";
+import { billingPaperFigures, type PaperInvoiceIn, type PaperRow } from "@/app/lib/accounting/billingPaperTotals";
 import { BILLING_SHEET } from "@/app/lib/accounting/billingPages";
 import { BILLING_PAPER_CSS } from "@/app/accounting/billing-notes/billingPaperStyle";
 import { PAPER_PRINT_CSS } from "@/app/accounting/paperPrint";
@@ -3151,3 +3151,139 @@ describe("BILLING_PAPER_CSS — the picture and the date over OUR two lines", ()
     expect(BILLING_PAPER_CSS.slice(BILLING_PAPER_CSS.indexOf("@media print"))).not.toMatch(/bn-sig-(signed|over|when)/);
   });
 });
+
+// ══ The picture inside the row: right of the spec, or under the name (the owner's choice per item, 2027-01) ══
+describe("SheetPaper — an item's picture right of the spec or under its name", () => {
+  /** The figures with one pictured, detailed line (the second of the invoice) laid out as asked. */
+  const figuresWith = (over: Partial<PaperRow>, detail: string[] = ["S/N: A1"]) => {
+    const figures = withPictures([undefined, PIC], { ...INVOICE, lines: INVOICE.lines.map((l, i) => (i === 1 ? { ...l, detailLines: detail } : l)) });
+    Object.assign(figures.groups[0].rows[1], over);
+    return figures;
+  };
+  const roots = (container: HTMLElement): [string, ParentNode][] => [
+    ["original", document.querySelector('[data-testid="invoice-copy-original"]')!],
+    ["copy", document.querySelector('[data-testid="invoice-copy-duplicate"]')!],
+    ["measuring copy", container.querySelector('[data-testid="invoice-measurer"]')!],
+  ];
+
+  it("right: the picture comes first in the row's description cell — no picture row, and the row keeps its rule", () => {
+    const { container } = render(<SheetPaper {...props({ figures: figuresWith({ imagePosition: "right", imageSize: "medium" }) })} />);
+    for (const [name, root] of roots(container)) {
+      expect(pictureTrs(root), name).toHaveLength(0);
+      const row = itemTrs(root)[1];
+      expect(row.className, name).toBe("bn-row");
+      const cell = row.children[1] as HTMLElement;
+      const img = cell.firstElementChild as HTMLImageElement;
+      expect(img.tagName, name).toBe("IMG");
+      expect(img.className, name).toBe("bn-pic-img bn-pic-right bn-pic-m");
+      expect(img.getAttribute("alt"), name).toBe("");
+      expect(img.getAttribute("src"), name).toBe(PIC);
+      expect(img.hasAttribute("data-bn-picture"), name).toBe(true);
+      expect(cell.textContent, name).toBe("ค่าติดตั้งS/N: A1");
+      expect(cell.querySelectorAll("img"), name).toHaveLength(1);
+    }
+    // The measuring copy's units are the rows alone.
+    expect(container.querySelectorAll('[data-testid="invoice-measurer"] tr[data-bn-unit]')).toHaveLength(2);
+  });
+
+  it("name: the name in a block of its own, the picture, then the detail lines", () => {
+    const { container } = render(<SheetPaper {...props({ figures: figuresWith({ imagePosition: "name", imageSize: "small" }) })} />);
+    for (const [name, root] of roots(container)) {
+      expect(pictureTrs(root), name).toHaveLength(0);
+      const kids = [...itemTrs(root)[1].children[1].children] as HTMLElement[];
+      expect(kids.map((k) => k.tagName), name).toEqual(["SPAN", "IMG", "SPAN"]);
+      expect(kids[0].hasAttribute("data-bn-name"), name).toBe(true);
+      expect(kids[0].className, name).toBe("block");
+      expect(kids[0].textContent, name).toBe("ค่าติดตั้ง");
+      expect(kids[1].className, name).toBe("bn-pic-img bn-pic-name bn-pic-s");
+      expect(kids[2].textContent, name).toBe("S/N: A1");
+    }
+  });
+
+  it("name with no detail lines: the name, then the picture", () => {
+    render(<SheetPaper {...props({ figures: figuresWith({ imagePosition: "name" }, []) })} />);
+    const kids = [...itemTrs(document.querySelector('[data-testid="invoice-copy-original"]')!)[1].children[1].children];
+    expect(kids.map((k) => k.tagName)).toEqual(["SPAN", "IMG"]);
+    expect(kids[1].className).toBe("bn-pic-img bn-pic-name");
+  });
+
+  it.each([
+    ["small", "bn-pic-img bn-pic-s"],
+    ["medium", "bn-pic-img bn-pic-m"],
+  ] as const)("under the spec, size %s: the picture row as ever, with the size class", (imageSize, cls) => {
+    render(<SheetPaper {...props({ figures: figuresWith({ imageSize }) })} />);
+    const original = document.querySelector('[data-testid="invoice-copy-original"]')!;
+    expect(pictureTrs(original)[0].querySelector("img")!.className).toBe(cls);
+  });
+
+  it("the stylesheet: sizes, the float, the margins and the first piece's place — one line each, after the picture's own rule", () => {
+    const lines = BILLING_PAPER_CSS.split("\n");
+    const own = lines.findIndex((l) => l.startsWith(".billing-paper .bn-pic-img {"));
+    for (const rule of [
+      ".billing-paper .bn-pic-s { max-width: 20mm; max-height: 16mm; }",
+      ".billing-paper .bn-pic-m { max-width: 30mm; max-height: 24mm; }",
+      ".billing-paper .bn-pic-right { float: right; margin: 2px 0 4px 8px; }",
+      ".billing-paper .bn-pic-name { margin: 4px 0; }",
+      ".billing-paper .bn-items td.bn-pic-cell { position: relative; }",
+      ".billing-paper .bn-pic-cell .bn-pic-right { position: absolute; top: 7.7px; right: 13.33px; float: none; margin: 0; }",
+    ]) {
+      expect(lines, rule).toContain(rule);
+      expect(lines.indexOf(rule), rule).toBeGreaterThan(own);
+    }
+  });
+
+  describe("on a row split over sheets", () => {
+    const PITCH = 17.475;
+    const PAD = 6.7;
+    const detail = Array.from({ length: 59 }, (_, i) => `บรรทัด ${i + 1}`);
+    const lines = ["ค่าติดตั้ง", ...detail];
+    const split = (over: Partial<PaperRow>, tall: object, height: number) => {
+      measure.mockReturnValue({
+        bodyTop: 300, tableHead: 30, units: [40, height], totals: 50, note: 0,
+        tall: { 1: { lines, pitch: PITCH, pad: PAD, ...tall } },
+      });
+      render(<SheetPaper {...props({ figures: figuresWith(over, detail) })} />);
+    };
+    const pieceCells = (copy: "original" | "duplicate") => sheetsOfCopy(copy).flatMap((s) => itemTrs(s).slice(-1).map((tr) => tr.children[1] as HTMLElement));
+    const drawn = (cell: HTMLElement) => [...cell.children].map((c) => (c.tagName === "IMG" ? "IMG" : c.textContent));
+
+    it("right: on the first piece only, first, placed by the cell's class", () => {
+      split({ imagePosition: "right", imageSize: "medium" }, { firstLines: 6 }, 60 * PITCH + PAD);
+      for (const copy of ["original", "duplicate"] as const) {
+        const [first, ...rest] = pieceCells(copy);
+        expect(rest.length, copy).toBeGreaterThan(0);
+        expect(first.classList.contains("bn-pic-cell"), copy).toBe(true);
+        expect(drawn(first)[0], copy).toBe("IMG");
+        expect(first.querySelectorAll("img"), copy).toHaveLength(1);
+        for (const cell of rest) {
+          expect(cell.querySelector("img"), copy).toBeNull();
+          expect(cell.classList.contains("bn-pic-cell"), copy).toBe(false);
+        }
+        expect([first, ...rest].flatMap((c) => drawn(c).filter((t) => t !== "IMG")), copy).toEqual(lines);
+      }
+    });
+
+    it("name: after the name's lines on the first piece, none on a continued piece", () => {
+      split({ imagePosition: "name", imageSize: "medium" }, { nameLines: 1, firstLines: 2 }, 60 * PITCH + PAD + 100);
+      for (const copy of ["original", "duplicate"] as const) {
+        const [first, ...rest] = pieceCells(copy);
+        expect(drawn(first).slice(0, 3), copy).toEqual(["ค่าติดตั้ง", "IMG", "บรรทัด 1"]);
+        for (const cell of rest) expect(cell.querySelector("img"), copy).toBeNull();
+        expect([first, ...rest].flatMap((c) => drawn(c).filter((t) => t !== "IMG")), copy).toEqual(lines);
+      }
+    });
+
+    it("too little room for the picture's lines on the sheet begun: the row starts the next one", () => {
+      // 750.7 px: head 30 + a row of 600 leaves room for 6 lines; the picture asks for 8.
+      measure.mockReturnValue({
+        bodyTop: 300, tableHead: 30, units: [600, 60 * PITCH + PAD], totals: 50, note: 0,
+        tall: { 1: { lines, pitch: PITCH, pad: PAD, firstLines: 8 } },
+      });
+      render(<SheetPaper {...props({ figures: figuresWith({ imagePosition: "right" }, detail) })} />);
+      const sheets = sheetsOfCopy("original");
+      expect(itemTrs(sheets[0])).toHaveLength(1);
+      expect(itemTrs(sheets[1])[0].querySelector("img")).not.toBeNull();
+    });
+  });
+});
+

@@ -71,8 +71,8 @@ const cards = () => screen.getAllByTestId("quote-item");
 const idOf = (card: HTMLElement) => card.id.replace(/^item-/, "");
 /** A line's row on the paper (marked for the click-to-jump, which only the sheets carry — never the measuring copy)… */
 const sheetRow = (id: string) => sheet().querySelector<HTMLElement>(`tr.bn-row[data-jump="item:${id}"]`)!;
-/** …and the row of its picture right under it (a row of its own; absent when the line has none). */
-const sheetPicture = (id: string) => sheet().querySelector<HTMLElement>(`tr.bn-pic[data-jump="item:${id}"] img`);
+/** …and its picture: a new line's stands right of the spec, inside the row (absent when the line has none). */
+const sheetPicture = (id: string) => sheet().querySelector<HTMLElement>(`tr.bn-row[data-jump="item:${id}"] img.bn-pic-right`);
 
 const ADD_FROM_SYSTEM = "+ เพิ่มสินค้าจากระบบ (ค้นหาชื่อรุ่น)…";
 const ADD_BY_HAND = "+ รายการพิมพ์เอง";

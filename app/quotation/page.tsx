@@ -78,6 +78,8 @@ import {
 import { partyOptions, parsePartyValue } from "./partyOptions";
 import { CONTACT_TYPED_OWN, contactFields, contactsOfCompany } from "./companyContacts";
 import { blankItemFields, isUntouchedItem } from "./untouchedItem";
+import { chooseItemPicture, withNewPicture, type PictureChoice } from "./itemPicture";
+import ItemPictureLayout from "./ItemPictureLayout";
 import { PRESET_CONDITIONS, presetChoices } from "./conditionPresets";
 import { useConditionHistory } from "./useConditionHistory";
 import { quoteFileBase } from "./quoteFileName";
@@ -1468,6 +1470,21 @@ export default function QuotationPage() {
       items: prev.items.map((it) => (it.id === id ? { ...it, ...updates } : it)),
     }));
 
+  /** A product or an upload put on a line. Decided from the line as it is NOW (an upload is awaited): a line that never
+   *  had a picture gets the new position and size with it (withNewPicture). */
+  const putOnItem = (id: string, fill: Partial<QuoteItem>) =>
+    setQ((prev) => ({
+      ...prev,
+      items: prev.items.map((it) => (it.id === id ? { ...it, ...withNewPicture(it, fill) } : it)),
+    }));
+
+  /** Where a line's picture prints, or how big. What is already in effect changes nothing (an old line stays as saved). */
+  const choosePicture = (id: string, choice: PictureChoice) =>
+    setQ((prev) => {
+      const items = prev.items.map((it) => (it.id === id ? chooseItemPicture(it, choice) : it));
+      return items.every((it, i) => it === prev.items[i]) ? prev : { ...prev, items };
+    });
+
   // ── The per-line discount setters ────────────────────────────────────────
   // NOT plain setItem() calls. `FormattedNumberInput` fires onChange on every
   // blur, so a plain setter would write `discount: 0` onto a line of a REOPENED
@@ -1514,7 +1531,7 @@ export default function QuotationPage() {
     if (!p) return;
     const last = q.items[q.items.length - 1];
     if (last && isUntouchedItem(last)) {
-      setItem(last.id, productFill(p));
+      putOnItem(last.id, productFill(p));
       expandItem(last.id); // a folded card has no price box to put the cursor in
       setFocusRequest({ id: `item-${last.id}-price`, section: `item-${last.id}` });
       return;
@@ -1563,7 +1580,7 @@ export default function QuotationPage() {
   // Autofill an item from a catalog product (see productFill).
   const applyProduct = (itemId: string, productId: string) => {
     const p = products.find((x) => x.id === productId);
-    if (p) setItem(itemId, productFill(p));
+    if (p) putOnItem(itemId, productFill(p));
   };
 
   // Upload a custom image for an item (reuses the existing Cloudinary route)
@@ -1585,7 +1602,7 @@ export default function QuotationPage() {
       const { url } = await res.json();
       // imageUploaded:true → this image was created for this quote and will be
       // removed from Cloudinary if the quotation is deleted/expires.
-      setItem(itemId, { imageUrl: url, imageUploaded: true });
+      putOnItem(itemId, { imageUrl: url, imageUploaded: true });
     } catch {
       showToast("อัปโหลดรูปไม่สำเร็จ", "error");
     } finally {
@@ -3072,6 +3089,9 @@ export default function QuotationPage() {
                           </button>
                         )}
                       </div>
+                      {it.imageUrl && (
+                        <ItemPictureLayout number={idx + 1} item={it} onChoose={(choice) => choosePicture(it.id, choice)} />
+                      )}
                       <div className="grid grid-cols-3 gap-2">
                         <div>
                           <label className={LABEL}>จำนวน</label>

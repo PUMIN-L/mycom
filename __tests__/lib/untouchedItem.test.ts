@@ -19,6 +19,8 @@ describe("blankItemFields — what a new line starts with", () => {
       qty: 1,
       unit: "เครื่อง",
       unitPrice: 0,
+      imagePosition: "right",
+      imageSize: "medium",
     });
   });
 
@@ -28,6 +30,14 @@ describe("blankItemFields — what a new line starts with", () => {
 });
 
 describe("isUntouchedItem", () => {
+  it("the picture's position and size are no touch: chosen, changed or absent", () => {
+    expect(isUntouchedItem({ ...fresh(), imagePosition: "below", imageSize: "large" } as unknown as ReturnType<typeof fresh>)).toBe(true);
+    const old = { id: "a", ...blankItemFields() } as Record<string, unknown>;
+    delete old.imagePosition;
+    delete old.imageSize;
+    expect(isUntouchedItem(old as unknown as Parameters<typeof isUntouchedItem>[0])).toBe(true);
+  });
+
   it("is true for a line fresh from a new-line button, whatever its id", () => {
     expect(isUntouchedItem(fresh())).toBe(true);
     const other = { ...fresh(), id: "something-else" };

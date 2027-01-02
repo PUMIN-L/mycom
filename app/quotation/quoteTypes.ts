@@ -2,6 +2,8 @@
 // They lived inside `page.tsx`; a page file may export only its page, so they moved here, comments and all, unchanged
 // but for `creditDays`.
 
+import type { PicturePosition, PictureSize } from "./itemPicture";
+
 export interface QuoteItem {
   id: string;
   productId?: string; // Links back to product for specs
@@ -22,6 +24,10 @@ export interface QuoteItem {
   discount?: number;
   /** How to read `discount` — mirrors the document-level field. */
   discountType?: "amount" | "percent";
+  // Where the picture prints and how big. OPTIONAL: a quotation saved before
+  // has neither, which reads as under the spec, large (itemPicture.ts).
+  imagePosition?: PicturePosition;
+  imageSize?: PictureSize;
 }
 
 export interface QuoteState {

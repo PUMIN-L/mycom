@@ -124,6 +124,8 @@ export interface TallUnit {
   lines: number;
   pitch: number;
   pad: number;
+  /** The lines the first piece must hold (the row's picture stands beside or above them) — absent = no more than MIN_SPLIT_LINES. */
+  firstLines?: number;
 }
 
 export interface PaperPage {
@@ -164,7 +166,8 @@ const linesIn = (room: number, pitch: number) => Math.floor((room + EPS) / pitch
 /** A tall entry is believed only when it is a real measure: whole lines, a line with a height. */
 function usableTall(t: TallUnit | undefined): TallUnit | null {
   if (!t || !Number.isInteger(t.lines) || t.lines < 1 || !Number.isFinite(t.pitch) || t.pitch <= 0) return null;
-  return { lines: t.lines, pitch: t.pitch, pad: px(t.pad) };
+  const firstLines = t.firstLines !== undefined && Number.isFinite(t.firstLines) && t.firstLines >= 1 ? t.firstLines : undefined;
+  return { lines: t.lines, pitch: t.pitch, pad: px(t.pad), firstLines };
 }
 
 /** A unit is its sub-heading and its first row together; a row with no sub-heading is itself. */
@@ -222,7 +225,7 @@ export function paginateBillingPaper(input: PaginatorInput): PaperPage[] {
       const lead = Math.max(0, h - t.lines * t.pitch);
       // An empty sheet must hold MIN_SPLIT_LINES lines under the head and the larger of the two, or the row is left whole.
       if (linesIn(bodyLimit - tableHead - Math.max(lead, t.pad), t.pitch) >= MIN_SPLIT_LINES) {
-        if (page.to > page.from && linesIn(bodyLimit - used - lead, t.pitch) < MIN_SPLIT_LINES) {
+        if (page.to > page.from && linesIn(bodyLimit - used - lead, t.pitch) < Math.max(MIN_SPLIT_LINES, t.firstLines ?? 0)) {
           pages.push(page);
           page = { from: i, to: i, tableHead: true, totals: false, closing: false };
           used = tableHead;
